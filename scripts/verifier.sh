@@ -13,6 +13,8 @@ cargo test --locked --workspace --no-run
 journaux=$(mktemp -d)
 trap 'rm -rf "$journaux"' EXIT
 declare -A suites
+cargo xtask purity >"$journaux/purity" 2>&1 &
+purete=$!
 for paquet in crates/*/; do
     paquet=$(basename "$paquet")
     cargo test --locked -p "$paquet" >"$journaux/$paquet" 2>&1 &
@@ -27,10 +29,11 @@ for paquet in "${!suites[@]}"; do
         echec=1
     fi
 done
+wait "$purete" || echec=1
+cat "$journaux/purity"
 [ "$echec" = 0 ]
 if command -v cargo-deny >/dev/null; then
     cargo deny --locked check --hide-inclusion-graph
 else
     echo "cargo-deny absent : licences et failles non vérifiées" >&2
 fi
-cargo xtask purity
