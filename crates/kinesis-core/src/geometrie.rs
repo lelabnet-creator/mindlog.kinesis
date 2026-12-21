@@ -32,6 +32,16 @@ impl Sens {
         matches!(self, Self::Haut | Self::Bas)
     }
 
+    #[must_use]
+    pub fn oppose(self) -> Self {
+        match self {
+            Self::Gauche => Self::Droite,
+            Self::Droite => Self::Gauche,
+            Self::Haut => Self::Bas,
+            Self::Bas => Self::Haut,
+        }
+    }
+
     /// Vrai pour gauche et haut : vers le début de l'axe.
     #[must_use]
     pub fn recule(self) -> bool {

@@ -148,6 +148,47 @@ impl Ecran {
         }
     }
 
+    /// Retire une fenêtre qui part ailleurs. Rend sa boîte si elle flottait.
+    pub(crate) fn detacher(&mut self, fenetre: Fenetre, regles: &Regles) -> Option<Rect> {
+        let flottante = self.flottantes.iter().find(|(f, _)| *f == fenetre);
+        let boite = flottante.map(|(_, boite)| *boite);
+        self.fermer(fenetre, regles);
+        boite
+    }
+
+    /// Reçoit une fenêtre venue d'ailleurs, dans sa boîte si elle flottait, au
+    /// plus près de `vers` sinon. Elle devient l'active.
+    pub(crate) fn accueillir(
+        &mut self,
+        fenetre: Fenetre,
+        boite: Option<Rect>,
+        vers: Point,
+        regles: &Regles,
+    ) {
+        self.pleine = None;
+        self.recentes.push(fenetre);
+        match boite {
+            Some(boite) => self.flottantes.push((fenetre, boite)),
+            None => {
+                self.tuiles
+                    .accueillir(fenetre, None, vers, Some(vers), &self.zone, regles);
+            }
+        }
+    }
+
+    /// La fenêtre que l'on rencontre en entrant dans l'écran par ce bord, ou la
+    /// dernière active.
+    pub(crate) fn premiere(&self, sens: Sens) -> Option<Fenetre> {
+        let bord = self.entree(sens);
+        let candidates = self.candidates(None);
+        voisine(&bord, false, sens, &candidates).or(self.active())
+    }
+
+    /// Le milieu du bord par lequel on entre.
+    pub(crate) fn seuil(&self, sens: Sens) -> Point {
+        self.entree(sens).milieu()
+    }
+
     /// La boîte d'une fenêtre pour qui cherche sa voisine.
     fn boite(&self, fenetre: Fenetre) -> Option<Rect> {
         if self.pleine.is_some_and(|(f, _)| f == fenetre) {
@@ -203,11 +244,19 @@ impl Ecran {
         if self.pleine.is_some() {
             return None;
         }
-        let candidates: Vec<_> = self
-            .recentes
+        voisine(
+            depart,
+            self.flotte(active),
+            sens,
+            &self.candidates(Some(active)),
+        )
+    }
+
+    fn candidates(&self, sauf: Option<Fenetre>) -> Vec<Candidate> {
+        self.recentes
             .iter()
             .enumerate()
-            .filter(|(_, fenetre)| **fenetre != active)
+            .filter(|(_, fenetre)| Some(**fenetre) != sauf)
             .filter_map(|(recence, fenetre)| {
                 Some(Candidate {
                     fenetre: *fenetre,
@@ -216,8 +265,7 @@ impl Ecran {
                     recence,
                 })
             })
-            .collect();
-        voisine(depart, self.flotte(active), sens, &candidates)
+            .collect()
     }
 
     /// Déplace l'active dans ce sens : une tuile change de place, une flottante
@@ -243,6 +291,23 @@ impl Ecran {
         self.tuiles
             .deplacer(active, sens, voisine, &self.zone, regles);
         true
+    }
+
+    /// Vrai si l'active ne peut plus aller plus loin dans ce sens.
+    pub(crate) fn au_bord(&self, sens: Sens, regles: &Regles) -> bool {
+        let Some(active) = self.active() else {
+            return false;
+        };
+        if !self.flotte(active) {
+            return self.voisine(sens).is_none();
+        }
+        let libre = self.zone.libre.sans(regles.bordure.into());
+        self.place(active).is_some_and(|boite| match sens {
+            Sens::Gauche => boite.x <= libre.x,
+            Sens::Droite => boite.droite() >= libre.droite(),
+            Sens::Haut => boite.y <= libre.y,
+            Sens::Bas => boite.bas() >= libre.bas(),
+        })
     }
 
     /// Échange l'active avec sa voisine de ce côté.

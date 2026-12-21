@@ -1,0 +1,210 @@
+//! Ce que le plan promet : rien n'y bouge sans qu'on le demande.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use kinesis_core::tuiles::Regles;
+use kinesis_core::{Case, Fenetre, Marges, Monde, Numero, Plan, Plein, Point, Sens};
+
+const PLAN: Plan = Plan {
+    largeur: 1280.0,
+    hauteur: 800.0,
+    ecart: 120.0,
+};
+const SENS: [Sens; 4] = [Sens::Gauche, Sens::Droite, Sens::Haut, Sens::Bas];
+const MILIEU: Point = Point { x: 640.0, y: 400.0 };
+
+struct Hasard(u64);
+
+impl Hasard {
+    fn sous(&mut self, borne: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % borne
+    }
+}
+
+fn case(colonne: i32, ligne: i32) -> Case {
+    Case { colonne, ligne }
+}
+
+fn cases(monde: &Monde) -> BTreeMap<Numero, Case> {
+    monde.ecrans().map(|e| (e.0, e.1)).collect()
+}
+
+/// ECR-1 : aucune action automatique ne déplace un écran.
+#[test]
+fn rien_d_automatique_ne_deplace_un_ecran() {
+    for graine in 1..=100u64 {
+        let mut hasard = Hasard(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut monde = Monde::new(PLAN, Regles::default());
+        let mut ouvertes: Vec<Fenetre> = Vec::new();
+        let mut connues = cases(&monde);
+        for tour in 0..300 {
+            let sens = SENS[hasard.sous(4) as usize];
+            let numero = 1 + hasard.sous(8) as Numero;
+            let une = ouvertes
+                .get(hasard.sous(ouvertes.len().max(1) as u64) as usize)
+                .copied();
+            match hasard.sous(16) {
+                0..4 => {
+                    ouvertes.push(Fenetre(tour));
+                    monde.ouvrir(Fenetre(tour), MILIEU);
+                }
+                4 => {
+                    ouvertes.push(Fenetre(tour));
+                    monde.ouvrir_flottante(Fenetre(tour), (300.0, 200.0));
+                }
+                5 | 6 => {
+                    if let Some(une) = une {
+                        monde.fermer(une);
+                        ouvertes.retain(|f| *f != une);
+                    }
+                }
+                7 => monde.aller(numero),
+                8 => monde.naviguer(sens),
+                9 => monde.deplacer(sens),
+                10 => {
+                    if let Some(une) = une {
+                        monde.envoyer(une, numero);
+                    }
+                }
+                11 => monde.flotter((400.0, 300.0), MILIEU),
+                12 => monde.remplir(Plein::Entier),
+                13 => monde.epingler(),
+                14 => {
+                    if let Some(une) = une {
+                        monde.activer(une);
+                        assert_eq!(monde.active(), Some(une));
+                    }
+                }
+                _ => {
+                    let hauteur = 600.0 + hasard.sous(900) as f64;
+                    let barre = Marges {
+                        haut: hasard.sous(60) as f64,
+                        ..Marges::default()
+                    };
+                    monde.regler(Plan { hauteur, ..PLAN }, barre, Regles::default());
+                }
+            }
+            // Un écran connu garde sa case ; aucune n'en porte deux.
+            let maintenant = cases(&monde);
+            for (numero, case) in &connues {
+                assert_eq!(maintenant.get(numero), Some(case), "graine {graine}");
+            }
+            let occupees: BTreeSet<_> = maintenant
+                .values()
+                .map(|case| (case.colonne, case.ligne))
+                .collect();
+            assert_eq!(occupees.len(), maintenant.len());
+            connues = maintenant;
+            // Chaque fenêtre est à une place, et une seule.
+            let mut posees: Vec<_> = monde
+                .poses(Point::default())
+                .iter()
+                .map(|posee| posee.pose.fenetre)
+                .collect();
+            posees.sort();
+            assert_eq!(posees, ouvertes, "graine {graine}, tour {tour}");
+        }
+    }
+}
+
+/// Un plan à trous : `1 . 2` sur une ligne, `3` en dessous et de travers.
+fn trois_ecrans() -> Monde {
+    let mut monde = Monde::new(PLAN, Regles::default());
+    assert_eq!(monde.creer(case(2, 0)), Some(2));
+    assert_eq!(monde.creer(case(1, 1)), Some(3));
+    assert_eq!(monde.creer(case(2, 0)), None);
+    monde
+}
+
+#[test]
+fn les_fleches_sautent_les_trous_et_menent_partout() {
+    let mut monde = trois_ecrans();
+    let mut suite = |sens| {
+        monde.naviguer(sens);
+        monde.actif()
+    };
+    assert_eq!(suite(Sens::Droite), 2);
+    assert_eq!(suite(Sens::Droite), 2);
+    assert_eq!(suite(Sens::Gauche), 1);
+    assert_eq!(suite(Sens::Bas), 3);
+    assert_eq!(suite(Sens::Droite), 2);
+}
+
+#[test]
+fn les_fleches_passent_de_fenetre_en_fenetre_puis_a_l_ecran_voisin() {
+    let mut monde = trois_ecrans();
+    // Deux fenêtres côte à côte dans le premier écran, deux dans le second.
+    for (numero, fenetres) in [(1, [1, 2]), (2, [3, 4])] {
+        monde.aller(numero);
+        for fenetre in fenetres {
+            monde.ouvrir(Fenetre(fenetre), MILIEU);
+        }
+    }
+    monde.activer(Fenetre(1));
+    let mut vues = vec![1];
+    for _ in 0..3 {
+        monde.naviguer(Sens::Droite);
+        vues.push(monde.active().unwrap().0);
+    }
+    assert_eq!(vues, [1, 2, 3, 4]);
+    for _ in 0..3 {
+        monde.naviguer(Sens::Gauche);
+        vues.push(monde.active().unwrap().0);
+    }
+    assert_eq!(vues[4..], [3, 2, 1]);
+}
+
+#[test]
+fn une_fenetre_au_bord_passe_dans_l_ecran_voisin() {
+    for flotte in [false, true] {
+        let mut monde = trois_ecrans();
+        monde.ouvrir(Fenetre(1), MILIEU);
+        if flotte {
+            monde.flotter((400.0, 300.0), MILIEU);
+            // D'abord contre le bord, puis au-delà.
+            monde.deplacer(Sens::Droite);
+            assert_eq!(monde.ou(Fenetre(1)), Some(1));
+        }
+        monde.deplacer(Sens::Droite);
+        assert_eq!(monde.ou(Fenetre(1)), Some(2), "flotte : {flotte}");
+        assert_eq!((monde.actif(), monde.active()), (2, Some(Fenetre(1))));
+        let entree = monde.poses(Point::default())[0].pose.boite.x;
+        assert!(entree - PLAN.origine(case(2, 0)).x < 25.0);
+    }
+}
+
+#[test]
+fn une_epinglee_suit_la_vue_et_revient_ou_on_la_voit() {
+    let mut monde = trois_ecrans();
+    monde.ouvrir_flottante(Fenetre(9), (300.0, 200.0));
+    let avant = monde.poses(Point::default())[0].pose.boite;
+    monde.epingler();
+    assert_eq!(monde.active(), Some(Fenetre(9)));
+    assert_eq!(
+        (monde.ou(Fenetre(9)), monde.epinglee(Fenetre(9))),
+        (None, true)
+    );
+    monde.aller(2);
+    let vue = PLAN.origine(case(2, 0));
+    assert_eq!(monde.poses(vue)[0].pose.boite, avant.decale(vue.x, vue.y));
+    monde.activer(Fenetre(9));
+    monde.epingler();
+    assert_eq!(monde.ou(Fenetre(9)), Some(2));
+    assert_eq!(monde.poses(vue)[0].pose.boite, avant.decale(vue.x, vue.y));
+}
+
+#[test]
+fn deplacer_un_ecran_echange_les_cases_prises() {
+    let mut monde = trois_ecrans();
+    monde.deplacer_ecran(1, case(2, 0));
+    assert_eq!(
+        (monde.case(1), monde.case(2)),
+        (Some(case(2, 0)), Some(case(0, 0)))
+    );
+    assert!(!monde.retirer_ecran(1), "l'écran actif ne se retire pas");
+    assert!(monde.retirer_ecran(3));
+    assert_eq!(monde.a(case(1, 1)), None);
+}

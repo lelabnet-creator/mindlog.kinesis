@@ -9,12 +9,14 @@
 mod cases;
 mod ecran;
 mod geometrie;
+mod monde;
 pub mod tuiles;
 mod voisinage;
 
 pub use cases::{Case, Plan};
 pub use ecran::{Ecran, Etat, Plein, Pose};
 pub use geometrie::{Marges, Point, Rect, Sens};
+pub use monde::{Monde, Numero, Posee};
 pub use voisinage::{Candidate, voisine};
 
 /// Une fenêtre, désignée par un numéro que le compositeur lui donne.
