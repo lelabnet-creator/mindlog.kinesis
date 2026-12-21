@@ -11,3 +11,8 @@ Tout code repris d'un autre projet est listé ici, avec sa licence.
 
 - [driftwm](https://github.com/malbiruk/driftwm) : le bureau sur plan infini, l'élan, les favoris de lieu, l'essai imbriqué piloté par script.
 - [Hyprland](https://github.com/hyprwm/Hyprland) : la référence de comportement et de compatibilité.
+
+## Clavier
+
+- **[kbvm](https://github.com/mahkoh/kbvm)** (MIT ou Apache-2.0) compile les dispositions XKB.
+- **[libxkbcommon](https://github.com/xkbcommon/libxkbcommon)** (MIT) : `crates/xkbcommon` en reprend les règles d'état du clavier, réécrites en Rust d'après `src/state.c`, et l'API de sa crate Rust.

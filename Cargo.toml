@@ -11,7 +11,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis", "crates/xtask"]
+members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
 default-members = ["crates/kinesis"]
 
 [workspace.package]
@@ -53,6 +53,10 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 dbg_macro = "deny"
+
+# Le clavier de Smithay sans la bibliothèque C.
+[patch.crates-io]
+xkbcommon = { path = "crates/xkbcommon" }
 
 [profile.dev]
 # Le bac à sable se relance à chaque enregistrement : compiler vite, garder

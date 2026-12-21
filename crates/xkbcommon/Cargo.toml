@@ -1,0 +1,24 @@
+[package]
+# Le nom et la version de la crate remplacée : voir `[patch.crates-io]` à la racine.
+name = "xkbcommon"
+version = "0.9.0"
+description = "L'API de xkbcommon dont Smithay a besoin, en Rust pur sur kbvm"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["wayland"]
+wayland = []
+
+[dependencies]
+kbvm = { version = "0.2", default-features = false }
+xkeysym = "0.2"
+
+[dev-dependencies]
+# L'original, chargé à l'exécution : l'oracle des essais.
+xkbcommon-dl = "0.4"
+
+[lints]
+workspace = true
