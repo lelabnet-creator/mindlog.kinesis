@@ -37,7 +37,7 @@ use crate::surface::Surface;
 
 const USAGE: &str = "\
 usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE]] [--lancer PROGRAMME]...
-        kinesis --verifier [CONFIGURATION.lua]
+        kinesis check [CONFIGURATION.lua]
         kinesis --types
         kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...";
 
@@ -55,7 +55,7 @@ fn main() -> Result<()> {
                 let taille = (largeur.parse()?, hauteur.parse()?).into();
                 ou = Ou::Memoire(taille, echelle.parse()?);
             }
-            "--verifier" => return verifier(arguments.next()),
+            "check" => return verifier(arguments.next()),
             "--types" => {
                 print!("{}", include_str!("../../../types/kinesis.meta.lua"));
                 return Ok(());
@@ -75,43 +75,37 @@ fn main() -> Result<()> {
     composer(programmes, ou)
 }
 
-/// `kinesis --verifier` : lit une configuration Hyprland sans rien afficher ni
-/// exécuter, et liste ce que Kinesis n'en gère pas encore.
+/// `kinesis check` : lit une configuration Hyprland sans rien afficher ni
+/// exécuter. Dit ce qu'Hyprland y refuserait, et ce que Kinesis n'applique pas
+/// encore ; échoue s'il y a une faute.
 fn verifier(fichier: Option<String>) -> Result<()> {
     let fichier = match fichier {
         Some(fichier) => fichier.into(),
         None => Path::new(&std::env::var_os("HOME").context("HOME absent")?)
             .join(".config/hypr/hyprland.lua"),
     };
-    let releve = kinesis_config::charger(&fichier)?;
-    let mut configuration = configuration::Configuration::default();
-    let mut lignes: Vec<_> = releve
-        .erreurs
-        .iter()
-        .map(|e| format!("faute : {e}"))
-        .collect();
-    for appel in &releve.appels {
-        if let Err(faute) = configuration.declarer(appel) {
-            let (fichier, ligne) = (appel.fichier.display(), appel.ligne);
-            lignes.push(format!("faute : {fichier}:{ligne}: {faute}"));
-        }
-    }
+    let verdict = configuration::verifier(&fichier)?;
+    let configuration = &verdict.configuration;
+    let sans_effet = configuration.sans_effet.values().map(Vec::len);
+    let mut lignes = Vec::new();
+    lignes.extend(verdict.fautes.iter().map(|f| format!("faute : {f}")));
+    lignes.extend(verdict.a_voir.iter().map(|f| format!("à voir : {f}")));
     lignes.push(format!(
-        "{} : {} appels, {} raccourcis, {} sans effet pour l'instant",
+        "{} : {} faute(s), {} appels, {} raccourcis, {} sans effet pour l'instant",
         fichier.display(),
-        releve.appels.len(),
+        verdict.fautes.len(),
+        verdict.appels,
         configuration.raccourcis.len(),
-        configuration
-            .sans_effet
-            .values()
-            .map(Vec::len)
-            .sum::<usize>()
+        sans_effet.sum::<usize>()
     ));
     for ((ticket, quoi), lieux) in &configuration.sans_effet {
         lignes.push(format!("{:4}  {ticket}  {quoi}", lieux.len()));
     }
     // `| head` ferme le tuyau avant la fin : ce n'est pas une erreur.
     let _ = writeln!(std::io::stdout(), "{}", lignes.join("\n"));
+    if !verdict.fautes.is_empty() {
+        std::process::exit(1);
+    }
     Ok(())
 }
 

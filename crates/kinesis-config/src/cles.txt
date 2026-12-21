@@ -1,407 +1,407 @@
-animations.enabled
-animations.workspace_wraparound
-binds.allow_pin_fullscreen
-binds.allow_workspace_cycles
-binds.client_requested_fs_uses_layout_handler
-binds.disable_keybind_grabbing
-binds.drag_center_window
-binds.drag_threshold
-binds.focus_preferred_method
-binds.hide_special_on_workspace_change
-binds.ignore_group_lock
-binds.movefocus_cycles_fullscreen
-binds.movefocus_cycles_groupfirst
-binds.pass_mouse_when_bound
-binds.scroll_event_delay
-binds.window_direction_monitor_fallback
-binds.workspace_back_and_forth
-binds.workspace_center_on
-cursor.default_monitor
-cursor.enable_hyprcursor
-cursor.hide_on_key_press
-cursor.hide_on_tablet
-cursor.hide_on_touch
-cursor.hotspot_padding
-cursor.inactive_timeout
-cursor.invisible
-cursor.min_refresh_rate
-cursor.no_break_fs_vrr
-cursor.no_hardware_cursors
-cursor.no_warps
-cursor.persistent_warps
-cursor.sync_gsettings_theme
-cursor.use_cpu_buffer
-cursor.warp_back_after_non_mouse_input
-cursor.warp_on_change_workspace
-cursor.warp_on_monitor_change
-cursor.warp_on_toggle_special
-cursor.zoom_detached_camera
-cursor.zoom_disable_aa
-cursor.zoom_factor
-cursor.zoom_rigid
-debug.colored_stdout_logs
-debug.damage_blink
-debug.damage_tracking
-debug.disable_logs
-debug.disable_scale_checks
-debug.disable_time
-debug.ds_handle_same_buffer
-debug.ds_handle_same_buffer_fifo
-debug.enable_stdout_logs
-debug.error_limit
-debug.error_position
-debug.full_cm_proto
-debug.gl_debugging
-debug.invalidate_buffers
-debug.invalidate_fp16
-debug.log_damage
-debug.manual_crash
-debug.overlay
-debug.pass
-debug.render_solitary_wo_damage
-debug.suppress_errors
-debug.vfr
-decoration.active_opacity
-decoration.blur.acrylic.aberration
-decoration.blur.acrylic.bulb
-decoration.blur.acrylic.clarity
-decoration.blur.acrylic.refraction
-decoration.blur.acrylic.tint
-decoration.blur.aurora.color1
-decoration.blur.aurora.color2
-decoration.blur.aurora.intensity
-decoration.blur.aurora.speed
-decoration.blur.brightness
-decoration.blur.contrast
-decoration.blur.drops.speed
-decoration.blur.enabled
-decoration.blur.fluid_jar.color
-decoration.blur.fluid_jar.distortion
-decoration.blur.fluid_jar.fill_amount
-decoration.blur.fluid_jar.mass
-decoration.blur.fluid_jar.precision
-decoration.blur.fluid_jar.speed
-decoration.blur.fluid_jar.turbulence
-decoration.blur.glass.refraction
-decoration.blur.glass.roughness
-decoration.blur.glass.size
-decoration.blur.haze.intensity
-decoration.blur.haze.iridescence
-decoration.blur.heat_shimmer.speed
-decoration.blur.ignore_opacity
-decoration.blur.input_methods
-decoration.blur.input_methods_ignorealpha
-decoration.blur.new_optimizations
-decoration.blur.noise
-decoration.blur.passes
-decoration.blur.popups
-decoration.blur.popups_ignorealpha
-decoration.blur.proportional
-decoration.blur.ripple.duration
-decoration.blur.ripple.radius
-decoration.blur.ripple.strength
-decoration.blur.ripple.width
-decoration.blur.size
-decoration.blur.special
-decoration.blur.variant
-decoration.blur.vibrancy
-decoration.blur.vibrancy_darkness
-decoration.blur.water.damping
-decoration.blur.water.duration
-decoration.blur.water.radius
-decoration.blur.water.speed
-decoration.blur.water.strength
-decoration.blur.xray
-decoration.border_part_of_window
-decoration.dim_around
-decoration.dim_inactive
-decoration.dim_modal
-decoration.dim_special
-decoration.dim_strength
-decoration.fullscreen_opacity
-decoration.glow.color
-decoration.glow.color_inactive
-decoration.glow.enabled
-decoration.glow.range
-decoration.glow.render_power
-decoration.inactive_opacity
-decoration.motion_blur.enabled
-decoration.motion_blur.samples
-decoration.rounding
-decoration.rounding_power
-decoration.screen_shader
-decoration.shadow.color
-decoration.shadow.color_inactive
-decoration.shadow.enabled
-decoration.shadow.offset
-decoration.shadow.range
-decoration.shadow.render_power
-decoration.shadow.scale
-decoration.shadow.sharp
-decoration.wobble.damping
-decoration.wobble.enabled
-decoration.wobble.intensity
-decoration.wobble.mass
-decoration.wobble.mesh
-decoration.wobble.stiffness
-decoration.wobble.value_epsilon
-decoration.wobble.velocity_epsilon
-dwindle.default_split_ratio
-dwindle.force_split
-dwindle.permanent_direction_override
-dwindle.precise_mouse_move
-dwindle.preserve_split
-dwindle.smart_resizing
-dwindle.smart_split
-dwindle.special_scale_factor
-dwindle.split_bias
-dwindle.split_width_multiplier
-dwindle.use_active_for_splits
-ecosystem.enforce_permissions
-ecosystem.no_donation_nag
-ecosystem.no_update_news
-experimental.wp_cm_1_2
-general.allow_tearing
-general.border_size
-general.col.active_border
-general.col.inactive_border
-general.col.nogroup_border
-general.col.nogroup_border_active
-general.extend_border_grab_area
-general.float_gaps
-general.gaps_in
-general.gaps_out
-general.gaps_workspaces
-general.hover_icon_on_border
-general.layout
-general.locale
-general.modal_parent_blocking
-general.no_focus_fallback
-general.resize_corner
-general.resize_on_border
-general.snap.border_overlap
-general.snap.enabled
-general.snap.monitor_gap
-general.snap.respect_gaps
-general.snap.window_gap
-gestures.close_max_timeout
-gestures.scrolling.move_snap_cursor
-gestures.scrolling.move_snap_to_grid
-gestures.workspace_swipe_cancel_ratio
-gestures.workspace_swipe_create_new
-gestures.workspace_swipe_direction_lock
-gestures.workspace_swipe_direction_lock_threshold
-gestures.workspace_swipe_distance
-gestures.workspace_swipe_forever
-gestures.workspace_swipe_invert
-gestures.workspace_swipe_min_speed_to_force
-gestures.workspace_swipe_touch
-gestures.workspace_swipe_touch_invert
-gestures.workspace_swipe_use_r
-group.auto_group
-group.col.border_active
-group.col.border_inactive
-group.col.border_locked_active
-group.col.border_locked_inactive
-group.drag_into_group
-group.focus_removed_window
-group.groupbar.blur
-group.groupbar.col.active
-group.groupbar.col.inactive
-group.groupbar.col.locked_active
-group.groupbar.col.locked_inactive
-group.groupbar.disable_when_only
-group.groupbar.enabled
-group.groupbar.font_family
-group.groupbar.font_size
-group.groupbar.font_weight_active
-group.groupbar.font_weight_inactive
-group.groupbar.gaps_in
-group.groupbar.gaps_out
-group.groupbar.gradient_rounding
-group.groupbar.gradient_rounding_power
-group.groupbar.gradient_round_only_edges
-group.groupbar.gradients
-group.groupbar.height
-group.groupbar.indicator_gap
-group.groupbar.indicator_height
-group.groupbar.keep_upper_gap
-group.groupbar.middle_click_close
-group.groupbar.priority
-group.groupbar.render_titles
-group.groupbar.rounding
-group.groupbar.rounding_power
-group.groupbar.round_only_edges
-group.groupbar.scrolling
-group.groupbar.stacked
-group.groupbar.text_color
-group.groupbar.text_color_inactive
-group.groupbar.text_color_locked_active
-group.groupbar.text_color_locked_inactive
-group.groupbar.text_offset
-group.groupbar.text_padding
-group.group_on_movetoworkspace
-group.insert_after_current
-group.merge_floated_into_tiled_on_groupbar
-group.merge_groups_on_drag
-group.merge_groups_on_groupbar
-input.accel_profile
-input_capture.capture_modifiers
-input_capture.enforce_barriers
-input.emulate_discrete_scroll
-input.float_switch_override_focus
-input.focus_on_close
-input.follow_mouse
-input.follow_mouse_shrink
-input.follow_mouse_threshold
-input.force_no_accel
-input.kb_file
-input.kb_layout
-input.kb_model
-input.kb_options
-input.kb_rules
-input.kb_variant
-input.left_handed
-input.mouse_refocus
-input.natural_scroll
-input.numlock_by_default
-input.off_window_axis_events
-input.repeat_delay
-input.repeat_rate
-input.resolve_binds_by_sym
-input.rotation
-input.scroll_button
-input.scroll_button_lock
-input.scroll_factor
-input.scroll_method
-input.scroll_points
-input.sensitivity
-input.special_fallthrough
-input.swallow_focus_click
-input.tablet.absolute_region_position
-input.tablet.active_area_position
-input.tablet.active_area_size
-input.tablet.enabled
-input.tablet.left_handed
-input.tablet.output
-input.tablet.region_position
-input.tablet.region_size
-input.tablet.relative_input
-input.tablettool.eraser_button_mode
-input.tablettool.eraser_button_override
-input.tablettool.pressure_range_max
-input.tablettool.pressure_range_min
-input.tablet.transform
-input.touchdevice.enabled
-input.touchdevice.output
-input.touchdevice.transform
-input.touchpad.clickfinger_behavior
-input.touchpad.disable_while_typing
-input.touchpad.drag_3fg
-input.touchpad.drag_lock
-input.touchpad.flip_x
-input.touchpad.flip_y
-input.touchpad.middle_button_emulation
-input.touchpad.natural_scroll
-input.touchpad.scroll_factor
-input.touchpad.tap_and_drag
-input.touchpad.tap_button_map
-input.touchpad.tap_to_click
-input.virtualkeyboard.release_pressed_on_close
-input.virtualkeyboard.share_states
-layers.allow_new_top_layers_over_existing_fullscreen
-layers.layers_hog_keyboard_focus
-layout.single_window_aspect_ratio
-layout.single_window_aspect_ratio_tolerance
-master.allow_small_split
-master.always_keep_position
-master.center_ignores_reserved
-master.center_master_fallback
-master.drop_at_cursor
-master.focus_master_on_close
-master.mfact
-master.new_on_active
-master.new_on_top
-master.new_status
-master.orientation
-master.slave_count_for_center_master
-master.smart_resizing
-master.special_scale_factor
-misc.allow_session_lock_restore
-misc.always_follow_on_dnd
-misc.animate_manual_resizes
-misc.animate_mouse_windowdragging
-misc.anr_missed_pings
-misc.background_color
-misc.bell_sound
-misc.close_special_on_empty
-misc.col.splash
-misc.disable_autoreload
-misc.disable_hyprland_guiutils_check
-misc.disable_hyprland_logo
-misc.disable_scale_notification
-misc.disable_splash_rendering
-misc.disable_watchdog_warning
-misc.disable_xdg_env_checks
-misc.enable_anr_dialog
-misc.enable_swallow
-misc.exit_window_retains_fullscreen
-misc.float_force_onscreen
-misc.focus_on_activate
-misc.font_family
-misc.force_default_wallpaper
-misc.initial_workspace_token_timeout
-misc.initial_workspace_tracking
-misc.key_press_enables_dpms
-misc.layers_hog_keyboard_focus
-misc.lockdead_screen_delay
-misc.middle_click_paste
-misc.mouse_move_enables_dpms
-misc.mouse_move_focuses_monitor
-misc.name_vk_after_proc
-misc.new_float_force_onscreen
-misc.on_focus_under_fullscreen
-misc.render_unfocused_fps
-misc.screencopy_force_8b
-misc.session_lock_blur
-misc.session_lock_xray
-misc.size_limits_tiled
-misc.splash_font_family
-misc.swallow_exception_regex
-misc.swallow_regex
-misc.vrr
-opengl.nvidia_anti_flicker
-quirks.prefer_hdr
-quirks.skip_non_kms_dmabuf_formats
-render.async_commit
-render.cm_auto_hdr
-render.cm_enabled
-render.cm_sdr_eotf
-render.commit_timing_enabled
-render.ctm_animation
-render.direct_scanout
-render.expand_undersized_textures
-render.fp16_sdr_tf
-render.icc_vcgt_enabled
-render.keep_unmodified_copy
-render.new_render_scheduling
-render.non_shader_cm
-render.non_shader_cm_interop
-render.not_shown_fifo_lock
-render.send_content_type
-render.use_fp16
-render.use_shader_blur_blend
-render.xp_mode
-scrolling.column_width
-scrolling.direction
-scrolling.explicit_column_widths
-scrolling.focus_fit_method
-scrolling.follow_focus
-scrolling.follow_min_visible
-scrolling.fullscreen_on_one_column
-scrolling.wrap_focus
-scrolling.wrap_swapcol
-xwayland.create_abstract_socket
-xwayland.enabled
-xwayland.force_zero_scaling
-xwayland.use_nearest_neighbor
+animations.enabled logique
+animations.workspace_wraparound logique
+binds.allow_pin_fullscreen logique
+binds.allow_workspace_cycles logique
+binds.client_requested_fs_uses_layout_handler logique
+binds.disable_keybind_grabbing logique
+binds.drag_center_window logique
+binds.drag_threshold entier 0 2147483647
+binds.focus_preferred_method entier 0 1
+binds.hide_special_on_workspace_change logique
+binds.ignore_group_lock logique
+binds.movefocus_cycles_fullscreen logique
+binds.movefocus_cycles_groupfirst logique
+binds.pass_mouse_when_bound logique
+binds.scroll_event_delay entier 0 2000
+binds.window_direction_monitor_fallback logique
+binds.workspace_back_and_forth entier 0 2 per_monitor=2,all_monitors=1,disabled=0
+binds.workspace_center_on entier 0 1
+cursor.default_monitor texte
+cursor.enable_hyprcursor logique
+cursor.hide_on_key_press logique
+cursor.hide_on_tablet logique
+cursor.hide_on_touch logique
+cursor.hotspot_padding entier 0 20
+cursor.inactive_timeout nombre 0 1000
+cursor.invisible logique
+cursor.min_refresh_rate entier 10 500
+cursor.no_break_fs_vrr entier 0 2 auto=2,enable=1,disable=0
+cursor.no_hardware_cursors entier 0 2 Enabled=1,Auto=2,Disabled=0
+cursor.no_warps logique
+cursor.persistent_warps logique
+cursor.sync_gsettings_theme logique
+cursor.use_cpu_buffer entier 0 2 auto=2,enable=1,disable=0
+cursor.warp_back_after_non_mouse_input logique
+cursor.warp_on_change_workspace entier 0 2 force=2,enable=1,disable=0
+cursor.warp_on_monitor_change entier -1 2 force=2,enable=1,disable=0,same_as_warp_on_change_workspace=-1
+cursor.warp_on_toggle_special entier 0 2 force=2,enable=1,disable=0
+cursor.zoom_detached_camera logique
+cursor.zoom_disable_aa logique
+cursor.zoom_factor nombre 1 10
+cursor.zoom_rigid logique
+debug.colored_stdout_logs logique
+debug.damage_blink logique
+debug.damage_tracking entier 0 2 full=2,monitor=1,disable=0
+debug.disable_logs logique
+debug.disable_scale_checks logique
+debug.disable_time logique
+debug.ds_handle_same_buffer logique
+debug.ds_handle_same_buffer_fifo logique
+debug.enable_stdout_logs logique
+debug.error_limit entier 0 20
+debug.error_position entier 0 1 bottom=1,top=0
+debug.full_cm_proto logique
+debug.gl_debugging logique
+debug.invalidate_buffers entier 0 1 enable=1,disable=0
+debug.invalidate_fp16 entier 0 2 auto=2,enable=1,disable=0
+debug.log_damage logique
+debug.manual_crash entier 0 1
+debug.overlay logique
+debug.pass logique
+debug.render_solitary_wo_damage logique
+debug.suppress_errors logique
+debug.vfr logique
+decoration.active_opacity nombre 0 1
+decoration.blur.acrylic.aberration nombre 0 0.25
+decoration.blur.acrylic.bulb nombre 4 256
+decoration.blur.acrylic.clarity nombre 0 1
+decoration.blur.acrylic.refraction nombre 0 48
+decoration.blur.acrylic.tint couleur
+decoration.blur.aurora.color1 couleur
+decoration.blur.aurora.color2 couleur
+decoration.blur.aurora.intensity nombre 0 1
+decoration.blur.aurora.speed nombre 0 10
+decoration.blur.brightness nombre 0 2
+decoration.blur.contrast nombre 0 2
+decoration.blur.drops.speed nombre 0 10
+decoration.blur.enabled logique
+decoration.blur.fluid_jar.color couleur
+decoration.blur.fluid_jar.distortion nombre 0 10
+decoration.blur.fluid_jar.fill_amount nombre 0 1
+decoration.blur.fluid_jar.mass nombre 0.1 10
+decoration.blur.fluid_jar.precision nombre 0.5 8
+decoration.blur.fluid_jar.speed nombre 0 10
+decoration.blur.fluid_jar.turbulence nombre 0 5
+decoration.blur.glass.refraction nombre 0 20
+decoration.blur.glass.roughness nombre 0 1
+decoration.blur.glass.size nombre 4 512
+decoration.blur.haze.intensity nombre 0 1
+decoration.blur.haze.iridescence nombre 0 1
+decoration.blur.heat_shimmer.speed nombre 0 10
+decoration.blur.ignore_opacity logique
+decoration.blur.input_methods logique
+decoration.blur.input_methods_ignorealpha nombre 0 1
+decoration.blur.new_optimizations logique
+decoration.blur.noise nombre 0 1
+decoration.blur.passes entier 0 10
+decoration.blur.popups logique
+decoration.blur.popups_ignorealpha nombre 0 1
+decoration.blur.proportional logique
+decoration.blur.ripple.duration nombre 0.05 5
+decoration.blur.ripple.radius nombre 1 1000
+decoration.blur.ripple.strength nombre 0 32
+decoration.blur.ripple.width nombre 1 200
+decoration.blur.size entier 0 100
+decoration.blur.special logique
+decoration.blur.variant entier 0 10 haze=10,acrylic=8,prism=6,water=4,aurora=9,drops=3,heat_shimmer=7,fluid_jar=5,ripple=2,frost=1,kawase=0
+decoration.blur.vibrancy nombre 0 1
+decoration.blur.vibrancy_darkness nombre 0 1
+decoration.blur.water.damping nombre 0 1
+decoration.blur.water.duration nombre 0.5 60
+decoration.blur.water.radius nombre 1 1000
+decoration.blur.water.speed nombre 0 10
+decoration.blur.water.strength nombre 0 32
+decoration.blur.xray logique
+decoration.border_part_of_window logique
+decoration.dim_around nombre 0 1
+decoration.dim_inactive logique
+decoration.dim_modal logique
+decoration.dim_special nombre 0 1
+decoration.dim_strength nombre 0 1
+decoration.fullscreen_opacity nombre 0 1
+decoration.glow.color degrade
+decoration.glow.color_inactive degrade
+decoration.glow.enabled logique
+decoration.glow.range entier 0 100
+decoration.glow.render_power entier 1 4
+decoration.inactive_opacity nombre 0 1
+decoration.motion_blur.enabled logique
+decoration.motion_blur.samples entier 1 64
+decoration.rounding entier 0 100
+decoration.rounding_power nombre 1 10
+decoration.screen_shader texte
+decoration.shadow.color degrade
+decoration.shadow.color_inactive degrade
+decoration.shadow.enabled logique
+decoration.shadow.offset paire
+decoration.shadow.range entier 0 100
+decoration.shadow.render_power entier 1 4
+decoration.shadow.scale nombre 0.01 2
+decoration.shadow.sharp logique
+decoration.wobble.damping nombre 0 1000
+decoration.wobble.enabled logique
+decoration.wobble.intensity nombre 0 2
+decoration.wobble.mass nombre 0.0001 1000
+decoration.wobble.mesh entier 2 32
+decoration.wobble.stiffness nombre 0.0001 1000
+decoration.wobble.value_epsilon nombre 0 100
+decoration.wobble.velocity_epsilon nombre 0 1000
+dwindle.default_split_ratio nombre 0.1 1.9
+dwindle.force_split entier 0 2 right=2,left=1,follow_mouse=0
+dwindle.permanent_direction_override logique
+dwindle.precise_mouse_move logique
+dwindle.preserve_split logique
+dwindle.smart_resizing logique
+dwindle.smart_split logique
+dwindle.special_scale_factor nombre 0 1
+dwindle.split_bias entier 0 1 current=1,directional=0
+dwindle.split_width_multiplier nombre 0.1 3
+dwindle.use_active_for_splits logique
+ecosystem.enforce_permissions logique
+ecosystem.no_donation_nag logique
+ecosystem.no_update_news logique
+experimental.wp_cm_1_2 logique
+general.allow_tearing logique
+general.border_size entier 0 20
+general.col.active_border degrade
+general.col.inactive_border degrade
+general.col.nogroup_border degrade
+general.col.nogroup_border_active degrade
+general.extend_border_grab_area entier 0 100
+general.float_gaps marges
+general.gaps_in marges
+general.gaps_out marges
+general.gaps_workspaces entier 0 100
+general.hover_icon_on_border logique
+general.layout texte
+general.locale texte
+general.modal_parent_blocking logique
+general.no_focus_fallback logique
+general.resize_corner entier 0 4 bottom_left=4,bottom_right=3,top_right=2,top_left=1,disable=0
+general.resize_on_border logique
+general.snap.border_overlap logique
+general.snap.enabled logique
+general.snap.monitor_gap entier 0 100
+general.snap.respect_gaps logique
+general.snap.window_gap entier 0 100
+gestures.close_max_timeout entier 10 2000
+gestures.scrolling.move_snap_cursor logique
+gestures.scrolling.move_snap_to_grid logique
+gestures.workspace_swipe_cancel_ratio nombre 0 1
+gestures.workspace_swipe_create_new logique
+gestures.workspace_swipe_direction_lock logique
+gestures.workspace_swipe_direction_lock_threshold entier 0 200
+gestures.workspace_swipe_distance entier 0 2000
+gestures.workspace_swipe_forever logique
+gestures.workspace_swipe_invert logique
+gestures.workspace_swipe_min_speed_to_force entier 0 200
+gestures.workspace_swipe_touch logique
+gestures.workspace_swipe_touch_invert logique
+gestures.workspace_swipe_use_r logique
+group.auto_group logique
+group.col.border_active degrade
+group.col.border_inactive degrade
+group.col.border_locked_active degrade
+group.col.border_locked_inactive degrade
+group.drag_into_group entier 0 2 enabled=1,only_into_groupbar=2,disabled=0
+group.focus_removed_window logique
+group.groupbar.blur logique
+group.groupbar.col.active degrade
+group.groupbar.col.inactive degrade
+group.groupbar.col.locked_active degrade
+group.groupbar.col.locked_inactive degrade
+group.groupbar.disable_when_only logique
+group.groupbar.enabled logique
+group.groupbar.font_family texte
+group.groupbar.font_size entier 2 64
+group.groupbar.font_weight_active graisse
+group.groupbar.font_weight_inactive graisse
+group.groupbar.gaps_in entier 0 20
+group.groupbar.gaps_out entier 0 20
+group.groupbar.gradient_rounding entier 0 40
+group.groupbar.gradient_rounding_power nombre 1 10
+group.groupbar.gradient_round_only_edges logique
+group.groupbar.gradients logique
+group.groupbar.height entier 1 64
+group.groupbar.indicator_gap entier 0 64
+group.groupbar.indicator_height entier 0 64
+group.groupbar.keep_upper_gap logique
+group.groupbar.middle_click_close logique
+group.groupbar.priority entier 0 6
+group.groupbar.render_titles logique
+group.groupbar.rounding entier 0 40
+group.groupbar.rounding_power nombre 1 10
+group.groupbar.round_only_edges logique
+group.groupbar.scrolling logique
+group.groupbar.stacked logique
+group.groupbar.text_color couleur
+group.groupbar.text_color_inactive couleur
+group.groupbar.text_color_locked_active couleur
+group.groupbar.text_color_locked_inactive couleur
+group.groupbar.text_offset entier -20 20
+group.groupbar.text_padding entier 0 22
+group.group_on_movetoworkspace logique
+group.insert_after_current logique
+group.merge_floated_into_tiled_on_groupbar logique
+group.merge_groups_on_drag logique
+group.merge_groups_on_groupbar logique
+input.accel_profile texte adaptive,flat,custom*
+input_capture.capture_modifiers logique
+input_capture.enforce_barriers logique
+input.emulate_discrete_scroll entier 0 2 force_all=2,non_standard=1,disable=0
+input.float_switch_override_focus entier 0 2
+input.focus_on_close entier 0 2 mru=2,cursor=1,next=0
+input.follow_mouse entier 0 3 separate=3,detached=2,follow=1,disabled=0
+input.follow_mouse_shrink entier 0 300
+input.follow_mouse_threshold nombre
+input.force_no_accel logique
+input.kb_file texte
+input.kb_layout texte
+input.kb_model texte
+input.kb_options texte
+input.kb_rules texte
+input.kb_variant texte
+input.left_handed logique
+input.mouse_refocus logique
+input.natural_scroll logique
+input.numlock_by_default logique
+input.off_window_axis_events entier 0 3 warp=3,clamp=2,send=1,ignore=0
+input.repeat_delay entier 0 2000
+input.repeat_rate entier 0 200
+input.resolve_binds_by_sym logique
+input.rotation entier 0 359
+input.scroll_button entier 0 300
+input.scroll_button_lock logique
+input.scroll_factor nombre 0 100
+input.scroll_method texte 2fg,edge,on_button_down,no_scroll
+input.scroll_points texte
+input.sensitivity nombre -1 1
+input.special_fallthrough logique
+input.swallow_focus_click logique
+input.tablet.absolute_region_position logique
+input.tablet.active_area_position paire
+input.tablet.active_area_size paire
+input.tablet.enabled logique
+input.tablet.left_handed logique
+input.tablet.output texte
+input.tablet.region_position paire
+input.tablet.region_size paire
+input.tablet.relative_input logique
+input.tablettool.eraser_button_mode entier 0 6
+input.tablettool.eraser_button_override entier 0 -
+input.tablettool.pressure_range_max nombre -1 1
+input.tablettool.pressure_range_min nombre -1 1
+input.tablet.transform entier 0 6
+input.touchdevice.enabled logique
+input.touchdevice.output texte
+input.touchdevice.transform entier 0 6
+input.touchpad.clickfinger_behavior logique
+input.touchpad.disable_while_typing logique
+input.touchpad.drag_3fg entier 0 2 3_finger=1,4_finger=2,disable=0
+input.touchpad.drag_lock entier 0 2
+input.touchpad.flip_x logique
+input.touchpad.flip_y logique
+input.touchpad.middle_button_emulation logique
+input.touchpad.natural_scroll logique
+input.touchpad.scroll_factor nombre 0 100
+input.touchpad.tap_and_drag logique
+input.touchpad.tap_button_map texte lrm,lmr
+input.touchpad.tap_to_click logique
+input.virtualkeyboard.release_pressed_on_close logique
+input.virtualkeyboard.share_states entier 0 2 only_non_ime=2,enable=1,disable=0
+layers.allow_new_top_layers_over_existing_fullscreen logique
+layers.layers_hog_keyboard_focus logique
+layout.single_window_aspect_ratio paire
+layout.single_window_aspect_ratio_tolerance nombre 0 1
+master.allow_small_split logique
+master.always_keep_position logique
+master.center_ignores_reserved logique
+master.center_master_fallback texte
+master.drop_at_cursor logique
+master.focus_master_on_close logique
+master.mfact nombre 0 1
+master.new_on_active texte
+master.new_on_top logique
+master.new_status texte
+master.orientation texte
+master.slave_count_for_center_master entier 0 10
+master.smart_resizing logique
+master.special_scale_factor nombre 0 1
+misc.allow_session_lock_restore logique
+misc.always_follow_on_dnd logique
+misc.animate_manual_resizes logique
+misc.animate_mouse_windowdragging logique
+misc.anr_missed_pings entier 1 20
+misc.background_color couleur
+misc.bell_sound texte
+misc.close_special_on_empty logique
+misc.col.splash couleur
+misc.disable_autoreload logique
+misc.disable_hyprland_guiutils_check logique
+misc.disable_hyprland_logo logique
+misc.disable_scale_notification logique
+misc.disable_splash_rendering logique
+misc.disable_watchdog_warning logique
+misc.disable_xdg_env_checks logique
+misc.enable_anr_dialog logique
+misc.enable_swallow logique
+misc.exit_window_retains_fullscreen entier 0 3 only_when_nongrouped=3,only_when_grouped=2,enable=1,disable=0
+misc.float_force_onscreen entier
+misc.focus_on_activate logique
+misc.font_family texte
+misc.force_default_wallpaper entier -1 2
+misc.initial_workspace_token_timeout entier 1 3600
+misc.initial_workspace_tracking entier 0 2
+misc.key_press_enables_dpms logique
+misc.layers_hog_keyboard_focus logique
+misc.lockdead_screen_delay entier 0 5000
+misc.middle_click_paste logique
+misc.mouse_move_enables_dpms logique
+misc.mouse_move_focuses_monitor logique
+misc.name_vk_after_proc logique
+misc.new_float_force_onscreen entier
+misc.on_focus_under_fullscreen entier 0 2 exit_fullscreen=2,take_over=1,ignore=0
+misc.render_unfocused_fps entier 1 120
+misc.screencopy_force_8b logique
+misc.session_lock_blur logique
+misc.session_lock_xray logique
+misc.size_limits_tiled logique
+misc.splash_font_family texte
+misc.swallow_exception_regex texte
+misc.swallow_regex texte
+misc.vrr entier 0 3 fullscreen_game=3,fullscreen=2,on=1,off=0
+opengl.nvidia_anti_flicker logique
+quirks.prefer_hdr entier 0 2 gamescope_only=2,enable=1,disable=0
+quirks.skip_non_kms_dmabuf_formats logique
+render.async_commit logique
+render.cm_auto_hdr entier 0 2 hdredid=2,hdr=1,disable=0
+render.cm_enabled logique
+render.cm_sdr_eotf texte
+render.commit_timing_enabled logique
+render.ctm_animation entier 0 2 auto=2,enable=1,disable=0
+render.direct_scanout entier 0 2 auto=2,enable=1,disable=0
+render.expand_undersized_textures logique
+render.fp16_sdr_tf entier 0 1 linear=1,monitor=0
+render.icc_vcgt_enabled logique
+render.keep_unmodified_copy entier 0 2 auto=2,enable=1,disable=0
+render.new_render_scheduling logique
+render.non_shader_cm entier 0 3 ignore=3,ondemand=2,always=1,disable=0
+render.non_shader_cm_interop entier 0 2 auto=2,enable=1,disable=0
+render.not_shown_fifo_lock entier 0 2 ignore_unfocused=1,never=2,always=0
+render.send_content_type logique
+render.use_fp16 entier 0 2 auto=2,enable=1,disable=0
+render.use_shader_blur_blend logique
+render.xp_mode logique
+scrolling.column_width nombre 0.1 1
+scrolling.direction texte
+scrolling.explicit_column_widths texte
+scrolling.focus_fit_method entier 0 1 fit=1,center=0
+scrolling.follow_focus entier
+scrolling.follow_min_visible nombre 0 1
+scrolling.fullscreen_on_one_column logique
+scrolling.wrap_focus logique
+scrolling.wrap_swapcol logique
+xwayland.create_abstract_socket logique
+xwayland.enabled logique
+xwayland.force_zero_scaling logique
+xwayland.use_nearest_neighbor logique

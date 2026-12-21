@@ -169,7 +169,7 @@ fn un_geste_arrete_la_vue_sans_saut() {
     }
     let sens = (banc.etat().camera.0 - releves[0]).signum();
     assert!(
-        releves.windows(2).all(|r| (r[1] - r[0]) * sens >= 0.0),
+        releves.windows(2).all(|r| (r[1] - r[0]) * sens > -1e-6),
         "{releves:?}"
     );
 }

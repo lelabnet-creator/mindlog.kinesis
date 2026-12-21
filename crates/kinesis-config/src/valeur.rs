@@ -38,6 +38,19 @@ impl Valeur {
         }
     }
 
+    /// Ajoute les fonctions qu'elle contient, sans doublon.
+    pub fn fonctions(&self, trouvees: &mut Vec<u64>) {
+        match self {
+            Self::Fonction(numero) if !trouvees.contains(numero) => trouvees.push(*numero),
+            Self::Table(paires) => {
+                for (_, contenu) in paires {
+                    contenu.fonctions(trouvees);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Une table faite de ces champs.
     pub fn champs<const N: usize>(champs: [(&str, Valeur); N]) -> Self {
         let paires = champs.into_iter();

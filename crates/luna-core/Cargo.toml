@@ -1,0 +1,15 @@
+# luna-core 4.0.3 (https://crates.io/crates/luna-core), MIT OR Apache-2.0,
+# recopié avec une correction : dans `{ ["a" .. s] = v }`, `v` servait de clé
+# (src/compiler/mod.rs, « Kinesis: »). À retirer dès que l'amont l'aura
+# corrigé ; `crates/kinesis-config/tests/luna.rs` dira si c'est le cas.
+[package]
+name = "luna-core"
+version = "4.0.3"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+default = []
+send = []
+gc-verify = []

@@ -29,6 +29,8 @@ La boucle s'arrête à la fin du lot 2 (demande du 2026-12-21). Au dernier ticke
 - **hyprdesk, règles du voile :** `src/voile.rs:192` écrit `no_border = true`, un champ que Hyprland 0.57.2 refuse. La règle entière est donc rejetée, avec une simple trace de débogage. `border_size = 0` est accepté. Rien n'a été changé dans hyprdesk.
 - **Turso (MLG-758) :** signaler en amont les trois défauts contournés, décrits dans le journal.
 - **`luna-core` (MLG-757) :** signaler en amont le crochet perdu par une coroutine qui en lance une autre (`resume_coro` ne sauve pas `hook`).
+- **`luna-core`, quatre expressions mal traduites (MLG-772) :** à signaler en amont, corrigées dans `crates/luna-core`. Voir le journal.
+- **`Hyprland --verify-config` (MLG-772) :** la version 0.57.2 s'arrête sur une erreur de segmentation pour toute configuration Lua, même vide. À signaler en amont.
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
 
 ## File du lot 2
@@ -41,7 +43,7 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 | MLG-771 | LUA-4 niveau 1 de `hl.*` | sa part est faite, critère pas encore atteint : 21 appels de ta configuration attendent AFF-2, ENT-1, FEN-3, REN-1 et SEC-1 ; `layer_rule` attend PRO-1 |
 | MLG-769 | LUA-2 rechargement | fait : 10 à 17 ms, faute affichée dans la vue, `tests/essais/configuration.rs` |
 | MLG-770 | LUA-3 bac à sable | fait : un rappel est coupé à 5 ms, une relecture ne retient aucune image ; `kinesis-config/tests/moteur.rs`, `tests/essais/configuration.rs` |
-| MLG-772 | LUA-5 `kinesis check` | en cours : verdicts d'Hyprland relevés, contrôle à écrire |
+| MLG-772 | LUA-5 `kinesis check` | fait : même verdict qu'Hyprland sur 17 226 appels, `tests/essais/verification.rs` |
 | MLG-776 | IPC-1 requêtes Hyprland | à faire |
 | MLG-777 | IPC-2 événements Hyprland | à faire, après IPC-1 |
 | MLG-779 | PRO-1 protocoles du bureau | à faire |
@@ -77,7 +79,7 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 | MLG-747 | SBX-4 réglage à chaud | fait : `reglages.toml`, relu en 0,2 s au plus |
 | MLG-748 | SBX-5 captures et pilotage | fait : `tests/essais/espace.rs` compare à `tests/references/` |
 | MLG-757 | P7 Lua en Rust pur | fait : `luna-core`, même résultat que le Lua officiel |
-| MLG-752 | P2 configuration Hyprland chargée | fait : `kinesis --verifier` |
+| MLG-752 | P2 configuration Hyprland chargée | fait : `kinesis check` |
 | MLG-756 | P6 Smithay sans C | fait pour la fenêtre : `cargo xtask purity` passe et bloque. `libinput`, `libseat` et `libudev` seront remplacées avec la session réelle (P1) |
 | MLG-758 | P8 Turso Database | fait : `crates/kinesis-base`. Reste à signaler les défauts à Turso (publication : à toi) |
 | MLG-753 | P3 Hyprland comme oracle | fait : `crates/kinesis-banc`, scénarios et traces dans `essais/` |
@@ -108,7 +110,7 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **2026-12-21 — `logind` et changement de console.** Kinesis tourne en simple utilisateur : `logind` lui prête l'écran et les claviers. Dans la machine virtuelle, sous un vrai systemd, il part deux fois sur une autre console et revient, image exacte et clavier vivant. Défaut trouvé et corrigé : au retour, plus aucune image ne partait.
 - **Reste pour la session réelle :** la carte NVIDIA (P1), le branchement à chaud, plusieurs écrans, la veille.
 - **2026-12-21 — Lua en Rust : `luna-core` 4.0.3.** Il passe les 31 fichiers joués de la suite officielle de Lua 5.5.1 (mode portable) ; `luars` 0.26.3 en rate 11. Sur la vraie configuration, il donne exactement le résultat du Lua officiel, et un essai le revérifie. `piccolo` n'a pas été essayé : la suite le rendait inutile.
-- **2026-12-21 — configuration Hyprland lue.** `kinesis --verifier` la joue en 8 ms, sans rien exécuter, et liste ce qui manque : 157 appels, 20 noms, tous à faire ; c'est le niveau 1 de LUA-4. Les 100 noms acceptés sont comparés à ceux du vrai Hyprland.
+- **2026-12-21 — configuration Hyprland lue.** `kinesis check` la joue en 8 ms, sans rien exécuter, et liste ce qui manque : 157 appels, 20 noms, tous à faire ; c'est le niveau 1 de LUA-4. Les 100 noms acceptés sont comparés à ceux du vrai Hyprland.
 - **Limite de temps (2 s) et de mémoire :** elle tient contre `pcall` et les coroutines imbriquées. Trois écarts de `luna` contournés dans `prelude.lua`. Une seule instruction très longue (un énorme `string.rep`, un motif coûteux) n'est pas coupée : à reprendre pour LUA-3, qui demande 5 ms.
 - **2026-12-21 — vraies applications (lot 1).** kitty, GTK 4, Qt 6 et Firefox s'affichent et reçoivent la frappe, en 2,4 s pour les quatre. Elles tournent enfermées (`kinesis_banc::enfermer`) : lancées telles quelles, elles parleraient par D-Bus à la session de l'utilisateur. `KINESIS_CAPTURES=dossier` garde une image de chacune.
 - **2026-12-21 — rangement égal à Hyprland.** `kinesis-core` place les fenêtres sans rien savoir de Wayland. Des duels jouent les mêmes gestes au hasard dans Hyprland et dans le modèle, et comparent après chacun : 24 tirages de 30 gestes pour chaque rangement, tous les réglages tirés au sort, aucun écart. `KINESIS_TIRAGES=24` rejoue cette mesure ; la porte en joue 3.
@@ -122,7 +124,7 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **Kinesis ne lit pas `~/.config/hypr` de lui-même :** il faut la nommer par `KINESIS_CONFIG`. Lancée dans le bac, elle ouvrirait un second hyprdesk.
 - **2026-12-21 — rechargement.** `inotify` surveille les dossiers de tous les fichiers lus, modules et cibles des liens compris ; un éditeur qui remplace le fichier est vu aussi. De l'enregistrement à l'image, 10 à 17 ms. Une faute s'affiche en haut de la vue avec le fichier et la ligne, et l'ancienne configuration reste. Le texte vient de `noto-sans-mono-bitmap` (Rust pur, MIT).
 - **Limites :** si `~/.config/kinesis` n'existe pas au démarrage, sa création n'est pas vue.
-- **2026-12-21 — `hl.*` prend effet (LUA-4, première étape).** Les raccourcis ne sont plus dans le Rust : `kinesis.lua` les déclare. Ta configuration Hyprland : 157 appels, aucune faute, 61 raccourcis posés, 22 appels sans effet pour l'instant, chacun avec son ticket (`kinesis --verifier`).
+- **2026-12-21 — `hl.*` prend effet (LUA-4, première étape).** Les raccourcis ne sont plus dans le Rust : `kinesis.lua` les déclare. Ta configuration Hyprland : 157 appels, aucune faute, 61 raccourcis posés, 22 appels sans effet pour l'instant, chacun avec son ticket (`kinesis check`).
 - **Raccourcis comparés à Hyprland 0.57.2 :** 160 duels sur 160, 20 raccourcis et 120 frappes au hasard chacun, en disposition française. Le duel a trouvé des règles non documentées : une touche tenue fait taire ses raccourcis quand une autre s'enfonce, un relâchement se juge sur les modificateurs et le sous-mode de l'appui, `SUPER + SUPER_L` et `SUPER_L` sont la même chose. Elles sont dans `crates/kinesis/src/raccourcis.rs`.
 - **Limites des duels :** ils comparent les raccourcis joués, pas ce que le client reçoit. Souris, molette, répétition et `catchall` n'ont que des essais à nous. Raccourcis à plusieurs touches, `long_press`, `click`, `drag`, `transparent`, `device` : reconnus, sans effet (ENT-1).
 - **2026-12-21 — règles de fenêtres et d'écrans (LUA-4, seconde étape).** `hl.window_rule`, `hl.workspace_rule`, les règles d'un `exec_cmd`, les étiquettes, `set_prop`, `pseudo` et `fullscreen_state` prennent effet : `crates/kinesis/src/regles.rs`. Une règle se juge à nouveau quand le titre, l'étiquette, l'écran ou l'état changent.
@@ -132,3 +134,11 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **2026-12-21 — Lua borné (LUA-3).** Une fonction rejouée est coupée après 5 ms de processeur, même sous `pcall` ou dans une coroutine, et la faute dit la ligne où elle tournait. Huit boucles essayées : 5,0 à 5,6 ms, jusqu'à 9 ms pour celles qui remplissent la mémoire. Hyprland 0.57.2 laisse 250 ms à un `eval` et environ 50 ms à un rappel.
 - **La relecture se fait sur un autre fil.** Pendant une boucle sans fin de 2 s, 144 à 169 images ont été dessinées et capturées, la plus lente en 30 ms, capture comprise. La configuration enregistrée la dernière l'emporte.
 - **Limites :** au démarrage, on attend encore la configuration, 2 s au plus. Une instruction seule ne se coupe pas : un motif de `string.find` très coûteux ou une commande attendue (`os.execute`, `io.popen`) retient l'affichage ; le journal le signale au-delà de 8 ms. `string.rep` refuse plus de 1 Mio.
+- **2026-12-21 — `kinesis check` (LUA-5).** Il donne les fautes d'une configuration avec le fichier et la ligne, et sort avec le code 1 s'il y en a. Le corpus : 17 226 appels, justes ou non, joués par un vrai Hyprland et par Kinesis ; chacun est refusé par les deux ou par aucun. La configuration livrée avec Hyprland et celle de l'utilisateur donnent aussi les mêmes fautes. Les cas sont dans `essais/verdicts.txt`, l'essai prend 2 s.
+- **L'arbitre est un Hyprland qui tourne**, relu avec `reload config-only` : `Hyprland --verify-config` 0.57.2 s'arrête sur une erreur de segmentation pour toute configuration Lua.
+- **Le compositeur a les mêmes verdicts :** `crates/kinesis-config/src/controle.rs` sert aux deux. Une faute n'arrête plus la lecture. Au démarrage, le reste s'applique ; ensuite, la dernière version sans faute est gardée.
+- **« À voir »** : ce qu'Hyprland accepte sans que cela veuille rien dire (un signal 99), et les fonctions qui échouent hors de toute session. Ce ne sont pas des fautes.
+- **Les textes des messages sont les nôtres :** seul le verdict est comparé, pas les mots.
+- **2026-12-21 — quatre défauts de `luna-core` 4.0.3, corrigés chez nous.** `{ ["a" .. s] = v }`, `{ [a ~= b] = v }`, `{ [a < b and c] = v }` et `{ f(), x = 1 }` donnaient une table fausse, sans aucun message. La suite officielle de Lua ne les voyait pas. Trouvés et corrigés en comparant luna au Lua officiel sur des programmes tirés au hasard : ensuite, 1,2 million d'expressions sans écart. `crates/luna-core` est la version publiée plus ces corrections, marquées « Kinesis: » ; `kinesis-config/tests/luna.rs` dira quand l'amont suffira.
+- **LUA-3, précision :** les boucles qui remplissent la mémoire prennent de 4 à 12 ms selon la charge de la machine, à cause du noyau. Leur borne d'essai est une image à 60 Hz, celle des autres reste 7 ms.
+- **Vérification :** les mesures de durée et la comparaison des verdicts se jouent après les autres suites, pas en même temps : 26 s en tout. Le relais de la machine virtuelle réessaie quand Kinesis n'écoute pas encore ; il abandonnait, une fois sur quelques passages.

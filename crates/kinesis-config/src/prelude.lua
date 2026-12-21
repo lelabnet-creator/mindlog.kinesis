@@ -60,20 +60,43 @@ local function noter(nom, sur, ...)
   return agir(appel), appel
 end
 
--- Ce qu'un appel rend : un objet dont les méthodes sont notées à leur tour.
+-- Les objets que rendent les appels, et leurs méthodes. Les autres appels ne
+-- rendent rien.
+local regle = "set_enabled is_enabled"
+local methodes = {
+  ["hl.bind"] = "set_enabled is_enabled remove unbind",
+  ["hl.on"] = "is_active remove",
+  ["hl.timer"] = "set_enabled is_enabled set_timeout",
+  ["hl.window_rule"] = regle, ["hl.workspace_rule"] = regle, ["hl.layer_rule"] = regle,
+  ["hl.dispatch"] = "",
+  ["hl.notification.create"] = "dismiss get_color get_elapsed get_elapsed_since_creation "
+    .. "get_font_size get_icon get_text get_timeout is_alive is_paused pause resume set_color "
+    .. "set_font_size set_icon set_paused set_text set_timeout",
+}
+
 local function objet(appel)
-  local rendu = setmetatable({}, {
-    __index = function(_, methode)
-      return function(_, ...)
-        return (noter(appel.nom .. ":" .. tostring(methode), appel.numero, ...))
-      end
-    end,
-  })
+  local rendu, meta = {}, {}
   rendus[rendu] = appel
-  return rendu
+  if appel.nom:find("%.dsp%.") then
+    meta.__index = function() error("une action n'a pas de champ", 2) end
+    meta.__call = function()
+      noter("faute", nil, "une action se lance avec hl.dispatch")
+    end
+    return setmetatable(rendu, meta)
+  end
+  local permises = methodes[appel.nom]
+  if not permises then return nil end
+  meta.__index = {}
+  for methode in permises:gmatch("%S+") do
+    meta.__index[methode] = function(_, ...)
+      return (noter(appel.nom .. ":" .. methode, appel.numero, ...))
+    end
+  end
+  meta.__newindex = function() noter("faute", nil, "un objet de hl ne se modifie pas") end
+  return setmetatable(rendu, meta)
 end
 
-local espaces = { hl = {}, kinesis = {} }
+local espaces, usines = { hl = {}, kinesis = {} }, {}
 for nom in noms:gmatch("%S+") do
   local espace = espaces
   local chemin, dernier = nom:match("^(.-)%.([%w_]+)$")
@@ -84,29 +107,49 @@ for nom in noms:gmatch("%S+") do
   local lecture = nom:find("%.get_") or nom:find("%.is_") or nom == "hl.version"
     or nom == "hl.notification.get"
   espace[dernier] = function(...)
+    if usines[select(2, ...)] or nom == "hl.dispatch" and usines[(...)] then
+      noter("faute", nil, nom .. " : il manque les parenthèses de l'action")
+      return nil
+    end
     local reponse, appel = noter(nom, nil, ...)
     if lecture then return reponse end
+    -- L'hôte refuse l'appel : pas d'objet.
+    if reponse == false then return nil end
     return objet(appel)
   end
+  if nom:find("%.dsp%.") then usines[espace[dernier]] = true end
 end
 hl, kinesis = espaces.hl, espaces.kinesis
 -- `kinesis` offre aussi tout ce qu'offre `hl`.
 setmetatable(kinesis, { __index = hl })
 setmetatable(kinesis.dsp, { __index = hl.dsp })
 
+-- Une fonction se joue tout de suite : ses appels suivent celui-ci. Son erreur
+-- n'arrête pas la configuration.
+local function jouer(nom, fonction, ...)
+  local bien, erreur = pcall(fonction, ...)
+  if not bien then noter("faute", nil, nom .. " : " .. tostring(erreur)) end
+end
+local lancer, sous_mode = hl.dispatch, hl.define_submap
+hl.dispatch = function(action, ...)
+  if type(action) == "function" and not usines[action] then
+    return jouer("hl.dispatch", action, ...)
+  end
+  return lancer(action, ...)
+end
+hl.define_submap = function(nom, retour, corps)
+  if type(retour) == "function" then retour, corps = nil, retour end
+  local texte = { string = true, number = true }
+  local bien = type(corps) == "function" and (retour == nil or texte[type(retour)])
+  if texte[type(nom)] and not bien then
+    error("hl.define_submap : une fonction est attendue", 2)
+  end
+  sous_mode(nom, retour)
+  if type(corps) == "function" then jouer("hl.define_submap " .. tostring(nom), corps) end
+  noter("hl.define_submap:fin", nil, nom)
+end
+
 if vivant then
-  -- Une fonction se joue tout de suite : ses appels suivent celui-ci.
-  local lancer, sous_mode = hl.dispatch, hl.define_submap
-  hl.dispatch = function(action, ...)
-    if type(action) == "function" then return action(...) end
-    return lancer(action, ...)
-  end
-  hl.define_submap = function(nom, retour, corps)
-    if type(retour) == "function" then retour, corps = nil, retour end
-    sous_mode(nom, retour)
-    corps()
-    noter("hl.define_submap:fin", nil, nom)
-  end
   os.exit = function() error("os.exit arrêterait le compositeur : voir hl.dsp.exit", 2) end
 else
   -- Vérifier une configuration n'agit pas sur la machine.

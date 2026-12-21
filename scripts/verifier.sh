@@ -10,14 +10,19 @@ cargo build --locked --workspace
 # Les suites ne dépendent pas l'une de l'autre : compilées ensemble, jouées en
 # même temps, chacune dans son journal.
 cargo test --locked --workspace --no-run
+cargo test --locked -p luna-core --no-run
 journaux=$(mktemp -d)
 trap 'rm -rf "$journaux"' EXIT
 declare -A suites
+# Une durée ne se mesure pas pendant que tout le reste tourne, et les verdicts
+# occupent assez la machine pour gêner les gestes : joués après, l'un puis
+# l'autre.
+apart=(verification:: elle_se_relit_en_moins_de_100_ms une_boucle_sans_fin_ne_fige_pas)
 cargo xtask purity >"$journaux/purity" 2>&1 &
 purete=$!
 for paquet in crates/*/; do
     paquet=$(basename "$paquet")
-    cargo test --locked -p "$paquet" >"$journaux/$paquet" 2>&1 &
+    cargo test --locked -p "$paquet" -- "${apart[@]/#/--skip=}" >"$journaux/$paquet" 2>&1 &
     suites[$paquet]=$!
 done
 echec=0
@@ -31,6 +36,7 @@ for paquet in "${!suites[@]}"; do
 done
 wait "$purete" || echec=1
 cat "$journaux/purity"
+cargo test --locked -p kinesis --test essais -- --test-threads=1 "${apart[@]}" || echec=1
 [ "$echec" = 0 ]
 if command -v cargo-deny >/dev/null; then
     cargo deny --locked check --hide-inclusion-graph

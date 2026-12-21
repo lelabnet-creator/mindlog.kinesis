@@ -11,3 +11,4 @@ mod oracle;
 mod raccourcis;
 mod rangement;
 mod regles;
+mod verification;

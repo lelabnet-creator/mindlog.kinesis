@@ -1,0 +1,52 @@
+hl.dsp.cursor.move 1 x! reel; y! reel
+hl.dsp.cursor.move_to_corner 1 corner! reel; window cible
+hl.dsp.dpms 1? monitor cible
+hl.dsp.event 1 texte
+hl.dsp.exec_cmd 2 texte
+hl.dsp.exec_raw 1 texte
+hl.dsp.exit 0
+hl.dsp.focus 1 direction mot left,right,up,down,l,r,u,d,t,b
+hl.dsp.force_idle 1 reel
+hl.dsp.force_renderer_reload 0
+hl.dsp.global 1 texte
+hl.dsp.group.active 1 index! reel; window cible
+hl.dsp.group.lock 1? window cible
+hl.dsp.group.lock_active 1 libre
+hl.dsp.group.move_window 1 libre
+hl.dsp.group.next 1? window cible
+hl.dsp.group.prev 1? window cible
+hl.dsp.group.toggle 1? window cible
+hl.dsp.layout 1 texte
+hl.dsp.no_op 0
+hl.dsp.pass 1 window! cible
+hl.dsp.release_input_capture 0
+hl.dsp.reload_config 0
+hl.dsp.send_key_state 1 mods! texte; key! texte; state! texte down,up,repeat; window cible
+hl.dsp.send_shortcut 1 mods! texte; key! texte; window cible
+hl.dsp.submap 1 texte
+hl.dsp.window.alter_zorder 1 mode! texte; window cible
+hl.dsp.window.bring_to_top 0
+hl.dsp.window.center 1? window cible
+hl.dsp.window.clear_tags 1? window cible
+hl.dsp.window.close 1? window cible
+hl.dsp.window.cycle_next 1? window cible
+hl.dsp.window.deny_from_group 1 libre
+hl.dsp.window.drag 0
+hl.dsp.window.float 1? window cible
+hl.dsp.window.fullscreen 1? mode mot fullscreen,maximized,0,1; action mot toggle,set,unset; window cible
+hl.dsp.window.fullscreen_state 1 internal! reel; client! reel; action mot toggle,set,unset; window cible
+hl.dsp.window.kill 1? window cible
+hl.dsp.window.move 1 direction mot left,right,up,down,l,r,u,d,t,b; into_group mot left,right,up,down,l,r,u,d,t,b; into_or_create_group mot left,right,up,down,l,r,u,d,t,b; x reel; y reel; follow logique; relative logique
+hl.dsp.window.pin 1? window cible
+hl.dsp.window.pseudo 1? window cible
+hl.dsp.window.resize 1 x reel; y reel; relative logique
+hl.dsp.window.set_prop 1 prop! texte; value! texte; window cible
+hl.dsp.window.signal 1 signal! reel; window cible
+hl.dsp.window.swap 1 direction mot left,right,up,down,l,r,u,d,t,b
+hl.dsp.window.tag 1 tag! texte; window cible
+hl.dsp.window.toggle_swallow 0
+hl.dsp.workspace.change_id 1 workspace! cible; id! reel 1 -
+hl.dsp.workspace.move 1 monitor! cible; workspace cible
+hl.dsp.workspace.rename 1 workspace! cible
+hl.dsp.workspace.swap_monitors 1 monitor1! cible; monitor2! cible
+hl.dsp.workspace.toggle_special 1 libre

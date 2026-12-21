@@ -1,6 +1,6 @@
 //! Ce que demandent les appels `hl.*`, traduit sans rien faire.
 //!
-//! La même traduction sert au compositeur et à `kinesis --verifier` : ce que
+//! La même traduction sert au compositeur et à `kinesis check` : ce que
 //! l'un applique et ce que l'autre annonce ne peuvent pas différer.
 
 use kinesis_config::{Appel, Valeur};
@@ -173,11 +173,10 @@ fn bascule(table: &Valeur) -> Bascule {
 
 fn plein(table: &Valeur) -> Lu<Plein> {
     match table.champ("mode") {
-        None | Some(Valeur::Entier(0)) => Ok(Plein::Entier),
-        Some(Valeur::Entier(1)) => Ok(Plein::Maximise),
+        None => Ok(Plein::Entier),
         Some(mode) => match mode.texte() {
-            Some("fullscreen") => Ok(Plein::Entier),
-            Some("maximized" | "maximize") => Ok(Plein::Maximise),
+            Some("fullscreen" | "0") => Ok(Plein::Entier),
+            Some("maximized" | "1") => Ok(Plein::Maximise),
             _ => faute("mode : fullscreen ou maximized est attendu"),
         },
     }
@@ -361,8 +360,8 @@ impl Action {
             }
             "window.swap" => match sens(premier)? {
                 Some(sens) => Self::Echanger(sens),
-                None if vrai(premier, "next") == Some(true) => Self::EchangerLaSuivante(true),
-                None if vrai(premier, "prev") == Some(true) => Self::EchangerLaSuivante(false),
+                None if premier.champ("next").is_some() => Self::EchangerLaSuivante(true),
+                None if premier.champ("prev").is_some() => Self::EchangerLaSuivante(false),
                 None => {
                     let autre = ["target", "with", "other"].iter();
                     match autre.filter_map(|nom| premier.champ(nom)).next() {
@@ -646,28 +645,6 @@ const CLES: &[(&str, &str)] = &[
     ("xwayland.", "X11-1"),
 ];
 
-/// Les réglages d'un `hl.config`, à plat : `general.col.active_border`…
-pub fn cles(table: &Valeur) -> Vec<(String, &Valeur)> {
-    fn descendre<'a>(valeur: &'a Valeur, chemin: &str, trouvees: &mut Vec<(String, &'a Valeur)>) {
-        match valeur {
-            Valeur::Table(paires) if !kinesis_config::cle_connue(chemin) => {
-                for (nom, contenu) in paires {
-                    let nom = nom.texte().unwrap_or("?");
-                    let chemin = match chemin {
-                        "" => nom.to_owned(),
-                        _ => format!("{chemin}.{nom}"),
-                    };
-                    descendre(contenu, &chemin, trouvees);
-                }
-            }
-            _ => trouvees.push((chemin.to_owned(), valeur)),
-        }
-    }
-    let mut trouvees = Vec::new();
-    descendre(table, "", &mut trouvees);
-    trouvees
-}
-
 /// Le réglage de Kinesis que change cette clé, et sa valeur. Rien si Kinesis
 /// fait déjà ce qu'elle demande.
 pub fn reglage(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)>> {
@@ -750,7 +727,10 @@ pub fn couleur(cle: &str, valeur: &Valeur) -> Lu<Json> {
         None => Some(valeur),
     };
     let texte = match premiere {
-        Some(Valeur::Texte(texte)) => texte.trim().to_owned(),
+        Some(Valeur::Texte(texte)) => match texte.parse::<u32>() {
+            Ok(entier) => format!("0x{entier:x}"),
+            Err(_) => texte.trim().to_owned(),
+        },
         Some(Valeur::Entier(entier)) => format!("0x{entier:x}"),
         _ => String::new(),
     };
@@ -763,9 +743,15 @@ pub fn couleur(cle: &str, valeur: &Valeur) -> Lu<Json> {
         } else {
             contenu.get(..6).map(str::to_owned)
         }
+    } else if let Some(rvb) = texte.strip_prefix('#') {
+        // `#f00` vaut `#ff0000`.
+        match rvb.len() {
+            3 => Some(rvb.chars().flat_map(|c| [c, c]).collect()),
+            _ => rvb.get(..6).map(str::to_owned),
+        }
     } else if let Some(argb) = texte.strip_prefix("0x") {
         let argb = format!("{argb:0>8}");
-        argb.get(2..8).map(str::to_owned)
+        argb.get(argb.len() - 6..).map(str::to_owned)
     } else {
         None
     };
@@ -829,9 +815,7 @@ mod tests {
             assert!(reglages.lire(reglage).is_ok(), "{reglage}");
         }
         for (prefixe, _) in CLES {
-            let connue = kinesis_config::CLES
-                .lines()
-                .any(|cle| cle.starts_with(prefixe));
+            let connue = kinesis_config::reglages().any(|(cle, _)| cle.starts_with(prefixe));
             assert!(connue, "{prefixe}");
         }
     }

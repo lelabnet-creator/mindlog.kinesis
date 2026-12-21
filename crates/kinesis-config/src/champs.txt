@@ -1,0 +1,151 @@
+hl.device.absolute_region_position logique
+hl.device.accel_profile texte
+hl.device.active_area_position paire
+hl.device.active_area_size paire
+hl.device.clickfinger_behavior logique
+hl.device.disable_while_typing logique
+hl.device.drag_3fg entier 0 2
+hl.device.drag_lock entier 0 2
+hl.device.enabled logique
+hl.device.flip_x logique
+hl.device.flip_y logique
+hl.device.kb_file texte
+hl.device.kb_layout texte
+hl.device.kb_model texte
+hl.device.kb_options texte
+hl.device.kb_rules texte
+hl.device.kb_variant texte
+hl.device.keybinds logique
+hl.device.left_handed logique
+hl.device.middle_button_emulation logique
+hl.device.natural_scroll logique
+hl.device.numlock_by_default logique
+hl.device.output texte
+hl.device.region_position paire
+hl.device.region_size paire
+hl.device.relative_input logique
+hl.device.release_pressed_on_close logique
+hl.device.repeat_delay entier 0 2000
+hl.device.repeat_rate entier 0 200
+hl.device.resolve_binds_by_sym logique
+hl.device.rotation entier 0 359
+hl.device.scroll_button entier 0 300
+hl.device.scroll_button_lock logique
+hl.device.scroll_factor nombre 0 100
+hl.device.scroll_method texte
+hl.device.scroll_points texte
+hl.device.sensitivity nombre -1 1
+hl.device.share_states entier 0 2
+hl.device.tags texte
+hl.device.tap_and_drag logique
+hl.device.tap_button_map texte
+hl.device.tap_to_click logique
+hl.device.transform entier
+hl.layer_rule.above_lock entier 0 2
+hl.layer_rule.animation texte
+hl.layer_rule.blur logique
+hl.layer_rule.blur_popups logique
+hl.layer_rule.dim_around logique
+hl.layer_rule.enabled libre
+hl.layer_rule.ignore_alpha nombre 0 1
+hl.layer_rule.name libre
+hl.layer_rule.no_anim logique
+hl.layer_rule.no_screen_share logique
+hl.layer_rule.order entier
+hl.layer_rule.xray logique
+hl.monitor.bitdepth entier
+hl.monitor.cm texte auto,srgb,wide,edid,hdr,hdredid,dcip3,dp3,adobe
+hl.monitor.disabled logique
+hl.monitor.icc nomme
+hl.monitor.max_avg_luminance entier
+hl.monitor.max_luminance entier
+hl.monitor.min_luminance nombre
+hl.monitor.mirror texte
+hl.monitor.mode mode
+hl.monitor.position place
+hl.monitor.reserved_area marges
+hl.monitor.reserved marges
+hl.monitor.scale echelle
+hl.monitor.sdrbrightness nombre
+hl.monitor.sdr_eotf texte
+hl.monitor.sdr_max_luminance entier
+hl.monitor.sdr_min_luminance nombre
+hl.monitor.sdrsaturation nombre
+hl.monitor.supports_hdr entier -1 1
+hl.monitor.supports_wide_color entier -1 1
+hl.monitor.transform entier 0 7
+hl.monitor.vrr entier -1 3
+hl.window_rule.allows_input logique
+hl.window_rule.animation texte
+hl.window_rule.border_color bordure
+hl.window_rule.border_size entier
+hl.window_rule.center logique
+hl.window_rule.confine_pointer logique
+hl.window_rule.content texte
+hl.window_rule.decorate logique
+hl.window_rule.dim_around logique
+hl.window_rule.enabled libre
+hl.window_rule.float logique
+hl.window_rule.focus_on_activate logique
+hl.window_rule.force_rgbx logique
+hl.window_rule.fullscreen logique
+hl.window_rule.fullscreen_state plein
+hl.window_rule.group texte
+hl.window_rule.idle_inhibit texte none,always,focus,fullscreen
+hl.window_rule.immediate logique
+hl.window_rule.keep_aspect_ratio logique
+hl.window_rule.maximize logique
+hl.window_rule.max_size expressions
+hl.window_rule.min_size expressions
+hl.window_rule.monitor texte
+hl.window_rule.move expressions
+hl.window_rule.name libre
+hl.window_rule.nearest_neighbor logique
+hl.window_rule.no_anim logique
+hl.window_rule.no_blur logique
+hl.window_rule.no_close_for entier
+hl.window_rule.no_dim logique
+hl.window_rule.no_focus logique
+hl.window_rule.no_follow_mouse logique
+hl.window_rule.no_initial_focus logique
+hl.window_rule.no_max_size logique
+hl.window_rule.no_screen_share logique
+hl.window_rule.no_shadow logique
+hl.window_rule.no_shortcuts_inhibit logique
+hl.window_rule.no_vrr logique
+hl.window_rule.opacity opacites
+hl.window_rule.opaque logique
+hl.window_rule.persistent_size logique
+hl.window_rule.pin logique
+hl.window_rule.pseudo logique
+hl.window_rule.render_unfocused logique
+hl.window_rule.rounding entier 0 100
+hl.window_rule.rounding_power nombre 1 10
+hl.window_rule.scrolling_width nombre
+hl.window_rule.scroll_mouse nombre 0.01 10
+hl.window_rule.scroll_touchpad nombre 0.01 10
+hl.window_rule.size expressions
+hl.window_rule.stay_focused logique
+hl.window_rule.suppress_event texte
+hl.window_rule.sync_fullscreen logique
+hl.window_rule.tag texte
+hl.window_rule.tile logique
+hl.window_rule.workspace texte
+hl.window_rule.xray logique
+hl.workspace_rule.animation texte
+hl.workspace_rule.border_size entier
+hl.workspace_rule.decorate logique
+hl.workspace_rule.default logique
+hl.workspace_rule.default_name texte
+hl.workspace_rule.enabled libre
+hl.workspace_rule.float_gaps marges
+hl.workspace_rule.gaps_in marges
+hl.workspace_rule.gaps_out marges
+hl.workspace_rule.layout_opts options
+hl.workspace_rule.layout texte
+hl.workspace_rule.monitor texte
+hl.workspace_rule.no_border logique
+hl.workspace_rule.no_rounding logique
+hl.workspace_rule.no_shadow logique
+hl.workspace_rule.on_created_empty texte
+hl.workspace_rule.persistent logique

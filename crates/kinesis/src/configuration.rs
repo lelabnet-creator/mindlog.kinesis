@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use kinesis_config::{Appel, Erreur, Hote, Moteur, Pouvoir, Valeur, au_repos};
+use kinesis_config::{Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Valeur, au_repos};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use smithay::reexports::calloop::channel::{self, Event};
 use smithay::reexports::calloop::generic::Generic;
@@ -19,7 +19,7 @@ use tracing::{info, warn};
 
 use crate::etat::Kinesis;
 use crate::hl::{self, Action, Refus};
-use crate::raccourcis::{self, Declencheur, Options, Raccourci};
+use crate::raccourcis::{self, Declencheur, Modificateurs, Options, Raccourci};
 use crate::reglages::Reglages;
 use crate::regles::{self, Attentes, Regles};
 
@@ -56,8 +56,37 @@ pub struct Configuration {
     pub sans_effet: BTreeMap<(&'static str, String), Vec<String>>,
     /// À faire dès que la configuration est en place.
     pub a_faire: Vec<Action>,
+    /// Ce qu'Hyprland refuserait, avec le fichier et la ligne.
+    pub fautes: Vec<String>,
+    /// Ce qu'il accepte, sans que cela veuille rien dire.
+    pub avis: Vec<String>,
+    /// Elle tient lieu d'une meilleure : la prochaine la remplace, même si elle
+    /// a des fautes.
+    provisoire: bool,
+    controle: Controle,
     /// Le sous-mode en cours de définition.
     en_cours: String,
+}
+
+type Touches = (Modificateurs, Vec<Declencheur>);
+
+fn texte(valeur: &Valeur) -> Option<String> {
+    match valeur {
+        Valeur::Texte(texte) => Some(texte.clone()),
+        Valeur::Entier(entier) => Some(entier.to_string()),
+        Valeur::Nombre(nombre) => Some(nombre.to_string()),
+        _ => None,
+    }
+}
+
+/// Ce que rend un appel refusé : `false` dit au prélude de ne rendre aucun
+/// objet.
+fn refus(appel: &Appel, objet: bool) -> Valeur {
+    if objet || appel.nom.contains(".get_") || appel.nom.contains(".is_") {
+        Valeur::Rien
+    } else {
+        false.into()
+    }
 }
 
 /// Une fonction à appeler quand quelque chose arrive.
@@ -88,18 +117,69 @@ const EVENEMENTS: &[&str] = &[
 ];
 
 impl Configuration {
-    /// Enregistre ce que dit un appel, et y répond.
+    /// Enregistre ce que dit un appel, et y répond. Comme dans Hyprland, une
+    /// faute est notée et la suite se lit ; seul Lua peut tout arrêter.
     pub fn declarer(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        if appel.nom == "faute" {
+            let message = appel.arguments.first().and_then(Valeur::texte);
+            self.refuser(appel, message.unwrap_or_default());
+            return Ok(Valeur::Rien);
+        }
+        if let Err(faute) = self.controle.verifier(appel) {
+            if faute.arret {
+                return Err(format!("{} : {}", appel.nom, faute.messages.join(", ")));
+            }
+            for message in &faute.messages {
+                self.refuser(appel, &format!("{} : {message}", appel.nom));
+            }
+            // Les réglages justes d'un `hl.config` prennent effet.
+            if appel.nom != "hl.config" {
+                return Ok(refus(appel, faute.objet));
+            }
+        }
+        let appel = &kinesis_config::normaliser(appel);
+        if appel.nom == "hl.bind"
+            && let Err(message) = self.lire_les_touches(appel)
+        {
+            self.refuser(appel, &format!("hl.bind : {message}"));
+            return Ok(refus(appel, false));
+        }
         match self.traduire(appel) {
             Ok(valeur) => Ok(valeur),
-            // Un réglage se nomme déjà dans son message.
-            Err(Refus::Faute(message)) if appel.nom.ends_with(".config") => Err(message),
-            Err(Refus::Faute(message)) => Err(format!("{} : {message}", appel.nom)),
+            Err(Refus::Faute(message)) if appel.nom.starts_with("kinesis.") => Err(message),
+            Err(Refus::Faute(message)) => {
+                self.prevenir(appel, &message);
+                Ok(Valeur::Rien)
+            }
             Err(Refus::PlusTard(ticket)) => {
                 self.attendre(ticket, appel, appel.nom.clone());
                 Ok(au_repos(&appel.nom))
             }
         }
+    }
+
+    fn refuser(&mut self, appel: &Appel, message: &str) {
+        let (fichier, ligne) = (appel.fichier.display(), appel.ligne);
+        self.fautes.push(format!("{fichier}:{ligne}: {message}"));
+    }
+
+    fn prevenir(&mut self, appel: &Appel, message: &str) {
+        let (fichier, ligne, nom) = (appel.fichier.display(), appel.ligne, &appel.nom);
+        self.avis
+            .push(format!("{fichier}:{ligne}: {nom} : {message}"));
+    }
+
+    /// Les touches d'un `hl.bind`.
+    fn lire_les_touches(&self, appel: &Appel) -> Result<Touches, String> {
+        let ecrit = appel.arguments.first().and_then(texte).unwrap_or_default();
+        let (modificateurs, declencheurs) = raccourcis::lire(&ecrit)?;
+        if declencheurs[0] == Declencheur::Toutes
+            && modificateurs == Modificateurs::default()
+            && self.en_cours.is_empty()
+        {
+            return Err("catchall ne sert que dans un sous-mode".into());
+        }
+        Ok((modificateurs, declencheurs))
     }
 
     fn attendre(&mut self, ticket: &'static str, appel: &Appel, quoi: String) {
@@ -119,14 +199,10 @@ impl Configuration {
     fn traduire(&mut self, appel: &Appel) -> hl::Lu<Valeur> {
         let rien = Valeur::Rien;
         let argument = |rang: usize| appel.arguments.get(rang).unwrap_or(&rien);
-        let texte = |rang: usize| match argument(rang) {
-            Valeur::Texte(texte) => Ok(texte.clone()),
-            Valeur::Entier(entier) => Ok(entier.to_string()),
-            Valeur::Nombre(nombre) => Ok(nombre.to_string()),
-            _ => Err(Refus::Faute(format!(
-                "argument {} : un texte est attendu",
-                rang + 1
-            ))),
+        let texte = |rang: usize| {
+            texte(argument(rang)).ok_or_else(|| {
+                Refus::Faute(format!("argument {} : un texte est attendu", rang + 1))
+            })
         };
         let fonction = |rang: usize| match argument(rang) {
             Valeur::Fonction(numero) => Ok(*numero),
@@ -157,9 +233,12 @@ impl Configuration {
             "hl.bind" => self.lier(appel, &texte(0)?, argument(1), argument(2))?,
             "hl.unbind" => {
                 let ecrit = texte(0)?;
-                let vise = raccourcis::lire(&ecrit).map_err(Refus::Faute)?;
-                self.raccourcis
-                    .retain(|r| (r.modificateurs, r.declencheur) != (vise.0, vise.1[0]));
+                // Un raccourci qu'on ne comprend pas n'a pas pu être posé.
+                if let Ok((modificateurs, touches)) = raccourcis::lire(&ecrit) {
+                    self.raccourcis.retain(|r| {
+                        (r.modificateurs, r.declencheur) != (modificateurs, touches[0])
+                    });
+                }
             }
             "hl.define_submap" => {
                 let retour = argument(1).texte().map(|retour| match retour {
@@ -186,12 +265,6 @@ impl Configuration {
             "hl.on" => {
                 let evenement = texte(0)?;
                 let fonction = fonction(1)?;
-                if !kinesis_config::EVENEMENTS
-                    .lines()
-                    .any(|connu| connu == evenement)
-                {
-                    return Err(Refus::Faute(format!("événement inconnu : {evenement}")));
-                }
                 if !EVENEMENTS.contains(&evenement.as_str()) {
                     self.attendre("IPC-2", appel, format!("hl.on {evenement}"));
                 }
@@ -255,19 +328,24 @@ impl Configuration {
     /// `hl.config` : chaque clé à part, car toutes n'ont pas d'effet.
     fn regler(&mut self, appel: &Appel) -> hl::Lu<()> {
         let table = appel.arguments.first().unwrap_or(&Valeur::Rien);
-        if !matches!(table, Valeur::Table(_)) {
-            return Err(Refus::Faute("une table est attendue".into()));
-        }
-        let mut voulus = Vec::new();
-        for (cle, valeur) in hl::cles(table) {
-            match hl::reglage(&cle, valeur) {
-                Ok(Some((reglage, valeur))) => voulus.push((reglage.to_owned(), valeur)),
-                Ok(None) => {}
+        for (cle, valeur) in kinesis_config::cles(table) {
+            // Refusé, il est déjà dans les fautes.
+            let Ok(valeur) = kinesis_config::lire_un_reglage(&cle, valeur) else {
+                continue;
+            };
+            // Une valeur que Kinesis ne prend pas n'empêche pas les autres.
+            let pose = hl::reglage(&cle, &valeur).and_then(|regle| {
+                let regle = regle.map(|(reglage, valeur)| (reglage.to_owned(), valeur));
+                let pose = self.reglages.poser(regle.into_iter().collect());
+                pose.map_err(Refus::Faute)
+            });
+            match pose {
+                Ok(()) => {}
                 Err(Refus::PlusTard(ticket)) => self.attendre(ticket, appel, cle),
-                Err(faute) => return Err(faute),
+                Err(Refus::Faute(message)) => self.prevenir(appel, &message),
             }
         }
-        self.reglages.poser(voulus).map_err(Refus::Faute)
+        Ok(())
     }
 
     fn lier(
@@ -277,11 +355,10 @@ impl Configuration {
         action: &Valeur,
         options: &Valeur,
     ) -> hl::Lu<()> {
-        let (modificateurs, declencheurs) = raccourcis::lire(ecrit).map_err(Refus::Faute)?;
-        if declencheurs[0] == Declencheur::Toutes && self.en_cours.is_empty() {
-            return Err(Refus::Faute(
-                "catchall ne sert que dans un sous-mode".into(),
-            ));
+        let (modificateurs, declencheurs) = self.lire_les_touches(appel).map_err(Refus::Faute)?;
+        if declencheurs.contains(&Declencheur::Interrupteur) {
+            self.attendre("ENT-1", appel, "hl.bind : interrupteur".into());
+            return Ok(());
         }
         if declencheurs.len() > 1 {
             self.attendre("ENT-1", appel, "hl.bind : plusieurs touches".into());
@@ -291,8 +368,7 @@ impl Configuration {
             Ok(action) => action,
             // L'action elle-même a déjà dit ce qui manque. Le raccourci reste
             // pris : sa touche ne doit pas arriver au client.
-            Err(Refus::PlusTard(_)) => Action::Rien,
-            Err(faute) => return Err(faute),
+            Err(_) => Action::Rien,
         };
         let (options, a_venir) = Options::lire(options);
         for option in a_venir {
@@ -409,6 +485,60 @@ impl Charge {
     }
 }
 
+/// Ce que `kinesis check` a trouvé.
+#[derive(Default)]
+pub struct Verdict {
+    /// Ce qu'Hyprland refuserait au chargement.
+    pub fautes: Vec<String>,
+    /// Ce qui ne veut rien dire, et ce qui a échoué dans les fonctions, jouées
+    /// hors de toute session.
+    pub a_voir: Vec<String>,
+    pub appels: usize,
+    pub configuration: Configuration,
+    fonctions: Vec<u64>,
+}
+
+impl Hote for Verdict {
+    fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        for argument in &appel.arguments {
+            argument.fonctions(&mut self.fonctions);
+        }
+        self.appels += 1;
+        self.configuration.declarer(appel)
+    }
+}
+
+/// Joue une configuration et ses fonctions, sans rien toucher sur la machine.
+pub fn verifier(fichier: &Path) -> Result<Verdict> {
+    let mut moteur = Moteur::new(Pouvoir::Aucun)?;
+    let mut verdict = Verdict::default();
+    match moteur.charger(fichier, &mut verdict) {
+        Err(erreur @ Erreur::Fichier(..)) => return Err(erreur.into()),
+        Err(erreur) => verdict.configuration.fautes.push(erreur.to_string()),
+        Ok(()) => {}
+    }
+    verdict.fautes = std::mem::take(&mut verdict.configuration.fautes);
+    verdict.a_voir = std::mem::take(&mut verdict.configuration.avis);
+    // Elles en donnent parfois d'autres, qu'on ne joue pas.
+    for fonction in std::mem::take(&mut verdict.fonctions) {
+        if let Err(erreur) = moteur.rappeler(fonction, &[], &mut verdict) {
+            verdict.a_voir.push(erreur.to_string());
+        }
+    }
+    verdict.a_voir.append(&mut verdict.configuration.fautes);
+    verdict.a_voir.append(&mut verdict.configuration.avis);
+    Ok(verdict)
+}
+
+/// Ce qu'on affiche de ces fautes : la première, et combien d'autres.
+fn annonce(fautes: &[String]) -> Option<String> {
+    let premiere = fautes.first()?;
+    Some(match fautes.len() - 1 {
+        0 => premiere.clone(),
+        autres => format!("{premiere} (et {autres} de plus : kinesis check)"),
+    })
+}
+
 /// Ce que dit le fil qui lit une configuration.
 enum Nouvelle {
     /// Il demande l'état du bureau, et attend la réponse.
@@ -426,6 +556,13 @@ impl Hote for Vivant<'_> {
         }
         let avant = self.0.configuration.reglages.clone();
         let reponse = self.0.configuration.declarer(appel)?;
+        for avis in self.0.configuration.avis.drain(..) {
+            warn!("{avis}");
+        }
+        let fautes = std::mem::take(&mut self.0.configuration.fautes);
+        if !fautes.is_empty() {
+            self.0.annoncer(annonce(&fautes));
+        }
         self.0.suivre_la_configuration(&avant);
         Ok(reponse)
     }
@@ -526,6 +663,7 @@ pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -
             |moteur, hote| moteur.charger_texte("kinesis.lua", LIVREE, hote),
         );
         kinesis.appliquer(charge);
+        kinesis.configuration.provisoire = true;
         kinesis.annonce = faute;
     }
     kinesis.annoncer_evenement("hyprland.start", &[]);
@@ -602,7 +740,17 @@ impl Kinesis {
             guet.suivre(&lus);
         }
         match charge.rendu {
-            Ok((moteur, configuration)) => {
+            Ok((moteur, mut configuration)) => {
+                for message in configuration.fautes.iter().chain(&configuration.avis) {
+                    warn!("{message}");
+                }
+                let annonce = annonce(&configuration.fautes);
+                configuration.provisoire |= annonce.is_some();
+                if annonce.is_some() && self.moteur.is_some() && !self.configuration.provisoire {
+                    // La dernière version sans faute reste.
+                    self.annoncer(annonce);
+                    return false;
+                }
                 for ((ticket, quoi), lieux) in &configuration.sans_effet {
                     warn!(
                         "sans effet pour l'instant ({ticket}) : {quoi}, {}",
@@ -615,7 +763,7 @@ impl Kinesis {
                         self.boucle.remove(jeton);
                     }
                 }
-                self.annonce = None;
+                self.annoncer(annonce);
                 let avant = std::mem::replace(&mut self.configuration, configuration).reglages;
                 self.moteur = Some(moteur);
                 // Les règles d'avant ont pu partir.

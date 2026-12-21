@@ -63,6 +63,8 @@ pub enum Declencheur {
     Molette(Cran),
     /// Toute touche sans autre raccourci, dans un sous-mode.
     Toutes,
+    /// Un interrupteur, comme le capot : pas encore suivi (ENT-1).
+    Interrupteur,
 }
 
 /// Un cran de molette. Les noms sont ceux d'Hyprland, où `mouse_down` remonte.
@@ -113,7 +115,8 @@ pub struct Raccourci {
 pub fn lire(ecrit: &str) -> Result<(Modificateurs, Vec<Declencheur>), String> {
     let mut modificateurs = Modificateurs::default();
     let mut declencheurs = Vec::new();
-    for partie in ecrit.split('+').map(str::trim) {
+    let parties = ecrit.split('+').map(str::trim);
+    for partie in parties.filter(|partie| !partie.is_empty()) {
         if let Some(modificateur) = Modificateurs::lire(partie) {
             if !declencheurs.is_empty() {
                 return Err(format!("{ecrit} : les modificateurs vont avant la touche"));
@@ -135,8 +138,12 @@ fn declencheur(nom: &str) -> Option<Declencheur> {
     if let Some(code) = numero("code:") {
         return Some(Declencheur::Code(code));
     }
-    if let Some(bouton) = numero("mouse:") {
-        return Some(Declencheur::Bouton(bouton));
+    if nom.starts_with("mouse:") {
+        // Aucun bouton ne porte le numéro 0 : mal écrit, il ne répond jamais.
+        return Some(Declencheur::Bouton(numero("mouse:").unwrap_or(0)));
+    }
+    if nom.starts_with("switch:") {
+        return Some(Declencheur::Interrupteur);
     }
     Some(match nom {
         "mouse_down" => Declencheur::Molette(Cran::Haut),

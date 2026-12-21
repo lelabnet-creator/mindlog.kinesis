@@ -806,10 +806,12 @@ fn effet(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
 /// Une couleur, puis celle des inactives ; ou un dégradé, dont on garde la
 /// première.
 fn teintes(valeur: &Valeur) -> Lu<Vec<Couleur>> {
+    // Un angle, comme `45deg`, ne sert qu'à un dégradé.
     let mots: Vec<Valeur> = match valeur {
-        // `rgba(1, 2, 3, 0.5)` garde ses espaces.
-        Valeur::Texte(texte) if !texte.contains(',') => {
-            texte.split_whitespace().map(Valeur::from).collect()
+        Valeur::Texte(texte) => {
+            let mots = kinesis_config::mots(texte).into_iter();
+            let couleurs = mots.filter(|mot| mot.contains(['(', '#', 'x']));
+            couleurs.map(Valeur::from).collect()
         }
         _ => vec![valeur.clone()],
     };
@@ -829,7 +831,7 @@ fn teintes(valeur: &Valeur) -> Lu<Vec<Couleur>> {
 
 fn paire(nom: &str, valeur: &Valeur) -> Lu<Option<Paire>> {
     let mots: Vec<String> = match valeur {
-        Valeur::Texte(texte) => texte.split_whitespace().map(str::to_owned).collect(),
+        Valeur::Texte(texte) => kinesis_config::mots(texte),
         Valeur::Table(paires) if valeur.champ("x").is_none() => {
             paires.iter().filter_map(|(_, v)| ecrit(v)).collect()
         }

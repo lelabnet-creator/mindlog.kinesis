@@ -94,6 +94,35 @@ fn une_faute_s_affiche_et_ne_change_rien() {
     assert!(banc.capture().pixel(640, 22)[0] > 200);
 }
 
+/// Comme Hyprland : au démarrage, une faute n'emporte pas le reste. Ensuite, la
+/// dernière version juste l'emporte sur une fautive.
+#[test]
+fn une_faute_au_demarrage_laisse_le_reste() {
+    let faute = "hl.config({ general = { gaps_in = 'x', zz = 1 } })\n";
+    let banc = Banc::avec("1280x800", &format!("{faute}{ROUGE}"));
+    let dit = |attendu: &str| {
+        let erreur = banc.etat().erreur;
+        erreur.is_some_and(|erreur| erreur.contains(attendu))
+    };
+    assert!(est_rouge(&banc));
+    assert!(dit("kinesis.lua:1: hl.config : ") && dit("(et 1 de plus"));
+
+    let fichier = banc.dossier.join("kinesis.lua");
+    let bleu = ROUGE.replace("#ff0000", "#0000ff");
+    // Toujours fautive : elle remplace pourtant celle du démarrage.
+    fs::write(&fichier, format!("hl.env({{}})\n{bleu}")).unwrap();
+    attendre("le fond est bleu", || !est_rouge(&banc));
+    assert!(dit("kinesis.lua:1: hl.env : "));
+
+    fs::write(&fichier, ROUGE).unwrap();
+    attendre("le fond est rouge", || est_rouge(&banc));
+    assert_eq!(banc.etat().erreur, None);
+
+    fs::write(&fichier, format!("{bleu}{faute}")).unwrap();
+    attendre("la faute est dite", || dit("kinesis.lua:2: hl.config : "));
+    assert!(est_rouge(&banc), "la dernière version juste reste");
+}
+
 #[test]
 fn ses_modules_sont_suivis_aussi() {
     let banc = Banc::new();

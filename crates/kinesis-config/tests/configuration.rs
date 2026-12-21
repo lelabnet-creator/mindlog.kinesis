@@ -2,12 +2,46 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use kinesis_config::{CLES, Configuration, EVENEMENTS, Erreur, NOMS, PRELUDE, Valeur, charger};
+use kinesis_config::{Appel, Erreur, Hote, Moteur, NOMS, PRELUDE, Pouvoir, Valeur, au_repos};
 use luna_core::version::LuaVersion;
 use luna_core::vm::Vm;
 
 fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus.lua")
+}
+
+/// Un hôte qui note, et répond comme au démarrage.
+#[derive(Debug, Default)]
+struct Configuration {
+    appels: Vec<Appel>,
+    /// Les fonctions qui ont échoué.
+    erreurs: Vec<String>,
+}
+
+impl Hote for Configuration {
+    fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        self.appels.push(appel.clone());
+        Ok(au_repos(&appel.nom))
+    }
+}
+
+/// Exécute une configuration, puis ses fonctions, sans rien appliquer.
+fn charger(fichier: &Path) -> Result<Configuration, Erreur> {
+    let mut moteur = Moteur::new(Pouvoir::Aucun)?;
+    let mut configuration = Configuration::default();
+    moteur.charger(fichier, &mut configuration)?;
+    let mut fonctions = Vec::new();
+    for argument in configuration.appels.iter().flat_map(|a| &a.arguments) {
+        argument.fonctions(&mut fonctions);
+    }
+    for fonction in fonctions {
+        match moteur.rappeler(fonction, &[], &mut configuration) {
+            Ok(_) => {}
+            Err(Erreur::Lua(erreur)) => configuration.erreurs.push(erreur),
+            Err(erreur) => return Err(erreur),
+        }
+    }
+    Ok(configuration)
 }
 
 /// Un fichier `hyprland.lua` seul dans son dossier, effacé à la fin.
@@ -57,38 +91,6 @@ fn chaque_appel_est_note() {
         [texte("SUPER + 1"), Valeur::Appel(Box::new(focus))]
     );
 
-    let manques = configuration.non_geres(&["hl.bind"]);
-    let noms: Vec<_> = manques.iter().map(|manque| manque.nom.as_str()).collect();
-    assert_eq!(
-        noms,
-        [
-            "hl.config",
-            "hl.dsp.focus",
-            "hl.dsp.window.move",
-            "hl.env",
-            "hl.get_active_window",
-            "hl.get_monitors",
-            "hl.monitor",
-            "hl.on",
-            "hl.window_rule",
-            "hl.window_rule:set_enabled",
-        ]
-    );
-    let reglages: Vec<_> = manques[0].champs.iter().map(String::as_str).collect();
-    assert_eq!(
-        reglages,
-        [
-            "decoration.rounding",
-            "general.col.active_border.angle",
-            "general.col.active_border.colors",
-            "general.gaps_in",
-            "general.gaps_out.left",
-            "general.gaps_out.top",
-            "misc.grand",
-            "misc.scale",
-            "misc.vfr",
-        ]
-    );
     assert!(!format!("{:?}", configuration.appels).contains("après coup"));
     // `fenetre` est absente hors session : le rappel échoue, pas le reste.
     assert_eq!(configuration.erreurs.len(), 1);
@@ -291,13 +293,13 @@ fn les_listes_suivent_hyprland() {
         choix.collect::<std::collections::BTreeSet<_>>()
     };
     assert_eq!(
-        EVENEMENTS
-            .lines()
-            .collect::<std::collections::BTreeSet<_>>(),
+        kinesis_config::evenements().collect::<std::collections::BTreeSet<_>>(),
         liste("HL.EventName")
     );
     assert_eq!(
-        CLES.lines().collect::<std::collections::BTreeSet<_>>(),
+        kinesis_config::reglages()
+            .map(|(cle, _)| cle)
+            .collect::<std::collections::BTreeSet<_>>(),
         liste("HL.ConfigKey")
     );
 }

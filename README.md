@@ -14,6 +14,7 @@ cargo xtask sandbox --suivre   # recompile et relance à chaque enregistrement
 cargo xtask msg etat           # interroge ou pilote le bac ouvert (ecran, capture, lancer…)
 cargo xtask comparer tuiles    # Kinesis et Hyprland côte à côte, même scénario
 cargo xtask vm                 # Kinesis seul maître de l'écran, dans une machine virtuelle
+kinesis check                  # ce qu'Hyprland refuserait dans ta configuration
 scripts/verifier.sh            # format, analyse, tests, pureté
 ```
 

@@ -13,6 +13,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-amorce", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis-config", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
+# Du code tiers recopié : ni nos règles de style, ni nos essais.
+exclude = ["crates/luna-core"]
 default-members = ["crates/kinesis"]
 
 [workspace.package]
@@ -62,6 +64,8 @@ dbg_macro = "deny"
 # Le clavier de Smithay sans la bibliothèque C.
 [patch.crates-io]
 xkbcommon = { path = "crates/xkbcommon" }
+# Une correction du compilateur, en attendant l'amont.
+luna-core = { path = "crates/luna-core" }
 
 [profile.dev]
 # Le bac à sable se relance à chaque enregistrement : compiler vite, garder

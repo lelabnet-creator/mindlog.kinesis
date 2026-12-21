@@ -6,7 +6,7 @@
 //! simple utilisateur, sous logind, comme sur une vraie machine.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -232,7 +232,17 @@ fn relayer(session: &str) -> Result<()> {
             continue;
         }
         attendre(&socket)?;
-        let mut flux = UnixStream::connect(&socket)?;
+        // Le fichier existe un instant avant que Kinesis n'écoute.
+        let mut essais = 0;
+        let mut flux = loop {
+            match UnixStream::connect(&socket) {
+                Err(erreur) if erreur.kind() == ErrorKind::ConnectionRefused && essais < 500 => {
+                    essais += 1;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                rendu => break rendu?,
+            }
+        };
         flux.write_all(demande.as_bytes())?;
         let mut reponse = String::new();
         BufReader::new(flux).read_line(&mut reponse)?;
