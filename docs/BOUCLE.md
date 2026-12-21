@@ -13,7 +13,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Reprise
 
-La boucle tourne : IPC-2, PRO-1 et STO-1 à 3 sont faits (le 2026-12-21, par zcode). Le prochain ticket est **MLG-778 (IPC-3)**. Consigne donnée avant l'arrêt de Claude : à la fin du lot 2, tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md`, et ne pas ouvrir le lot 3.
+La boucle tourne : IPC-2, PRO-1, STO-1 à 3 et IPC-3 sont faits (le 2026-12-21, par zcode). Le prochain ticket est **MLG-780 (HYP-1)**. Consigne donnée avant l'arrêt de Claude : à la fin du lot 2, tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md`, et ne pas ouvrir le lot 3.
 
 - **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp`.
 - **Porte :** `scripts/verifier.sh`, moins d'une minute une fois compilé. Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
@@ -54,8 +54,8 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 | MLG-773 | STO-1 stockage | fait : la base vit dans le compositeur, coupures essayées, `tests/essais/stockage.rs` |
 | MLG-774 | STO-2 historique | fait : qui, quand, ancienne et nouvelle ; l'annulation passe par l'IPC, `tests/essais/stockage.rs` |
 | MLG-775 | STO-3 texte | fait : export et import par l'IPC, aller-retour à l'octet, `tests/essais/stockage.rs` |
-| MLG-778 | IPC-3 IPC natif | **le prochain** |
-| MLG-780 | HYP-1 hyprdesk | à faire, après tout le reste |
+| MLG-778 | IPC-3 IPC natif | fait : la vue s'abonne et suit la caméra, `tests/essais/abonnement.rs` |
+| MLG-780 | HYP-1 hyprdesk | **le prochain**, après tout le reste |
 
 ## File du lot 1
 
@@ -162,6 +162,8 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **2026-12-21 — la base des réglages d'outils (STO-1).** Kinesis ouvre `reglages.db` à côté de sa configuration (Turso, `kinesis-base` : schéma versionné, migrations automatiques). Ce qu'un client change à l'exécution par `hl.config` y est écrit avant que la réponse ne parte, en littéraux Lua sous les clés de Kinesis (`fenetres.bordure` = `11`) ; au démarrage suivant, chaque ligne rejouée par `kinesis.config` reprend sa place. La configuration en Lua reste la source de ce qu'elle écrit : un rechargement reprend la main, et la base retrouve les siens au démarrage d'après. Les essais tuent le compositeur au `kill -9` : trente écritures validées survivent, une écriture envoyée sans réponse n'engage rien (mais peut avoir été traitée — la garantie va dans un seul sens), l'intégrité est relue et `getoption` rend le type exact.
 - **2026-12-21 — l'historique des réglages (STO-2).** Chaque écriture d'outil raconte dans une table `historique` qui a écrit (le pid du client, dit par SO_PEERCRED sur le socket de requêtes ; le compositeur lui-même sinon), quand, la clé, et l'ancienne et la nouvelle valeur en littéraux Lua. Les écritures d'un même `hl.config` forment un lot. L'annulation (`kinesis msg` ou une demande IPC `annuler`) rejoue les anciennes valeurs du dernier lot, dans l'ordre inverse, sans se raconter elle-même, et rend les clés annulées ; rien à annuler, elle le dit. L'essai annule deux écritures jusqu'au réglage du fichier de configuration, puis voit « rien à annuler ».
 - **2026-12-21 — le texte des réglages (STO-3).** La base s'écrit en texte (`fenetres.bordure = 12`, une ligne par clé) et reprend un tel texte : chaque ligne remplace sa clé, tout en une transaction. L'export et l'import passent par l'IPC (`Demande::Exporter`, `Demande::Importer`) ; l'import rejoue chaque ligne dans la session en plus de l'écrire. L'essai exporte deux réglages d'outils, les reprend dans une base neuve, et compare : mêmes octets. Chez lui, le texte est idempotent.
+- **2026-12-21 — la vue par abonnement (IPC-3).** Le socket de pilotage garde les connexions d'abonnés : `Demande::Abonner` reçoit « fait » puis l'état du moment, et chaque frame où la caméra bouge y pousse l'état, jusqu'à la pose (l'état du mouvement fait partie de l'instantané poussé : l'abonné voit la fin de la glisse). Un abonné qui ne lit pas est ôté sans gêner les autres. L'essai lit la glisse entière sans jamais interroger, voit l'écran visité dans l'état, et vérifie le silence après la pose.
+- **Limites d'IPC-3 :** le zoom n'est pas encore poussé (ZOO-1, lot 6) ; un abonné plus lent que les images est ôté plutôt que rattrapé (l'état complet se demande par ailleurs) ; la lecture d'un abonné se fait dans le fil du compositeur, un client vraiment malhonnête pourrait y mettre un temps — à reprendre avec HYP-1.
 - **Limites de STO-3 :** une ligne sans `=` refuse tout l'import (le fichier vient en principe de l'export lui-même) ; les lignes de clés inconnues sont créées en base et refusées à la session, dit au journal.
 - **Limites de STO-2 :** l'historique ne raconte que les changements d'outils à l'exécution ; le rechargement d'un fichier (où la Lua reprend la main) n'y figure pas — il se voit au journal. Le pid est celui du client direct : un outil qui passe par un intermédiaire signe de son nom à lui.
 - **Limites de STO-1 :** la base vit à côté du fichier de configuration nommé par `KINESIS_CONFIG` ; sans lui, pas de base (le journal le dit). Turso n'a qu'un processus ouvert : les outils passent par le compositeur, un lecteur direct ne peut le faire qu'une fois mort.

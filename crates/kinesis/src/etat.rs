@@ -231,6 +231,12 @@ pub struct Kinesis {
     pub qui_ecrit: Option<i64>,
     /// Une annulation est en cours : son rejeu ne se raconte pas.
     pub annule: bool,
+    /// Les clients abonnés à la vue, par le numéro de leur descripteur.
+    pub souscriptions: BTreeMap<i64, std::os::unix::net::UnixStream>,
+    /// Ce qu'on leur a poussé pour la dernière fois : la vue arrondie,
+    /// l'écran actif, et si le mouvement va encore. Rien ne part tant que ce
+    /// triple ne change pas.
+    pub derniere_vue_poussee: Option<((i32, i32), u32, bool)>,
 
     // Gardés en vie pour que leurs objets globaux restent annoncés.
     _inhibes: IdleInhibitManagerState,
@@ -365,6 +371,8 @@ impl Kinesis {
             base: None,
             qui_ecrit: None,
             annule: false,
+            souscriptions: BTreeMap::new(),
+            derniere_vue_poussee: None,
             _inhibes: inhibes,
             _claviers_virtuels: claviers_virtuels,
             _pointeurs_virtuels: pointeurs_virtuels,

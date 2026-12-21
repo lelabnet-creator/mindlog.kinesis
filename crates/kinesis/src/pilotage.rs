@@ -1,6 +1,7 @@
 //! Le socket de pilotage : une demande par ligne, une réponse par ligne.
 
 use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
@@ -60,13 +61,16 @@ fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()
                 // SAFETY: on lit et on écrit dans le flux sans le remplacer.
                 #[allow(unsafe_code)]
                 let flux = unsafe { flux.get_mut() };
-                match flux.read(&mut morceau) {
-                    Ok(0) => return Ok(PostAction::Remove),
-                    Ok(lus) => recu.extend_from_slice(&morceau[..lus]),
-                    Err(erreur) if erreur.kind() == ErrorKind::WouldBlock => {
-                        return Ok(PostAction::Continue);
+                // On vide le flux jusqu'à ce qu'il soit à sec : une lecture
+                // peut s'arrêter au milieu d'une ligne, et le reste qui
+                // traîne ne réveillerait pas la source à coup sûr.
+                loop {
+                    match flux.read(&mut morceau) {
+                        Ok(0) => return Ok(PostAction::Remove),
+                        Ok(lus) => recu.extend_from_slice(&morceau[..lus]),
+                        Err(erreur) if erreur.kind() == ErrorKind::WouldBlock => break,
+                        Err(_) => return Ok(PostAction::Remove),
                     }
-                    Err(_) => return Ok(PostAction::Remove),
                 }
                 let Some(fin) = recu.iter().position(|&octet| octet == b'\n') else {
                     return Ok(if recu.len() > LIGNE_MAX {
@@ -75,7 +79,25 @@ fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()
                         PostAction::Continue
                     });
                 };
-                let reponse = match serde_json::from_slice(&recu[..fin]) {
+                let demande = serde_json::from_slice::<Demande>(&recu[..fin]);
+                if let Ok(Demande::Abonner) = demande {
+                    // La connexion reste ouverte : l'état y part à chaque
+                    // changement de la vue. Qui s'en va est ôté à ce moment.
+                    let qui = i64::from(flux.as_raw_fd());
+                    if let Ok(mut ligne) = serde_json::to_vec(&Reponse::Fait) {
+                        ligne.push(b'\n');
+                        let _ = flux.write_all(&ligne);
+                    }
+                    let mut etat = kinesis.etat();
+                    etat.fenetres.clear();
+                    if let Ok(mut ligne) = serde_json::to_vec(&Reponse::Etat(etat)) {
+                        ligne.push(b'\n');
+                        let _ = flux.write_all(&ligne);
+                    }
+                    kinesis.souscriptions.insert(qui, flux.try_clone()?);
+                    return Ok(PostAction::Continue);
+                }
+                let reponse = match demande {
                     Ok(demande) => kinesis.repondre(demande),
                     Err(erreur) => Reponse::Erreur(format!("demande illisible : {erreur}")),
                 };
@@ -92,12 +114,39 @@ fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()
 }
 
 impl Kinesis {
+    /// Pousse l'état de la vue aux abonnés, si elle a changé depuis la
+    /// dernière fois. Un client qui ne lit pas est ôté : il lira quand il
+    /// voudra, l'état complet se demande.
+    pub fn pousser_la_vue(&mut self) {
+        if self.souscriptions.is_empty() {
+            return;
+        }
+        let vue = self.vue();
+        let vue = (vue.x.round() as i32, vue.y.round() as i32);
+        let numero = self.monde.actif();
+        let en_mouvement = self.en_mouvement();
+        // La fin du mouvement se pousse aussi : l'abonné doit voir la pose.
+        if self.derniere_vue_poussee == Some((vue, numero, en_mouvement)) {
+            return;
+        }
+        self.derniere_vue_poussee = Some((vue, numero, en_mouvement));
+        let mut etat = self.etat();
+        etat.fenetres.clear();
+        let Ok(mut ligne) = serde_json::to_vec(&Reponse::Etat(etat)) else {
+            return;
+        };
+        ligne.push(b'\n');
+        self.souscriptions
+            .retain(|_, flux| flux.write_all(&ligne).and_then(|_| flux.flush()).is_ok());
+    }
+
     fn repondre(&mut self, demande: Demande) -> Reponse {
         let fait = |resultat: Result<()>| match resultat {
             Ok(()) => Reponse::Fait,
             Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
         };
         match demande {
+            Demande::Abonner => Reponse::Fait,
             Demande::Etat => Reponse::Etat(self.etat()),
             Demande::Lancer(commande) => fait(self.lancer(&commande, Vec::new())),
             Demande::Ecran { colonne, ligne } => {

@@ -197,6 +197,7 @@ impl Kinesis {
         } else {
             self.recaler_la_souris();
         }
+        self.pousser_la_vue();
         Ok(())
     }
 

@@ -41,6 +41,9 @@ pub enum Demande {
     Bouton { code: u32, enfonce: bool },
     /// Annule le dernier changement de réglage écrit par un outil.
     Annuler,
+    /// Suit la vue : la connexion reste ouverte et l'état y part à chaque
+    /// changement de caméra ou d'écran, sans qu'on ait à demander.
+    Abonner,
     /// Écrit la base des réglages en texte dans ce fichier.
     Exporter(std::path::PathBuf),
     /// Reprend une base écrite par [`Demande::Exporter`].
