@@ -88,12 +88,19 @@ impl Oracle {
         oracle.attendre_reponse()?;
         oracle.ecouter()?;
         oracle.attendre_calme()?;
-        // Hyprland a d'abord pris la taille de sa fenêtre : on redit la nôtre.
-        oracle.demander(&format!("eval {ECRAN}"))?;
-        let etat = oracle.attendre_calme()?;
-        let ecran = &etat["ecrans"][0];
-        if (&ecran["width"], &ecran["height"]) != (&json!(1280), &json!(800)) {
-            bail!("l'écran d'Hyprland n'a pas la taille voulue : {ecran}");
+        // Hyprland a d'abord pris la taille de sa fenêtre : on redit la nôtre,
+        // et encore si la fenêtre lui redonne la sienne entre-temps.
+        let limite = Instant::now() + PATIENCE;
+        loop {
+            oracle.demander(&format!("eval {ECRAN}"))?;
+            let etat = oracle.attendre_calme()?;
+            let ecran = &etat["ecrans"][0];
+            if (&ecran["width"], &ecran["height"]) == (&json!(1280), &json!(800)) {
+                break;
+            }
+            if Instant::now() > limite {
+                bail!("l'écran d'Hyprland n'a pas la taille voulue : {ecran}");
+            }
         }
         oracle.recolter();
         Ok(oracle)
@@ -138,7 +145,8 @@ impl Oracle {
         Ok(reponse)
     }
 
-    fn json(&self, requete: &str) -> Result<Value> {
+    /// Envoie une requête, et lit sa réponse en JSON.
+    pub fn json(&self, requete: &str) -> Result<Value> {
         let reponse = self.demander(&format!("j/{requete}"))?;
         serde_json::from_str(&reponse).with_context(|| format!("réponse à {requete} : {reponse}"))
     }

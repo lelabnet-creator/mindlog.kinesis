@@ -1,0 +1,367 @@
+//! Un écran virtuel : ses fenêtres, rangées, flottantes ou en plein écran.
+
+use std::collections::HashMap;
+
+use crate::tuiles::{Coin, Refus, Regles, Tuiles, Zone};
+use crate::voisinage::{Candidate, voisine};
+use crate::{Fenetre, Marges, Point, Rect, Sens};
+
+/// Comment une fenêtre couvre son écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plein {
+    /// Tout l'écran, sans bordure.
+    Entier,
+    /// Ce que les barres laissent, avec sa bordure.
+    Maximise,
+}
+
+/// L'état d'une fenêtre sur son écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Etat {
+    Rangee,
+    Flottante,
+    Pleine(Plein),
+}
+
+/// Une fenêtre et sa place, sans la bordure.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    pub fenetre: Fenetre,
+    pub boite: Rect,
+    pub etat: Etat,
+    /// Cachée par une fenêtre en plein écran.
+    pub cachee: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Ecran {
+    zone: Zone,
+    tuiles: Tuiles,
+    /// De la plus basse à la plus haute.
+    flottantes: Vec<(Fenetre, Rect)>,
+    pleine: Option<(Fenetre, Plein)>,
+    /// De la plus ancienne active à celle qui l'est.
+    recentes: Vec<Fenetre>,
+    /// Ce que mesurait une fenêtre la dernière fois qu'elle flottait.
+    mesures: HashMap<Fenetre, (f64, f64)>,
+}
+
+impl Ecran {
+    #[must_use]
+    pub fn new(ecran: Rect, reserve: Marges, regles: &Regles) -> Self {
+        Self {
+            zone: Zone::new(ecran, reserve, regles),
+            tuiles: Tuiles::new(regles.rangement),
+            ..Self::default()
+        }
+    }
+
+    /// Refait la place, après un changement d'écran, de barres ou de réglages.
+    pub fn disposer(&mut self, ecran: Rect, reserve: Marges, regles: &Regles) {
+        self.zone = Zone::new(ecran, reserve, regles);
+        self.tuiles.ranger(&self.zone, regles);
+    }
+
+    #[must_use]
+    pub fn vide(&self) -> bool {
+        self.recentes.is_empty()
+    }
+
+    #[must_use]
+    pub fn contient(&self, fenetre: Fenetre) -> bool {
+        self.recentes.contains(&fenetre)
+    }
+
+    /// La fenêtre qui a le clavier quand l'écran l'a.
+    #[must_use]
+    pub fn active(&self) -> Option<Fenetre> {
+        self.recentes.last().copied()
+    }
+
+    #[must_use]
+    pub fn flotte(&self, fenetre: Fenetre) -> bool {
+        self.flottantes.iter().any(|(f, _)| *f == fenetre)
+    }
+
+    #[must_use]
+    pub fn pleine(&self) -> Option<(Fenetre, Plein)> {
+        self.pleine
+    }
+
+    pub fn activer(&mut self, fenetre: Fenetre) {
+        if !self.contient(fenetre) {
+            return;
+        }
+        self.recentes.retain(|f| *f != fenetre);
+        self.recentes.push(fenetre);
+    }
+
+    /// Remonte une flottante au-dessus des autres.
+    pub fn lever(&mut self, fenetre: Fenetre) {
+        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
+            let flottante = self.flottantes.remove(rang);
+            self.flottantes.push(flottante);
+        }
+    }
+
+    /// Ouvre une fenêtre rangée. `souris` choisit son côté.
+    pub fn ouvrir(&mut self, fenetre: Fenetre, souris: Point, regles: &Regles) {
+        if self.contient(fenetre) {
+            return;
+        }
+        let sur = self.active().filter(|active| !self.flotte(*active));
+        self.pleine = None;
+        self.tuiles.ouvrir(fenetre, sur, souris, &self.zone, regles);
+        self.recentes.push(fenetre);
+    }
+
+    /// Ouvre une fenêtre flottante, au milieu de l'écran.
+    pub fn ouvrir_flottante(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
+        if self.contient(fenetre) {
+            return;
+        }
+        self.flottantes
+            .push((fenetre, Rect::autour(self.zone.libre.milieu(), l, h)));
+        self.recentes.push(fenetre);
+    }
+
+    /// Ferme une fenêtre. Si elle était active, une autre le devient.
+    pub fn fermer(&mut self, fenetre: Fenetre, regles: &Regles) {
+        if !self.contient(fenetre) {
+            return;
+        }
+        let etait_active = self.active() == Some(fenetre);
+        self.recentes.retain(|f| *f != fenetre);
+        self.mesures.remove(&fenetre);
+        if self.pleine.is_some_and(|(f, _)| f == fenetre) {
+            self.pleine = None;
+        }
+        if self.flotte(fenetre) {
+            self.flottantes.retain(|(f, _)| *f != fenetre);
+            return;
+        }
+        let tuile = self.tuiles.tuile(fenetre).unwrap_or_default();
+        self.tuiles.fermer(fenetre, &self.zone, regles);
+        if etait_active && let Some(suivante) = self.tuiles.suivante(&tuile, regles) {
+            self.activer(suivante);
+        }
+    }
+
+    /// La boîte d'une fenêtre pour qui cherche sa voisine.
+    fn boite(&self, fenetre: Fenetre) -> Option<Rect> {
+        if self.pleine.is_some_and(|(f, _)| f == fenetre) {
+            return Some(self.zone.ecran);
+        }
+        Some(self.zone.etendre(&self.place(fenetre)?))
+    }
+
+    /// Sa tuile, ou sa boîte si elle flotte.
+    fn place(&self, fenetre: Fenetre) -> Option<Rect> {
+        let flottante = self.flottantes.iter().find(|(f, _)| *f == fenetre);
+        flottante
+            .map(|(_, boite)| *boite)
+            .or_else(|| self.tuiles.tuile(fenetre))
+    }
+
+    /// La fenêtre atteinte depuis l'active dans ce sens, sans quitter l'écran.
+    #[must_use]
+    pub fn voisine(&self, sens: Sens) -> Option<Fenetre> {
+        self.depuis(&self.boite(self.active()?)?, sens)
+    }
+
+    /// La fenêtre du bord opposé : celle où l'on arrive en faisant le tour.
+    /// Aucune si l'active va déjà d'un bord à l'autre.
+    #[must_use]
+    pub fn de_l_autre_bord(&self, sens: Sens) -> Option<Fenetre> {
+        let active = self.place(self.active()?)?;
+        let [gauche, haut, droite, bas] = active.bords_colles(&self.zone.ecran);
+        let traverse = if sens.vertical() {
+            haut && bas
+        } else {
+            gauche && droite
+        };
+        if traverse {
+            return None;
+        }
+        self.depuis(&self.entree(sens), sens)
+    }
+
+    /// Le bord par lequel on entre dans l'écran en allant dans ce sens.
+    fn entree(&self, sens: Sens) -> Rect {
+        let e = self.zone.ecran;
+        match sens {
+            Sens::Gauche => Rect::new(e.droite(), e.y, 1.0, e.h),
+            Sens::Droite => Rect::new(e.x - 1.0, e.y, 1.0, e.h),
+            Sens::Haut => Rect::new(e.x, e.bas(), e.l, 1.0),
+            Sens::Bas => Rect::new(e.x, e.y - 1.0, e.l, 1.0),
+        }
+    }
+
+    fn depuis(&self, depart: &Rect, sens: Sens) -> Option<Fenetre> {
+        let active = self.active()?;
+        if self.pleine.is_some() {
+            return None;
+        }
+        let candidates: Vec<_> = self
+            .recentes
+            .iter()
+            .enumerate()
+            .filter(|(_, fenetre)| **fenetre != active)
+            .filter_map(|(recence, fenetre)| {
+                Some(Candidate {
+                    fenetre: *fenetre,
+                    boite: self.boite(*fenetre)?,
+                    flottante: self.flotte(*fenetre),
+                    recence,
+                })
+            })
+            .collect();
+        voisine(depart, self.flotte(active), sens, &candidates)
+    }
+
+    /// Déplace l'active dans ce sens : une tuile change de place, une flottante
+    /// va contre le bord. Faux si une fenêtre en plein écran l'interdit.
+    pub fn deplacer(&mut self, sens: Sens, regles: &Regles) -> bool {
+        let Some(active) = self.active() else {
+            return false;
+        };
+        if self.pleine.is_some_and(|(f, _)| f == active) {
+            return false;
+        }
+        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == active) {
+            let libre = self.zone.libre.sans(regles.bordure.into());
+            match sens {
+                Sens::Gauche => boite.x = libre.x,
+                Sens::Droite => boite.x = libre.droite() - boite.l,
+                Sens::Haut => boite.y = libre.y,
+                Sens::Bas => boite.y = libre.bas() - boite.h,
+            }
+            return true;
+        }
+        let voisine = self.voisine(sens);
+        self.tuiles
+            .deplacer(active, sens, voisine, &self.zone, regles);
+        true
+    }
+
+    /// Échange l'active avec sa voisine de ce côté.
+    pub fn echanger(&mut self, sens: Sens, regles: &Regles) -> bool {
+        let (Some(active), Some(autre)) = (self.active(), self.voisine(sens)) else {
+            return false;
+        };
+        if self.flotte(active) != self.flotte(autre) {
+            return false;
+        }
+        let rang = |f| self.flottantes.iter().position(|(g, _)| *g == f);
+        if let (Some(ici), Some(la)) = (rang(active), rang(autre)) {
+            let boite = self.flottantes[ici].1;
+            self.flottantes[ici].1 = self.flottantes[la].1;
+            self.flottantes[la].1 = boite;
+        } else {
+            self.tuiles.echanger(active, autre, &self.zone, regles);
+        }
+        true
+    }
+
+    /// Agrandit l'active de `dx` et `dy` pixels, en tirant ce coin.
+    pub fn redimensionner(&mut self, (dx, dy): (f64, f64), coin: Option<Coin>, regles: &Regles) {
+        let Some(active) = self.active() else {
+            return;
+        };
+        if self.pleine.is_some_and(|(f, _)| f == active) {
+            return;
+        }
+        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == active) {
+            *boite = Rect::autour(boite.milieu(), boite.l + dx, boite.h + dy);
+            return;
+        }
+        self.tuiles
+            .redimensionner(active, (dx, dy), coin, &self.zone, regles);
+    }
+
+    /// Fait flotter l'active, ou la range. `voulue` est la taille qu'elle
+    /// demande, si elle n'a jamais flotté.
+    pub fn flotter(&mut self, voulue: (f64, f64), souris: Point, regles: &Regles) {
+        let Some(active) = self.active() else {
+            return;
+        };
+        let pleine = self.pleine.take_if(|(f, _)| *f == active);
+        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == active) {
+            let (_, boite) = self.flottantes.remove(rang);
+            self.mesures.insert(active, (boite.l, boite.h));
+            self.tuiles
+                .accueillir(active, Some(active), souris, None, &self.zone, regles);
+        } else if let Some(tuile) = self.tuiles.tuile(active) {
+            self.tuiles.fermer(active, &self.zone, regles);
+            let (mut l, mut h) = self.mesures.get(&active).copied().unwrap_or(voulue);
+            // Sinon le changement ne se verrait pas.
+            if (l - tuile.l).abs() < 5.0 && (h - tuile.h).abs() < 5.0 {
+                (l, h) = (l + 10.0, h + 10.0);
+            }
+            self.flottantes
+                .push((active, Rect::autour(tuile.milieu(), l, h)));
+        }
+        self.pleine = self.pleine.or(pleine);
+    }
+
+    /// Met l'active en plein écran, ou l'en sort si elle l'est déjà ainsi.
+    pub fn remplir(&mut self, plein: Plein) {
+        if let Some(active) = self.active() {
+            let deja = self.pleine == Some((active, plein));
+            self.pleine = (!deja).then_some((active, plein));
+        }
+    }
+
+    /// Remet une flottante au milieu de l'écran.
+    pub fn centrer(&mut self) {
+        let active = self.active();
+        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| Some(*f) == active) {
+            *boite = Rect::autour(self.zone.libre.milieu(), boite.l, boite.h);
+        }
+    }
+
+    /// Un message `hl.dsp.layout`.
+    pub fn message(&mut self, message: &str, regles: &Regles) -> Result<(), Refus> {
+        let active = self.active();
+        let a_activer = self.tuiles.message(active, message, &self.zone, regles)?;
+        if let Some(fenetre) = a_activer {
+            self.activer(fenetre);
+        }
+        Ok(())
+    }
+
+    /// Les fenêtres et leur place, de la plus basse à la plus haute.
+    #[must_use]
+    pub fn poses(&self, regles: &Regles) -> Vec<Pose> {
+        let rangees = self.tuiles.tuiles().into_iter().map(|(fenetre, tuile)| {
+            let boite = regles.contenu(&tuile, &self.zone);
+            (fenetre, boite, Etat::Rangee)
+        });
+        let flottantes = self
+            .flottantes
+            .iter()
+            .map(|(fenetre, boite)| (*fenetre, boite.au_pixel(), Etat::Flottante));
+        let mut poses: Vec<_> = rangees
+            .chain(flottantes)
+            .map(|(fenetre, boite, etat)| Pose {
+                fenetre,
+                boite,
+                etat,
+                cachee: self.pleine.is_some(),
+            })
+            .collect();
+        if let Some((pleine, plein)) = self.pleine
+            && let Some(rang) = poses.iter().position(|pose| pose.fenetre == pleine)
+        {
+            let mut pose = poses.remove(rang);
+            pose.etat = Etat::Pleine(plein);
+            pose.cachee = false;
+            pose.boite = match plein {
+                Plein::Entier => self.zone.ecran,
+                Plein::Maximise => self.zone.utile.sans(regles.bordure.into()),
+            };
+            poses.push(pose);
+        }
+        poses
+    }
+}
