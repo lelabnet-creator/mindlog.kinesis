@@ -40,7 +40,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 | MLG-758 | P8 Turso Database | fait : `crates/kinesis-base`. Reste à signaler les défauts à Turso (publication : à toi) |
 | MLG-753 | P3 Hyprland comme oracle | fait : `crates/kinesis-banc`, scénarios et traces dans `essais/` |
 | MLG-750 | SBX-7 côte à côte | fait : `cargo xtask comparer [SCENARIO]` |
-| MLG-754 | P4 état du HDR | à faire |
+| MLG-754 | P4 état du HDR | fait : GLES seul, voir `docs/HDR.md` |
 | MLG-749 | SBX-6 machine virtuelle | à faire |
 | MLG-751 | P1 session DRM sur NVIDIA | attend l'utilisateur |
 | MLG-755 | P5 mesures de référence | attend l'utilisateur |
@@ -60,3 +60,4 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **2026-12-21 — Hyprland pour oracle.** Hyprland 0.57.2 tourne dans un Kinesis sans fenêtre, enfermé par `bwrap` : ni carte d'affichage, ni bus D-Bus, ni réseau, ni dossier personnel. Deux scénarios (`tuiles`, `espaces`) sont joués deux fois à chaque essai et comparés à la trace gardée. Pour accepter une nouvelle trace, après une mise à jour d'Hyprland par exemple : `KINESIS_ACCEPTER=1 cargo test -p kinesis --test essais oracle`.
 - **Trouvé par l'oracle :** Kinesis n'offrait que `wl_compositor` 5, aquamarine exige la 6. Corrigé.
 - **2026-12-21 — côte à côte.** `cargo xtask comparer tuiles` ouvre Kinesis et Hyprland, joue le même scénario dans les deux et écrit la place des fenêtres. Kinesis n'en comprend encore que l'ouverture et la fermeture : les commandes `hl.*` arrivent avec Lua. Essayé dans un hôte sans fenêtre, pas encore dans la session réelle.
+- **2026-12-21 — HDR : GLES suffit.** Un essai garde des lumières au-delà du blanc sur la RTX 3070. Aucun des trois écrans d'ici n'est HDR : AFF-6 ne pourra pas être vérifié sans en brancher un. Détail dans `docs/HDR.md`.

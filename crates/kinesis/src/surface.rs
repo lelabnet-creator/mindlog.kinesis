@@ -181,3 +181,41 @@ fn moteur_de(carte: EGLDevice) -> Result<GlesRenderer> {
     };
     Ok(moteur)
 }
+
+#[cfg(test)]
+mod tests {
+    use smithay::backend::allocator::Fourcc;
+    use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Offscreen, Renderer};
+    use smithay::utils::{Rectangle, Transform};
+
+    use super::moteur;
+
+    /// Le HDR demande des lumières au-delà du blanc : GLES doit les garder.
+    #[test]
+    fn gles_garde_les_lumieres_au_dela_du_blanc() {
+        let mut moteur = moteur().unwrap();
+        let mut texture: super::GlesTexture = moteur
+            .create_buffer(Fourcc::Abgr16161616f, (4, 4).into())
+            .unwrap();
+        let mut tampon = moteur.bind(&mut texture).unwrap();
+        let mut image = moteur
+            .render(&mut tampon, (4, 4).into(), Transform::Normal)
+            .unwrap();
+        let couleur = Color32F::new(4.0, 0.5, 0.0, 1.0);
+        image
+            .clear(couleur, &[Rectangle::from_size((4, 4).into())])
+            .unwrap();
+        image.finish().unwrap().wait().unwrap();
+        let copie = moteur
+            .copy_framebuffer(
+                &tampon,
+                Rectangle::from_size((4, 4).into()),
+                Fourcc::Abgr16161616f,
+            )
+            .unwrap();
+        // En flottant 16 bits : 4,0 ; 0,5 ; 0 ; 1.
+        let attendu = [0x4400_u16, 0x3800, 0, 0x3c00].map(u16::to_ne_bytes);
+        let pixels = moteur.map_texture(&copie).unwrap();
+        assert_eq!(pixels[..8], *attendu.as_flattened());
+    }
+}
