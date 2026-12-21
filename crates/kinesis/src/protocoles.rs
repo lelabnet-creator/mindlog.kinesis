@@ -63,6 +63,8 @@ impl CompositorHandler for Kinesis {
             }
             self.suivre(&racine);
         }
+        self.engager_la_couche(surface);
+        self.arranger_les_couches();
         self.configurer(surface);
         self.redessiner();
     }

@@ -13,6 +13,7 @@ use kinesis_core::tuiles::Coin;
 use kinesis_core::{Case, Marges, Monde, Plan, Point as PointDuPlan};
 use kinesis_motion::Ressort;
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::desktop::LayerSurface as CouchePosee;
 use smithay::desktop::{PopupManager, Space, Window};
 use smithay::input::{Seat, SeatState, keyboard::XkbConfig};
 use smithay::output::Output;
@@ -35,6 +36,7 @@ use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::wlr_data_control::DataControlState;
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
+use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shm::ShmState;
@@ -210,6 +212,9 @@ pub struct Kinesis {
     pub controles: DataControlState,
     /// Les demandes d'activation d'une fenêtre.
     pub activation: XdgActivationState,
+    /// Les couches du bureau (barres, docks), posées sur l'écran.
+    pub couches: WlrLayerShellState,
+    pub couches_attendues: Vec<CouchePosee>,
 
     // Gardés en vie pour que leurs objets globaux restent annoncés.
     _inhibes: IdleInhibitManagerState,
@@ -334,6 +339,8 @@ impl Kinesis {
             etrangers_connus: BTreeMap::new(),
             controles,
             activation,
+            couches: WlrLayerShellState::new::<Self>(&poignee),
+            couches_attendues: Vec::new(),
             _inhibes: inhibes,
             _claviers_virtuels: claviers_virtuels,
             _pointeurs_virtuels: pointeurs_virtuels,

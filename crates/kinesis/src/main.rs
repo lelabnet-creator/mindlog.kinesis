@@ -6,6 +6,7 @@
 mod actions;
 mod annonce;
 mod configuration;
+mod couches;
 mod curseur;
 mod ecran;
 mod entrees;

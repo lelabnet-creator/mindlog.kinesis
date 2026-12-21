@@ -28,6 +28,7 @@ use crate::annonce::{self, Annonce};
 use crate::etat::Kinesis;
 use crate::fenetres::{Place, Suivie, visibles};
 use crate::{curseur, reglages};
+use smithay::desktop::LayerSurface as CouchePosee;
 
 /// Ce qu'on voit si le fond venait à manquer.
 const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
@@ -160,6 +161,7 @@ impl Kinesis {
                 .as_ref()
                 .or(self.avis.as_ref())
                 .and_then(Annonce::dessin),
+            couches: self.les_couches(),
             vue: self.vue_au_pixel(),
             echelle: self.echelle(),
         };
@@ -182,6 +184,11 @@ impl Kinesis {
         let temps = self.demarrage.elapsed();
         for fenetre in self.espace.elements() {
             fenetre.send_frame(&self.sortie, temps, Some(Duration::ZERO), |_, _| {
+                Some(self.sortie.clone())
+            });
+        }
+        for (couche, _) in &scene.couches {
+            couche.send_frame(&self.sortie, temps, Some(Duration::ZERO), |_, _| {
                 Some(self.sortie.clone())
             });
         }
@@ -213,6 +220,7 @@ impl Kinesis {
                 .as_ref()
                 .or(self.avis.as_ref())
                 .and_then(Annonce::dessin),
+            couches: self.les_couches(),
             vue: self.vue_au_pixel(),
             echelle,
         };
@@ -242,6 +250,8 @@ struct Scene<'a> {
     fenetres: &'a [Suivie],
     fond: &'a Fond,
     annonce: Option<&'a annonce::Dessin>,
+    /// Les couches du bureau, fixes devant la vue.
+    couches: Vec<(CouchePosee, Rectangle<i32, Logical>)>,
     vue: Point<i32, Physical>,
     echelle: f64,
 }
@@ -265,6 +275,19 @@ impl Scene<'_> {
         }
         for (suivie, place) in visibles(self.espace, self.fenetres) {
             self.fenetre(moteur, suivie, place, &mut elements);
+        }
+        // Une couche est fixe à l'écran : sans l'écart de la vue.
+        for (couche, place) in &self.couches {
+            elements.extend(render_elements_from_surface_tree::<_, Element>(
+                moteur,
+                couche.wl_surface(),
+                place
+                    .loc
+                    .to_physical_precise_round(Scale::from(self.echelle)),
+                Scale::from(self.echelle),
+                1.0,
+                Kind::Unspecified,
+            ));
         }
         elements.push(Element::from(self.fond.element.clone()));
         elements

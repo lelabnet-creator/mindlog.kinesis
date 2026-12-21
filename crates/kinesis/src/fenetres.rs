@@ -806,11 +806,12 @@ impl Kinesis {
         self.redessiner();
     }
 
-    /// Le clavier va à la fenêtre active, au verrou s'il y en a un, sauf si un
-    /// menu ouvert le tient.
+    /// Le clavier va à la fenêtre active, au verrou ou à une couche qui le
+    /// veut avant, sauf si un menu ouvert le tient.
     pub fn accorder_le_clavier(&mut self) {
         let surface = self
             .surface_verrou()
+            .or_else(|| self.couche_qui_veut_le_clavier())
             .or_else(|| self.active().and_then(|suivie| suivie.surface().cloned()));
         if let Some(clavier) = self.siege.get_keyboard()
             && !clavier.is_grabbed()

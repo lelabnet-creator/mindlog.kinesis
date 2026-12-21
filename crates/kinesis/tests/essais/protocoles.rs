@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::{GlobalList, GlobalListContents};
 use wayland_client::protocol::{
-    wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_surface,
+    wl_buffer, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -32,6 +33,7 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_device_v1, zwlr_data_control_manager_v1, zwlr_data_control_offer_v1,
     zwlr_data_control_source_v1,
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1, zwlr_virtual_pointer_v1,
 };
@@ -52,12 +54,20 @@ enum Dit {
     Inactif,
     Verrouille,
     Deverrouille,
-    VerrouConfigure { largeur: u32, hauteur: u32 },
+    VerrouConfigure {
+        largeur: u32,
+        hauteur: u32,
+    },
     Fenetre(String),
     FenetreRenommee(String),
     FenetreFermee,
     Proposee(Vec<String>),
     Jeton(String),
+    CoucheConfigure {
+        serie: u32,
+        largeur: u32,
+        hauteur: u32,
+    },
 }
 
 /// Un client qui parle les services du bureau.
@@ -93,6 +103,9 @@ struct Etat {
     appareil: Option<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1>,
     clavier: Option<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
     pointeur: Option<zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1>,
+    /// Le matériel du dessin : la couche s'y montre.
+    shm: wl_shm::WlShm,
+    serie_couche: Option<u32>,
 }
 
 impl Sujet {
@@ -106,6 +119,7 @@ impl Sujet {
         let siege: wl_seat::WlSeat = objets.bind(&poignee, 1..=9, ()).unwrap();
         let sortie: wl_output::WlOutput = objets.bind(&poignee, 1..=4, ()).unwrap();
         let surface = compositeur.create_surface(&poignee, ());
+        let shm: wl_shm::WlShm = objets.bind(&poignee, 1..=1, ()).unwrap();
         let etat = Etat {
             poignee: poignee.clone(),
             objets,
@@ -125,6 +139,8 @@ impl Sujet {
             appareil: None,
             clavier: None,
             pointeur: None,
+            shm,
+            serie_couche: None,
         };
         let mut sujet = Self { file, etat };
         sujet.tour();
@@ -280,6 +296,49 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
+    /// Une barre de layer-shell, de cette hauteur, ancrée en haut.
+    fn couche(&mut self, hauteur: u32, teinte: [u8; 3]) {
+        let Self { file, etat } = self;
+        let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 = etat.gale(1..=4);
+        let surface = etat.compositeur.create_surface(&etat.poignee, ());
+        let couche = manager.get_layer_surface(
+            &surface,
+            Some(&etat.sortie),
+            zwlr_layer_shell_v1::Layer::Top,
+            "essai".into(),
+            &etat.poignee,
+            (),
+        );
+        use zwlr_layer_surface_v1::Anchor;
+        couche.set_anchor(Anchor::Top.union(Anchor::Left).union(Anchor::Right));
+        couche.set_size(0, hauteur);
+        couche.set_exclusive_zone(hauteur as i32);
+        surface.commit();
+        file.roundtrip(etat).unwrap();
+        let Some(serie) = etat.serie_couche else {
+            panic!("pas de configuration pour la couche");
+        };
+        couche.ack_configure(serie);
+        // Elle se montre : un aplat de la teinte voulue.
+        let (fichier, taille, mouvement) = aplat(1280, hauteur, teinte);
+        let reserve: wl_shm_pool::WlShmPool =
+            etat.shm
+                .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
+        let tampon: wl_buffer::WlBuffer = reserve.create_buffer(
+            0,
+            1280,
+            hauteur as i32,
+            1280 * 4,
+            wl_shm::Format::Argb8888,
+            &etat.poignee,
+            (),
+        );
+        surface.attach(Some(&tampon), 0, 0);
+        surface.commit();
+        let _ = mouvement;
+        file.roundtrip(etat).unwrap();
+    }
+
     /// Un jeton d'activation tout neuf.
     fn jeton(&mut self) -> String {
         {
@@ -318,6 +377,27 @@ impl Etat {
     {
         self.objets.bind(&self.poignee, version, ()).unwrap()
     }
+}
+
+/// Un aplat de teinte, en ARGB8888, écrit dans un fichier sans nom : la
+/// surface de la couche s'y montre. Rend le fichier, sa taille et la place du
+/// contenu.
+fn aplat(largeur: u32, hauteur: u32, teinte: [u8; 3]) -> (File, usize, ()) {
+    let mut pixels = vec![0u8; (largeur * hauteur * 4) as usize];
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        // ARGB8888 se lit en petits bouts : bleu, vert, rouge, opaque.
+        *pixel = [teinte[2], teinte[1], teinte[0], 255];
+    }
+    let chemin = chemin_sans_nom();
+    let mut fichier = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&chemin)
+        .unwrap();
+    fichier.write_all(&pixels).unwrap();
+    std::fs::remove_file(&chemin).unwrap();
+    (fichier, pixels.len(), ())
 }
 
 /// Une carte de touches valable, écrite dans un fichier sans nom.
@@ -682,6 +762,31 @@ impl Dispatch<zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, ()> for Etat {
     }
 }
 
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        evenement: zwlr_layer_surface_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = evenement
+        {
+            etat.serie_couche = Some(serial);
+            etat.dits.push(Dit::CoucheConfigure {
+                serie: serial,
+                largeur: width,
+                hauteur: height,
+            });
+        }
+    }
+}
+
 impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for Etat {
     fn event(
         etat: &mut Self,
@@ -712,3 +817,29 @@ delegate_noop!(Etat: ignore zwlr_data_control_source_v1::ZwlrDataControlSourceV1
 delegate_noop!(Etat: ignore zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1);
 delegate_noop!(Etat: ignore zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1);
 delegate_noop!(Etat: ignore xdg_activation_v1::XdgActivationV1);
+delegate_noop!(Etat: ignore wl_shm::WlShm);
+delegate_noop!(Etat: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(Etat: ignore wl_buffer::WlBuffer);
+delegate_noop!(Etat: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+
+/// Une couche de layer-shell se pose en haut de l'écran et s'y dessine.
+#[test]
+fn une_couche_se_pose_et_se_dessine() {
+    let banc = Banc::avec("1280x800", CONFIG);
+    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
+    sujet.couche(40, [255, 40, 40]);
+    attendre("la couche configurée", || {
+        sujet.dit(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 40, .. }))
+    });
+    // Le rouge se voit en haut de l'écran, et rien au-dessous de la barre.
+    attendre("la barre rouge posée", || {
+        let image = banc.capture();
+        image.pixel(10, 10) == [255, 40, 40]
+    });
+    let image = banc.capture();
+    assert_ne!(
+        image.pixel(10, 100),
+        [255, 40, 40],
+        "la couche couvre plus que sa place"
+    );
+}
