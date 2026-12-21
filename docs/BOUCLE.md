@@ -20,8 +20,9 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Ce qui attend l'utilisateur
 
-- **P1 (MLG-751), P5 (MLG-755) :** une console libre, la mise en veille et des mesures sur la vraie session.
-- **P6 (MLG-756) :** publier le fork de Smithay. Le travail local, lui, peut avancer.
+- **P1 (MLG-751) :** Ctrl + Alt + F3, se connecter, `cargo xtask session`. L'essai s'arrête seul après 30 secondes ; le journal est dans `target/session.log`.
+- **P5 (MLG-755) :** des mesures sur la vraie session, dont la mise en veille.
+- **Turso (MLG-758) :** signaler en amont les trois défauts contournés, décrits dans le journal.
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
 
 ## File du lot 0
