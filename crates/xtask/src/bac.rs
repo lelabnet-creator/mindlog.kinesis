@@ -135,6 +135,7 @@ fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
         .current_dir(dossier.join("maison"))
         .env("WAYLAND_DISPLAY", hote)
         .env("KINESIS_TERMINAL", TERMINAL)
+        .env("KINESIS_REGLAGES", racine.join("reglages.toml"))
         .env("XDG_RUNTIME_DIR", dossier.join("session"))
         .env("HOME", dossier.join("maison"))
         .env("XDG_CONFIG_HOME", dossier.join("config"))

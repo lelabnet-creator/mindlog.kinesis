@@ -607,10 +607,14 @@ dependencies = [
  "kinesis-ipc",
  "kinesis-motion",
  "png",
+ "serde",
  "serde_json",
  "smithay",
+ "toml",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

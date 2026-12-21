@@ -20,6 +20,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 
 use crate::etat::Kinesis;
+use crate::reglages;
 
 /// Ce qu'on voit si le fond venait à manquer.
 const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
@@ -46,6 +47,13 @@ impl Fond {
                     UniformName::new("echelle", UniformType::_1f),
                     UniformName::new("pas", UniformType::_2f),
                     UniformName::new("cadre", UniformType::_2f),
+                    UniformName::new("haut", UniformType::_3f),
+                    UniformName::new("bas", UniformType::_3f),
+                    UniformName::new("lointains", UniformType::_3f),
+                    UniformName::new("proches", UniformType::_3f),
+                    UniformName::new("contour_couleur", UniformType::_3f),
+                    UniformName::new("contour_force", UniformType::_1f),
+                    UniformName::new("parallaxe", UniformType::_1f),
                 ],
             )
             .context("shader du fond")?;
@@ -63,6 +71,11 @@ impl Fond {
         })
     }
 
+    /// Fait redessiner le fond à la prochaine image.
+    pub fn oublier(&mut self) {
+        self.dessine = None;
+    }
+
     /// Suit la vue. L'élément n'est touché que si elle a bougé : sans cela,
     /// chaque lettre tapée ferait redessiner tout le fond.
     fn suivre(
@@ -71,6 +84,7 @@ impl Fond {
         taille: Size<i32, Logical>,
         echelle: f64,
         ecart: f64,
+        teintes: &reglages::Fond,
     ) {
         if self.dessine == Some((vue, taille)) {
             return;
@@ -85,6 +99,13 @@ impl Fond {
             Uniform::new("echelle", echelle as f32),
             Uniform::new("pas", [cadre[0] + ecart, cadre[1] + ecart]),
             Uniform::new("cadre", cadre),
+            Uniform::new("haut", teintes.haut.0),
+            Uniform::new("bas", teintes.bas.0),
+            Uniform::new("lointains", teintes.points_lointains.0),
+            Uniform::new("proches", teintes.points_proches.0),
+            Uniform::new("contour_couleur", teintes.contour.0),
+            Uniform::new("contour_force", teintes.force_contour),
+            Uniform::new("parallaxe", teintes.parallaxe),
         ]);
     }
 }
@@ -96,8 +117,13 @@ impl Kinesis {
         self.espace.map_output(&self.sortie, vue);
         let plan = self.plan();
         let echelle = self.sortie.current_scale().fractional_scale();
-        self.fond
-            .suivre(vue, self.taille_vue(), echelle, plan.ecart);
+        self.fond.suivre(
+            vue,
+            self.taille_vue(),
+            echelle,
+            plan.ecart,
+            &self.reglages.fond,
+        );
     }
 
     /// Rend une image dans la fenêtre hôte.
@@ -108,19 +134,16 @@ impl Kinesis {
         // L'image entière à chaque fois : importer la texture d'un client change
         // de contexte graphique, et l'âge du tampon de la fenêtre n'est alors
         // plus lisible. La session réelle (DRM) tiendra ses propres âges.
-        let degats = {
-            let (moteur, mut tampon) = self.surface.bind()?;
-            let elements = elements(moteur, &self.espace, &self.sortie, &self.fond)?;
-            let rendu = self
-                .degats
-                .render_output(moteur, &mut tampon, 0, &elements, VIDE)
+        let (espace, sortie, fond, suivi) =
+            (&self.espace, &self.sortie, &self.fond, &mut self.degats);
+        let change = self.surface.dessiner(|moteur, tampon| {
+            let elements = elements(moteur, espace, sortie, fond)?;
+            let rendu = suivi
+                .render_output(moteur, tampon, 0, &elements, VIDE)
                 .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
-            rendu.damage.cloned()
-        };
-        if let Some(degats) = degats {
-            self.surface.submit(Some(&degats))?;
-            self.images += 1;
-        }
+            Ok(rendu.damage.cloned())
+        })?;
+        self.images += u64::from(change);
 
         let temps = self.demarrage.elapsed();
         for fenetre in self.espace.elements() {
@@ -141,11 +164,11 @@ impl Kinesis {
             self.redessiner();
         }
         self.cadrer();
-        let taille = self.surface.window_size();
+        let taille = self.surface.taille();
         let echelle = self.sortie.current_scale().fractional_scale();
         let tampon_taille = (taille.w, taille.h).into();
 
-        let moteur = self.surface.renderer();
+        let moteur = self.surface.moteur();
         let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, tampon_taille)?;
         let elements = elements(moteur, &self.espace, &self.sortie, &self.fond)?;
         let mut suivi = OutputDamageTracker::new(taille, echelle, Transform::Normal);

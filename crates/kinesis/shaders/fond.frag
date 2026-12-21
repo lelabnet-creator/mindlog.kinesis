@@ -9,6 +9,13 @@ uniform vec2 camera;    // coin haut gauche de la vue, en pixels logiques
 uniform float echelle;  // pixels physiques par pixel logique
 uniform vec2 pas;       // d'une case à la suivante
 uniform vec2 cadre;     // taille d'une case
+uniform vec3 haut;
+uniform vec3 bas;
+uniform vec3 lointains;
+uniform vec3 proches;
+uniform vec3 contour_couleur;
+uniform float contour_force;
+uniform float parallaxe;
 
 // Intensité d'un semis de points espacés de `maille`.
 float points(vec2 p, float maille, float rayon) {
@@ -26,16 +33,10 @@ float contour(vec2 p) {
 
 void main() {
     vec2 ecran = v_coords * size / echelle;
-    vec3 graphite = mix(vec3(0.062, 0.070, 0.078), vec3(0.040, 0.046, 0.054), v_coords.y);
-    vec3 menthe = vec3(0.45, 0.93, 0.76);
-
-    float loin = points(ecran + camera * 0.45, 64.0, 1.0);
+    float loin = points(ecran + camera * parallaxe, 64.0, 1.0);
     float pres = points(ecran + camera, 40.0, 1.2);
-    float cases = contour(ecran + camera);
 
-    vec3 couleur = graphite;
-    couleur += vec3(0.055, 0.070, 0.080) * loin;
-    couleur += vec3(0.095, 0.110, 0.120) * pres;
-    couleur = mix(couleur, menthe, cases * 0.30);
+    vec3 couleur = mix(haut, bas, v_coords.y) + lointains * loin + proches * pres;
+    couleur = mix(couleur, contour_couleur, contour(ecran + camera) * contour_force);
     gl_FragColor = vec4(couleur, 1.0) * alpha;
 }

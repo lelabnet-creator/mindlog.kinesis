@@ -1,0 +1,51 @@
+# La boucle de réalisation
+
+Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critères sont dans [ATTENDUS.md](ATTENDUS.md) ; ce fichier dit comment avancer et où on en est.
+
+## Un tour
+
+1. Prendre le premier ticket ouvert de la file ci-dessous dont les dépendances sont faites.
+2. Le réaliser avec le moins de code possible. Un critère « Fait quand » devient un test ou une vérification rejouable.
+3. Passer `scripts/verifier.sh`, puis vérifier dans le bac à sable (`cargo xtask sandbox`, `msg`, `capture`) et regarder la capture.
+4. Commiter sur la branche du lot, en citant le ticket.
+5. Noter l'avancement ici : résultat, mesures, ce qui manque. Avancer l'état du ticket dans Plane.
+6. Enchaîner. Deux échecs de suite sur le même point : écrire le blocage ici et passer au ticket suivant.
+
+## Limites
+
+- Aucun `push`, aucune publication, aucune installation de paquet système.
+- Jamais le démon hyprdesk, la configuration Hyprland ni la session de l'utilisateur : lecture seule. Le bac s'ouvre peu de temps et se referme après chaque essai.
+- Dans `LeLab-infra`, seul `backlogs/mlg-kinesis.json` change, sans commit : une autre session y travaille.
+- Rien de déclaré fait sans l'avoir vu marcher. Un écart au critère s'écrit tel quel.
+
+## Ce qui attend l'utilisateur
+
+- **P1 (MLG-751), P5 (MLG-755) :** une console libre, la mise en veille et des mesures sur la vraie session.
+- **P6 (MLG-756) :** publier le fork de Smithay. Le travail local, lui, peut avancer.
+- **Sensation du déplacement :** elle ne se juge qu'à la main.
+
+## File du lot 0
+
+| Ticket | Attendu | État |
+|---|---|---|
+| MLG-743 | BAS-1 dépôt et contrôles | fait, sauf `cargo deny` (non installé) |
+| MLG-744 | SBX-1 bac en fenêtre | fait : terminal en 0,7 s |
+| MLG-745 | SBX-2 isolation | fait, par l'environnement seulement |
+| MLG-746 | SBX-3 relance automatique | fait : 3,5 s |
+| MLG-747 | SBX-4 réglage à chaud | fait : `reglages.toml`, relu en 0,2 s au plus |
+| MLG-748 | SBX-5 captures et pilotage | fait : `tests/espace.rs` compare à `tests/references/` |
+| MLG-757 | P7 Lua en Rust pur | à faire |
+| MLG-752 | P2 configuration Hyprland chargée | à faire, après P7 |
+| MLG-756 | P6 Smithay sans C | à faire |
+| MLG-758 | P8 Turso Database | à faire |
+| MLG-753 | P3 Hyprland comme oracle | à faire |
+| MLG-750 | SBX-7 côte à côte | à faire, après P3 |
+| MLG-754 | P4 état du HDR | à faire |
+| MLG-749 | SBX-6 machine virtuelle | à faire |
+| MLG-751 | P1 session DRM sur NVIDIA | attend l'utilisateur |
+| MLG-755 | P5 mesures de référence | attend l'utilisateur |
+
+## Journal
+
+- **2026-12-21 — socle.** Bac à sable, cases, caméra, pilotage. Il reste deux liens C : `libxkbcommon` et `libdl` (par `winit`).
+- **2026-12-21 — réglage à chaud et banc d'essai.** Kinesis tourne aussi sans fenêtre (`--sans-fenetre 1280x800`) : sept essais avec un vrai client Wayland en 2,2 s, sans rien ouvrir à l'écran. Une image de référence garde le rendu. Au repos, aucune image n'est rendue en une seconde.

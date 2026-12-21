@@ -10,8 +10,6 @@ use anyhow::{Context, Result};
 use kinesis_core::{Case, Plan, Point as PointDuPlan};
 use kinesis_motion::Ressort;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::backend::winit::WinitGraphicsBackend;
 use smithay::desktop::{PopupManager, Space, Window, WindowSurfaceType};
 use smithay::input::{Seat, SeatState, keyboard::XkbConfig};
 use smithay::output::Output;
@@ -35,12 +33,9 @@ use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
 use tracing::{info, warn};
 
+use crate::reglages::Reglages;
 use crate::rendu::Fond;
-
-/// Vivacité du glissement d'un écran à l'autre, en rad/s.
-const RAIDEUR: f64 = 13.0;
-/// Vide entre deux cases du plan, en pixels logiques.
-const ECART: f64 = 120.0;
+use crate::surface::Surface;
 
 /// Un déplacement de la vue à la souris, bouton tenu.
 pub struct Glisse {
@@ -60,13 +55,14 @@ pub struct Kinesis {
     programmes: Vec<Child>,
 
     // Rendu.
-    pub surface: WinitGraphicsBackend<GlesRenderer>,
+    pub surface: Surface,
     pub sortie: Output,
     pub degats: OutputDamageTracker,
     pub fond: Fond,
     pub images: u64,
 
     // L'espace.
+    pub reglages: Reglages,
     pub espace: Space<Window>,
     /// Fenêtres qui n'ont encore rien montré : leur taille n'est pas connue.
     pub a_centrer: Vec<Window>,
@@ -97,13 +93,16 @@ impl Kinesis {
     pub fn new(
         boucle: &EventLoop<'static, Self>,
         affichage: Display<Self>,
-        mut surface: WinitGraphicsBackend<GlesRenderer>,
+        mut surface: Surface,
     ) -> Result<Self> {
         let poignee = affichage.handle();
         let sortie = crate::fenetre::sortie(&poignee, &surface);
         let degats = OutputDamageTracker::from_output(&sortie);
-        let fond = Fond::new(surface.renderer())?;
+        let fond = Fond::new(surface.moteur())?;
         let (dmabuf, dmabuf_global) = crate::fenetre::dmabuf(&poignee, &mut surface)?;
+
+        let reglages = Reglages::default();
+        let ressort = Ressort::immobile(0.0, reglages.mouvement.raideur);
 
         let mut sieges = SeatState::new();
         let mut siege = sieges.new_wl_seat(&poignee, "kinesis");
@@ -135,7 +134,8 @@ impl Kinesis {
             a_centrer: Vec::new(),
             menus: PopupManager::default(),
             case: Case::default(),
-            camera: [Ressort::immobile(0.0, RAIDEUR); 2],
+            reglages,
+            camera: [ressort; 2],
             derniere_image: None,
             glisse: None,
             compositeur: CompositorState::new::<Self>(&poignee),
@@ -157,7 +157,7 @@ impl Kinesis {
 
     /// Demande une image. Sans appel, rien n'est rendu.
     pub fn redessiner(&self) {
-        self.surface.window().request_redraw();
+        self.surface.redessiner();
     }
 
     /// Lance un programme comme client de Kinesis, et de lui seul.
@@ -194,7 +194,7 @@ impl Kinesis {
         Plan {
             largeur: f64::from(taille.w),
             hauteur: f64::from(taille.h),
-            ecart: ECART,
+            ecart: self.reglages.espace.ecart,
         }
     }
 
@@ -206,6 +206,16 @@ impl Kinesis {
             self.camera[1].position.round() as i32,
         )
             .into()
+    }
+
+    /// Applique de nouveaux réglages sans rien interrompre.
+    pub fn regler(&mut self, reglages: Reglages) {
+        self.reglages = reglages;
+        for ressort in &mut self.camera {
+            ressort.raideur = self.reglages.mouvement.raideur;
+        }
+        self.fond.oublier();
+        self.aller(self.case);
     }
 
     /// Mène la vue à un écran, en glissant depuis là où elle est.
@@ -220,7 +230,8 @@ impl Kinesis {
 
     /// Relâche la vue : elle rejoint l'écran vers lequel son élan la porte.
     pub fn relacher(&mut self, vitesse: (f64, f64)) {
-        let portee = |ressort: &Ressort, v: f64| ressort.position + v * 0.18;
+        let elan = self.reglages.mouvement.elan;
+        let portee = |ressort: &Ressort, v: f64| ressort.position + v * elan;
         let vise = PointDuPlan {
             x: portee(&self.camera[0], vitesse.0),
             y: portee(&self.camera[1], vitesse.1),

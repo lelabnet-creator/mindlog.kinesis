@@ -10,11 +10,11 @@ use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::reexports::winit::platform::wayland::WindowAttributesWayland;
 use smithay::reexports::winit::{dpi::LogicalSize, window::WindowAttributes};
-use smithay::utils::Transform;
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufState};
 use tracing::{error, warn};
 
 use crate::etat::Kinesis;
+use crate::surface::Surface;
 
 /// Ouvre la fenêtre et son contexte graphique.
 pub fn ouvrir() -> Result<(WinitGraphicsBackend<GlesRenderer>, WinitEventLoop)> {
@@ -29,7 +29,7 @@ pub fn ouvrir() -> Result<(WinitGraphicsBackend<GlesRenderer>, WinitEventLoop)> 
 }
 
 /// La sortie Wayland que voient les clients : la fenêtre hôte.
-pub fn sortie(affichage: &DisplayHandle, surface: &WinitGraphicsBackend<GlesRenderer>) -> Output {
+pub fn sortie(affichage: &DisplayHandle, surface: &Surface) -> Output {
     let sortie = Output::new(
         "KINESIS-1".into(),
         PhysicalProperties {
@@ -42,13 +42,13 @@ pub fn sortie(affichage: &DisplayHandle, surface: &WinitGraphicsBackend<GlesRend
     );
     let _ = sortie.create_global::<Kinesis>(affichage);
     let mode = Mode {
-        size: surface.window_size(),
+        size: surface.taille(),
         refresh: 60_000,
     };
     sortie.change_current_state(
         Some(mode),
-        Some(Transform::Flipped180),
-        Some(Scale::Fractional(surface.scale_factor())),
+        Some(surface.sens()),
+        Some(Scale::Fractional(surface.echelle())),
         Some((0, 0).into()),
     );
     sortie.set_preferred(mode);
@@ -58,10 +58,10 @@ pub fn sortie(affichage: &DisplayHandle, surface: &WinitGraphicsBackend<GlesRend
 /// Le partage de textures entre clients et compositeur, sans copie.
 pub fn dmabuf(
     affichage: &DisplayHandle,
-    surface: &mut WinitGraphicsBackend<GlesRenderer>,
+    surface: &mut Surface,
 ) -> Result<(DmabufState, DmabufGlobal)> {
-    let formats = surface.renderer().dmabuf_formats();
-    let noeud = EGLDevice::device_for_display(surface.renderer().egl_context().display())
+    let formats = surface.moteur().dmabuf_formats();
+    let noeud = EGLDevice::device_for_display(surface.moteur().egl_context().display())
         .and_then(|carte| carte.try_get_render_node());
     let mut etat = DmabufState::new();
     let global = if let Ok(Some(noeud)) = noeud {

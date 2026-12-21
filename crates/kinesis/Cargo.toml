@@ -13,10 +13,16 @@ kinesis-core.workspace = true
 kinesis-ipc.workspace = true
 kinesis-motion.workspace = true
 png.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 smithay.workspace = true
+toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+wayland-client.workspace = true
+wayland-protocols.workspace = true
 
 [lints]
 workspace = true

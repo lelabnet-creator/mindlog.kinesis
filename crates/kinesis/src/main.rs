@@ -8,24 +8,35 @@ mod etat;
 mod fenetre;
 mod pilotage;
 mod protocoles;
+mod reglages;
 mod rendu;
+mod surface;
 
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use kinesis_ipc::{Demande, Reponse};
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
+use smithay::utils::{Physical, Size};
+
+use crate::surface::Surface;
 
 const USAGE: &str = "\
-usage : kinesis [--lancer PROGRAMME]...
+usage : kinesis [--sans-fenetre LARGEURxHAUTEUR] [--lancer PROGRAMME]...
         kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...";
 
 fn main() -> Result<()> {
     let mut arguments = std::env::args().skip(1);
     let mut programmes = Vec::new();
+    let mut taille = None;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "msg" => return message(&arguments.collect::<Vec<_>>()),
+            "--sans-fenetre" => {
+                let texte = arguments.next().context(USAGE)?;
+                let (largeur, hauteur) = texte.split_once('x').context(USAGE)?;
+                taille = Some((largeur.parse()?, hauteur.parse()?).into());
+            }
             "--lancer" => {
                 let ligne = arguments.next().context(USAGE)?;
                 programmes.push(ligne.split_whitespace().map(str::to_owned).collect());
@@ -37,11 +48,12 @@ fn main() -> Result<()> {
             autre => bail!("argument inconnu : {autre}\n{USAGE}"),
         }
     }
-    composer(programmes)
+    composer(programmes, taille)
 }
 
-/// Fait tourner le compositeur jusqu'à sa fermeture.
-fn composer(programmes: Vec<Vec<String>>) -> Result<()> {
+/// Fait tourner le compositeur jusqu'à sa fermeture : dans une fenêtre, ou en
+/// mémoire si une taille est donnée.
+fn composer(programmes: Vec<Vec<String>>, taille: Option<Size<i32, Physical>>) -> Result<()> {
     let filtre = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,kinesis=info"));
     tracing_subscriber::fmt()
@@ -51,9 +63,18 @@ fn composer(programmes: Vec<Vec<String>>) -> Result<()> {
 
     let mut boucle: EventLoop<etat::Kinesis> = EventLoop::try_new()?;
     let affichage: Display<etat::Kinesis> = Display::new()?;
-    let (surface, evenements) = fenetre::ouvrir()?;
+    let (surface, evenements) = match taille {
+        Some(taille) => (Surface::en_memoire(&boucle, taille)?, None),
+        None => {
+            let (fenetre, evenements) = fenetre::ouvrir()?;
+            (Surface::Fenetre(Box::new(fenetre)), Some(evenements))
+        }
+    };
     let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface)?;
-    fenetre::brancher(&boucle, evenements)?;
+    if let Some(evenements) = evenements {
+        fenetre::brancher(&boucle, evenements)?;
+    }
+    reglages::surveiller(&boucle)?;
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
     for programme in &programmes {
         kinesis.lancer(programme)?;

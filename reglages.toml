@@ -1,0 +1,18 @@
+# Les réglages de Kinesis dans le bac à sable. Enregistrer suffit : ils
+# prennent effet à l'image suivante, sans recompiler ni relancer.
+
+[mouvement]
+raideur = 13.0   # vivacité du glissement d'un écran à l'autre (rad/s)
+elan = 0.18      # part de la vitesse qui porte la vue après un lancer (s)
+
+[espace]
+ecart = 120.0    # vide entre deux écrans virtuels (pixels logiques)
+
+[fond]
+haut = "#101214"
+bas = "#0a0c0e"
+points_lointains = "#0e1214"   # ajoutés au fond
+points_proches = "#181c1f"     # ajoutés au fond
+contour = "#73edc2"            # contour des écrans virtuels
+force_contour = 0.30
+parallaxe = 0.45               # vitesse de la couche lointaine (1 = comme la proche)

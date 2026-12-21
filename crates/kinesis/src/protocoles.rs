@@ -198,7 +198,7 @@ impl DmabufHandler for Kinesis {
 
     fn dmabuf_imported(&mut self, global: &DmabufGlobal, dmabuf: Dmabuf, retour: ImportNotifier) {
         if *global == self.dmabuf_global
-            && self.surface.renderer().import_dmabuf(&dmabuf, None).is_ok()
+            && self.surface.moteur().import_dmabuf(&dmabuf, None).is_ok()
         {
             let _ = retour.successful::<Self>();
         } else {
@@ -226,12 +226,7 @@ impl SeatHandler for Kinesis {
     }
 
     fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
-        // Imbriqué, c'est la session hôte qui dessine le curseur.
-        let fenetre = self.surface.window();
-        fenetre.set_cursor_visible(!matches!(image, CursorImageStatus::Hidden));
-        if let CursorImageStatus::Named(forme) = image {
-            fenetre.set_cursor(forme.into());
-        }
+        self.surface.curseur(image);
     }
 
     fn focus_changed(&mut self, siege: &Seat<Self>, surface: Option<&WlSurface>) {
