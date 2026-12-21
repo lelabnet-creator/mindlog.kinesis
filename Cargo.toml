@@ -26,6 +26,7 @@ publish = false
 
 [workspace.dependencies]
 kinesis-core = { path = "crates/kinesis-core", version = "0.1.0" }
+kinesis-base = { path = "crates/kinesis-base", version = "0.1.0" }
 kinesis-banc = { path = "crates/kinesis-banc", version = "0.1.0" }
 kinesis-config = { path = "crates/kinesis-config", version = "0.1.0" }
 kinesis-motion = { path = "crates/kinesis-motion", version = "0.1.0" }

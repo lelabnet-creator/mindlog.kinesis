@@ -641,6 +641,7 @@ impl Hote for Vivant<'_> {
             }
         }
         avis.extend(self.kinesis.suivre_la_configuration(&avant));
+        crate::base::persister(self.kinesis, &avant);
         if let Some(evaluation) = &mut self.evaluation {
             evaluation.fautes.extend(fautes);
             evaluation.avis.extend(avis);

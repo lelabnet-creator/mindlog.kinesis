@@ -1260,6 +1260,7 @@ dependencies = [
  "calloop-wayland-source",
  "evdev",
  "kinesis-banc",
+ "kinesis-base",
  "kinesis-config",
  "kinesis-core",
  "kinesis-ipc",

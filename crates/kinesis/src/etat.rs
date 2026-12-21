@@ -225,6 +225,8 @@ pub struct Kinesis {
     pub espaces_wlr: crate::etrangers::Espaces,
     /// Ce que les clients de la gestion d'écrans wlr en voient.
     pub gestion_ecran: crate::etrangers::Germecran,
+    /// La base des réglages que les outils écrivent, s'il y en a une.
+    pub base: Option<kinesis_base::Base>,
 
     // Gardés en vie pour que leurs objets globaux restent annoncés.
     _inhibes: IdleInhibitManagerState,
@@ -356,6 +358,7 @@ impl Kinesis {
             etranges_wlr: Default::default(),
             espaces_wlr: Default::default(),
             gestion_ecran: Default::default(),
+            base: None,
             _inhibes: inhibes,
             _claviers_virtuels: claviers_virtuels,
             _pointeurs_virtuels: pointeurs_virtuels,

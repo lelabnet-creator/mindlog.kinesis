@@ -116,6 +116,21 @@ impl Base {
         Ok(valeur.and_then(Value::to_text).map(str::to_owned))
     }
 
+    /// Toutes les lignes, dans l'ordre de la base.
+    pub fn lignes(&self) -> Resultat<Vec<(String, String)>> {
+        let mut requete = self.connexion.prepare("SELECT cle, valeur FROM reglage")?;
+        let lignes = requete.run_collect_rows()?;
+        Ok(lignes
+            .iter()
+            .filter_map(|ligne| {
+                Some((
+                    ligne.first()?.to_text()?.to_owned(),
+                    ligne.get(1)?.to_text()?.to_owned(),
+                ))
+            })
+            .collect())
+    }
+
     /// Écrit des réglages : tous, ou aucun. Au retour, ils sont sur le disque.
     pub fn ecrire(&self, reglages: &[(&str, &str)]) -> Resultat<()> {
         self.ensemble(|| {

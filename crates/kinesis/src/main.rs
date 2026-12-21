@@ -5,6 +5,7 @@
 
 mod actions;
 mod annonce;
+mod base;
 mod configuration;
 mod couches;
 mod curseur;
@@ -170,6 +171,8 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     etrangers::poser_les_espaces(&kinesis.affichage);
     etrangers::poser_la_gestion_ecran(&kinesis.affichage);
     configuration::surveiller(&boucle, &mut kinesis)?;
+    base::ouvrir(&mut kinesis);
+    base::reappliquer(&mut kinesis);
     for programme in &programmes {
         kinesis.lancer(programme, Vec::new())?;
     }
