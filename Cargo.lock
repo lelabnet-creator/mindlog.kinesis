@@ -1066,6 +1066,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kinesis-amorce"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustix 1.1.6",
+]
+
+[[package]]
 name = "kinesis-banc"
 version = "0.1.0"
 dependencies = [

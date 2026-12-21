@@ -1,0 +1,15 @@
+[package]
+name = "kinesis-amorce"
+description = "Le premier programme de la machine virtuelle d'essai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustix = { version = "1", features = ["fs", "mount", "process", "system"] }
+
+[lints]
+workspace = true

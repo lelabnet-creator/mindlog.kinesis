@@ -100,7 +100,7 @@ fn socket_hote(affichage: Option<&OsStr>, session: Option<&OsStr>) -> Result<Pat
 }
 
 /// Le fichier qui dit où parler au bac ouvert.
-fn repere(racine: &Path) -> PathBuf {
+pub(crate) fn repere(racine: &Path) -> PathBuf {
     racine.join("target/bac-a-sable")
 }
 
