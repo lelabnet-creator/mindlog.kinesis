@@ -32,6 +32,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
+wayland-protocols-wlr.workspace = true
+wayland-protocols-misc.workspace = true
+# La carte de touches du clavier virtuel des essais.
+xkbcommon = { path = "../xkbcommon" }
 xcursor = "0.3"
 # La version 6 n'a plus d'appels bloquants.
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }

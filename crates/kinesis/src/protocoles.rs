@@ -19,6 +19,7 @@ use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_to
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::{Client as ClientWayland, Resource};
 use smithay::utils::Serial;
+use std::os::fd::OwnedFd;
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface, with_states,
@@ -27,9 +28,10 @@ use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportN
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::PointerConstraintsHandler;
-use smithay::wayland::selection::SelectionHandler;
+use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
 use smithay::wayland::selection::data_device::{
     DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
+    set_data_device_selection,
 };
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::wayland::shell::xdg::{
@@ -302,6 +304,35 @@ impl ShmHandler for Kinesis {
 
 impl SelectionHandler for Kinesis {
     type SelectionUserData = ();
+
+    /// La sélection d'un client change : elle passe par nous pour aller à tous
+    /// ceux qui la voient. Le contenu, lui, reste chez son client : une
+    /// lecture renverra à travers `send_selection`.
+    fn new_selection(
+        &mut self,
+        cible: SelectionTarget,
+        source: Option<SelectionSource>,
+        siege: Seat<Self>,
+    ) {
+        // La sélection primaire n'est servie par personne ici : seul le
+        // presse-papiers passe.
+        if cible != SelectionTarget::Clipboard {
+            return;
+        }
+        let mimes = source.map(|source| source.mime_types()).unwrap_or_default();
+        set_data_device_selection(&self.affichage, &siege, mimes, ());
+    }
+
+    /// Un client lit la sélection : à qui la demander, si l'on sait.
+    fn send_selection(
+        &mut self,
+        _: SelectionTarget,
+        _: String,
+        _: OwnedFd,
+        _: Seat<Self>,
+        _: &Self::SelectionUserData,
+    ) {
+    }
 }
 
 impl BufferHandler for Kinesis {

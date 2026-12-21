@@ -10,6 +10,7 @@ mod hyprctl;
 mod navigation;
 mod nettete;
 mod oracle;
+mod protocoles;
 mod raccourcis;
 mod rangement;
 mod regles;

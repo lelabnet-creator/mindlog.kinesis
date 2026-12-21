@@ -1,6 +1,6 @@
 //! L'état du compositeur, et ce qui le fait vivre.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -21,19 +21,28 @@ use smithay::reexports::calloop::{
     generic::Generic,
 };
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::utils::{Logical, Physical, Point, Size};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
+use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::wlr_data_control::DataControlState;
+use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
+use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
+use smithay::wayland::virtual_pointer::VirtualPointerManagerState;
+use smithay::wayland::xdg_activation::XdgActivationState;
 use tracing::{info, warn};
 
 use crate::annonce::Annonce;
@@ -184,7 +193,28 @@ pub struct Kinesis {
     pub sieges: SeatState<Self>,
     pub siege: Seat<Self>,
     pub presse_papiers: DataDeviceState,
+
+    // Les services du bureau.
+    /// L'inactivité : quand plus rien ne bouge, il le dit.
+    pub repos: IdleNotifierState<Self>,
+    /// Les surfaces qui l'en empêchent.
+    pub inhibiteurs: HashSet<WlSurface>,
+    /// Le verrou de session, posé par son client.
+    pub verrou: SessionLockManagerState,
+    pub verrouille: bool,
+    pub surfaces_verrou: Vec<LockSurface>,
+    /// Ce que les autres compositeurs voient de nos fenêtres.
+    pub etrangers: ForeignToplevelListState,
+    pub etrangers_connus: BTreeMap<u64, ForeignToplevelHandle>,
+    /// Le presse-papiers des gestionnaires de presse-papiers.
+    pub controles: DataControlState,
+    /// Les demandes d'activation d'une fenêtre.
+    pub activation: XdgActivationState,
+
     // Gardés en vie pour que leurs objets globaux restent annoncés.
+    _inhibes: IdleInhibitManagerState,
+    _claviers_virtuels: VirtualKeyboardManagerState,
+    _pointeurs_virtuels: VirtualPointerManagerState,
     _sorties: OutputManagerState,
     _decorations: XdgDecorationState,
     _curseurs: CursorShapeManagerState,
@@ -225,6 +255,16 @@ impl Kinesis {
         let dossier = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR absent")?;
         let socket_ipc = PathBuf::from(dossier)
             .join(format!("kinesis-{}.sock", socket_wayland.to_string_lossy()));
+
+        // Les services du bureau : leurs globals vivent avec nous.
+        let repos = IdleNotifierState::new(&poignee, boucle.handle());
+        let inhibes = IdleInhibitManagerState::new::<Self>(&poignee);
+        let verrou = SessionLockManagerState::new::<Self, _>(&poignee, |_| true);
+        let etrangers = ForeignToplevelListState::new::<Self>(&poignee);
+        let controles = DataControlState::new::<Self, _>(&poignee, None, |_| true);
+        let claviers_virtuels = VirtualKeyboardManagerState::new::<Self, _>(&poignee, |_| true);
+        let pointeurs_virtuels = VirtualPointerManagerState::new::<Self, _>(&poignee, |_| true);
+        let activation = XdgActivationState::new::<Self>(&poignee);
 
         Ok(Self {
             demarrage: Instant::now(),
@@ -285,6 +325,18 @@ impl Kinesis {
             sieges,
             siege,
             presse_papiers: DataDeviceState::new::<Self>(&poignee),
+            repos,
+            inhibiteurs: HashSet::new(),
+            verrou,
+            verrouille: false,
+            surfaces_verrou: Vec::new(),
+            etrangers,
+            etrangers_connus: BTreeMap::new(),
+            controles,
+            activation,
+            _inhibes: inhibes,
+            _claviers_virtuels: claviers_virtuels,
+            _pointeurs_virtuels: pointeurs_virtuels,
             _sorties: OutputManagerState::new_with_xdg_output::<Self>(&poignee),
             _decorations: XdgDecorationState::new::<Self>(&poignee),
             _curseurs: CursorShapeManagerState::new::<Self>(&poignee),

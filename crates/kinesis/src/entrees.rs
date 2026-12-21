@@ -44,6 +44,7 @@ impl Kinesis {
 
     /// Une touche bouge.
     pub fn frapper(&mut self, code: Keycode, etat: KeyState, temps: InputTime) {
+        self.activite();
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
@@ -265,6 +266,9 @@ impl Kinesis {
     /// La souris va à cette position de la vue.
     pub fn souris(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
         let bougee = self.souris.replace(sur_vue) != Some(sur_vue);
+        if bougee {
+            self.activite();
+        }
         if let Some(glisse) = &mut self.glisse {
             let maintenant = Instant::now();
             let dt = (maintenant - glisse.instant).as_secs_f64().max(0.001);
@@ -333,6 +337,7 @@ impl Kinesis {
 
     /// Un bouton de la souris bouge.
     pub fn bouton(&mut self, bouton: u32, etat: ButtonState, temps: InputTime) {
+        self.activite();
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
@@ -373,6 +378,7 @@ impl Kinesis {
 
     /// La molette ou le pavé tactile fait défiler.
     pub fn molette(&mut self, trame: AxisFrame) {
+        self.activite();
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };

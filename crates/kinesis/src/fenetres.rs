@@ -461,6 +461,7 @@ impl Kinesis {
         }
         self.evenement("windowtitle", &adresse);
         self.evenement("windowtitlev2", &format!("{adresse},{titre}"));
+        self.dire_les_fenetres(numero);
         if Some(numero) == self.monde.active() {
             self.evenement("activewindow", &format!("{classe},{titre}"));
             self.evenement("activewindowv2", &adresse);
@@ -705,6 +706,7 @@ impl Kinesis {
             self.evenement("windowtitlev2", &format!("{adresse},{titre}"));
             self.evenement("openwindow", &format!("{adresse},{nom},{classe},{titre}"));
         }
+        self.dire_les_fenetres(numero);
         self.arranger();
     }
 
@@ -755,6 +757,7 @@ impl Kinesis {
         if suivie.ouverte.is_some() {
             self.evenement("closewindow", &suivie.identite());
         }
+        self.taire_une_fenetre(suivie.numero);
         self.espace.unmap_elem(&suivie.fenetre);
         self.monde.fermer(suivie.numero);
         self.recentes.retain(|recente| *recente != suivie.numero);
@@ -803,9 +806,12 @@ impl Kinesis {
         self.redessiner();
     }
 
-    /// Le clavier va à la fenêtre active, sauf si un menu ouvert le tient.
+    /// Le clavier va à la fenêtre active, au verrou s'il y en a un, sauf si un
+    /// menu ouvert le tient.
     pub fn accorder_le_clavier(&mut self) {
-        let surface = self.active().and_then(|suivie| suivie.surface().cloned());
+        let surface = self
+            .surface_verrou()
+            .or_else(|| self.active().and_then(|suivie| suivie.surface().cloned()));
         if let Some(clavier) = self.siege.get_keyboard()
             && !clavier.is_grabbed()
             && clavier.current_focus() != surface

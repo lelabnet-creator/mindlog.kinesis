@@ -43,6 +43,9 @@ tracing = "0.1"
 calloop-wayland-source = "0.4"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+# Les protocoles wlr et le clavier virtuel : servis à la main ou par leurs clients.
+wayland-protocols-wlr = { version = "0.3", features = ["client", "server"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Smithay suit `master`, figé sur un commit : la version publiée 0.7.1 n'a ni

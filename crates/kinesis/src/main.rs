@@ -25,6 +25,7 @@ mod reglages;
 mod regles;
 mod rendu;
 mod reponses;
+mod services;
 mod session;
 mod sortie;
 mod surface;

@@ -14,6 +14,7 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 const FOND: u32 = 0xff_20_60_a0;
@@ -39,6 +40,9 @@ pub enum Taille {
 pub struct Fenetre {
     flux: UnixStream,
     fil: Option<JoinHandle<()>>,
+    surface: wl_surface::WlSurface,
+    activation: xdg_activation_v1::XdgActivationV1,
+    connexion: Connection,
 }
 
 impl Fenetre {
@@ -70,9 +74,11 @@ impl Fenetre {
         }
         surface.commit();
 
+        let activation: xdg_activation_v1::XdgActivationV1 = objets.bind(&poignee, 1..=1, ())?;
+
         let mut client = Client {
             shm,
-            surface,
+            surface: surface.clone(),
             taille,
             proposee: (0, 0),
             dessinee: None,
@@ -84,17 +90,31 @@ impl Fenetre {
         }
         file.roundtrip(&mut client)?;
         let fin = flux.try_clone()?;
-        let fil = std::thread::spawn(move || {
-            // La fin de la connexion met fin au fil.
-            while !client.fermee && client.suivre(&mut file).is_ok() {}
-            let _ = connexion.flush();
-            // Fermée par le compositeur, elle disparaît vraiment.
-            let _ = fin.shutdown(Shutdown::Both);
-        });
+        let fil = {
+            let connexion = connexion.clone();
+            std::thread::spawn(move || {
+                // La fin de la connexion met fin au fil.
+                while !client.fermee && client.suivre(&mut file).is_ok() {}
+                let _ = connexion.flush();
+                // Fermée par le compositeur, elle disparaît vraiment.
+                let _ = fin.shutdown(Shutdown::Both);
+            })
+        };
         Ok(Self {
             flux,
             fil: Some(fil),
+            surface,
+            activation,
+            connexion,
         })
+    }
+
+    /// Demande le clavier pour cette fenêtre, avec ce jeton d'activation.
+    pub fn activer(&self, jeton: &str) {
+        self.activation.activate(jeton.into(), &self.surface);
+        // La demande part au plus tôt : le fil de la fenêtre n'attend que des
+        // événements pour vider son tampon.
+        let _ = self.connexion.flush();
     }
 }
 
@@ -263,3 +283,4 @@ delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
+delegate_noop!(Client: ignore xdg_activation_v1::XdgActivationV1);
