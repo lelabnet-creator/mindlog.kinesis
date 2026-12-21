@@ -30,7 +30,7 @@ use smithay::utils::{Physical, Size};
 use crate::surface::Surface;
 
 const USAGE: &str = "\
-usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR] [--lancer PROGRAMME]...
+usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE]] [--lancer PROGRAMME]...
         kinesis --verifier [CONFIGURATION.lua]
         kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...";
 
@@ -43,8 +43,10 @@ fn main() -> Result<()> {
             "msg" => return message(&arguments.collect::<Vec<_>>()),
             "--sans-fenetre" => {
                 let texte = arguments.next().context(USAGE)?;
-                let (largeur, hauteur) = texte.split_once('x').context(USAGE)?;
-                ou = Ou::Memoire((largeur.parse()?, hauteur.parse()?).into());
+                let (taille, echelle) = texte.split_once('@').unwrap_or((&texte, "1"));
+                let (largeur, hauteur) = taille.split_once('x').context(USAGE)?;
+                let taille = (largeur.parse()?, hauteur.parse()?).into();
+                ou = Ou::Memoire(taille, echelle.parse()?);
             }
             "--verifier" => return verifier(arguments.next()),
             "--session" => ou = Ou::Session,
@@ -108,8 +110,8 @@ enum Ou {
     Session,
     /// Une fenêtre de la session en cours.
     Fenetre,
-    /// La mémoire, à cette taille : c'est le mode des essais.
-    Memoire(Size<i32, Physical>),
+    /// La mémoire, à cette taille et cette échelle : c'est le mode des essais.
+    Memoire(Size<i32, Physical>, f64),
 }
 
 /// Fait tourner le compositeur jusqu'à sa fermeture.
@@ -129,7 +131,7 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     };
     let surface = match (&ou, &mut acces) {
         (Ou::Session, Some(acces)) => Surface::en_session(&boucle, acces)?,
-        (Ou::Memoire(taille), _) => Surface::en_memoire(&boucle, *taille)?,
+        (Ou::Memoire(taille, echelle), _) => Surface::en_memoire(&boucle, *taille, *echelle)?,
         _ => Surface::en_fenetre(&boucle)?,
     };
     let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface)?;

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use kinesis_core::{Etat, Plein};
+use kinesis_core::{Etat, Plan, Plein};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Kind;
@@ -24,7 +24,7 @@ use smithay::desktop::{PopupManager, Space, Window};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::etat::Kinesis;
-use crate::fenetres::{Cadre, Place, Suivie, visibles};
+use crate::fenetres::{Place, Suivie, visibles};
 use crate::{curseur, reglages};
 
 /// Ce qu'on voit si le fond venait à manquer.
@@ -42,7 +42,7 @@ smithay::backend::renderer::element::render_elements! {
 /// Le fond de l'espace, dessiné par un shader attaché au plan.
 pub struct Fond {
     element: PixelShaderElement,
-    dessine: Option<(Point<i32, Logical>, Size<i32, Logical>)>,
+    dessine: Option<(Point<i32, Physical>, Size<i32, Logical>)>,
 }
 
 impl Fond {
@@ -88,18 +88,19 @@ impl Fond {
     /// chaque lettre tapée ferait redessiner tout le fond.
     fn suivre(
         &mut self,
-        vue: Point<i32, Logical>,
+        vue: Point<i32, Physical>,
         taille: Size<i32, Logical>,
         echelle: f64,
-        ecart: f64,
+        plan: Plan,
         teintes: &reglages::Fond,
     ) {
         if self.dessine == Some((vue, taille)) {
             return;
         }
         self.dessine = Some((vue, taille));
-        let cadre = [taille.w as f32, taille.h as f32];
-        let ecart = ecart as f32;
+        let cadre = [plan.largeur as f32, plan.hauteur as f32];
+        let ecart = plan.ecart as f32;
+        let vue = vue.to_f64().to_logical(echelle);
         let entier = Rectangle::from_size(taille);
         self.element.resize(entier, Some(vec![entier]));
         self.element.update_uniforms(vec![
@@ -121,18 +122,17 @@ impl Fond {
 impl Kinesis {
     /// Cale la vue et le fond sur la caméra.
     fn cadrer(&mut self) {
-        let vue = self.vue();
+        let vue = self.vue().to_i32_round();
         self.espace.map_output(&self.sortie, vue);
         if self.monde.epingle() {
             self.poser();
         }
         let plan = self.monde.plan();
-        let echelle = self.sortie.current_scale().fractional_scale();
         self.fond.suivre(
-            vue,
+            self.vue_au_pixel(),
             self.taille_vue(),
-            echelle,
-            plan.ecart,
+            self.echelle(),
+            plan,
             &self.reglages.fond,
         );
     }
@@ -148,9 +148,9 @@ impl Kinesis {
             espace: &self.espace,
             fenetres: &self.fenetres,
             fond: &self.fond,
-            vue: self.vue(),
+            vue: self.vue_au_pixel(),
             bord: self.bordure(),
-            echelle: self.sortie.current_scale().fractional_scale(),
+            echelle: self.echelle(),
         };
         let suivi = &mut self.degats;
         let curseur = &mut self.curseur;
@@ -190,14 +190,14 @@ impl Kinesis {
         }
         self.cadrer();
         let taille = self.surface.taille();
-        let echelle = self.sortie.current_scale().fractional_scale();
+        let echelle = self.echelle();
         let tampon_taille = (taille.w, taille.h).into();
 
         let scene = Scene {
             espace: &self.espace,
             fenetres: &self.fenetres,
             fond: &self.fond,
-            vue: self.vue(),
+            vue: self.vue_au_pixel(),
             bord: self.bordure(),
             echelle,
         };
@@ -226,7 +226,7 @@ struct Scene<'a> {
     espace: &'a Space<Window>,
     fenetres: &'a [Suivie],
     fond: &'a Fond,
-    vue: Point<i32, Logical>,
+    vue: Point<i32, Physical>,
     bord: i32,
     echelle: f64,
 }
@@ -253,14 +253,19 @@ impl Scene<'_> {
             return;
         };
         let echelle = Scale::from(self.echelle);
-        // Deux tuiles voisines s'arrondissent au même pixel.
-        let au_pixel = |rect: Rectangle<i32, Logical>| {
-            let debut = (rect.loc - self.vue).to_physical_precise_round(echelle);
-            let fin: Point<i32, Physical> =
-                (rect.loc + rect.size - self.vue).to_physical_precise_round(echelle);
-            Rectangle::<i32, Physical>::from_extremities(debut, fin)
+        // La taille s'arrondit seule, comme celle de l'image que rend le client :
+        // chacun de ses pixels tombe sur un pixel de l'écran.
+        let vue = if place.epinglee {
+            let vue: Point<f64, Logical> = self.vue.to_f64().to_logical(echelle);
+            vue.to_i32_round::<i32>().to_physical_precise_round(echelle)
+        } else {
+            self.vue
         };
-        let boite = au_pixel(place.boite);
+        let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(echelle);
+        let boite = Rectangle::new(
+            coin - vue,
+            place.boite.size.to_physical_precise_round(echelle),
+        );
         // L'ombre qu'un client dessine lui-même déborde de sa géométrie.
         let marge: Point<i32, Logical> = suivie.fenetre.geometry().loc;
         let origine = boite.loc - marge.to_physical_precise_round(echelle);
@@ -296,17 +301,9 @@ impl Scene<'_> {
         if self.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
             return;
         }
-        let places = Cadre::places(place.boite, self.bord);
-        for (cote, place) in suivie.cadre.cotes.iter().zip(places) {
-            let place = au_pixel(place);
-            elements.push(Element::from(SolidColorRenderElement::from_buffer(
-                cote,
-                place.loc,
-                echelle,
-                1.0,
-                Kind::Unspecified,
-            )));
-        }
+        // Une bordure ne disparaît pas sous un pixel.
+        let bord = (f64::from(self.bord) * self.echelle).round().max(1.0) as i32;
+        elements.extend(suivie.cadre.elements(boite, bord).map(Element::from));
     }
 }
 

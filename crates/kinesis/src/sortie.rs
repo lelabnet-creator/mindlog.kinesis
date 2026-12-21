@@ -67,9 +67,9 @@ impl Kinesis {
         self.sortie.set_preferred(mode);
         // Les cases suivent la taille de la vue : on reste sur la sienne.
         self.mesurer();
-        let origine = self.origine();
-        self.camera[0].poser(origine.x, 0.0);
-        self.camera[1].poser(origine.y, 0.0);
+        let but = self.but();
+        self.camera[0].poser(but.x, 0.0);
+        self.camera[1].poser(but.y, 0.0);
         self.redessiner();
     }
 }

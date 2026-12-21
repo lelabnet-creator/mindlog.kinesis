@@ -4,5 +4,6 @@ mod applications;
 mod banc;
 mod espace;
 mod navigation;
+mod nettete;
 mod oracle;
 mod rangement;

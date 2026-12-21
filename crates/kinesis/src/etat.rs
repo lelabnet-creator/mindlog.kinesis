@@ -18,7 +18,7 @@ use smithay::reexports::calloop::{
 };
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Physical, Point, Size};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
@@ -224,14 +224,21 @@ impl Kinesis {
         self.arranger();
     }
 
-    /// Le coin haut gauche de la vue sur le plan, au pixel : une vue posée
-    /// entre deux pixels rendrait tout le texte flou.
-    pub fn vue(&self) -> Point<i32, Logical> {
-        (
-            self.camera[0].position.round() as i32,
-            self.camera[1].position.round() as i32,
-        )
-            .into()
+    pub fn echelle(&self) -> f64 {
+        self.sortie.current_scale().fractional_scale()
+    }
+
+    /// Le coin haut gauche de la vue sur le plan, au pixel de l'écran : une vue
+    /// posée entre deux pixels rendrait tout le texte flou.
+    pub fn vue_au_pixel(&self) -> Point<i32, Physical> {
+        Point::<f64, Logical>::from((self.camera[0].position, self.camera[1].position))
+            .to_physical(self.echelle())
+            .to_i32_round()
+    }
+
+    /// Le même coin, en pixels logiques.
+    pub fn vue(&self) -> Point<f64, Logical> {
+        self.vue_au_pixel().to_f64().to_logical(self.echelle())
     }
 
     /// Applique de nouveaux réglages sans rien interrompre.
@@ -261,7 +268,12 @@ impl Kinesis {
         };
         self.camera[0].vitesse = vitesse.0;
         self.camera[1].vitesse = vitesse.1;
-        self.visiter(self.monde.plan().plus_proche(vise));
+        let plan = self.monde.plan();
+        let marge = plan.marge(self.taille_vue().to_f64().into());
+        self.visiter(plan.plus_proche(PointDuPlan {
+            x: vise.x - marge.x,
+            y: vise.y - marge.y,
+        }));
     }
 
     /// Avance l'animation de la vue. Vrai s'il reste du chemin.
@@ -292,11 +304,16 @@ impl Kinesis {
     }
 }
 
-/// Une case a la taille de la vue.
+/// Une case a la taille réglée, ou celle de la vue.
 fn plan(vue: Size<i32, Logical>, reglages: &Reglages) -> Plan {
+    let reglee = reglages.espace.case.map(|(l, h)| (l.get(), h.get()));
+    let (largeur, hauteur) = reglee.map_or_else(
+        || (vue.w.into(), vue.h.into()),
+        |(largeur, hauteur)| (largeur.into(), hauteur.into()),
+    );
     Plan {
-        largeur: f64::from(vue.w),
-        hauteur: f64::from(vue.h),
+        largeur,
+        hauteur,
         ecart: reglages.espace.ecart,
     }
 }

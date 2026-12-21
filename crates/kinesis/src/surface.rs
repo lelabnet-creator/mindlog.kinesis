@@ -42,6 +42,7 @@ enum Cible {
     Memoire {
         texture: GlesTexture,
         taille: Size<i32, Physical>,
+        echelle: f64,
     },
 }
 
@@ -62,10 +63,16 @@ impl Surface {
     pub fn en_memoire(
         boucle: &EventLoop<'static, Kinesis>,
         taille: Size<i32, Physical>,
+        echelle: f64,
     ) -> Result<Self> {
         let mut moteur = moteur(None)?;
         let texture = texture(&mut moteur, FORMAT, taille)?;
-        Self::vers(boucle, moteur, Cible::Memoire { texture, taille })
+        let cible = Cible::Memoire {
+            texture,
+            taille,
+            echelle,
+        };
+        Self::vers(boucle, moteur, cible)
     }
 
     fn vers(
@@ -145,7 +152,8 @@ impl Surface {
     pub fn echelle(&self) -> f64 {
         match &self.cible {
             Cible::Fenetre(hote) => hote.echelle(),
-            _ => 1.0,
+            Cible::Memoire { echelle, .. } => *echelle,
+            Cible::Ecran(_) => 1.0,
         }
     }
 

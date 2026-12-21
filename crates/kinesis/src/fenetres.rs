@@ -4,12 +4,14 @@
 //! dit aux clients et à l'écran.
 
 use kinesis_core::{Case, Etat, Fenetre as Numero, Plein, Point as PointDuPlan, Rect, Sens};
-use smithay::backend::renderer::element::solid::SolidColorBuffer;
-use smithay::backend::renderer::utils::with_renderer_surface_state;
+use smithay::backend::renderer::Color32F;
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
+use smithay::backend::renderer::element::{Id, Kind};
+use smithay::backend::renderer::utils::{CommitCounter, with_renderer_surface_state};
 use smithay::desktop::{Space, Window, WindowSurfaceType};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
@@ -23,6 +25,8 @@ pub struct Place {
     pub etat: Etat,
     /// Sous un plein écran : ni dessinée, ni cliquable.
     pub cachee: bool,
+    /// Tenue à la vue, et non au plan.
+    pub epinglee: bool,
 }
 
 /// Une fenêtre que Kinesis connaît, affichée ou pas encore.
@@ -36,18 +40,42 @@ pub struct Suivie {
     pub cadre: Cadre,
 }
 
-/// La bordure : haut, bas, gauche, droite.
-#[derive(Default)]
+/// La bordure d'une fenêtre.
 pub struct Cadre {
-    pub cotes: [SolidColorBuffer; 4],
+    cotes: [Id; 4],
+    couleur: Color32F,
+    /// Avance quand la couleur change : c'est ce qui la fait redessiner.
+    version: CommitCounter,
+}
+
+impl Default for Cadre {
+    fn default() -> Self {
+        Self {
+            cotes: std::array::from_fn(|_| Id::new()),
+            couleur: Color32F::default(),
+            version: CommitCounter::default(),
+        }
+    }
 }
 
 impl Cadre {
-    /// Où va chaque côté autour de cette boîte.
-    pub fn places(boite: Rectangle<i32, Logical>, bord: i32) -> [Rectangle<i32, Logical>; 4] {
+    fn peindre(&mut self, Couleur([r, g, b]): Couleur) {
+        let couleur = Color32F::new(r, g, b, 1.0);
+        if couleur != self.couleur {
+            self.couleur = couleur;
+            self.version.increment();
+        }
+    }
+
+    /// Les quatre côtés autour de cette boîte, en pixels de l'écran.
+    pub fn elements(
+        &self,
+        boite: Rectangle<i32, Physical>,
+        bord: i32,
+    ) -> impl Iterator<Item = SolidColorRenderElement> {
         let (x, y) = (boite.loc.x - bord, boite.loc.y - bord);
         let (l, h) = (boite.size.w + 2 * bord, boite.size.h);
-        [
+        let places = [
             Rectangle::new((x, y).into(), (l, bord).into()),
             Rectangle::new((x, boite.loc.y + h).into(), (l, bord).into()),
             Rectangle::new((x, boite.loc.y).into(), (bord, h).into()),
@@ -55,13 +83,11 @@ impl Cadre {
                 (boite.loc.x + boite.size.w, boite.loc.y).into(),
                 (bord, h).into(),
             ),
-        ]
-    }
-
-    fn peindre(&mut self, boite: Rectangle<i32, Logical>, bord: i32, Couleur([r, g, b]): Couleur) {
-        for (cote, place) in self.cotes.iter_mut().zip(Self::places(boite, bord)) {
-            cote.update(place.size, [r, g, b, 1.0]);
-        }
+        ];
+        self.cotes.iter().zip(places).map(|(id, place)| {
+            let genre = Kind::Unspecified;
+            SolidColorRenderElement::new(id.clone(), place, self.version, self.couleur, genre)
+        })
     }
 }
 
@@ -167,11 +193,12 @@ impl Kinesis {
 
     /// Où est la souris, vue de l'écran actif.
     fn souris_dans_l_ecran(&self) -> PointDuPlan {
-        // La vue s'arrête toujours pile sur l'écran actif.
+        // La vue s'arrête toujours centrée sur l'écran actif.
         let souris = self.souris_ou_milieu();
+        let marge = self.monde.plan().marge(self.taille_vue().to_f64().into());
         PointDuPlan {
-            x: souris.x,
-            y: souris.y,
+            x: souris.x + marge.x,
+            y: souris.y + marge.y,
         }
     }
 
@@ -262,7 +289,7 @@ impl Kinesis {
         {
             clavier.set_focus(self, surface, smithay::utils::SERIAL_COUNTER.next_serial());
         }
-        let but = self.origine();
+        let but = self.but();
         if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
             self.camera[0].cible = but.x;
             self.camera[1].cible = but.y;
@@ -273,13 +300,14 @@ impl Kinesis {
 
     /// Pose les fenêtres là où le plan les veut.
     pub fn poser(&mut self) {
+        // Au pixel logique : une épinglée garde ainsi sa distance à la vue.
+        let vue = self.vue().to_i32_round::<i32>();
         let vue = PointDuPlan {
-            x: self.camera[0].position.round(),
-            y: self.camera[1].position.round(),
+            x: vue.x.into(),
+            y: vue.y.into(),
         };
         let poses = self.monde.poses(vue);
         let active = self.monde.active();
-        let bord = self.bordure();
         let teintes = self.reglages.fenetres.clone();
         for suivie in &mut self.fenetres {
             if suivie.place.is_some() && poses.iter().all(|p| p.pose.fenetre != suivie.numero) {
@@ -298,6 +326,7 @@ impl Kinesis {
                 boite: rectangle(&pose.boite),
                 etat: pose.etat,
                 cachee: pose.cachee,
+                epinglee: posee.ecran.is_none(),
             };
             let avant = suivie.place.replace(place);
             if avant.map(|p| (p.boite.size, p.etat)) != Some((place.boite.size, place.etat)) {
@@ -313,7 +342,7 @@ impl Kinesis {
             } else {
                 teintes.inactive
             };
-            suivie.cadre.peindre(place.boite, bord, teinte);
+            suivie.cadre.peindre(teinte);
             if place.cachee {
                 self.espace.unmap_elem(&suivie.fenetre);
             } else {
@@ -327,9 +356,11 @@ impl Kinesis {
         self.monde.regles().bordure.round() as i32
     }
 
-    /// Le coin de l'écran actif sur le plan : là où la vue se pose.
-    pub fn origine(&self) -> PointDuPlan {
-        self.monde.plan().origine(self.case())
+    /// Là où la vue se pose : l'écran actif y est centré.
+    pub fn but(&self) -> PointDuPlan {
+        self.monde
+            .plan()
+            .cadrer(self.case(), self.taille_vue().to_f64().into())
     }
 
     /// La case de l'écran actif.

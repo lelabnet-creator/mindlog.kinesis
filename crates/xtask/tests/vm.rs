@@ -157,10 +157,19 @@ fn kinesis_est_la_session() {
     let depart = etat(&machine).camera.0;
     machine.souris(0.2, 0.5).unwrap();
     machine.touche("alt", true).unwrap();
+    // Le clavier et la souris sont deux périphériques : rien n'ordonne deux
+    // événements aussi proches.
+    std::thread::sleep(Duration::from_millis(100));
     machine.bouton(true).unwrap();
     machine.souris(0.4, 0.5).unwrap();
+    let voulue = depart - 0.2 * 1280.0;
     attendre(&machine, "la vue suit la souris", || {
-        (etat(&machine).camera.0 - (depart - 0.2 * 1280.0)).abs() < 1.5
+        let camera = etat(&machine).camera.0;
+        let suivie = (camera - voulue).abs() < 1.5;
+        if !suivie {
+            println!("caméra en {camera}, attendue en {voulue}");
+        }
+        suivie
     });
     machine.bouton(false).unwrap();
     machine.touche("alt", false).unwrap();

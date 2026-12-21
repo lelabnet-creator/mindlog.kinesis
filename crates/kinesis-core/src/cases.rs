@@ -30,7 +30,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Position de la caméra qui cadre exactement cette case.
+    /// Le coin haut gauche de cette case.
     #[must_use]
     pub fn origine(&self, case: Case) -> Point {
         Point {
@@ -39,8 +39,28 @@ impl Plan {
         }
     }
 
-    /// La case la plus proche d'une position de caméra : celle sur laquelle
-    /// la vue s'aimante.
+    /// Ce qui sépare le coin d'une case de celui d'une vue de cette taille
+    /// centrée dessus : négatif si la vue est plus grande.
+    #[must_use]
+    pub fn marge(&self, (largeur, hauteur): (f64, f64)) -> Point {
+        Point {
+            x: (self.largeur - largeur) / 2.0,
+            y: (self.hauteur - hauteur) / 2.0,
+        }
+    }
+
+    /// Position de la caméra qui centre cette case dans une telle vue.
+    #[must_use]
+    pub fn cadrer(&self, case: Case, vue: (f64, f64)) -> Point {
+        let (coin, marge) = (self.origine(case), self.marge(vue));
+        Point {
+            x: coin.x + marge.x,
+            y: coin.y + marge.y,
+        }
+    }
+
+    /// La case dont le coin est le plus proche de ce point : celle sur
+    /// laquelle la vue s'aimante.
     #[must_use]
     pub fn plus_proche(&self, camera: Point) -> Case {
         let indice = |position: f64, pas: f64| {

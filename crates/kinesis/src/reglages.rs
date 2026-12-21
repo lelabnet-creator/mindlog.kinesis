@@ -3,6 +3,7 @@
 //! Provisoire : la configuration Lua les remplacera. D'ici là, un fichier TOML
 //! surveillé permet de juger un ressort ou une couleur à l'œil.
 
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -43,6 +44,9 @@ pub struct Mouvement {
 pub struct Espace {
     #[serde(deserialize_with = "positif")]
     pub ecart: f64,
+    /// La taille d'un écran virtuel, en pixels logiques : celle du moniteur
+    /// principal. À défaut, celle de la vue.
+    pub case: Option<(NonZeroU16, NonZeroU16)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

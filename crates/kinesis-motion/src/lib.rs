@@ -80,14 +80,12 @@ mod tests {
             cible: 1400.0,
             ..Ressort::immobile(0.0, 12.0)
         };
-        for dixiemes in 1..10 {
-            let t = f64::from(dixiemes) / 10.0;
+        // Tous les douzièmes de seconde, une image tombe aux deux fréquences.
+        for douziemes in 1..12 {
+            let t = f64::from(douziemes) / 12.0;
             let (a, b) = (jouer(depart, 60, t), jouer(depart, 144, t));
-            // Les deux fréquences ne tombent pas toujours sur le même instant :
-            // au plus une demi-image d'écart de temps, comparée à la vitesse.
-            let tolerance = 1.0 + a.vitesse.abs() * 0.5 / 144.0;
             assert!(
-                (a.position - b.position).abs() < tolerance,
+                (a.position - b.position).abs() < 1e-6,
                 "à {t} s : {a:?} / {b:?}"
             );
         }

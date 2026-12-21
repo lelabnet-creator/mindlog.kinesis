@@ -208,7 +208,7 @@ impl Kinesis {
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
-        let position = sur_vue + self.vue().to_f64();
+        let position = sur_vue + self.vue();
         let dessous = self.dessous(position).and_then(|dessous| dessous.surface);
         let mouvement = MotionEvent {
             location: position,
@@ -227,7 +227,7 @@ impl Kinesis {
         if self.glisse.is_some() || pointeur.is_grabbed() {
             return;
         }
-        let position = souris + self.vue().to_f64();
+        let position = souris + self.vue();
         let dessous = self
             .dessous(position)
             .and_then(|dessous| dessous.surface)
@@ -244,7 +244,7 @@ impl Kinesis {
         };
         if bouton == BOUTON_GAUCHE {
             if etat == ButtonState::Pressed && self.alt() && !pointeur.is_grabbed() {
-                let souris = pointeur.current_location() - self.vue().to_f64();
+                let souris = pointeur.current_location() - self.vue();
                 self.glisse = Some(Glisse {
                     souris,
                     instant: Instant::now(),

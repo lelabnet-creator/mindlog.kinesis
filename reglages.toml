@@ -7,6 +7,7 @@ elan = 0.18      # part de la vitesse qui porte la vue après un lancer (s)
 
 [espace]
 ecart = 120.0    # vide entre deux écrans virtuels (pixels logiques)
+# case = [1920, 1080]  # taille d'un écran virtuel ; sans elle, celle de la vue
 
 [fenetres]
 rangement = "dwindle"   # ou "master"

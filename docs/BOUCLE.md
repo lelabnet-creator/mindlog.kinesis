@@ -33,12 +33,12 @@ Branche `lot-1`. Démonstration : trois écrans virtuels, de vraies applications
 | Ticket | Attendu | État |
 |---|---|---|
 | MLG-759 | BAS-2 compositeur en fenêtre | fait : kitty, GTK 4, Qt 6 et Firefox, dans `tests/essais/applications.rs` |
-| MLG-760 | ECR-1 cases | à faire |
-| MLG-764 | RAN-1 tuiles | à faire |
-| MLG-765 | FEN-1 états | à faire, après RAN-1 |
-| MLG-763 | ECR-4 navigation | à faire, après RAN-1 |
-| MLG-762 | ECR-3 caméra | à faire |
-| MLG-761 | ECR-2 taille | à faire |
+| MLG-760 | ECR-1 cases | fait : propriété essayée sur 100 suites de 300 gestes au hasard, `kinesis-core/tests/monde.rs` |
+| MLG-764 | RAN-1 tuiles | fait : `dwindle` et `master` égaux à Hyprland au pixel, `tests/essais/rangement.rs` |
+| MLG-765 | FEN-1 états | fait : `rangement.rs` contre Hyprland, `navigation.rs` dans le compositeur |
+| MLG-763 | ECR-4 navigation | fait : trois écrans sans souris, `tests/essais/navigation.rs` |
+| MLG-762 | ECR-3 caméra | fait à la souris ; les gestes du pavé tactile viendront avec la session réelle |
+| MLG-761 | ECR-2 taille | fait : `tests/essais/nettete.rs`, échelles 1, 1,25 et 1,5. Deux moniteurs à la fois : AFF-2 |
 | MLG-766 | FEN-2 dialogues et menus | à faire |
 
 ## File du lot 0
@@ -86,3 +86,9 @@ Branche `lot-1`. Démonstration : trois écrans virtuels, de vraies applications
 - **2026-12-21 — configuration Hyprland lue.** `kinesis --verifier` la joue en 8 ms, sans rien exécuter, et liste ce qui manque : 157 appels, 20 noms, tous à faire ; c'est le niveau 1 de LUA-4. Les 100 noms acceptés sont comparés à ceux du vrai Hyprland.
 - **Limite de temps (2 s) et de mémoire :** elle tient contre `pcall` et les coroutines imbriquées. Trois écarts de `luna` contournés dans `prelude.lua`. Une seule instruction très longue (un énorme `string.rep`, un motif coûteux) n'est pas coupée : à reprendre pour LUA-3, qui demande 5 ms.
 - **2026-12-21 — vraies applications (lot 1).** kitty, GTK 4, Qt 6 et Firefox s'affichent et reçoivent la frappe, en 2,4 s pour les quatre. Elles tournent enfermées (`kinesis_banc::enfermer`) : lancées telles quelles, elles parleraient par D-Bus à la session de l'utilisateur. `KINESIS_CAPTURES=dossier` garde une image de chacune.
+- **2026-12-21 — rangement égal à Hyprland.** `kinesis-core` place les fenêtres sans rien savoir de Wayland. Des duels jouent les mêmes gestes au hasard dans Hyprland et dans le modèle, et comparent après chacun : 24 tirages de 30 gestes pour chaque rangement, tous les réglages tirés au sort, aucun écart. `KINESIS_TIRAGES=24` rejoue cette mesure ; la porte en joue 3.
+- **Écarts voulus avec Hyprland :** sous un plein écran, Kinesis garde les tuiles cachées à jour (Hyprland les laisse périmées) ; un écran trop petit donne une taille nulle et non négative. Le redimensionnement par un coin, à la souris, n'est pas encore comparé à Hyprland.
+- **2026-12-21 — le plan dans le compositeur.** Une nouvelle fenêtre se range, un dialogue ou une fenêtre à taille unique flotte. Provisoirement avec `Alt`, tant que la configuration Lua ne règle pas les raccourcis : flèches (aller), `Maj` + flèches (déplacer), `Ctrl` + flèches (agrandir), chiffres (écran), `V` flotter, `F` plein écran, `M` maximiser, `P` épingler, `C` centrer, `J` changer le sens.
+- **À juger à la main :** les flèches sautent les écrans vides ; on va dans un écran vide par son numéro.
+- **Défauts trouvés et corrigés :** la souris Wayland partait du coin alors que le curseur s'affichait au milieu ; elle ne suivait pas la vue ; `new_toplevel` activait une fenêtre avant qu'elle ne montre quoi que ce soit.
+- **2026-12-21 — net au pixel.** Un Kinesis imbriqué apparaît dans son hôte exactement tel qu'il s'est dessiné, sans tolérance, à trois échelles. La vue se cale sur les pixels de l'écran, pas sur les pixels logiques. `case = [1920, 1080]` dans `reglages.toml` fixe la taille des écrans virtuels.

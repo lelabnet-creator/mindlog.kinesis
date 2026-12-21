@@ -146,6 +146,52 @@ fn l_elan_porte_la_vue_plus_loin() {
 }
 
 #[test]
+fn un_geste_arrete_la_vue_sans_saut() {
+    const ALT: u32 = 56;
+    let banc = Banc::new();
+    let alt = |enfoncee| {
+        banc.demander(&Demande::Touche {
+            code: ALT,
+            enfoncee,
+        })
+    };
+    let souris = |x, bouton| banc.demander(&Demande::Souris { x, y: 40.0, bouton });
+    souris(600.0, None);
+    banc.demander(&Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    });
+    attendre("la vue est en chemin", || banc.etat().camera.0 > 300.0);
+    alt(true);
+    let avant = banc.etat().camera.0;
+    souris(600.0, Some(true));
+    let saisie = banc.etat().camera.0;
+    // Au plus le chemin de deux images entre les deux relevés.
+    assert!(
+        saisie >= avant && saisie - avant < 200.0,
+        "{avant} puis {saisie}"
+    );
+    assert!(saisie < 1400.0, "trop tard pour l'arrêter");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(banc.etat().camera.0, saisie, "tenue, elle ne bouge plus");
+    souris(550.0, None);
+    assert!((banc.etat().camera.0 - saisie - 50.0).abs() < 1e-6);
+    std::thread::sleep(Duration::from_millis(100));
+    souris(550.0, Some(false));
+    alt(false);
+    // Le départ se fait de là, sans revenir en arrière.
+    let mut releves = vec![saisie + 50.0];
+    while banc.etat().en_mouvement {
+        releves.push(banc.etat().camera.0);
+    }
+    let sens = (banc.etat().camera.0 - releves[0]).signum();
+    assert!(
+        releves.windows(2).all(|r| (r[1] - r[0]) * sens >= 0.0),
+        "{releves:?}"
+    );
+}
+
+#[test]
 fn un_clic_active_la_fenetre() {
     let banc = Banc::new();
     let _dessous = banc.fenetre("dessous", (600, 400));
