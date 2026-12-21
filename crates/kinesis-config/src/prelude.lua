@@ -156,13 +156,19 @@ end
 
 -- Une fois l'heure passée, chaque instruction échoue, où qu'elle soit : un
 -- `pcall` ne suffit pas à continuer.
-local sethook = debug.sethook
-local serree = false
+local sethook, getinfo = debug.sethook, debug.getinfo
+local serree, message = false, nil
 local function veiller()
   if depassee() then
-    serree = true
+    if not serree then
+      serree = true
+      -- Le lieu de la première coupure : les suivantes sont où elles peuvent.
+      local ou = getinfo(2, "Sl")
+      local connu = ou and ou.currentline > 0
+      message = (connu and ou.short_src .. ":" .. ou.currentline .. ": " or "") .. "configuration trop longue"
+    end
     sethook(veiller, "", 1)
-    error("configuration trop longue", 0)
+    error(message, 0)
   elseif serree then
     -- Un autre appel, plus tard : la veille redevient légère.
     serree = false
@@ -207,6 +213,19 @@ if depassee then
     local fil = fabriquer(corps)
     return function(...) return livrer(reprendre(fil, ...)) end
   end
+end
+
+-- Une seule instruction ne se coupe pas : on refuse d'avance la plus facile à
+-- rendre énorme par erreur, et l'on regarde l'heure après elle.
+local repeter = string.rep
+string.rep = function(texte, fois, entre)
+  local taille = #tostring(texte) + #tostring(entre or "")
+  if math.type(fois) == "integer" and fois > 0 and taille > (1 << 20) // fois then
+    error("texte de plus de 1 Mio", 2)
+  end
+  local long = repeter(texte, fois, entre)
+  if #long > 10000 and depassee then veiller() end
+  return long
 end
 
 -- `debug` permettrait de retrouver les fonctions d'origine.

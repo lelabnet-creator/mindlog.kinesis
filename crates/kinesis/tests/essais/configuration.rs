@@ -8,7 +8,8 @@ use crate::banc::{Banc, attendre};
 const ROUGE: &str = "kinesis.config({ fond = { haut = '#ff0000', bas = '#ff0000' } })\n";
 
 fn est_rouge(banc: &Banc) -> bool {
-    banc.capture().pixel(20, 700)[0] > 200
+    // Entre le bord et la première tuile.
+    banc.capture().pixel(8, 700)[0] > 200
 }
 
 #[test]
@@ -108,4 +109,76 @@ fn ses_modules_sont_suivis_aussi() {
     });
     fs::write(&module, ROUGE).unwrap();
     attendre("le module corrigé s'applique", || est_rouge(&banc));
+}
+
+/// Le critère de LUA-3 : pendant qu'une configuration tourne sans fin, Kinesis
+/// continue de répondre et de dessiner.
+#[test]
+fn une_boucle_sans_fin_ne_fige_pas_l_affichage() {
+    let banc = Banc::new();
+    let _fenetre = banc.tuile("a");
+    let fichier = banc.dossier.join("kinesis.lua");
+    fs::write(&fichier, "while true do end").unwrap();
+    let depart = Instant::now();
+    let mut attentes = Vec::new();
+    while banc.etat().erreur.is_none() {
+        let demande = Instant::now();
+        banc.capture();
+        attentes.push(demande.elapsed());
+        assert!(depart.elapsed() < Duration::from_secs(8));
+    }
+    attentes.sort();
+    let (nombre, mediane, pire) = (
+        attentes.len(),
+        attentes[attentes.len() / 2],
+        attentes.last(),
+    );
+    println!(
+        "{nombre} images en {:?}, médiane {mediane:?}, pire {pire:?}",
+        depart.elapsed()
+    );
+    assert!(
+        depart.elapsed() > Duration::from_secs(1),
+        "elle a bien tourné"
+    );
+    assert!(*pire.unwrap() < Duration::from_millis(200), "{pire:?}");
+    // La plus récente l'emporte, même si l'autre tourne encore.
+    fs::write(&fichier, "while true do end").unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    fs::write(&fichier, ROUGE).unwrap();
+    let depart = Instant::now();
+    attendre("la suivante s'applique", || est_rouge(&banc));
+    assert!(depart.elapsed() < Duration::from_secs(1));
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(banc.etat().erreur, None);
+    assert!(est_rouge(&banc));
+}
+
+/// Relue sur un autre fil, elle voit quand même le bureau.
+#[test]
+fn elle_voit_les_fenetres_en_se_relisant() {
+    let banc = Banc::new();
+    let _fenetre = banc.tuile("a");
+    let texte = format!(
+        "if #hl.get_windows() == 1 and hl.get_active_window().class == 'a' then {ROUGE} end"
+    );
+    fs::write(banc.dossier.join("kinesis.lua"), texte).unwrap();
+    attendre("elle a vu la fenêtre", || est_rouge(&banc));
+}
+
+#[test]
+fn un_raccourci_sans_fin_est_coupe_et_dit_ou() {
+    let banc = Banc::avec(
+        "1280x800",
+        "hl.bind('F1', function()\n while true do end\nend)\nhl.bind('F2', hl.dsp.window.float())",
+    );
+    let _fenetre = banc.tuile("a");
+    let avant = banc.place("a");
+    banc.touches(&[59]);
+    attendre("la boucle est dite", || {
+        let erreur = banc.etat().erreur;
+        erreur.is_some_and(|erreur| erreur.contains(":2: la configuration tourne sans fin"))
+    });
+    banc.touches(&[60]);
+    attendre("les autres raccourcis vivent", || banc.place("a") != avant);
 }

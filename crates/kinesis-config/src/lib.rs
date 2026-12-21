@@ -33,8 +33,9 @@ pub fn cle_connue(cle: &str) -> bool {
 pub enum Erreur {
     #[error("{}", .0.display())]
     Fichier(PathBuf, #[source] std::io::Error),
-    #[error("configuration interrompue : elle tourne sans fin ou remplit la mémoire")]
-    Interrompue,
+    /// Avec le lieu où elle a été coupée, s'il est connu : « fichier:ligne: ».
+    #[error("{0}la configuration tourne sans fin ou remplit la mémoire")]
+    Interrompue(String),
     /// Le message de Lua, avec le fichier et la ligne.
     #[error("{0}")]
     Lua(String),

@@ -106,6 +106,8 @@ pub struct Kinesis {
     pub guet: Option<Guet>,
     /// Le Lua de la configuration en cours, avec les fonctions qu'elle a données.
     pub moteur: Option<Moteur>,
+    /// La lecture de la configuration en cours ; les autres sont dépassées.
+    pub lecture: u64,
     /// Ce qu'il faut dire à l'utilisateur, en haut de la vue.
     pub annonce: Option<Annonce>,
     /// Les écrans virtuels et leurs fenêtres : lui seul décide des places.
@@ -218,6 +220,7 @@ impl Kinesis {
             configuration: Configuration::default(),
             guet: None,
             moteur: None,
+            lecture: 0,
             annonce: None,
             camera: [ressort; 2],
             derniere_image: None,

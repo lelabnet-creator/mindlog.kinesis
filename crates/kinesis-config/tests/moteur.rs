@@ -152,15 +152,15 @@ fn un_rappel_sans_fin_n_empeche_pas_les_suivants() {
     let mut essai = Essai::new(
         "sansfin",
         "hl.bind('A', function() while true do pcall(function() while true do end end) end end)
-        hl.bind('B', function() local n = 0 for i = 1, 200000 do n = n + i end return n end)",
+        hl.bind('B', function() local n = 0 for i = 1, 5000 do n = n + i end return n end)",
     );
     essai.charger().unwrap();
     assert!(matches!(
         essai.jouer(0, &[]).unwrap_err(),
-        Erreur::Interrompue
+        Erreur::Interrompue(_)
     ));
     let depart = Instant::now();
-    assert_eq!(essai.jouer(1, &[]).unwrap(), Valeur::Entier(20_000_100_000));
+    assert_eq!(essai.jouer(1, &[]).unwrap(), Valeur::Entier(12_502_500));
     println!("après une interruption : {:?}", depart.elapsed());
     assert!(depart.elapsed().as_millis() < 500);
 }
@@ -202,4 +202,65 @@ fn les_fichiers_lus_sont_connus_meme_fautifs() {
         .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     assert_eq!(noms, ["regles.lua", "fautif.lua"]);
+}
+
+/// Le critère de LUA-3. La plus courte de dix durées : un autre essai peut
+/// occuper la machine, jamais l'accélérer.
+#[test]
+fn un_rappel_sans_fin_est_coupe_en_5_ms() {
+    let cas = [
+        "while true do end",
+        "\n while true do pcall(function() while true do end end) end",
+        "while true do pcall(coroutine.wrap(function() while true do end end)) end",
+        "local function f() return pcall(f) end while true do f() end",
+        "while true do hl.env('A', '1') end",
+        "local t = {} while true do t[#t + 1] = ('x'):rep(1 << 20) .. #t end",
+        "local s = 'x' while true do s = s .. s end",
+        "while true do pcall(string.rep, 'x', 1 << 30) end",
+    ];
+    for cas in cas {
+        let texte =
+            format!("hl.bind('A', function() {cas} end)\nhl.bind('B', function() return 7 end)");
+        let mut essai = Essai::new("cinq", &texte);
+        essai.charger().unwrap();
+        let mut durees = Vec::new();
+        for _ in 0..10 {
+            let depart = Instant::now();
+            let erreur = essai.jouer(0, &[]).unwrap_err();
+            durees.push(depart.elapsed());
+            assert!(matches!(erreur, Erreur::Interrompue(_)), "{cas} : {erreur}");
+            assert_eq!(essai.jouer(1, &[]).unwrap(), Valeur::Entier(7));
+        }
+        durees.sort();
+        println!("{:?} à {:?} : {cas:?}", durees[0], durees[9]);
+        assert!(durees[0].as_micros() < 7000, "{cas} : {durees:?}");
+    }
+}
+
+#[test]
+fn on_sait_ou_il_tournait() {
+    let mut essai = Essai::new(
+        "ou",
+        "hl.bind('A', function()\n while true do end\nend)\nhl.bind('B', function() local s = ('x'):rep(1 << 40) return s end)",
+    );
+    essai.charger().unwrap();
+    let erreur = essai.jouer(0, &[]).unwrap_err().to_string();
+    assert!(erreur.contains("kinesis.lua:2: "), "{erreur}");
+    let erreur = essai.jouer(1, &[]).unwrap_err().to_string();
+    assert!(erreur.contains("kinesis.lua:4: texte de plus"), "{erreur}");
+}
+
+/// Le moteur lu sur un fil sert sur un autre.
+#[test]
+fn il_change_de_fil() {
+    let texte = "local n = 0 hl.bind('A', function() n = n + 1 return ('v'):rep(n) end)";
+    let mut essai = std::thread::spawn(move || {
+        let mut essai = Essai::new("fil", texte);
+        essai.charger().unwrap();
+        essai.jouer(0, &[]).unwrap();
+        essai
+    })
+    .join()
+    .unwrap();
+    assert_eq!(essai.jouer(0, &[]).unwrap(), "vv".into());
 }

@@ -1311,6 +1311,7 @@ name = "kinesis-config"
 version = "0.1.0"
 dependencies = [
  "luna-core",
+ "rustix 1.1.6",
  "serde_json",
  "thiserror",
 ]

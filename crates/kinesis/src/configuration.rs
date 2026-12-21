@@ -6,11 +6,13 @@ use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use kinesis_config::{Appel, Erreur, Hote, Moteur, Pouvoir, Valeur, au_repos};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+use smithay::reexports::calloop::channel::{self, Event};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction, RegistrationToken};
 use tracing::{info, warn};
@@ -73,6 +75,9 @@ pub struct Minuterie {
     pub active: bool,
     pub jeton: Option<RegistrationToken>,
 }
+
+/// Au-delà, une fonction de la configuration fait perdre une image.
+const LENTEUR: Duration = Duration::from_millis(8);
 
 /// Les événements que Kinesis annonce déjà.
 const EVENEMENTS: &[&str] = &[
@@ -355,20 +360,60 @@ impl Configuration {
     }
 }
 
-/// L'hôte pendant un chargement : il répond sur l'état présent, et n'applique
-/// rien avant la fin. Une faute laisse ainsi l'ancienne configuration en place.
-struct Chargement<'a> {
-    kinesis: &'a Kinesis,
+/// L'hôte pendant un chargement : il n'applique rien avant la fin. Une faute
+/// laisse ainsi l'ancienne configuration en place.
+struct Chargement<Q> {
+    /// Répond sur l'état présent du bureau.
+    interroger: Q,
     configuration: Configuration,
 }
 
-impl Hote for Chargement<'_> {
+impl<Q: FnMut(&Appel) -> Option<Valeur>> Hote for Chargement<Q> {
     fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
-        match self.kinesis.interroger(appel) {
+        match (self.interroger)(appel) {
             Some(reponse) => Ok(reponse),
             None => self.configuration.declarer(appel),
         }
     }
+}
+
+/// Une configuration lue, pas encore en place.
+struct Charge {
+    rendu: Result<(Moteur, Configuration), Erreur>,
+    /// Les fichiers lus, même si l'un d'eux est fautif.
+    lus: Vec<PathBuf>,
+    depart: Instant,
+}
+
+impl Charge {
+    fn lire(
+        interroger: impl FnMut(&Appel) -> Option<Valeur>,
+        lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur>,
+    ) -> Self {
+        let depart = Instant::now();
+        let mut lus = Vec::new();
+        let mut hote = Chargement {
+            interroger,
+            configuration: Configuration::default(),
+        };
+        let rendu = Moteur::new(Pouvoir::Entier).and_then(|mut moteur| {
+            let bien = lire(&mut moteur, &mut hote);
+            lus = moteur.fichiers();
+            bien.map(|()| moteur)
+        });
+        Self {
+            rendu: rendu.map(|moteur| (moteur, hote.configuration)),
+            lus,
+            depart,
+        }
+    }
+}
+
+/// Ce que dit le fil qui lit une configuration.
+enum Nouvelle {
+    /// Il demande l'état du bureau, et attend la réponse.
+    Question(Appel, mpsc::Sender<Option<Valeur>>),
+    Finie(Box<Charge>),
 }
 
 /// L'hôte d'une fonction rejouée : tout prend effet aussitôt.
@@ -452,7 +497,7 @@ pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -
     if let Some(fichier) = fichier() {
         let mut guet = Guet::new(fichier.clone())?;
         // Avant de lire : une écriture pendant la lecture ne se perd pas.
-        guet.suivre(&[fichier]);
+        guet.suivre(std::slice::from_ref(&fichier));
         let source = Generic::new(guet.inotify.try_clone()?, Interest::READ, Mode::Level);
         kinesis.guet = Some(guet);
         boucle
@@ -464,12 +509,23 @@ pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -
                 Ok(PostAction::Continue)
             })
             .map_err(|erreur| erreur.error)?;
-        kinesis.recharger();
+        // Au démarrage, on l'attend : il n'y a encore rien à afficher.
+        if fichier.exists() {
+            let charge = Charge::lire(
+                |appel| kinesis.interroger(appel),
+                |moteur, hote| moteur.charger(&fichier, hote),
+            );
+            kinesis.appliquer(charge);
+        }
     }
     if kinesis.moteur.is_none() {
         // Ni configuration, ni raccourci : on prend ceux d'origine.
         let faute = kinesis.annonce.take();
-        kinesis.charger_avec(|moteur, hote| moteur.charger_texte("kinesis.lua", LIVREE, hote));
+        let charge = Charge::lire(
+            |appel| kinesis.interroger(appel),
+            |moteur, hote| moteur.charger_texte("kinesis.lua", LIVREE, hote),
+        );
+        kinesis.appliquer(charge);
         kinesis.annonce = faute;
     }
     kinesis.annoncer_evenement("hyprland.start", &[]);
@@ -477,46 +533,76 @@ pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -
 }
 
 impl Kinesis {
-    /// Relit la configuration de l'utilisateur, si elle existe.
+    /// Relit la configuration de l'utilisateur, si elle existe. Un autre fil la
+    /// lit : aucune image ne l'attend, même si elle tourne sans fin.
     pub fn recharger(&mut self) {
-        let Some(mut guet) = self.guet.take() else {
+        let fichier = self.guet.as_ref().map(|guet| guet.fichier.clone());
+        let Some(fichier) = fichier.filter(|fichier| fichier.exists()) else {
             return;
         };
-        if guet.fichier.exists() {
-            let premiere = self.moteur.is_none();
-            let (bien, mut lus) =
-                self.charger_avec(|moteur, hote| moteur.charger(&guet.fichier, hote));
-            lus.push(guet.fichier.clone());
-            guet.suivre(&lus);
-            self.guet = Some(guet);
-            if bien && !premiere {
-                self.annoncer_evenement("config.reloaded", &[]);
+        self.lecture += 1;
+        let lecture = self.lecture;
+        let (envoi, reception) = channel::channel();
+        let source = self
+            .boucle
+            .insert_source(reception, move |nouvelle, (), kinesis| {
+                // Relue depuis : celle-ci ne compte plus.
+                if kinesis.lecture != lecture {
+                    return;
+                }
+                match nouvelle {
+                    Event::Msg(Nouvelle::Question(appel, reponse)) => {
+                        let _ = reponse.send(kinesis.interroger(&appel));
+                    }
+                    Event::Msg(Nouvelle::Finie(charge)) => {
+                        kinesis.lecture += 1;
+                        if kinesis.appliquer(*charge) {
+                            kinesis.annoncer_evenement("config.reloaded", &[]);
+                        }
+                    }
+                    Event::Closed => {
+                        kinesis.annoncer(Some("la lecture de la configuration a échoué".into()));
+                    }
+                }
+            });
+        if let Err(erreur) = source {
+            warn!("configuration non relue : {erreur}");
+            return;
+        }
+        let questions = envoi.clone();
+        let interroger = move |appel: &Appel| {
+            // Le reste ne dépend que de la configuration elle-même.
+            if !appel.nom.starts_with("hl.get_") || appel.nom == "hl.get_config" {
+                return None;
             }
-        } else {
-            self.guet = Some(guet);
+            let (reponse, attente) = mpsc::channel();
+            let question = Nouvelle::Question(appel.clone(), reponse);
+            questions.send(question).ok()?;
+            attente.recv().ok()?
+        };
+        let fil = std::thread::Builder::new()
+            .name("configuration".into())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let charge =
+                    Charge::lire(interroger, |moteur, hote| moteur.charger(&fichier, hote));
+                let _ = envoi.send(Nouvelle::Finie(Box::new(charge)));
+            });
+        if let Err(erreur) = fil {
+            warn!("configuration non relue : {erreur}");
         }
     }
 
-    /// Charge une configuration et l'applique, si elle est sans faute. Dit si
-    /// elle l'est, et quels fichiers elle a lus.
-    fn charger_avec(
-        &mut self,
-        lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur>,
-    ) -> (bool, Vec<PathBuf>) {
-        let depart = Instant::now();
-        let mut lus = Vec::new();
-        let mut chargement = Chargement {
-            kinesis: self,
-            configuration: Configuration::default(),
-        };
-        let charge = Moteur::new(Pouvoir::Entier).and_then(|mut moteur| {
-            let charge = lire(&mut moteur, &mut chargement);
-            lus = moteur.fichiers();
-            charge.map(|()| moteur)
-        });
-        let configuration = chargement.configuration;
-        match charge {
-            Ok(moteur) => {
+    /// Met en place une configuration lue, si elle est sans faute. Dit si elle
+    /// l'est.
+    fn appliquer(&mut self, charge: Charge) -> bool {
+        if let Some(guet) = &mut self.guet {
+            let mut lus = charge.lus;
+            lus.push(guet.fichier.clone());
+            guet.suivre(&lus);
+        }
+        match charge.rendu {
+            Ok((moteur, configuration)) => {
                 for ((ticket, quoi), lieux) in &configuration.sans_effet {
                     warn!(
                         "sans effet pour l'instant ({ticket}) : {quoi}, {}",
@@ -536,8 +622,8 @@ impl Kinesis {
                 self.configuration.regles.changees = true;
                 self.suivre_la_configuration(&avant);
                 self.redessiner();
-                info!("configuration appliquée en {:?}", depart.elapsed());
-                (true, lus)
+                info!("configuration appliquée en {:?}", charge.depart.elapsed());
+                true
             }
             Err(erreur) => {
                 // Les derniers réglages valides restent.
@@ -547,7 +633,7 @@ impl Kinesis {
                 };
                 warn!("configuration ignorée : {erreur}{cause}");
                 self.annoncer(Some(format!("{erreur}{cause}")));
-                (false, lus)
+                false
             }
         }
     }
@@ -575,9 +661,15 @@ impl Kinesis {
         let Some(mut moteur) = self.moteur.take() else {
             return;
         };
+        let depart = Instant::now();
         if let Err(erreur) = moteur.rappeler(fonction, arguments, &mut Vivant(self)) {
             warn!("{erreur}");
             self.annoncer(Some(erreur.to_string()));
+        }
+        // Une commande qu'elle attend ne se coupe pas : on le dit, au moins.
+        let duree = depart.elapsed();
+        if duree > LENTEUR {
+            warn!("une fonction de la configuration a retenu l'affichage {duree:?}");
         }
         self.moteur = Some(moteur);
     }

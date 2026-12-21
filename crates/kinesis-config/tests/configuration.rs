@@ -157,7 +157,7 @@ fn une_configuration_ne_tourne_pas_sans_fin() {
                 let erreur = Essai::new(nom, texte).charger().unwrap_err();
                 let duree = depart.elapsed();
                 println!("{nom} : {duree:?}");
-                assert!(matches!(erreur, Erreur::Interrompue), "{nom} : {erreur}");
+                assert!(matches!(erreur, Erreur::Interrompue(_)), "{nom} : {erreur}");
                 assert!(duree < Duration::from_secs(5), "{nom} : {duree:?}");
             });
         }

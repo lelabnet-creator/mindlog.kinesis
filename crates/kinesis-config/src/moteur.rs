@@ -4,20 +4,26 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use luna_core::runtime::{Gc, Table, Value};
 use luna_core::version::LuaVersion;
 use luna_core::vm::{LuaError, Vm};
+use rustix::time::{ClockId, clock_gettime};
 
 use crate::valeur::{Appel, Valeur};
 use crate::{Erreur, NOMS, PRELUDE, PROPRES};
 
 /// Au-delà, la configuration tourne en rond : une vraie prend quelques
-/// millisecondes.
-const DUREE: Duration = Duration::from_secs(2);
+/// millisecondes. Ces durées sont du temps de processeur : une machine chargée
+/// ne fait pas échouer une configuration saine.
+const LECTURE: Duration = Duration::from_secs(2);
+/// Pour une fonction rejouée : l'affichage l'attend.
+const RAPPEL: Duration = Duration::from_millis(5);
 /// Au-delà, elle remplit la mémoire.
 const MEMOIRE: usize = 256 << 20;
+/// Ce qu'une fonction rejouée peut ajouter à ce qui est déjà pris.
+const MEMOIRE_RAPPEL: usize = 8 << 20;
 
 /// Celui pour qui la configuration parle.
 pub trait Hote {
@@ -45,6 +51,13 @@ pub struct Moteur {
     lus: Value,
 }
 
+// SAFETY: `Vm` n'est pas `Send` à cause de ses pointeurs, qui mènent tous dans
+// son propre tas ; rien n'en sort, car toute valeur est traduite en `Valeur`.
+// Le moteur change donc de fil avec tout ce qu'il désigne. Sans JIT, `luna` ne
+// garde rien par fil : c'est l'argument de son propre `SendVm`.
+#[allow(unsafe_code)]
+unsafe impl Send for Moteur {}
+
 impl Moteur {
     pub fn new(pouvoir: Pouvoir) -> Result<Self, Erreur> {
         let mut vm = Vm::new(LuaVersion::Lua55);
@@ -68,7 +81,7 @@ impl Moteur {
             .and_then(|fichier| fichier.metadata().map(|_| fichier))
             .map_err(|erreur| Erreur::Fichier(fichier.to_owned(), erreur))?;
         let dossier = fichier.parent().unwrap_or(Path::new("/")).to_string_lossy();
-        self.avec(hote, |vm| {
+        self.avec(LECTURE, hote, |vm| {
             let chemin = format!("{dossier}/?.lua;{dossier}/?/init.lua");
             let chemin = Value::Str(vm.intern_str(&chemin));
             let cle = vm.intern_str("package");
@@ -89,7 +102,7 @@ impl Moteur {
         texte: &str,
         hote: &mut dyn Hote,
     ) -> Result<(), Erreur> {
-        self.avec(hote, |vm| {
+        self.avec(LECTURE, hote, |vm| {
             let nom = format!("@{nom}");
             let configuration = vm.load_buffer(texte.as_bytes(), nom.as_bytes(), None)?;
             vm.call_value(configuration, &[])
@@ -105,7 +118,7 @@ impl Moteur {
         hote: &mut dyn Hote,
     ) -> Result<Valeur, Erreur> {
         let rejouer = self.rejouer;
-        let rendu = self.avec(hote, |vm| {
+        let rendu = self.avec(RAPPEL, hote, |vm| {
             // Rien n'est ramassé hors d'une exécution : ces valeurs tiennent
             // jusqu'à l'appel, qui les prend sur sa pile.
             let mut recus = vec![numero(fonction)];
@@ -117,12 +130,14 @@ impl Moteur {
 
     /// Libère une fonction que plus rien ne rappellera.
     pub fn oublier(&mut self, fonction: u64) {
+        self.borner(RAPPEL);
         let _ = self.vm.call_value(self.oublier, &[numero(fonction)]);
     }
 
     /// Les fichiers que la configuration a lus elle-même, y compris celui où une
     /// faute l'a arrêté.
     pub fn fichiers(&mut self) -> Vec<PathBuf> {
+        self.borner(LECTURE);
         let lus = self.vm.call_value(self.lus, &[]).unwrap_or_default();
         let lus = suite(premier(&lus));
         lus.into_iter().map(|lu| texte(lu).into()).collect()
@@ -131,14 +146,36 @@ impl Moteur {
     /// Exécute du Lua, borné en temps et en mémoire, avec cet hôte.
     fn avec(
         &mut self,
+        duree: Duration,
         hote: &mut dyn Hote,
         jouer: impl FnOnce(&mut Vm) -> Result<Vec<Value>, LuaError>,
     ) -> Result<Vec<Value>, Erreur> {
         let _present = Present::new(hote);
-        LIMITE.set(Instant::now() + DUREE);
-        self.vm.set_memory_cap(Some(MEMOIRE));
-        jouer(&mut self.vm).map_err(|erreur| dire(&self.vm, &erreur))
+        self.borner(duree);
+        let rendu = jouer(&mut self.vm).map_err(|erreur| dire(&self.vm, &erreur));
+        if let Err(Erreur::Interrompue(_)) = rendu {
+            // Ce qu'elle laisse ne doit pas agrandir la borne de la suivante.
+            self.vm.collect_garbage();
+        }
+        rendu
     }
+
+    /// Ce que l'exécution qui vient a le droit de prendre.
+    fn borner(&mut self, duree: Duration) {
+        LIMITE.set(processeur() + duree);
+        let memoire = if duree == RAPPEL {
+            MEMOIRE.min(self.vm.memory_used() + MEMOIRE_RAPPEL)
+        } else {
+            MEMOIRE
+        };
+        self.vm.set_memory_cap(Some(memoire));
+    }
+}
+
+/// Le temps de processeur déjà pris par ce fil.
+fn processeur() -> Duration {
+    let temps = clock_gettime(ClockId::ThreadCPUTime);
+    Duration::try_from(temps).unwrap_or_default()
 }
 
 /// Exécute le prélude : il pose `hl` et `kinesis`.
@@ -147,8 +184,8 @@ fn preparer(vm: &mut Vm, pouvoir: Pouvoir) -> Result<Vec<Value>, LuaError> {
     vm.pin_host(prelude);
     let noms = Value::Str(vm.intern_str(&format!("{NOMS}\n{PROPRES}")));
     let agir = vm.native(agir);
-    let depassee = vm.native_typed(|| Instant::now() >= LIMITE.get());
-    LIMITE.set(Instant::now() + DUREE);
+    let depassee = vm.native_typed(|| processeur() >= LIMITE.get());
+    LIMITE.set(processeur() + LECTURE);
     let vivant = Value::Bool(pouvoir == Pouvoir::Entier);
     let rendu = vm.call_value(prelude, &[noms, agir, depassee, vivant])?;
     for &piece in &rendu {
@@ -159,16 +196,16 @@ fn preparer(vm: &mut Vm, pouvoir: Pouvoir) -> Result<Vec<Value>, LuaError> {
 
 fn dire(vm: &Vm, erreur: &LuaError) -> Erreur {
     let message = vm.error_text(erreur);
-    if message.ends_with("configuration trop longue") || message.ends_with("cap exceeded") {
-        Erreur::Interrompue
-    } else {
-        Erreur::Lua(message)
+    let borne = ["configuration trop longue", "memory cap exceeded"];
+    match borne.iter().find_map(|fin| message.strip_suffix(fin)) {
+        Some(lieu) => Erreur::Interrompue(lieu.to_owned()),
+        None => Erreur::Lua(message),
     }
 }
 
 thread_local! {
-    /// Quand le Lua en cours sur ce fil doit avoir fini.
-    static LIMITE: Cell<Instant> = Cell::new(Instant::now());
+    /// Le temps de processeur où le Lua en cours sur ce fil doit avoir fini.
+    static LIMITE: Cell<Duration> = const { Cell::new(Duration::ZERO) };
     /// L'hôte du Lua en cours sur ce fil. Une fonction native ne reçoit que la
     /// machine virtuelle : c'est ici qu'elle le trouve.
     static HOTE: Cell<Option<NonNull<dyn Hote>>> = const { Cell::new(None) };
