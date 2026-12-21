@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 ctrlc.workspace = true
+kinesis-banc.workspace = true
 kinesis-ipc.workspace = true
 rayon.workspace = true
 serde.workspace = true

@@ -24,6 +24,8 @@ pub struct Options {
     pub suivre: bool,
     /// Programmes d'essai ; un terminal si la liste est vide.
     pub programmes: Vec<String>,
+    /// Rien n'est lancé dans le bac, pas même un terminal.
+    pub vide: bool,
 }
 
 /// Le dossier temporaire du bac, effacé quand on le quitte.
@@ -102,7 +104,7 @@ fn repere(racine: &Path) -> PathBuf {
     racine.join("target/bac-a-sable")
 }
 
-fn racine() -> PathBuf {
+pub fn racine() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -119,13 +121,55 @@ fn compiler(racine: &Path) -> Result<bool> {
     Ok(statut.success())
 }
 
-fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
-    let hote = socket_hote(
+/// Le socket Wayland de la session hôte.
+pub(crate) fn session_hote() -> Result<PathBuf> {
+    socket_hote(
         std::env::var_os("WAYLAND_DISPLAY").as_deref(),
         std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-    )?;
+    )
+}
+
+/// Un bac compilé et prêt, pour les autres commandes.
+pub(crate) struct Bac {
+    racine: PathBuf,
+    dossier: Dossier,
+}
+
+impl Bac {
+    pub fn new(racine: &Path) -> Result<Self> {
+        if !compiler(racine)? {
+            bail!("la compilation a échoué");
+        }
+        // Ctrl-C arrête Kinesis ; nous lui survivons le temps de tout effacer.
+        ctrlc::set_handler(|| {}).context("interception de Ctrl-C")?;
+        Ok(Self {
+            racine: racine.to_owned(),
+            dossier: Dossier::new()?,
+        })
+    }
+
+    pub fn dossier(&self) -> &Path {
+        &self.dossier.0
+    }
+
+    /// Lance Kinesis et rend son socket de pilotage.
+    pub fn demarrer(&self, options: &Options) -> Result<(Child, PathBuf)> {
+        let mut kinesis = demarrer(&self.racine, &self.dossier.0, options)?;
+        let socket = attendre(&self.racine, &self.dossier.0, &mut kinesis)?;
+        Ok((kinesis, socket))
+    }
+}
+
+impl Drop for Bac {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(repere(&self.racine));
+    }
+}
+
+fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
+    let hote = session_hote()?;
     let mut commande = Command::new(racine.join("target/debug/kinesis"));
-    if options.programmes.is_empty() {
+    if options.programmes.is_empty() && !options.vide {
         commande.args(["--lancer", TERMINAL]);
     }
     for programme in &options.programmes {
@@ -207,28 +251,21 @@ fn derniere_modification(racine: &Path) -> SystemTime {
 /// Ouvre le bac et le garde ouvert jusqu'à la fermeture de sa fenêtre.
 pub fn ouvrir(options: &Options) -> Result<()> {
     let racine = racine();
-    if !compiler(&racine)? {
-        bail!("la compilation a échoué");
-    }
-    // Ctrl-C arrête Kinesis ; nous lui survivons le temps de tout effacer.
-    ctrlc::set_handler(|| {}).context("interception de Ctrl-C")?;
-    let dossier = Dossier::new()?;
-    let statut = garder(&racine, &dossier.0, options);
-    let _ = fs::remove_file(repere(&racine));
-    let statut = statut?;
+    let bac = Bac::new(&racine)?;
+    let statut = garder(&bac, options)?;
     if !statut.success() {
         bail!("Kinesis s'est arrêté : {statut}");
     }
     Ok(())
 }
 
-fn garder(racine: &Path, dossier: &Path, options: &Options) -> Result<ExitStatus> {
+fn garder(bac: &Bac, options: &Options) -> Result<ExitStatus> {
+    let racine = &bac.racine;
     let mut vues = derniere_modification(racine);
     let mut ecran = None;
     loop {
         let depart = Instant::now();
-        let mut kinesis = demarrer(racine, dossier, options)?;
-        let socket = attendre(racine, dossier, &mut kinesis)?;
+        let (mut kinesis, socket) = bac.demarrer(options)?;
         eprintln!("bac à sable ouvert en {} ms", depart.elapsed().as_millis());
         if let Some((colonne, ligne)) = ecran {
             let _ = kinesis_ipc::demander(&socket, &Demande::Ecran { colonne, ligne });

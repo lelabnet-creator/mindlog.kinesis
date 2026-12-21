@@ -1,9 +1,10 @@
 //! `cargo xtask <commande>` : l'outillage de Kinesis.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
-use xtask::bac;
+use xtask::{bac, comparaison};
 
 const USAGE: &str = "\
 usage : cargo xtask <commande>
@@ -11,6 +12,8 @@ usage : cargo xtask <commande>
                                       --suivre : recompile et relance à chaque enregistrement
   msg etat | ecran C L | capture F | lancer P... | quitter
                                       pilote le bac à sable ouvert
+  comparer [SCENARIO] [MS]            joue un scénario de essais/scenarios dans Kinesis et
+                                      dans Hyprland, côte à côte ; MS : pause entre actions
   purity [--rapport]                  vérifie qu'aucune dépendance ne lie de C
                                       --rapport : montre les écarts sans échouer";
 
@@ -48,6 +51,13 @@ fn commande() -> Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        "comparer" => {
+            let scenario = reste.first().map_or("tuiles", String::as_str);
+            let pause = reste.get(1).map_or(Ok(700), |ms| ms.parse())?;
+            let pause = Duration::from_millis(pause);
+            comparaison::comparer(&bac::racine(), scenario, pause)?;
+            Ok(ExitCode::SUCCESS)
         }
         "purity" => {
             let rapport = xtask::purity::run()?;

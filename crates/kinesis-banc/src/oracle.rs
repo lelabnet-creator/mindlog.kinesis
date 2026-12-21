@@ -156,6 +156,11 @@ impl Oracle {
         self.dossier.join("wayland-1")
     }
 
+    /// Faux dès qu'Hyprland s'est arrêté.
+    pub fn vivant(&mut self) -> bool {
+        matches!(self.hyprland.try_wait(), Ok(None))
+    }
+
     fn ecouter(&self) -> Result<()> {
         let flux = BufReader::new(self.relier(".socket2.sock")?);
         let evenements = self.evenements.clone();
