@@ -1,11 +1,9 @@
 //! Kinesis vu de l'extérieur : ses clients, ses captures, son pilotage.
 
-mod banc;
-
 use std::fs;
 use std::time::Duration;
 
-use banc::{Banc, VUE, attendre};
+use crate::banc::{Banc, Image, VUE, attendre};
 use kinesis_ipc::{Demande, Reponse};
 
 #[test]
@@ -38,7 +36,7 @@ fn les_fleches_menent_a_l_ecran_voisin() {
     assert_eq!(etat.ecran, (1, 0));
     assert_eq!(etat.camera, (f64::from(VUE.0) + 120.0, 0.0));
     // La fenêtre est restée à sa place : on ne la voit plus d'ici.
-    let milieu = |image: banc::Image| image.pixel(VUE.0 as u32 / 2, VUE.1 as u32 / 2);
+    let milieu = |image: Image| image.pixel(VUE.0 as u32 / 2, VUE.1 as u32 / 2);
     assert_ne!(milieu(banc.capture()), [0x20, 0x60, 0xa0]);
     banc.demander(&Demande::Ecran {
         colonne: 0,

@@ -1,22 +1,14 @@
 //! Le banc d'essai : un vrai Kinesis, sans fenêtre, et un vrai client Wayland.
 
 use std::fs::{self, File};
-use std::io::Write;
-use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use kinesis_banc::{Fenetre, Taille};
 use kinesis_ipc::{Demande, Etat, Reponse};
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
-};
-use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 /// La taille de la vue pendant les essais.
 pub const VUE: (i32, i32) = (1280, 800);
@@ -77,7 +69,12 @@ impl Banc {
 
     /// Ouvre une fenêtre d'essai et attend qu'elle soit placée.
     pub fn fenetre(&self, nom: &str, taille: (i32, i32)) -> Fenetre {
-        let fenetre = Fenetre::new(&self.dossier, nom, taille);
+        let fenetre = Fenetre::ouvrir(
+            &self.dossier.join("wayland-1"),
+            nom,
+            Taille::Fixe(taille.0, taille.1),
+        )
+        .unwrap();
         attendre("la fenêtre est affichée", || {
             self.etat()
                 .fenetres
@@ -175,122 +172,3 @@ impl Image {
         }
     }
 }
-
-/// Une fenêtre d'essai : un aplat bordé, de la taille voulue.
-pub struct Fenetre {
-    _connexion: Connection,
-    _file: EventQueue<Client>,
-}
-
-#[derive(Default)]
-struct Client {
-    configuree: bool,
-}
-
-impl Fenetre {
-    fn new(dossier: &Path, nom: &str, (largeur, hauteur): (i32, i32)) -> Self {
-        let flux = UnixStream::connect(dossier.join("wayland-1")).unwrap();
-        let connexion = Connection::from_socket(flux).unwrap();
-        let (objets, mut file) = registry_queue_init::<Client>(&connexion).unwrap();
-        let poignee = file.handle();
-        let compositeur: wl_compositor::WlCompositor = objets.bind(&poignee, 4..=6, ()).unwrap();
-        let shm: wl_shm::WlShm = objets.bind(&poignee, 1..=1, ()).unwrap();
-        let base: xdg_wm_base::XdgWmBase = objets.bind(&poignee, 1..=6, ()).unwrap();
-
-        let surface = compositeur.create_surface(&poignee, ());
-        let xdg = base.get_xdg_surface(&surface, &poignee, ());
-        let toplevel = xdg.get_toplevel(&poignee, ());
-        toplevel.set_app_id(nom.into());
-        toplevel.set_title(nom.into());
-        surface.commit();
-        let mut client = Client::default();
-        while !client.configuree {
-            file.blocking_dispatch(&mut client).unwrap();
-        }
-
-        let chemin = dossier.join(format!("pixels-{nom}"));
-        let mut fichier = File::create_new(&chemin).unwrap();
-        for y in 0..hauteur {
-            for x in 0..largeur {
-                let bord = x < 4 || y < 4 || x >= largeur - 4 || y >= hauteur - 4;
-                let pixel: u32 = if bord { 0xff_ff_a0_40 } else { 0xff_20_60_a0 };
-                fichier.write_all(&pixel.to_le_bytes()).unwrap();
-            }
-        }
-        // Wayland veut le fichier ouvert en lecture aussi.
-        let fichier = File::options()
-            .read(true)
-            .write(true)
-            .open(&chemin)
-            .unwrap();
-        let poids = largeur * hauteur * 4;
-        let reserve = shm.create_pool(fichier.as_fd(), poids, &poignee, ());
-        let tampon = reserve.create_buffer(
-            0,
-            largeur,
-            hauteur,
-            largeur * 4,
-            wl_shm::Format::Argb8888,
-            &poignee,
-            (),
-        );
-        surface.attach(Some(&tampon), 0, 0);
-        surface.damage_buffer(0, 0, largeur, hauteur);
-        surface.commit();
-        file.roundtrip(&mut client).unwrap();
-        Self {
-            _connexion: connexion,
-            _file: file,
-        }
-    }
-}
-
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
-    fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
-    fn event(
-        client: &mut Self,
-        surface: &xdg_surface::XdgSurface,
-        evenement: xdg_surface::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_surface::Event::Configure { serial } = evenement {
-            surface.ack_configure(serial);
-            client.configuree = true;
-        }
-    }
-}
-
-impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
-    fn event(
-        _: &mut Self,
-        base: &xdg_wm_base::XdgWmBase,
-        evenement: xdg_wm_base::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_wm_base::Event::Ping { serial } = evenement {
-            base.pong(serial);
-        }
-    }
-}
-
-delegate_noop!(Client: ignore wl_compositor::WlCompositor);
-delegate_noop!(Client: ignore wl_shm::WlShm);
-delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(Client: ignore wl_buffer::WlBuffer);
-delegate_noop!(Client: ignore wl_surface::WlSurface);
-delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);

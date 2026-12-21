@@ -1050,6 +1050,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "calloop-wayland-source",
+ "kinesis-banc",
  "kinesis-core",
  "kinesis-ipc",
  "kinesis-motion",
@@ -1060,6 +1061,17 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
+name = "kinesis-banc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
  "wayland-client",
  "wayland-protocols",
 ]

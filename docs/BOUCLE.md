@@ -33,12 +33,12 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 | MLG-745 | SBX-2 isolation | fait, par l'environnement seulement |
 | MLG-746 | SBX-3 relance automatique | fait : 3,5 s |
 | MLG-747 | SBX-4 réglage à chaud | fait : `reglages.toml`, relu en 0,2 s au plus |
-| MLG-748 | SBX-5 captures et pilotage | fait : `tests/espace.rs` compare à `tests/references/` |
+| MLG-748 | SBX-5 captures et pilotage | fait : `tests/essais/espace.rs` compare à `tests/references/` |
 | MLG-757 | P7 Lua en Rust pur | en suspens : comparaison des moteurs non exécutée (refusée par le contrôle automatique) |
 | MLG-752 | P2 configuration Hyprland chargée | à faire, après P7 |
 | MLG-756 | P6 Smithay sans C | fait pour la fenêtre : `cargo xtask purity` passe et bloque. `libinput`, `libseat` et `libudev` seront remplacées avec la session réelle (P1) |
 | MLG-758 | P8 Turso Database | fait : `crates/kinesis-base`. Reste à signaler les défauts à Turso (publication : à toi) |
-| MLG-753 | P3 Hyprland comme oracle | à faire |
+| MLG-753 | P3 Hyprland comme oracle | fait : `crates/kinesis-banc`, scénarios et traces dans `essais/` |
 | MLG-750 | SBX-7 côte à côte | à faire, après P3 |
 | MLG-754 | P4 état du HDR | à faire |
 | MLG-749 | SBX-6 machine virtuelle | à faire |
@@ -57,3 +57,5 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **2026-12-21 — base Turso.** `crates/kinesis-base`, sur `turso_core` 0.8.4 en Rust pur. 40 arrêts brutaux par essai, 60 journaux coupés ou abîmés, 4 fils qui écrivent ensemble, migrations dont une qui échoue : rien de validé n'est perdu, et `sqlite3` relit chaque fichier. Au relevé `strace`, les 185 validations annoncées suivaient toutes une synchronisation du journal. Une vraie coupure de courant n'a pas été essayée.
 - **Défauts de Turso contournés, à signaler en amont :** la version 0.8.4 ne compile pas sans `json` ni `uuid` ; un fil qui écrit peut rester bloqué par les autres jusqu'à `Busy` malgré 5 s d'attente (file d'attente ajoutée chez nous) ; un arrêt brutal laisse un fichier temporaire (gardé en mémoire).
 - **Pureté : contrôle élargi.** Il ne regardait que les paquets de `crates/kinesis`. Il couvre maintenant tout l'espace de travail : 242 paquets, aucune exception. Les 122 annoncés plus haut ne comptaient que Kinesis.
+- **2026-12-21 — Hyprland pour oracle.** Hyprland 0.57.2 tourne dans un Kinesis sans fenêtre, enfermé par `bwrap` : ni carte d'affichage, ni bus D-Bus, ni réseau, ni dossier personnel. Deux scénarios (`tuiles`, `espaces`) sont joués deux fois à chaque essai et comparés à la trace gardée. Pour accepter une nouvelle trace, après une mise à jour d'Hyprland par exemple : `KINESIS_ACCEPTER=1 cargo test -p kinesis --test essais oracle`.
+- **Trouvé par l'oracle :** Kinesis n'offrait que `wl_compositor` 5, aquamarine exige la 6. Corrigé.

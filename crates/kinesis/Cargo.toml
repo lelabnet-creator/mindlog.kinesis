@@ -23,5 +23,8 @@ tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
 
+[dev-dependencies]
+kinesis-banc.workspace = true
+
 [lints]
 workspace = true

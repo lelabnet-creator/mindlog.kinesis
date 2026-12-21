@@ -11,7 +11,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-base", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
+members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
 default-members = ["crates/kinesis"]
 
 [workspace.package]
@@ -23,6 +23,7 @@ publish = false
 
 [workspace.dependencies]
 kinesis-core = { path = "crates/kinesis-core", version = "0.1.0" }
+kinesis-banc = { path = "crates/kinesis-banc", version = "0.1.0" }
 kinesis-motion = { path = "crates/kinesis-motion", version = "0.1.0" }
 kinesis-ipc = { path = "crates/kinesis-ipc", version = "0.1.0" }
 anyhow = "1"

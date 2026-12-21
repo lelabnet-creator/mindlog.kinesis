@@ -138,7 +138,7 @@ impl Kinesis {
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,
-            compositeur: CompositorState::new::<Self>(&poignee),
+            compositeur: CompositorState::new_v6::<Self>(&poignee),
             xdg: XdgShellState::new::<Self>(&poignee),
             shm: ShmState::new::<Self>(&poignee, vec![]),
             dmabuf,

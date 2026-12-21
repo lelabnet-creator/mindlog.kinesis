@@ -1,0 +1,14 @@
+# Quatre fenêtres en dwindle, puis les gestes de tous les jours.
+regler hl.config({ dwindle = { preserve_split = true } })
+ouvrir a
+ouvrir b
+ouvrir c
+ouvrir d
+faire hl.dsp.focus({ direction = "left" })
+faire hl.dsp.window.move({ direction = "right" })
+faire hl.dsp.layout("togglesplit")
+faire hl.dsp.window.resize({ relative = true, x = 40, y = 0 })
+faire hl.dsp.window.fullscreen()
+faire hl.dsp.window.fullscreen()
+fermer b
+regler hl.config({ general = { gaps_in = 0, gaps_out = 0 } })

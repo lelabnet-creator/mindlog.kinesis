@@ -1,0 +1,14 @@
+# Passer d'un espace à l'autre, y envoyer des fenêtres, l'espace spécial.
+ouvrir a
+ouvrir b
+faire hl.dsp.window.move({ workspace = 2 })
+faire hl.dsp.focus({ workspace = 1 })
+faire hl.dsp.window.move({ follow = false, workspace = 3 })
+faire hl.dsp.focus({ workspace = "+1" })
+faire hl.dsp.window.float({ action = "toggle" })
+faire hl.dsp.window.center()
+faire hl.dsp.window.move({ workspace = "special:magic" })
+faire hl.dsp.workspace.toggle_special("magic")
+faire hl.dsp.workspace.toggle_special("magic")
+fermer a
+fermer b
