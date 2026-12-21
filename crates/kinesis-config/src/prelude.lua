@@ -1,25 +1,28 @@
--- Donne `hl` à une configuration Hyprland et note chaque appel, sans agir.
--- Reçoit les noms valides, le dossier de la configuration et, pour la borner, de
--- quoi savoir si l'heure est passée. Rend la fonction qui joue les rappels puis
--- livre tout.
-local noms, dossier, depassee = ...
-package.path = dossier .. "/?.lua;" .. dossier .. "/?/init.lua"
+-- Donne `hl` et `kinesis` à une configuration. Chaque appel est remis à `agir`,
+-- qui répond. Reçoit aussi les noms valides, de quoi savoir si l'heure est
+-- passée, et si la configuration peut agir sur la machine. Rend de quoi rejouer
+-- une fonction, l'oublier, et lister les fichiers lus.
+local noms, agir, depassee, vivant = ...
 package.cpath = ""
 
-local info, rang, type, pairs, pcall = debug.getinfo, table.pack, type, pairs, pcall
-local appels, rappels, numeros = {}, {}, setmetatable({}, { __mode = "k" })
+local info, rang, type, pairs = debug.getinfo, table.pack, type, pairs
+local fonctions, connues = {}, setmetatable({}, { __mode = "k" })
+local rendus, compte = setmetatable({}, { __mode = "k" }), 0
 
 -- Une valeur figée au moment de l'appel : la configuration peut la modifier
 -- ensuite.
 local function figer(valeur, ouvertes)
   local genre = type(valeur)
   if genre == "function" then
-    rappels[#rappels + 1] = valeur
-    return { genre = "fonction" }
+    if not connues[valeur] or not fonctions[connues[valeur]] then
+      compte = compte + 1
+      connues[valeur], fonctions[compte] = compte, valeur
+    end
+    return { genre = "fonction", numero = connues[valeur] }
   elseif genre ~= "table" then
     return valeur
-  elseif numeros[valeur] then
-    return { genre = "appel", numero = numeros[valeur] }
+  elseif rendus[valeur] then
+    return { genre = "appel", appel = rendus[valeur] }
   elseif ouvertes[valeur] then
     error("table qui se contient elle-même", 0)
   end
@@ -32,7 +35,8 @@ local function figer(valeur, ouvertes)
   return figee
 end
 
-local function noter(nom, ...)
+-- Rend la réponse, et l'appel lui-même.
+local function noter(nom, sur, ...)
   -- L'endroit de la configuration qui appelle, pas ce prélude.
   local niveau, lieu = 2, nil
   repeat
@@ -44,78 +48,124 @@ local function noter(nom, ...)
   for i = 1, recus.n do
     arguments[i] = figer(recus[i], {})
   end
-  appels[#appels + 1] = {
+  compte = compte + 1
+  local appel = {
+    numero = compte,
     nom = nom,
+    sur = sur,
     arguments = arguments,
     fichier = lieu and lieu.source:sub(2),
     ligne = lieu and lieu.currentline,
   }
-  return #appels
+  return agir(appel), appel
 end
 
 -- Ce qu'un appel rend : un objet dont les méthodes sont notées à leur tour.
-local function objet(numero, nom)
+local function objet(appel)
   local rendu = setmetatable({}, {
     __index = function(_, methode)
       return function(_, ...)
-        noter(nom .. ":" .. tostring(methode), ...)
+        return (noter(appel.nom .. ":" .. tostring(methode), appel.numero, ...))
       end
     end,
   })
-  numeros[rendu] = numero
+  rendus[rendu] = appel
   return rendu
 end
 
-hl = {}
+local espaces = { hl = {}, kinesis = {} }
 for nom in noms:gmatch("%S+") do
-  local espace = hl
-  local chemin, dernier = nom:match("^hl%.(.-)%.?([%w_]+)$")
+  local espace = espaces
+  local chemin, dernier = nom:match("^(.-)%.([%w_]+)$")
   for partie in chemin:gmatch("[%w_]+") do
     espace[partie] = espace[partie] or {}
     espace = espace[partie]
   end
-  -- Au démarrage il n'y a encore ni fenêtre ni écran à décrire.
-  local liste = nom:match("^hl%.get_%w+s$") or nom == "hl.get_workspace_windows"
-    or nom == "hl.get_loaded_plugins" or nom == "hl.notification.get"
-  local rien = nom:match("^hl%.get_") or nom:match("^hl%.is_")
+  local lecture = nom:find("%.get_") or nom:find("%.is_") or nom == "hl.version"
+    or nom == "hl.notification.get"
   espace[dernier] = function(...)
-    local numero = noter(nom, ...)
-    if liste then return {} end
-    if rien then return nil end
-    if nom == "hl.version" then return "0.57.2" end
-    return objet(numero, nom)
+    local reponse, appel = noter(nom, nil, ...)
+    if lecture then return reponse end
+    return objet(appel)
+  end
+end
+hl, kinesis = espaces.hl, espaces.kinesis
+-- `kinesis` offre aussi tout ce qu'offre `hl`.
+setmetatable(kinesis, { __index = hl })
+
+if vivant then
+  -- Une fonction se joue tout de suite : ses appels suivent celui-ci.
+  local lancer, sous_mode = hl.dispatch, hl.define_submap
+  hl.dispatch = function(action, ...)
+    if type(action) == "function" then return action(...) end
+    return lancer(action, ...)
+  end
+  hl.define_submap = function(nom, retour, corps)
+    if type(retour) == "function" then retour, corps = nil, retour end
+    sous_mode(nom, retour)
+    corps()
+    noter("hl.define_submap:fin", nil, nom)
+  end
+  os.exit = function() error("os.exit arrêterait le compositeur : voir hl.dsp.exit", 2) end
+else
+  -- Vérifier une configuration n'agit pas sur la machine.
+  local function refuser(espace, nom, cle)
+    espace[cle] = function(...)
+      noter(nom .. "." .. cle, nil, ...)
+      return nil, "refusé pendant la vérification"
+    end
+  end
+  for _, cle in ipairs({ "execute", "exit", "remove", "rename", "tmpname" }) do
+    refuser(os, "os", cle)
+  end
+  for _, cle in ipairs({ "popen", "output", "tmpfile" }) do
+    refuser(io, "io", cle)
+  end
+  local ouvrir = io.open
+  io.open = function(fichier, mode)
+    if mode and mode:find("[wa+]") then
+      noter("io.open", nil, fichier, mode)
+      return nil, "refusé pendant la vérification"
+    end
+    return ouvrir(fichier, mode)
+  end
+end
+print = function(...) noter("print", nil, ...) end
+
+-- Les fichiers lus, notés avant de l'être : une faute n'en cache aucun.
+local lus, deja = {}, {}
+local function lire(fichier)
+  if type(fichier) == "string" and not deja[fichier] then
+    deja[fichier] = true
+    lus[#lus + 1] = fichier
+  end
+end
+local chercher, trouver = package.searchers[2], package.searchpath
+package.searchers[2] = function(nom)
+  lire((trouver(nom, package.path)))
+  return chercher(nom)
+end
+for _, cle in ipairs({ "dofile", "loadfile" }) do
+  local origine = _G[cle]
+  _G[cle] = function(fichier, ...)
+    lire(fichier)
+    return origine(fichier, ...)
   end
 end
 
--- Vérifier une configuration n'agit pas sur la machine.
-local function refuser(espace, nom, cle)
-  espace[cle] = function(...)
-    noter(nom .. "." .. cle, ...)
-    return nil, "refusé pendant la vérification"
-  end
-end
-for _, cle in ipairs({ "execute", "exit", "remove", "rename", "tmpname" }) do
-  refuser(os, "os", cle)
-end
-for _, cle in ipairs({ "popen", "output", "tmpfile" }) do
-  refuser(io, "io", cle)
-end
-local ouvrir = io.open
-io.open = function(fichier, mode)
-  if mode and mode:find("[wa+]") then
-    noter("io.open", fichier, mode)
-    return nil, "refusé pendant la vérification"
-  end
-  return ouvrir(fichier, mode)
-end
-print = function(...) noter("print", ...) end
 -- Une fois l'heure passée, chaque instruction échoue, où qu'elle soit : un
 -- `pcall` ne suffit pas à continuer.
 local sethook = debug.sethook
+local serree = false
 local function veiller()
   if depassee() then
+    serree = true
     sethook(veiller, "", 1)
     error("configuration trop longue", 0)
+  elseif serree then
+    -- Un autre appel, plus tard : la veille redevient légère.
+    serree = false
+    sethook(veiller, "", 1000)
   end
 end
 
@@ -162,11 +212,11 @@ end
 debug = { traceback = debug.traceback, getinfo = debug.getinfo }
 package.loaded.debug = debug
 
-return function()
-  local erreurs, joues = {}, #rappels
-  for i = 1, joues do
-    local bien, erreur = pcall(rappels[i])
-    if not bien then erreurs[#erreurs + 1] = tostring(erreur) end
-  end
-  return appels, erreurs
+return function(numero, ...)
+  local rendu = fonctions[numero](...)
+  return figer(rendu, {})
+end, function(numero)
+  fonctions[numero] = nil
+end, function()
+  return lus
 end

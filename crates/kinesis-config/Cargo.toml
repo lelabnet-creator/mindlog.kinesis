@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 # Lua 5.5 en Rust, sans dépendance : passe la suite officielle (P7).
 luna-core = "4.0.3"
+serde_json.workspace = true
 thiserror = "2"
 
 [lints]

@@ -28,7 +28,7 @@ impl Banc {
     }
 
     /// Un banc de cette taille (`1920x1080@1.5`), avec ces réglages en plus
-    /// dans `[espace]`.
+    /// dans `espace`.
     pub fn regle(taille: &str, espace: &str) -> Self {
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
         let dossier =
@@ -36,15 +36,15 @@ impl Banc {
         fs::create_dir(&dossier).unwrap();
         fs::set_permissions(&dossier, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(
-            dossier.join("reglages.toml"),
-            include_str!("../../../../reglages.toml")
-                .replace("[espace]", &format!("[espace]\n{espace}")),
+            dossier.join("kinesis.lua"),
+            include_str!("../../../../kinesis.lua")
+                .replace("espace = {", &format!("espace = {{\n{espace}")),
         )
         .unwrap();
         let kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"))
             .args(["--sans-fenetre", taille])
             .env("XDG_RUNTIME_DIR", &dossier)
-            .env("KINESIS_REGLAGES", dossier.join("reglages.toml"))
+            .env("KINESIS_CONFIG", dossier.join("kinesis.lua"))
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DISPLAY")
             .spawn()

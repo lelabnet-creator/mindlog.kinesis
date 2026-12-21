@@ -32,7 +32,7 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 
 | Ticket | Attendu | État |
 |---|---|---|
-| MLG-768 | LUA-1 moteur | à faire |
+| MLG-768 | LUA-1 moteur | fait : `kinesis.lua`, `types/kinesis.meta.lua`, `crates/kinesis-config/src/moteur.rs` |
 | MLG-771 | LUA-4 niveau 1 de `hl.*` | à faire, après LUA-1 : c'est ce qui rend tes raccourcis |
 | MLG-769 | LUA-2 rechargement | à faire, après LUA-1 |
 | MLG-770 | LUA-3 bac à sable | à faire, après LUA-1 |
@@ -113,3 +113,5 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **Défauts trouvés et corrigés :** la souris Wayland partait du coin alors que le curseur s'affichait au milieu ; elle ne suivait pas la vue ; `new_toplevel` activait une fenêtre avant qu'elle ne montre quoi que ce soit.
 - **2026-12-21 — net au pixel.** Un Kinesis imbriqué apparaît dans son hôte exactement tel qu'il s'est dessiné, sans tolérance, à trois échelles. La vue se cale sur les pixels de l'écran, pas sur les pixels logiques. `case = [1920, 1080]` dans `reglages.toml` fixe la taille des écrans virtuels.
 - **2026-12-21 — dialogues et menus.** Le sélecteur de fichiers de GTK 4 et celui de Qt 6 s'ouvrent centrés sur leur parent, dans l'écran de celui-ci, sans que la vue bouge ; trop larges, ils sont ramenés dans l'écran, bordure comprise. Un menu ouvert au ras du bord se replie, prend le clavier, et un clic ailleurs le ferme. Un dialogue ouvert sur un plein écran se voit : avant, il restait caché en tenant le clavier.
+- **2026-12-21 — configuration en Lua.** `kinesis.lua` remplace `reglages.toml`. Le moteur reste en vie : il garde les fonctions de la configuration et les rejoue (0,14 ms par rappel). Chaque appel est remis aussitôt au compositeur, donc `hl.get_active_window()` voit l'effet du `dispatch` d'avant. `kinesis.config` change tout réglage, `kinesis.get_config` le relit, et une faute nomme le réglage, le fichier et la ligne. `kinesis --types` donne le fichier de types pour l'éditeur ; un essai vérifie qu'il décrit chaque réglage. Il n'a pas été essayé dans `lua-language-server`, absent d'ici.
+- **Kinesis ne lit pas `~/.config/hypr` de lui-même :** il faut la nommer par `KINESIS_CONFIG`. Lancée dans le bac, elle ouvrirait un second hyprdesk.

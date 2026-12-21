@@ -59,7 +59,7 @@ fn rien_n_est_rendu_au_repos() {
 #[test]
 fn un_reglage_s_applique_sans_relancer() {
     let banc = Banc::new();
-    let fichier = banc.dossier.join("reglages.toml");
+    let fichier = banc.dossier.join("kinesis.lua");
     let reglages = fs::read_to_string(&fichier).unwrap();
     let rouge = reglages.replace("haut = \"#101214\"", "haut = \"#ff0000\"");
     assert_ne!(rouge, reglages);
@@ -68,7 +68,11 @@ fn un_reglage_s_applique_sans_relancer() {
         banc.capture().pixel(20, 60)[0] > 200
     });
     // Une faute est refusée, et les derniers bons réglages restent.
-    fs::write(&fichier, rouge.replace("raideur = 13.0", "raideur = vite")).unwrap();
+    fs::write(
+        &fichier,
+        rouge.replace("raideur = 13.0", "raideur = 'vite'"),
+    )
+    .unwrap();
     std::thread::sleep(Duration::from_millis(500));
     assert!(banc.capture().pixel(20, 60)[0] > 200);
 }
@@ -222,8 +226,8 @@ fn kinesis_s_ouvre_dans_kinesis() {
     let demander = |demande| kinesis_ipc::demander(&imbrique, &demande).unwrap();
     // Ce que montre la fenêtre est ce que l'imbriqué dessine.
     fs::write(
-        banc.dossier.join("reglages.toml"),
-        fs::read_to_string(banc.dossier.join("reglages.toml"))
+        banc.dossier.join("kinesis.lua"),
+        fs::read_to_string(banc.dossier.join("kinesis.lua"))
             .unwrap()
             .replace("haut = \"#101214\"", "haut = \"#00ff00\""),
     )

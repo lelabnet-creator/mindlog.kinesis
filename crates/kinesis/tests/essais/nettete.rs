@@ -61,7 +61,7 @@ fn net_en_echelle_fractionnaire() {
 #[test]
 fn un_moniteur_plus_grand_centre_la_case_sans_l_etirer() {
     // Le moniteur principal fait 1280 × 800 ; celui-ci, 1600 × 1000.
-    let banc = Banc::regle("1600x1000", "case = [1280, 800]");
+    let banc = Banc::regle("1600x1000", "case = { 1280, 800 },");
     let _a = banc.tuile("a");
     assert_eq!(banc.place("a"), [22, 22, 1236, 756]);
     attendre("la vue est centrée", || {

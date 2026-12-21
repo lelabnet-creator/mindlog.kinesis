@@ -22,7 +22,7 @@ const fn chiffre(numero: u32) -> u32 {
 }
 
 /// L'écart entre les tuiles et le bord, puis la bordure : ceux de
-/// `reglages.toml`.
+/// `kinesis.lua`.
 const BORD: i32 = 20 + 2;
 
 #[test]

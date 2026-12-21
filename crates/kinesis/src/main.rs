@@ -3,6 +3,7 @@
 //! Il tourne dans une fenêtre d'une session existante (le bac à sable,
 //! `cargo xtask sandbox`), ou seul sur l'écran (`--session`).
 
+mod configuration;
 mod curseur;
 mod ecran;
 mod entrees;
@@ -32,6 +33,7 @@ use crate::surface::Surface;
 const USAGE: &str = "\
 usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE]] [--lancer PROGRAMME]...
         kinesis --verifier [CONFIGURATION.lua]
+        kinesis --types
         kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...";
 
 fn main() -> Result<()> {
@@ -49,6 +51,10 @@ fn main() -> Result<()> {
                 ou = Ou::Memoire(taille, echelle.parse()?);
             }
             "--verifier" => return verifier(arguments.next()),
+            "--types" => {
+                print!("{}", include_str!("../../../types/kinesis.meta.lua"));
+                return Ok(());
+            }
             "--session" => ou = Ou::Session,
             "--lancer" => {
                 let ligne = arguments.next().context(USAGE)?;
@@ -141,7 +147,7 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         peripheriques::ecouter(&boucle.handle(), &mut acces)?;
         kinesis.acces = Some(acces);
     }
-    reglages::surveiller(&boucle)?;
+    configuration::surveiller(&boucle)?;
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
     for programme in &programmes {
         kinesis.lancer(programme)?;

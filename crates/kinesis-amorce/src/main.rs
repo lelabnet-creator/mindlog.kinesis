@@ -114,7 +114,7 @@ const ENVIRONNEMENT: [(&str, &str); 6] = [
     ("PATH", "/usr/bin"),
     ("SHELL", "/usr/bin/bash"),
     ("LANG", "C.UTF-8"),
-    ("KINESIS_REGLAGES", "/echange/reglages.toml"),
+    ("KINESIS_CONFIG", "/echange/kinesis.lua"),
     ("KINESIS_TERMINAL", "kitty --config NONE"),
     // La carte de la machine n'est pas celle de l'hôte.
     (

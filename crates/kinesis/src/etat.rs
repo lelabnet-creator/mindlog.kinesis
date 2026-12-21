@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
+use kinesis_config::Moteur;
 use kinesis_core::{Case, Marges, Monde, Plan, Point as PointDuPlan};
 use kinesis_motion::Ressort;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -68,6 +69,8 @@ pub struct Kinesis {
 
     // L'espace.
     pub reglages: Reglages,
+    /// Le Lua de la configuration en cours, avec les fonctions qu'elle a données.
+    pub moteur: Option<Moteur>,
     /// Les écrans virtuels et leurs fenêtres : lui seul décide des places.
     pub monde: Monde,
     pub fenetres: Vec<Suivie>,
@@ -155,6 +158,7 @@ impl Kinesis {
             prochain: 0,
             menus: PopupManager::default(),
             reglages,
+            moteur: None,
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,

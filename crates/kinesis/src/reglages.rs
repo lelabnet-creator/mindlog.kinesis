@@ -1,29 +1,15 @@
-//! Les réglages modifiables pendant que Kinesis tourne.
-//!
-//! Provisoire : la configuration Lua les remplacera. D'ici là, un fichier TOML
-//! surveillé permet de juger un ressort ou une couleur à l'œil.
+//! Les réglages de Kinesis, et `kinesis.config` qui les change.
 
 use std::num::NonZeroU16;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result};
+use kinesis_config::Valeur;
 use kinesis_core::tuiles::{self, Regles};
-use serde::{Deserialize, Deserializer};
-use smithay::reexports::calloop::EventLoop;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use tracing::{info, warn};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value as Json;
 
-use crate::etat::Kinesis;
-
-/// Variable d'environnement qui nomme le fichier de réglages.
-pub const VARIABLE: &str = "KINESIS_REGLAGES";
-
-/// Les réglages livrés avec Kinesis.
-const DEFAUT: &str = include_str!("../../../reglages.toml");
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Default)]
 pub struct Reglages {
     pub mouvement: Mouvement,
     pub espace: Espace,
@@ -31,7 +17,7 @@ pub struct Reglages {
     pub fond: Fond,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mouvement {
     #[serde(deserialize_with = "positif")]
@@ -39,7 +25,7 @@ pub struct Mouvement {
     pub elan: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Espace {
     #[serde(deserialize_with = "positif")]
@@ -49,7 +35,7 @@ pub struct Espace {
     pub case: Option<(NonZeroU16, NonZeroU16)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fenetres {
     pub rangement: Rangement,
@@ -61,7 +47,7 @@ pub struct Fenetres {
 }
 
 /// Le nom d'un rangement, comme dans la configuration d'Hyprland.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rangement {
     Dwindle,
@@ -87,7 +73,7 @@ impl Fenetres {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fond {
     pub haut: Couleur,
@@ -100,9 +86,16 @@ pub struct Fond {
 }
 
 /// Une couleur `#rrggbb`, en composantes de 0 à 1.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Couleur(pub [f32; 3]);
+
+impl From<Couleur> for String {
+    fn from(Couleur(composantes): Couleur) -> Self {
+        let [r, g, b] = composantes.map(|c| (c * 255.0).round() as u8);
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+}
 
 impl TryFrom<String> for Couleur {
     type Error = String;
@@ -127,45 +120,123 @@ fn positif<'de, D: Deserializer<'de>>(source: D) -> Result<f64, D::Error> {
     }
 }
 
-impl Default for Reglages {
+// Les réglages d'origine. `kinesis.lua`, à la racine du dépôt, les reprend tous.
+impl Default for Mouvement {
     fn default() -> Self {
-        // Le fichier est compilé avec le programme et vérifié par un test.
-        toml::from_str(DEFAUT).expect("reglages.toml livré invalide")
+        Self {
+            raideur: 13.0,
+            elan: 0.18,
+        }
     }
 }
 
-fn lire(fichier: &Path) -> Result<Reglages> {
-    let texte = std::fs::read_to_string(fichier)?;
-    toml::from_str(&texte).with_context(|| fichier.display().to_string())
+impl Default for Espace {
+    fn default() -> Self {
+        Self {
+            ecart: 120.0,
+            case: None,
+        }
+    }
 }
 
-/// Surveille le fichier de réglages, s'il y en a un.
-pub fn surveiller(boucle: &EventLoop<'static, Kinesis>) -> Result<()> {
-    let Some(fichier) = std::env::var_os(VARIABLE).map(PathBuf::from) else {
+impl Default for Fenetres {
+    fn default() -> Self {
+        Self {
+            rangement: Rangement::Dwindle,
+            bordure: 2,
+            entre: 5,
+            autour: 20,
+            active: Couleur::octets(0x73, 0xed, 0xc2),
+            inactive: Couleur::octets(0x2a, 0x31, 0x34),
+        }
+    }
+}
+
+impl Default for Fond {
+    fn default() -> Self {
+        Self {
+            haut: Couleur::octets(0x10, 0x12, 0x14),
+            bas: Couleur::octets(0x0a, 0x0c, 0x0e),
+            points_lointains: Couleur::octets(0x0e, 0x12, 0x14),
+            points_proches: Couleur::octets(0x18, 0x1c, 0x1f),
+            contour: Couleur::octets(0x73, 0xed, 0xc2),
+            force_contour: 0.30,
+            parallaxe: 0.45,
+        }
+    }
+}
+
+impl Couleur {
+    fn octets(r: u8, g: u8, b: u8) -> Self {
+        Self([r, g, b].map(|c| f32::from(c) / 255.0))
+    }
+}
+
+impl Reglages {
+    /// `kinesis.config(table)`. Tout passe, ou rien ne change.
+    pub fn appliquer(&mut self, table: &Valeur) -> Result<(), String> {
+        let mut voulus = Vec::new();
+        let mut tout = serde_json::to_value(&*self).map_err(|erreur| erreur.to_string())?;
+        feuilles(&Json::try_from(table)?, &tout, "", &mut voulus)?;
+        let mut resultat = self.clone();
+        for (chemin, valeur) in voulus {
+            if let Some(place) = tout.pointer_mut(&pointeur(&chemin)) {
+                *place = valeur;
+            }
+            // Un à la fois : l'erreur dit ainsi lequel.
+            resultat = serde_json::from_value(tout.clone())
+                .map_err(|erreur| format!("{chemin} : {erreur}"))?;
+        }
+        *self = resultat;
+        Ok(())
+    }
+
+    /// `kinesis.get_config("fond.haut")`.
+    pub fn lire(&self, chemin: &str) -> Result<Valeur, String> {
+        let tout = serde_json::to_value(self).map_err(|erreur| erreur.to_string())?;
+        tout.pointer(&pointeur(chemin))
+            .map(|valeur| valeur.clone().into())
+            .ok_or_else(|| format!("réglage inconnu : {chemin}"))
+    }
+}
+
+fn pointeur(chemin: &str) -> String {
+    format!("/{}", chemin.replace('.', "/"))
+}
+
+/// Ce que `voulu` change dans `connu`, réglage par réglage.
+fn feuilles(
+    voulu: &Json,
+    connu: &Json,
+    prefixe: &str,
+    trouvees: &mut Vec<(String, Json)>,
+) -> Result<(), String> {
+    let Json::Object(connus) = connu else {
+        trouvees.push((prefixe.to_owned(), voulu.clone()));
         return Ok(());
     };
-    let mut vu = SystemTime::UNIX_EPOCH;
-    boucle
-        .handle()
-        .insert_source(Timer::immediate(), move |_, (), kinesis| {
-            let date = std::fs::metadata(&fichier).and_then(|details| details.modified());
-            if let Ok(date) = date
-                && date != vu
-            {
-                vu = date;
-                match lire(&fichier) {
-                    Ok(reglages) if reglages != kinesis.reglages => {
-                        info!("réglages appliqués");
-                        kinesis.regler(reglages);
-                    }
-                    Ok(_) => {}
-                    // Un fichier fautif laisse les réglages en place.
-                    Err(erreur) => warn!("réglages ignorés : {erreur:#}"),
-                }
-            }
-            TimeoutAction::ToDuration(Duration::from_millis(200))
-        })
-        .map_err(|erreur| erreur.error)?;
+    let Json::Object(voulus) = voulu else {
+        let ou = if prefixe.is_empty() {
+            "kinesis.config"
+        } else {
+            prefixe
+        };
+        return Err(format!("{ou} : une table de réglages est attendue"));
+    };
+    for (nom, valeur) in voulus {
+        let chemin = match prefixe {
+            "" => nom.clone(),
+            _ => format!("{prefixe}.{nom}"),
+        };
+        let connu = connus.get(nom).ok_or_else(|| {
+            let noms: Vec<_> = connus.keys().map(String::as_str).collect();
+            format!(
+                "réglage inconnu : {chemin} (possibles : {})",
+                noms.join(", ")
+            )
+        })?;
+        feuilles(valeur, connu, &chemin, trouvees)?;
+    }
     Ok(())
 }
 
@@ -173,26 +244,88 @@ pub fn surveiller(boucle: &EventLoop<'static, Kinesis>) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn les_reglages_livres_sont_valides() {
-        assert_eq!(Reglages::default().mouvement.raideur, 13.0);
+    fn table(json: Json) -> Valeur {
+        json.into()
     }
 
     #[test]
-    fn une_faute_dit_sa_ligne() {
-        let texte = DEFAUT.replace("raideur = 13.0", "raideur = -1.0");
-        let erreur = toml::from_str::<Reglages>(&texte).unwrap_err().to_string();
-        assert!(erreur.contains("line 5"), "{erreur}");
-        assert!(erreur.contains("positif"), "{erreur}");
-    }
-
-    #[test]
-    fn une_couleur_se_lit() {
+    fn un_reglage_ne_change_que_lui() {
+        let mut reglages = Reglages::default();
+        let voulus = table(serde_json::json!({
+            "fond": { "haut": "#ff0080" },
+            "mouvement": { "raideur": 9 },
+            "espace": { "case": [1920, 1080] },
+        }));
+        reglages.appliquer(&voulus).unwrap();
+        assert_eq!(reglages.fond.haut.0[..2], [1.0, 0.0]);
+        assert_eq!(reglages.mouvement.raideur, 9.0);
         assert_eq!(
-            Couleur::try_from("#ff0080".to_owned()).unwrap().0[..2],
-            [1.0, 0.0]
+            reglages.lire("espace.case").unwrap(),
+            table(serde_json::json!([1920, 1080]))
         );
-        assert!(Couleur::try_from("rouge".to_owned()).is_err());
+        assert_eq!(reglages.fond.bas, Reglages::default().fond.bas);
+        assert_eq!(reglages.lire("fond.haut").unwrap(), "#ff0080".into());
+    }
+
+    #[test]
+    fn une_faute_nomme_le_reglage_et_ne_change_rien() {
+        for (json, attendu) in [
+            (
+                r#"{"mouvement": {"elan": 1, "raideur": -1}}"#,
+                "mouvement.raideur : un nombre positif",
+            ),
+            (
+                r#"{"mouvement": {"raideu": 1}}"#,
+                "réglage inconnu : mouvement.raideu (possibles : ",
+            ),
+            (
+                r#"{"fond": {"haut": "rouge"}}"#,
+                "fond.haut : couleur attendue",
+            ),
+            (r#"{"fond": 3}"#, "fond : une table"),
+            (r#"{"fenetres": {"bordure": 300}}"#, "fenetres.bordure : "),
+        ] {
+            let mut reglages = Reglages::default();
+            let voulus = table(serde_json::from_str(json).unwrap());
+            let erreur = reglages.appliquer(&voulus).unwrap_err();
+            assert!(erreur.starts_with(attendu), "{erreur}");
+            assert_eq!(reglages, Reglages::default());
+        }
         assert!(Couleur::try_from("#12345é".to_owned()).is_err());
+    }
+
+    /// Le fichier de types suit les réglages : mêmes groupes, mêmes noms.
+    #[test]
+    fn les_types_decrivent_chaque_reglage() {
+        let types = include_str!("../../../types/kinesis.meta.lua");
+        let champs = |classe: &str| -> Vec<String> {
+            let debut = format!("---@class kinesis.{classe}\n");
+            let suite = types.split(&debut).nth(1).unwrap_or_default();
+            let mut noms: Vec<_> = suite
+                .lines()
+                .take_while(|ligne| ligne.starts_with("---"))
+                .filter_map(|ligne| ligne.strip_prefix("---@field ")?.split('?').next())
+                .map(str::to_owned)
+                .collect();
+            noms.sort();
+            noms
+        };
+        let Json::Object(tout) = serde_json::to_value(Reglages::default()).unwrap() else {
+            unreachable!()
+        };
+        let noms = |objet: &serde_json::Map<String, Json>| {
+            let mut noms: Vec<_> = objet.keys().cloned().collect();
+            noms.sort();
+            noms
+        };
+        assert_eq!(champs("Reglages"), noms(&tout));
+        for (groupe, contenu) in &tout {
+            let classe = groupe[..1].to_uppercase() + &groupe[1..];
+            assert_eq!(
+                champs(&classe),
+                noms(contenu.as_object().unwrap()),
+                "{groupe}"
+            );
+        }
     }
 }

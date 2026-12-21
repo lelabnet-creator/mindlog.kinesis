@@ -50,8 +50,12 @@ fn chaque_appel_est_note() {
 
     // Un raccourci garde l'action qu'il lance.
     let bind = &configuration.appels[4];
-    assert_eq!(bind.arguments, [texte("SUPER + 1"), Valeur::Appel(3)]);
-    assert_eq!(configuration.appels[3].nom, "hl.dsp.focus");
+    let focus = configuration.appels[3].clone();
+    assert_eq!(focus.nom, "hl.dsp.focus");
+    assert_eq!(
+        bind.arguments,
+        [texte("SUPER + 1"), Valeur::Appel(Box::new(focus))]
+    );
 
     let manques = configuration.non_geres(&["hl.bind"]);
     let noms: Vec<_> = manques.iter().map(|manque| manque.nom.as_str()).collect();
@@ -241,7 +245,7 @@ fn comme_le_lua_officiel() {
         let arguments = |sortie: &Path| {
             [
                 PRELUDE.to_owned(),
-                NOMS.to_owned(),
+                format!("{NOMS}\nkinesis.config\nkinesis.get_config"),
                 configuration.display().to_string(),
                 sortie.display().to_string(),
             ]

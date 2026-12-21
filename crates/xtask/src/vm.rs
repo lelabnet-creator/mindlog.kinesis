@@ -75,7 +75,7 @@ impl Machine {
         fs::create_dir(&dossier).with_context(|| format!("création de {}", dossier.display()))?;
         let echange = dossier.join("echange");
         fs::create_dir(&echange)?;
-        fs::copy(racine.join("reglages.toml"), echange.join("reglages.toml"))?;
+        fs::copy(racine.join("kinesis.lua"), echange.join("kinesis.lua"))?;
         fs::write(echange.join("arguments"), arguments.join("\n"))?;
         let noyau = noyau()?;
         amorce(&noyau, &programmes.join("kinesis-amorce"), &dossier)?;

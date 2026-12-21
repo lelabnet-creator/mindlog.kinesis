@@ -1268,7 +1268,6 @@ dependencies = [
  "serde",
  "serde_json",
  "smithay",
- "toml",
  "tracing",
  "tracing-subscriber",
  "wayland-client",
@@ -1309,6 +1308,7 @@ name = "kinesis-config"
 version = "0.1.0"
 dependencies = [
  "luna-core",
+ "serde_json",
  "thiserror",
 ]
 
