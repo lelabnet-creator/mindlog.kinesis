@@ -11,6 +11,10 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 5. Noter l'avancement ici : résultat, mesures, ce qui manque. Avancer l'état du ticket dans Plane.
 6. Enchaîner. Deux échecs de suite sur le même point : écrire le blocage ici et passer au ticket suivant.
 
+## Arrêt demandé
+
+La boucle s'arrête à la fin du lot 2 (demande du 2026-12-21). Au dernier ticket : tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md` pour la reprise, ne pas réarmer, ne pas ouvrir le lot 3.
+
 ## Limites
 
 - Aucun `push`, aucune publication, aucune installation de paquet système.
@@ -37,7 +41,7 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 | MLG-771 | LUA-4 niveau 1 de `hl.*` | sa part est faite, critère pas encore atteint : 21 appels de ta configuration attendent AFF-2, ENT-1, FEN-3, REN-1 et SEC-1 ; `layer_rule` attend PRO-1 |
 | MLG-769 | LUA-2 rechargement | fait : 10 à 17 ms, faute affichée dans la vue, `tests/essais/configuration.rs` |
 | MLG-770 | LUA-3 bac à sable | fait : un rappel est coupé à 5 ms, une relecture ne retient aucune image ; `kinesis-config/tests/moteur.rs`, `tests/essais/configuration.rs` |
-| MLG-772 | LUA-5 `kinesis check` | à faire, après LUA-4 |
+| MLG-772 | LUA-5 `kinesis check` | en cours : verdicts d'Hyprland relevés, contrôle à écrire |
 | MLG-776 | IPC-1 requêtes Hyprland | à faire |
 | MLG-777 | IPC-2 événements Hyprland | à faire, après IPC-1 |
 | MLG-779 | PRO-1 protocoles du bureau | à faire |
