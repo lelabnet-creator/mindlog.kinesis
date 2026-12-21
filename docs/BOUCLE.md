@@ -26,9 +26,29 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **`luna-core` (MLG-757) :** signaler en amont le crochet perdu par une coroutine qui en lance une autre (`resume_coro` ne sauve pas `hook`).
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
 
+## File du lot 2
+
+Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modifié, dans Kinesis.
+
+| Ticket | Attendu | État |
+|---|---|---|
+| MLG-768 | LUA-1 moteur | à faire |
+| MLG-771 | LUA-4 niveau 1 de `hl.*` | à faire, après LUA-1 : c'est ce qui rend tes raccourcis |
+| MLG-769 | LUA-2 rechargement | à faire, après LUA-1 |
+| MLG-770 | LUA-3 bac à sable | à faire, après LUA-1 |
+| MLG-772 | LUA-5 `kinesis check` | à faire, après LUA-4 |
+| MLG-776 | IPC-1 requêtes Hyprland | à faire |
+| MLG-777 | IPC-2 événements Hyprland | à faire, après IPC-1 |
+| MLG-779 | PRO-1 protocoles du bureau | à faire |
+| MLG-773 | STO-1 stockage | à faire |
+| MLG-774 | STO-2 historique | à faire, après STO-1 |
+| MLG-775 | STO-3 texte | à faire, après STO-1 |
+| MLG-778 | IPC-3 IPC natif | à faire |
+| MLG-780 | HYP-1 hyprdesk | à faire, après tout le reste |
+
 ## File du lot 1
 
-Branche `lot-1`. Démonstration : trois écrans virtuels, de vraies applications, la navigation au clavier.
+Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels, de vraies applications, la navigation au clavier.
 
 | Ticket | Attendu | État |
 |---|---|---|
