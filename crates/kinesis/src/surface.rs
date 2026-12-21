@@ -23,6 +23,7 @@ use tracing::error;
 use crate::ecran::Ecran;
 use crate::etat::Kinesis;
 use crate::hote::Hote;
+use crate::session::Acces;
 
 /// Le format des images de Kinesis.
 pub const FORMAT: Fourcc = Fourcc::Abgr8888;
@@ -46,8 +47,8 @@ enum Cible {
 
 impl Surface {
     /// L'écran de la machine : Kinesis est la session.
-    pub fn en_session(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
-        let (ecran, carte) = Ecran::ouvrir(boucle)?;
+    pub fn en_session(boucle: &EventLoop<'static, Kinesis>, session: &mut Acces) -> Result<Self> {
+        let (ecran, carte) = Ecran::ouvrir(boucle, session)?;
         Self::vers(boucle, moteur(Some(&carte))?, Cible::Ecran(Box::new(ecran)))
     }
 

@@ -82,7 +82,7 @@ fn frapper(machine: &Machine, texte: &str) {
 }
 
 /// Démarre la session, et vérifie que l'écran montre l'image de Kinesis.
-fn session(partage: bool) -> Option<Machine> {
+fn session(partage: bool, logind: bool) -> Option<Machine> {
     if !Machine::possible() {
         eprintln!("QEMU ou KVM absent : machine virtuelle non essayée");
         return None;
@@ -90,8 +90,11 @@ fn session(partage: bool) -> Option<Machine> {
     let materiel = Materiel {
         fenetre: false,
         partage,
+        logind,
     };
+    let depart = Instant::now();
     let machine = Machine::demarrer(&racine(), &["--session"], materiel).unwrap();
+    println!("logind {logind} : ouverte en {:?}", depart.elapsed());
     attendre(&machine, "première image", || etat(&machine).images > 0);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(ecarts(&machine), 0);
@@ -107,12 +110,12 @@ fn session(partage: bool) -> Option<Machine> {
 
 #[test]
 fn une_carte_sans_partage_recoit_une_copie() {
-    drop(session(false));
+    drop(session(false, false));
 }
 
 #[test]
 fn kinesis_est_la_session() {
-    let Some(machine) = session(true) else {
+    let Some(machine) = session(true, false) else {
         return;
     };
 
@@ -154,4 +157,62 @@ fn kinesis_est_la_session() {
     });
     machine.bouton(false).unwrap();
     machine.touche("alt", false).unwrap();
+}
+
+#[test]
+fn logind_prete_l_ecran_a_un_simple_utilisateur() {
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+    assert!(machine.journal().contains("session accordée par logind"));
+
+    // Ctrl + Alt + F2 : une autre console prend l'écran.
+    let console = |touche: &str| {
+        for (nom, enfoncee) in [
+            ("ctrl", true),
+            ("alt", true),
+            (touche, true),
+            (touche, false),
+            ("alt", false),
+            ("ctrl", false),
+        ] {
+            machine.touche(nom, enfoncee).unwrap();
+        }
+    };
+    let dit = |phrase: &str| machine.journal().matches(phrase).count();
+    for tour in 1..=2 {
+        console("f2");
+        attendre(&machine, "l'autre console", || dit("écran repris") == tour);
+        let images = etat(&machine).images;
+        machine
+            .demander(&Demande::Ecran {
+                colonne: 1,
+                ligne: 0,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            etat(&machine).images,
+            images,
+            "rien ne se dessine en coulisse"
+        );
+        assert_ne!(ecarts(&machine), 0, "l'écran devrait montrer la console");
+
+        // Retour : le noyau s'en charge, puis Kinesis reprend tout.
+        console("f1");
+        attendre(&machine, "le retour", || dit("écran rendu") == tour);
+        attendre(&machine, "la vue finit sa course", || {
+            etat(&machine).images > images && !etat(&machine).en_mouvement
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(ecarts(&machine), 0);
+        // Le clavier aussi est revenu.
+        for enfoncee in [true, false] {
+            machine.touche("alt", enfoncee).unwrap();
+            machine.touche("left", enfoncee).unwrap();
+        }
+        attendre(&machine, "l'écran de gauche", || {
+            etat(&machine).ecran == (0, 0) && !etat(&machine).en_mouvement
+        });
+    }
 }

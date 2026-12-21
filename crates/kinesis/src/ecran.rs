@@ -4,8 +4,8 @@
 //! ne sait pas les partager reçoit une copie en mémoire. `libgbm`, le chemin
 //! habituel, est écrit en C : on s'en passe.
 
-use std::fs::{self, File};
-use std::os::fd::{AsFd, OwnedFd};
+use std::fs;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -31,6 +31,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::etat::Kinesis;
 use crate::partage::exporter;
+use crate::session::Acces;
 use crate::surface::{FORMAT, texture};
 
 /// L'image montrée, celle qui la remplace, celle qu'on dessine.
@@ -44,6 +45,8 @@ pub struct Ecran {
     /// L'image à l'écran, et celle qui attend le prochain balayage.
     montree: Option<usize>,
     en_vol: Option<usize>,
+    /// Une autre console a l'écran.
+    endormi: bool,
 }
 
 struct Tampon {
@@ -72,7 +75,10 @@ impl Image {
 
 impl Ecran {
     /// Prend le premier écran branché.
-    pub fn ouvrir(boucle: &EventLoop<'static, Kinesis>) -> Result<(Self, PathBuf)> {
+    pub fn ouvrir(
+        boucle: &EventLoop<'static, Kinesis>,
+        session: &mut Acces,
+    ) -> Result<(Self, PathBuf)> {
         let mut cartes: Vec<_> = fs::read_dir("/dev/dri")
             .context("aucune carte d'affichage")?
             .filter_map(Result::ok)
@@ -84,7 +90,7 @@ impl Ecran {
             .collect();
         cartes.sort();
         for carte in cartes {
-            match Self::prendre(&carte) {
+            match Self::prendre(session, &carte) {
                 Ok((ecran, evenements)) => {
                     ecran.suivre(boucle, evenements)?;
                     return Ok((ecran, carte));
@@ -95,9 +101,8 @@ impl Ecran {
         bail!("aucun écran utilisable")
     }
 
-    fn prendre(carte: &Path) -> Result<(Self, DrmDeviceNotifier)> {
-        let fichier = File::options().read(true).write(true).open(carte)?;
-        let acces = DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(fichier)));
+    fn prendre(session: &mut Acces, carte: &Path) -> Result<(Self, DrmDeviceNotifier)> {
+        let acces = DrmDeviceFd::new(DeviceFd::from(session.ouvrir(carte)?));
         let (mut peripherique, evenements) = DrmDevice::new(acces, true)?;
         let (connecteur, mode, crtc) = choisir(&peripherique)?;
         let surface = peripherique.create_surface(crtc, mode, &[connecteur])?;
@@ -116,6 +121,7 @@ impl Ecran {
             tampons: Vec::new(),
             montree: None,
             en_vol: None,
+            endormi: false,
         };
         Ok((ecran, evenements))
     }
@@ -154,7 +160,24 @@ impl Ecran {
     /// Vrai si une image peut partir maintenant : l'écran n'en prend qu'une
     /// par balayage.
     pub fn pret(&self) -> bool {
-        self.en_vol.is_none()
+        !self.endormi && self.en_vol.is_none()
+    }
+
+    /// Rend l'écran à une autre console.
+    pub fn endormir(&mut self) {
+        self.endormi = true;
+        self.peripherique.pause();
+    }
+
+    /// Reprend l'écran, quoi que l'autre console en ait fait.
+    pub fn reveiller(&mut self) -> Result<()> {
+        self.peripherique.activate(false)?;
+        self.surface.reset_state()?;
+        // Un balayage promis avant la pause peut ne jamais venir.
+        self.montree = None;
+        self.en_vol = None;
+        self.endormi = false;
+        Ok(())
     }
 
     pub fn dessiner(

@@ -16,6 +16,8 @@ usage : cargo xtask <commande>
                                       dans Hyprland, côte à côte ; MS : pause entre actions
   vm [PROGRAMME]...                   démarre Kinesis comme session complète dans une machine
                                       virtuelle : seul maître de l'écran et du clavier
+  session [SECONDES]                  essaie Kinesis sur l'écran réel, depuis une console ;
+                                      s'arrête seul, après 30 secondes par défaut
   purity [--rapport]                  vérifie qu'aucune dépendance ne lie de C
                                       --rapport : montre les écarts sans échouer";
 
@@ -63,6 +65,11 @@ fn commande() -> Result<ExitCode> {
         }
         "vm" => {
             vm::ouvrir(&bac::racine(), &reste)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "session" => {
+            let duree = reste.first().map_or(Ok(30), |texte| texte.parse())?;
+            bac::session(Duration::from_secs(duree))?;
             Ok(ExitCode::SUCCESS)
         }
         "purity" => {

@@ -21,10 +21,16 @@ enum Geste {
     Accueil,
     Terminal,
     Fermer,
+    Console(u32),
 }
 
 /// Le geste d'un raccourci, s'il en est un.
 fn geste(modificateurs: &ModifiersState, touche: Keysym) -> Option<Geste> {
+    // XKB rend ces symboles pour Ctrl + Alt + F1 à F12.
+    let console = touche.raw().wrapping_sub(Keysym::XF86_Switch_VT_1.raw());
+    if console < 12 {
+        return Some(Geste::Console(console + 1));
+    }
     if !modificateurs.alt || modificateurs.ctrl || modificateurs.logo {
         return None;
     }
@@ -75,6 +81,11 @@ impl Kinesis {
         match geste.flatten() {
             Some(Geste::Voisin(dc, dl)) => self.aller(self.case.voisine(dc, dl)),
             Some(Geste::Accueil) => self.aller(kinesis_core::Case::default()),
+            Some(Geste::Console(numero)) => {
+                if let Some(acces) = &self.acces {
+                    acces.changer_de_console(numero);
+                }
+            }
             Some(Geste::Terminal) => {
                 let terminal = std::env::var("KINESIS_TERMINAL").unwrap_or_else(|_| "kitty".into());
                 let commande: Vec<String> =

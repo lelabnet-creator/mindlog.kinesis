@@ -24,6 +24,8 @@ tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
 xcursor = "0.3"
+# La version 6 n'a plus d'appels bloquants.
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 [dev-dependencies]
 kinesis-banc.workspace = true

@@ -2,8 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
-use std::path::Path;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use anyhow::{Context, Result};
 use evdev::{
@@ -13,11 +12,12 @@ use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState
 use smithay::input::keyboard::Keycode;
 use smithay::input::pointer::AxisFrame;
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 use smithay::utils::{Logical, Point};
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
+use crate::session::Acces;
 
 /// Un cran de molette, en unités haute définition du noyau, et en pixels.
 const CRAN: f64 = 120.0;
@@ -43,7 +43,7 @@ impl AsFd for Peripherique {
 }
 
 /// Écoute tous les claviers et souris branchés.
-pub fn ecouter(boucle: &EventLoop<'static, Kinesis>) -> Result<()> {
+pub fn ecouter(boucle: &LoopHandle<'static, Kinesis>, session: &mut Acces) -> Result<()> {
     let mut chemins: Vec<_> = fs::read_dir("/dev/input")
         .context("aucun périphérique d'entrée")?
         .filter_map(Result::ok)
@@ -55,15 +55,19 @@ pub fn ecouter(boucle: &EventLoop<'static, Kinesis>) -> Result<()> {
         .collect();
     chemins.sort();
     for chemin in chemins {
-        if let Err(erreur) = brancher(boucle, &chemin) {
+        let resultat = session
+            .ouvrir(&chemin)
+            .and_then(|acces| brancher(boucle, acces));
+        if let Err(erreur) = resultat {
             warn!("{} : {erreur:#}", chemin.display());
         }
     }
     Ok(())
 }
 
-fn brancher(boucle: &EventLoop<'static, Kinesis>, chemin: &Path) -> Result<()> {
-    let appareil = Device::open(chemin)?;
+/// Écoute un périphérique, s'il est de ceux qu'on comprend.
+pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result<()> {
+    let appareil = Device::from_fd(acces)?;
     let touches = appareil.supported_keys();
     let a = |touche| touches.is_some_and(|touches| touches.contains(touche));
     // Un écran tactile n'est pas une souris : il aura ses propres gestes.
@@ -95,7 +99,6 @@ fn brancher(boucle: &EventLoop<'static, Kinesis>, chemin: &Path) -> Result<()> {
     };
     let source = Generic::new(peripherique, Interest::READ, Mode::Level);
     boucle
-        .handle()
         .insert_source(source, |_, peripherique, kinesis| {
             // SAFETY: le descripteur appartient au périphérique, qui n'est ni
             // remplacé ni fermé tant que la source existe.

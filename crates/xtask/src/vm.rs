@@ -38,6 +38,8 @@ pub struct Materiel {
     pub fenetre: bool,
     /// L'écran lit les textures là où elles sont ; sinon il faut les copier.
     pub partage: bool,
+    /// La machine démarre systemd, et Kinesis y est un simple utilisateur.
+    pub logind: bool,
 }
 
 /// Une machine en marche, arrêtée et effacée quand on la lâche.
@@ -92,7 +94,15 @@ impl Machine {
             .arg(noyau.join("vmlinuz"))
             .arg("-initrd")
             .arg(dossier.join("amorce.cpio"))
-            .args(["-append", "console=ttyS0 quiet panic=-1 rdinit=/init"])
+            .arg("-append")
+            .arg(format!(
+                "console=ttyS0 quiet panic=-1 rdinit=/init{}",
+                if materiel.logind {
+                    " KINESIS_LOGIND=1"
+                } else {
+                    ""
+                }
+            ))
             .arg("-device")
             .arg(format!(
                 "virtio-gpu-pci,xres=1280,yres=800,blob={}",
@@ -301,6 +311,7 @@ pub fn ouvrir(racine: &Path, programmes: &[String]) -> Result<()> {
     let materiel = Materiel {
         fenetre: true,
         partage: true,
+        logind: true,
     };
     let depart = Instant::now();
     let mut machine = Machine::demarrer(racine, &arguments, materiel)?;

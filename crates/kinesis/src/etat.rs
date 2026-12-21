@@ -14,7 +14,7 @@ use smithay::desktop::{PopupManager, Space, Window, WindowSurfaceType};
 use smithay::input::{Seat, SeatState, keyboard::XkbConfig};
 use smithay::output::Output;
 use smithay::reexports::calloop::{
-    EventLoop, Interest, LoopSignal, Mode, PostAction, generic::Generic,
+    EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic,
 };
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -36,6 +36,7 @@ use tracing::{info, warn};
 use crate::curseur::Curseur;
 use crate::reglages::Reglages;
 use crate::rendu::Fond;
+use crate::session::Acces;
 use crate::surface::Surface;
 
 /// Un déplacement de la vue à la souris, bouton tenu.
@@ -51,6 +52,9 @@ pub struct Kinesis {
     pub demarrage: Instant,
     pub affichage: DisplayHandle,
     pub arret: LoopSignal,
+    pub boucle: LoopHandle<'static, Self>,
+    /// Ce qui nous prête l'écran et les claviers, si Kinesis est la session.
+    pub acces: Option<Acces>,
     pub socket_wayland: OsString,
     pub socket_ipc: PathBuf,
     programmes: Vec<Child>,
@@ -125,6 +129,8 @@ impl Kinesis {
         Ok(Self {
             demarrage: Instant::now(),
             arret: boucle.get_signal(),
+            boucle: boucle.handle(),
+            acces: None,
             socket_wayland,
             socket_ipc,
             programmes: Vec::new(),

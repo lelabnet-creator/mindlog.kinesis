@@ -42,7 +42,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 | MLG-750 | SBX-7 côte à côte | fait : `cargo xtask comparer [SCENARIO]` |
 | MLG-754 | P4 état du HDR | fait : GLES seul, voir `docs/HDR.md` |
 | MLG-749 | SBX-6 machine virtuelle | fait : `cargo xtask vm`, 1,4 s |
-| MLG-751 | P1 session DRM sur NVIDIA | attend l'utilisateur |
+| MLG-751 | P1 session DRM sur NVIDIA | prêt à essayer : `cargo xtask session` depuis une console (Ctrl + Alt + F3) ; attend l'utilisateur |
 | MLG-755 | P5 mesures de référence | attend l'utilisateur |
 
 ## Journal
@@ -63,4 +63,5 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **2026-12-21 — HDR : GLES suffit.** Un essai garde des lumières au-delà du blanc sur la RTX 3070. Aucun des trois écrans d'ici n'est HDR : AFF-6 ne pourra pas être vérifié sans en brancher un. Détail dans `docs/HDR.md`.
 - **2026-12-21 — session complète, dans une machine virtuelle.** `cargo xtask vm` démarre en 1,4 s sur le noyau de l'hôte, sans rien installer ni télécharger. Kinesis (`--session`) y est seul maître de l'écran (DRM), du clavier et de la souris (evdev), et dessine son curseur. À chaque vérification, l'écran de la machine est photographié et comparé au pixel, un mot est frappé au clavier du matériel, la vue est glissée à la souris.
 - **Sans `libgbm`, `libinput` ni `libudev`.** Les textures GL vont droit à l'écran ; une carte qui ne le permet pas reçoit une copie. Les deux chemins sont essayés.
-- **Reste pour une vraie console (P1) :** demander l'écran et les claviers à `logind` au lieu d'être root, changer de console, brancher à chaud, piloter plusieurs écrans. Le chemin direct n'est pas encore prouvé sur la carte NVIDIA.
+- **2026-12-21 — `logind` et changement de console.** Kinesis tourne en simple utilisateur : `logind` lui prête l'écran et les claviers. Dans la machine virtuelle, sous un vrai systemd, il part deux fois sur une autre console et revient, image exacte et clavier vivant. Défaut trouvé et corrigé : au retour, plus aucune image ne partait.
+- **Reste pour la session réelle :** la carte NVIDIA (P1), le branchement à chaud, plusieurs écrans, la veille.

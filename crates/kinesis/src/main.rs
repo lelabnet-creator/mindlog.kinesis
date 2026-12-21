@@ -14,6 +14,7 @@ mod pilotage;
 mod protocoles;
 mod reglages;
 mod rendu;
+mod session;
 mod sortie;
 mod surface;
 
@@ -78,16 +79,21 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
 
     let mut boucle: EventLoop<etat::Kinesis> = EventLoop::try_new()?;
     let affichage: Display<etat::Kinesis> = Display::new()?;
-    let surface = match ou {
-        Ou::Session => Surface::en_session(&boucle)?,
-        Ou::Fenetre => Surface::en_fenetre(&boucle)?,
-        Ou::Memoire(taille) => Surface::en_memoire(&boucle, taille)?,
+    let mut acces = match ou {
+        Ou::Session => Some(session::Acces::ouvrir_session(&boucle)?),
+        _ => None,
+    };
+    let surface = match (&ou, &mut acces) {
+        (Ou::Session, Some(acces)) => Surface::en_session(&boucle, acces)?,
+        (Ou::Memoire(taille), _) => Surface::en_memoire(&boucle, *taille)?,
+        _ => Surface::en_fenetre(&boucle)?,
     };
     let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface)?;
-    if matches!(ou, Ou::Session) {
+    if let Some(mut acces) = acces {
         let milieu = kinesis.taille_vue().to_f64().downscale(2.0).to_point();
         kinesis.curseur = Some(curseur::Curseur::new(milieu));
-        peripheriques::ecouter(&boucle)?;
+        peripheriques::ecouter(&boucle.handle(), &mut acces)?;
+        kinesis.acces = Some(acces);
     }
     reglages::surveiller(&boucle)?;
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;

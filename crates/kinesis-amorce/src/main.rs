@@ -2,11 +2,14 @@
 //!
 //! Il monte les dossiers prêtés par l'hôte, lance Kinesis comme session
 //! complète, relaie son pilotage, puis éteint la machine quand il s'arrête.
+//! Sur demande, il laisse la place à systemd, et Kinesis tourne alors en
+//! simple utilisateur, sous logind, comme sur une vraie machine.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -20,8 +23,18 @@ const COMPRESSE: i32 = 4;
 
 const SESSION: &str = "/run/session";
 
+/// Le dossier de session de l'utilisateur d'essai, sous systemd.
+const SESSION_LOGIND: &str = "/run/user/1000";
+
 fn main() {
     if std::process::id() != 1 {
+        // Lancé par systemd, il ne fait plus que relayer.
+        if std::env::args().nth(1).as_deref() == Some("relais") {
+            if let Err(erreur) = relayer(SESSION_LOGIND) {
+                eprintln!("amorce : relais du pilotage : {erreur:#}");
+            }
+            return;
+        }
         eprintln!("kinesis-amorce ne se lance que dans la machine virtuelle d'essai");
         std::process::exit(2);
     }
@@ -75,8 +88,12 @@ fn demarrer() -> Result<()> {
         .context("modprobe")?;
     attendre(Path::new("/dev/dri/card0"))?;
 
+    // Le noyau passe en variables les options qu'il ne connaît pas.
+    if std::env::var_os("KINESIS_LOGIND").is_some() {
+        return systemd();
+    }
     std::thread::spawn(|| {
-        if let Err(erreur) = relayer() {
+        if let Err(erreur) = relayer(SESSION) {
             eprintln!("amorce : relais du pilotage : {erreur:#}");
         }
     });
@@ -84,24 +101,87 @@ fn demarrer() -> Result<()> {
         .args(arguments()?)
         .current_dir("/root")
         .env_clear()
-        .envs([
-            ("HOME", "/root"),
-            ("PATH", "/usr/bin"),
-            ("SHELL", "/usr/bin/bash"),
-            ("LANG", "C.UTF-8"),
-            ("XDG_RUNTIME_DIR", SESSION),
-            ("KINESIS_REGLAGES", "/echange/reglages.toml"),
-            ("KINESIS_TERMINAL", "kitty --config NONE"),
-            // La carte de la machine n'est pas celle de l'hôte.
-            (
-                "__EGL_VENDOR_LIBRARY_FILENAMES",
-                "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
-            ),
-        ])
+        .envs([("HOME", "/root"), ("XDG_RUNTIME_DIR", SESSION)])
+        .envs(ENVIRONNEMENT)
         .status()
         .context("lancement de Kinesis")?;
     println!("amorce : Kinesis s'est arrêté ({statut})");
     Ok(())
+}
+
+/// Ce que Kinesis et ses programmes trouvent toujours.
+const ENVIRONNEMENT: [(&str, &str); 6] = [
+    ("PATH", "/usr/bin"),
+    ("SHELL", "/usr/bin/bash"),
+    ("LANG", "C.UTF-8"),
+    ("KINESIS_REGLAGES", "/echange/reglages.toml"),
+    ("KINESIS_TERMINAL", "kitty --config NONE"),
+    // La carte de la machine n'est pas celle de l'hôte.
+    (
+        "__EGL_VENDOR_LIBRARY_FILENAMES",
+        "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+    ),
+];
+
+/// Laisse la place à systemd, qui lancera Kinesis pour un simple utilisateur.
+fn systemd() -> Result<()> {
+    let unites = Path::new("/etc/systemd/system");
+    for dossier in ["/etc/pam.d", "/etc/systemd/system", "/home/essai", "/var"] {
+        fs::create_dir_all(dossier)?;
+    }
+    fs::write(
+        "/etc/passwd",
+        "root:x:0:0:root:/root:/usr/bin/bash\nessai:x:1000:1000:essai:/home/essai:/usr/bin/bash\n",
+    )?;
+    fs::write("/etc/group", "root:x:0:\nessai:x:1000:\n")?;
+    std::os::unix::fs::chown("/home/essai", Some(1000), Some(1000))?;
+    fs::write("/etc/machine-id", "0123456789abcdef0123456789abcdef\n")?;
+    fs::write("/etc/hostname", "essai\n")?;
+    fs::write(
+        "/etc/pam.d/kinesis",
+        "auth required pam_permit.so\naccount required pam_permit.so\nsession required pam_systemd.so\n",
+    )?;
+    symlink(
+        "/usr/lib/systemd/system/dbus-broker.service",
+        unites.join("dbus.service"),
+    )?;
+
+    let arguments: String = arguments()?
+        .iter()
+        .map(|argument| format!(" \"{argument}\""))
+        .collect();
+    let environnement: String = ENVIRONNEMENT
+        .iter()
+        .map(|(nom, valeur)| format!("Environment=\"{nom}={valeur}\"\n"))
+        .collect();
+    fs::write(
+        unites.join("kinesis.service"),
+        format!(
+            "[Unit]\n\
+             After=systemd-logind.service dbus.socket systemd-udev-settle.service\n\
+             Wants=systemd-logind.service dbus.socket relais.service\n\
+             Conflicts=getty@tty1.service\n\
+             SuccessAction=poweroff-force\nFailureAction=poweroff-force\n\
+             [Service]\n\
+             User=essai\nPAMName=kinesis\nWorkingDirectory=/home/essai\n\
+             TTYPath=/dev/tty1\nStandardInput=tty-force\n\
+             StandardOutput=append:/dev/ttyS0\nStandardError=append:/dev/ttyS0\n\
+             Environment=XDG_SEAT=seat0 XDG_VTNR=1 XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user\n\
+             {environnement}\
+             ExecStart=/kinesis/kinesis{arguments}\n"
+        ),
+    )?;
+    fs::write(
+        unites.join("relais.service"),
+        "[Service]\nStandardError=append:/dev/ttyS0\nExecStart=/init relais\n",
+    )?;
+    let erreur = Command::new("/usr/lib/systemd/systemd")
+        .arg("--unit=kinesis.service")
+        .arg("--show-status=false")
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .exec();
+    Err(erreur).context("systemd")
 }
 
 /// Les arguments de Kinesis, un par ligne.
@@ -133,7 +213,7 @@ fn attendre(chemin: &Path) -> Result<()> {
 }
 
 /// Relaie les demandes de l'hôte, une par ligne, au socket de Kinesis.
-fn relayer() -> Result<()> {
+fn relayer(session: &str) -> Result<()> {
     // Le noyau numérote les ports à sa guise ; la machine n'en a qu'un.
     let port = &fs::read_dir("/sys/class/virtio-ports")?
         .next()
@@ -143,7 +223,7 @@ fn relayer() -> Result<()> {
     // Un port ne s'ouvre qu'une fois : la même poignée lit et écrit.
     let port = OpenOptions::new().read(true).write(true).open(port)?;
     let mut lecture = BufReader::new(&port);
-    let socket = Path::new(SESSION).join("kinesis-wayland-1.sock");
+    let socket = Path::new(session).join("kinesis-wayland-1.sock");
     loop {
         let mut demande = String::new();
         if lecture.read_line(&mut demande)? == 0 {

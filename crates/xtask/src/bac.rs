@@ -17,6 +17,9 @@ use kinesis_ipc::{Demande, Reponse};
 /// Le terminal d'essai, sans la configuration de l'utilisateur.
 const TERMINAL: &str = "kitty --config NONE -o confirm_os_window_close=0";
 
+/// Le journal d'un essai sur l'écran réel, où rien d'autre ne s'affiche.
+const JOURNAL: &str = "target/session.log";
+
 /// Ce que demande la ligne de commande.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -26,6 +29,8 @@ pub struct Options {
     pub programmes: Vec<String>,
     /// Rien n'est lancé dans le bac, pas même un terminal.
     pub vide: bool,
+    /// Kinesis prend l'écran, au lieu d'ouvrir une fenêtre dans la session.
+    pub session: bool,
 }
 
 /// Le dossier temporaire du bac, effacé quand on le quitte.
@@ -167,8 +172,17 @@ impl Drop for Bac {
 }
 
 fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
-    let hote = session_hote()?;
     let mut commande = Command::new(racine.join("target/debug/kinesis"));
+    if options.session {
+        let journal = fs::File::create(racine.join(JOURNAL))?;
+        commande
+            .arg("--session")
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(journal.try_clone()?)
+            .stderr(journal);
+    } else {
+        commande.env("WAYLAND_DISPLAY", session_hote()?);
+    }
     if options.programmes.is_empty() && !options.vide {
         commande.args(["--lancer", TERMINAL]);
     }
@@ -177,7 +191,6 @@ fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
     }
     commande
         .current_dir(dossier.join("maison"))
-        .env("WAYLAND_DISPLAY", hote)
         .env("KINESIS_TERMINAL", TERMINAL)
         .env("KINESIS_REGLAGES", racine.join("reglages.toml"))
         .env("XDG_RUNTIME_DIR", dossier.join("session"))
@@ -295,6 +308,52 @@ fn garder(bac: &Bac, options: &Options) -> Result<ExitStatus> {
             std::thread::sleep(Duration::from_millis(200));
         }
     }
+}
+
+/// `cargo xtask session` : essaie Kinesis sur l'écran réel, depuis une console.
+///
+/// L'essai se termine seul : un écran resté noir ne bloque personne.
+pub fn session(duree: Duration) -> Result<()> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
+        bail!(
+            "une session graphique tient déjà cet écran. Ouvrir une console \
+             (Ctrl + Alt + F3), s'y connecter, et relancer la commande là"
+        );
+    }
+    let racine = racine();
+    let bac = Bac::new(&racine)?;
+    let options = Options {
+        session: true,
+        ..Options::default()
+    };
+    println!(
+        "Kinesis prend l'écran pour {} secondes. Ctrl + Alt + F1 à F12 : autre console.",
+        duree.as_secs()
+    );
+    let (mut kinesis, socket) = bac
+        .demarrer(&options)
+        .with_context(|| format!("voir {JOURNAL}"))?;
+    let _ = kinesis_ipc::demander(
+        &socket,
+        &Demande::Capture(racine.join("target/session.png")),
+    );
+    let fin = Instant::now() + duree;
+    while Instant::now() < fin && kinesis.try_wait()?.is_none() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if let Ok(Reponse::Etat(etat)) = kinesis_ipc::demander(&socket, &Demande::Etat) {
+        println!("{} images dessinées", etat.images);
+    }
+    let _ = kinesis_ipc::demander(&socket, &Demande::Quitter);
+    let limite = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < limite && kinesis.try_wait()?.is_none() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Sans effet s'il s'est arrêté : logind remet la console en état.
+    let _ = kinesis.kill();
+    let statut = kinesis.wait()?;
+    println!("Kinesis s'est arrêté ({statut}). Journal : {JOURNAL}");
+    Ok(())
 }
 
 /// Transmet une commande `kinesis msg …` au bac ouvert.
