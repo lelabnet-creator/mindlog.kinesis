@@ -4,11 +4,13 @@
 //! et Kinesis devra faire de même.
 
 mod fenetre;
+mod isolement;
 mod oracle;
 mod scenario;
 mod trace;
 
 pub use fenetre::{Fenetre, Taille};
+pub use isolement::{SESSION, enfermer};
 pub use oracle::Oracle;
 pub use scenario::{Action, Scenario};
 pub use trace::{Etape, Trace};

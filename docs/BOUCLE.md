@@ -26,6 +26,21 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **`luna-core` (MLG-757) :** signaler en amont le crochet perdu par une coroutine qui en lance une autre (`resume_coro` ne sauve pas `hook`).
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
 
+## File du lot 1
+
+Branche `lot-1`. Démonstration : trois écrans virtuels, de vraies applications, la navigation au clavier.
+
+| Ticket | Attendu | État |
+|---|---|---|
+| MLG-759 | BAS-2 compositeur en fenêtre | fait : kitty, GTK 4, Qt 6 et Firefox, dans `tests/essais/applications.rs` |
+| MLG-760 | ECR-1 cases | à faire |
+| MLG-764 | RAN-1 tuiles | à faire |
+| MLG-765 | FEN-1 états | à faire, après RAN-1 |
+| MLG-763 | ECR-4 navigation | à faire, après RAN-1 |
+| MLG-762 | ECR-3 caméra | à faire |
+| MLG-761 | ECR-2 taille | à faire |
+| MLG-766 | FEN-2 dialogues et menus | à faire |
+
 ## File du lot 0
 
 | Ticket | Attendu | État |
@@ -70,3 +85,4 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **2026-12-21 — Lua en Rust : `luna-core` 4.0.3.** Il passe les 31 fichiers joués de la suite officielle de Lua 5.5.1 (mode portable) ; `luars` 0.26.3 en rate 11. Sur la vraie configuration, il donne exactement le résultat du Lua officiel, et un essai le revérifie. `piccolo` n'a pas été essayé : la suite le rendait inutile.
 - **2026-12-21 — configuration Hyprland lue.** `kinesis --verifier` la joue en 8 ms, sans rien exécuter, et liste ce qui manque : 157 appels, 20 noms, tous à faire ; c'est le niveau 1 de LUA-4. Les 100 noms acceptés sont comparés à ceux du vrai Hyprland.
 - **Limite de temps (2 s) et de mémoire :** elle tient contre `pcall` et les coroutines imbriquées. Trois écarts de `luna` contournés dans `prelude.lua`. Une seule instruction très longue (un énorme `string.rep`, un motif coûteux) n'est pas coupée : à reprendre pour LUA-3, qui demande 5 ms.
+- **2026-12-21 — vraies applications (lot 1).** kitty, GTK 4, Qt 6 et Firefox s'affichent et reçoivent la frappe, en 2,4 s pour les quatre. Elles tournent enfermées (`kinesis_banc::enfermer`) : lancées telles quelles, elles parleraient par D-Bus à la session de l'utilisateur. `KINESIS_CAPTURES=dossier` garde une image de chacune.

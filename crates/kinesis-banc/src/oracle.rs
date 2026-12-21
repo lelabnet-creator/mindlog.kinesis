@@ -11,19 +11,16 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
+use crate::isolement::{SESSION, enfermer};
 use crate::trace::{Adresses, garder};
 use crate::{Action, Etape, Fenetre, Scenario, Taille, Trace};
-
-/// Où Hyprland voit son dossier de session et le compositeur hôte.
-const SESSION: &str = "/run/oracle";
-const HOTE: &str = "/run/hote";
 
 /// Sans événement ni changement pendant ce temps, Hyprland a fini.
 const CALME: Duration = Duration::from_millis(80);
@@ -74,6 +71,7 @@ impl Oracle {
         )?;
         let journal = File::create(dossier.join("journal"))?;
         let hyprland = enfermer(hote, dossier)
+            .args(["Hyprland", "--config", &format!("{SESSION}/hyprland.lua")])
             .stdin(Stdio::null())
             .stdout(journal.try_clone()?)
             .stderr(journal)
@@ -295,40 +293,4 @@ impl Drop for Oracle {
         let _ = self.hyprland.wait();
         let _ = fs::remove_dir_all(&self.dossier);
     }
-}
-
-fn enfermer(hote: &Path, dossier: &Path) -> Command {
-    let mut commande = Command::new("bwrap");
-    commande
-        .args(["--die-with-parent", "--new-session", "--clearenv"])
-        .args(["--unshare-pid", "--unshare-net", "--unshare-ipc"])
-        .args(["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc"])
-        .args(["--symlink", "usr/bin", "/bin"])
-        .args(["--symlink", "usr/lib", "/lib"])
-        .args(["--symlink", "usr/lib", "/lib64"])
-        .args(["--proc", "/proc", "--dev", "/dev"])
-        .args(["--ro-bind", "/sys", "/sys"])
-        .args(["--tmpfs", "/tmp", "--dir", "/tmp/maison"]);
-    // De quoi dessiner, jamais de quoi prendre l'écran (`/dev/dri/card*`).
-    let rendu = (128..136).map(|n| format!("/dev/dri/renderD{n}"));
-    let nvidia = ["nvidia0", "nvidiactl", "nvidia-modeset", "nvidia-uvm"];
-    for noeud in rendu.chain(nvidia.map(|nom| format!("/dev/{nom}"))) {
-        commande.args(["--dev-bind-try", &noeud, &noeud]);
-    }
-    commande.arg("--bind").arg(dossier).arg(SESSION);
-    commande.arg("--bind").arg(hote).arg(HOTE);
-    for (nom, valeur) in [
-        ("HOME", "/tmp/maison"),
-        ("PATH", "/usr/bin"),
-        ("XDG_RUNTIME_DIR", SESSION),
-        ("WAYLAND_DISPLAY", HOTE),
-        ("HYPRLAND_NO_CRASHREPORTER", "1"),
-        ("HYPRLAND_NO_SD_NOTIFY", "1"),
-        ("HYPRLAND_NO_SD_TARGET", "1"),
-        ("HYPRLAND_NO_SD_VARS", "1"),
-    ] {
-        commande.args(["--setenv", nom, valeur]);
-    }
-    commande.args(["Hyprland", "--config", &format!("{SESSION}/hyprland.lua")]);
-    commande
 }
