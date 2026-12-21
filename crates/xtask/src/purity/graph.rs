@@ -61,6 +61,7 @@ pub fn build_graph(root: &Path) -> Result<Graph> {
     let mut tree_command = cargo_command();
     tree_command
         .arg("tree")
+        .arg("--workspace")
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))
         .arg("-e")

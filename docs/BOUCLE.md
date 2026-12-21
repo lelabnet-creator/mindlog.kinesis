@@ -37,7 +37,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 | MLG-757 | P7 Lua en Rust pur | en suspens : comparaison des moteurs non exécutée (refusée par le contrôle automatique) |
 | MLG-752 | P2 configuration Hyprland chargée | à faire, après P7 |
 | MLG-756 | P6 Smithay sans C | fait pour la fenêtre : `cargo xtask purity` passe et bloque. `libinput`, `libseat` et `libudev` seront remplacées avec la session réelle (P1) |
-| MLG-758 | P8 Turso Database | à faire |
+| MLG-758 | P8 Turso Database | fait : `crates/kinesis-base`. Reste à signaler les défauts à Turso (publication : à toi) |
 | MLG-753 | P3 Hyprland comme oracle | à faire |
 | MLG-750 | SBX-7 côte à côte | à faire, après P3 |
 | MLG-754 | P4 état du HDR | à faire |
@@ -54,3 +54,6 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **2026-12-21 — espace temporaire.** `/tmp` a un quota : les gros fichiers d'essai vont dans `/run/media/jacques/EXTERN16T/tmp/kinesis` (`TMPDIR`).
 - **2026-12-21 — fenêtre sans `winit`.** `hote.rs` est notre propre client Wayland : images partagées par dmabuf, trois tampons, disposition de clavier reprise de la session hôte. 122 paquets au lieu de 175, plus aucun lien C hors du système. La pureté est devenue bloquante dans `scripts/verifier.sh`.
 - **2026-12-21 — souris.** Glisse, élan, aimantation et clic sont essayés pour la première fois, par IPC. Défaut trouvé et corrigé : après une pause, un frémissement relançait la vue. Kinesis s'essaie aussi dans Kinesis, sans rien ouvrir à l'écran.
+- **2026-12-21 — base Turso.** `crates/kinesis-base`, sur `turso_core` 0.8.4 en Rust pur. 40 arrêts brutaux par essai, 60 journaux coupés ou abîmés, 4 fils qui écrivent ensemble, migrations dont une qui échoue : rien de validé n'est perdu, et `sqlite3` relit chaque fichier. Au relevé `strace`, les 185 validations annoncées suivaient toutes une synchronisation du journal. Une vraie coupure de courant n'a pas été essayée.
+- **Défauts de Turso contournés, à signaler en amont :** la version 0.8.4 ne compile pas sans `json` ni `uuid` ; un fil qui écrit peut rester bloqué par les autres jusqu'à `Busy` malgré 5 s d'attente (file d'attente ajoutée chez nous) ; un arrêt brutal laisse un fichier temporaire (gardé en mémoire).
+- **Pureté : contrôle élargi.** Il ne regardait que les paquets de `crates/kinesis`. Il couvre maintenant tout l'espace de travail : 242 paquets, aucune exception. Les 122 annoncés plus haut ne comptaient que Kinesis.

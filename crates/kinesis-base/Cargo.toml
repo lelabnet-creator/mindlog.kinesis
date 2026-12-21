@@ -1,0 +1,17 @@
+[package]
+name = "kinesis-base"
+description = "Les réglages écrits par les outils, dans Turso Database"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+# Sans les options par défaut, qui embarquent du C (simsimd). `json` et `uuid` :
+# la version 0.8.4 ne compile pas sans elles.
+turso_core = { version = "=0.8.4", default-features = false, features = ["fs", "json", "pure-rust-crypto", "uuid"] }
+
+[lints]
+workspace = true

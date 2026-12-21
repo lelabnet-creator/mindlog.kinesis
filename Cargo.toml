@@ -11,7 +11,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
+members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-base", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
 default-members = ["crates/kinesis"]
 
 [workspace.package]
