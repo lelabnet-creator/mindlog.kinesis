@@ -18,7 +18,7 @@ use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
-use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
+use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer};
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
 use crate::etat::Kinesis;
@@ -808,11 +808,27 @@ impl Kinesis {
     }
 
     /// Le clavier va à la fenêtre active, au verrou ou à une couche qui le
-    /// veut avant, sauf si un menu ouvert le tient.
+    /// veut avant, sauf si un menu ouvert le tient. Une couche interactive
+    /// qui l'a pris d'elle-même (à la demande, cliquée) le garde : un
+    /// réarrangement n'est pas une activation ; seule une activation
+    /// délibérée d'ailleurs — une fenêtre activée, sa fin — le lui reprend.
     pub fn accorder_le_clavier(&mut self) {
+        let exclusive = self.couche_qui_veut_le_clavier();
+        if exclusive.is_none()
+            && let Some((surface, active)) = &self.clavier_de_couche
+        {
+            let tenue = layer_map_for_output(&self.sortie).layers().any(|couche| {
+                couche.wl_surface() == surface
+                    && couche.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+            }) && self.monde.active() == *active;
+            if tenue {
+                return;
+            }
+            self.clavier_de_couche = None;
+        }
         let surface = self
             .surface_verrou()
-            .or_else(|| self.couche_qui_veut_le_clavier())
+            .or(exclusive)
             .or_else(|| self.active().and_then(|suivie| suivie.surface().cloned()));
         if let Some(clavier) = self.siege.get_keyboard()
             && !clavier.is_grabbed()

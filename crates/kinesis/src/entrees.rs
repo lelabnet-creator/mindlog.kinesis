@@ -372,16 +372,21 @@ impl Kinesis {
         {
             match vise {
                 crate::fenetres::Viser::Fenetre(dessous) => {
+                    // Un clic sur une fenêtre est une activation délibérée :
+                    // une couche qui tenait le clavier le rend.
+                    self.clavier_de_couche = None;
                     self.monde.activer(dessous.numero);
                     self.arranger();
                 }
-                // Une couche interactive (barre ouverte, assistant) prend le
-                // clavier quand on la clique ; un fond muet, non.
+                // Une couche interactive (panneau ouvert, assistant) prend le
+                // clavier quand on la clique, et le garde : un réarrangement
+                // ne doit pas le lui reprendre. Un fond muet ne l'a pas.
                 crate::fenetres::Viser::Couche(surface, _) => {
                     if self.couche_veut_le_clavier(&surface)
                         && let Some(clavier) = self.siege.get_keyboard()
                         && !clavier.is_grabbed()
                     {
+                        self.clavier_de_couche = Some((surface.clone(), self.monde.active()));
                         clavier.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
                     }
                 }

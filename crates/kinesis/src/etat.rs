@@ -218,6 +218,10 @@ pub struct Kinesis {
     /// Ce que ces couches réservent sur les bords de la vue, la dernière
     /// fois qu'on l'a mesuré : si cela change, les fenêtres s'écartent.
     pub reserve: Marges,
+    /// La couche qui tient le clavier après un clic sur elle, et la fenêtre
+    /// active à ce moment : un réarrangement ne doit pas le lui reprendre,
+    /// seule une activation délibérée d'ailleurs le peut.
+    pub clavier_de_couche: Option<(WlSurface, Option<kinesis_core::Fenetre>)>,
     /// Les mises en veille demandées, écran par écran.
     pub veilles: crate::etrangers::Veilles,
     /// Les tables de gamma posées, écran par écran.
@@ -366,6 +370,7 @@ impl Kinesis {
             activation,
             couches: WlrLayerShellState::new::<Self>(&poignee),
             couches_attendues: Vec::new(),
+            clavier_de_couche: None,
             reserve: Marges::default(),
             veilles: Default::default(),
             gammas: Default::default(),

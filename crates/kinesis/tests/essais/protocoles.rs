@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::{GlobalList, GlobalListContents};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -95,6 +95,10 @@ enum Dit {
     EcranNomme(String),
     /// Le résultat d'une configuration d'écran : vraie si passée.
     ConfigurationEcran(bool),
+    /// Le clavier du siège est entré sur une surface de ce client.
+    ClavierEntree,
+    /// Le clavier du siège a quitté ce client.
+    ClavierSorti,
 }
 
 /// Un espace vu par ext-workspace : sa poignée, et le nom arrivé dessus.
@@ -136,6 +140,9 @@ struct Etat {
     appareil: Option<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1>,
     clavier: Option<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
     pointeur: Option<zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1>,
+    /// Le clavier que ce client a demandé sur le siège, pour voir qui tient
+    /// le focus clavier.
+    clavier_client: Option<wl_keyboard::WlKeyboard>,
     /// Le matériel du dessin : la couche s'y montre.
     shm: wl_shm::WlShm,
     serie_couche: Option<u32>,
@@ -187,6 +194,7 @@ impl Sujet {
             appareil: None,
             clavier: None,
             pointeur: None,
+            clavier_client: None,
             shm,
             serie_couche: None,
             veille: None,
@@ -354,6 +362,26 @@ impl Sujet {
 
     /// Une barre de layer-shell, de cette hauteur, ancrée en haut.
     fn couche(&mut self, hauteur: u32, teinte: [u8; 3]) {
+        self.une_couche(hauteur, teinte, None);
+    }
+
+    /// La même, avec le clavier à la demande : un clic doit lui donner le
+    /// clavier.
+    fn couche_au_clavier(&mut self, hauteur: u32, teinte: [u8; 3]) {
+        self.une_couche(
+            hauteur,
+            teinte,
+            Some(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand),
+        );
+    }
+
+    /// Une couche de layer-shell ancrée en haut, avec son clavier voulu.
+    fn une_couche(
+        &mut self,
+        hauteur: u32,
+        teinte: [u8; 3],
+        clavier: Option<zwlr_layer_surface_v1::KeyboardInteractivity>,
+    ) {
         let Self { file, etat } = self;
         let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 = etat.gale(1..=4);
         let surface = etat.compositeur.create_surface(&etat.poignee, ());
@@ -369,6 +397,9 @@ impl Sujet {
         couche.set_anchor(Anchor::Top.union(Anchor::Left).union(Anchor::Right));
         couche.set_size(0, hauteur);
         couche.set_exclusive_zone(hauteur as i32);
+        if let Some(clavier) = clavier {
+            couche.set_keyboard_interactivity(clavier);
+        }
         surface.commit();
         file.roundtrip(etat).unwrap();
         let Some(serie) = etat.serie_couche else {
@@ -1196,7 +1227,42 @@ impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for Etat {
 }
 
 delegate_noop!(Etat: ignore wl_compositor::WlCompositor);
-delegate_noop!(Etat: ignore wl_seat::WlSeat);
+
+impl Dispatch<wl_seat::WlSeat, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        siege: &wl_seat::WlSeat,
+        evenement: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        poignee: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capacites),
+        } = evenement
+            && capacites.contains(wl_seat::Capability::Keyboard)
+        {
+            etat.clavier_client = Some(siege.get_keyboard(poignee, ()));
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        evenement: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            wl_keyboard::Event::Enter { .. } => etat.dits.push(Dit::ClavierEntree),
+            wl_keyboard::Event::Leave { .. } => etat.dits.push(Dit::ClavierSorti),
+            _ => {}
+        }
+    }
+}
 delegate_noop!(Etat: ignore ext_idle_notifier_v1::ExtIdleNotifierV1);
 delegate_noop!(Etat: ignore zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1);
 delegate_noop!(Etat: ignore ext_session_lock_manager_v1::ExtSessionLockManagerV1);
@@ -1261,6 +1327,50 @@ fn une_couche_se_pose_et_se_dessine() {
         [255, 40, 40],
         "la couche couvre plus que sa place"
     );
+}
+
+/// Une couche à clavier à la demande le prend au clic et le garde : un
+/// réarrangement ne le lui reprend pas, un clic sur une fenêtre si.
+#[test]
+fn une_couche_au_clavier_le_garde() {
+    let banc = Banc::avec("1280x800", CONFIG);
+    let a = banc.tuile("a");
+    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
+    sujet.pointeur_virtuel();
+    // Une couche interactive couvre le haut : un clic dessus lui donne le
+    // clavier, comme il irait à un panneau ouvert par-dessus les fenêtres.
+    sujet.couche_au_clavier(200, [40, 40, 255]);
+    attendre("la couche configurée", || {
+        sujet.dit(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 200, .. }))
+    });
+    sujet.mener(640, 100);
+    sujet.cliquer(272, true);
+    sujet.cliquer(272, false);
+    attendre("le clavier à la couche", || {
+        sujet.tour();
+        sujet.dit(&|dit| matches!(dit, Dit::ClavierEntree))
+    });
+    // Un réarrangement — une barre exclusive qui refoule les fenêtres —
+    // n'est pas une activation : le clavier reste à la couche.
+    sujet.couche(40, [255, 40, 40]);
+    attendre("le réarrangement passé", || {
+        let image = banc.capture();
+        image.pixel(10, 220) == [255, 40, 40]
+    });
+    assert!(
+        !sujet.dit(&|dit| matches!(dit, Dit::ClavierSorti)),
+        "le clavier a quitté la couche au réarrangement"
+    );
+    // Un clic sur la fenêtre, en dessous, est une activation délibérée : le
+    // clavier lui revient.
+    sujet.mener(400, 400);
+    sujet.cliquer(272, true);
+    sujet.cliquer(272, false);
+    attendre("le clavier rendu au clic fenêtre", || {
+        sujet.tour();
+        sujet.dit(&|dit| matches!(dit, Dit::ClavierSorti))
+    });
+    drop(a);
 }
 
 /// La mise en veille de l'écran se lit, puis se pousse vers le repos.
