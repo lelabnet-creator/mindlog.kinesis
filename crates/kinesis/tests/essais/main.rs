@@ -8,6 +8,7 @@ mod dialogues;
 mod espace;
 mod evenements;
 mod hyprctl;
+mod hyprdesk;
 mod navigation;
 mod nettete;
 mod oracle;
