@@ -23,7 +23,7 @@ pub struct Trace {
 
 /// Les adresses déjà vues, dans l'ordre.
 #[derive(Default)]
-pub(crate) struct Adresses(Vec<String>);
+pub struct Adresses(Vec<String>);
 
 impl Adresses {
     /// Le nom stable de cette adresse hexadécimale, avec ou sans `0x`.
@@ -73,9 +73,10 @@ impl Adresses {
     }
 }
 
-/// Une adresse mémoire d'un processus : douze chiffres hexadécimaux.
+/// Une adresse d'une fenêtre : au moins six chiffres hexadécimaux, comme les
+/// douze d'Hyprland ou les sept de Kinesis.
 fn est_adresse(texte: &str) -> bool {
-    texte.len() == 12 && texte.bytes().all(|octet| octet.is_ascii_hexdigit())
+    texte.len() >= 6 && texte.bytes().all(|octet| octet.is_ascii_hexdigit())
 }
 
 /// Ne garde d'un objet que ces champs.

@@ -193,6 +193,9 @@ impl Kinesis {
                     self.monde.envoyer(fenetre, numero);
                     if *suivre {
                         self.monde.activer(fenetre);
+                        // Le focus la suit : Hyprland le redit à part, entre le
+                        // déplacement et le changement d'écran.
+                        self.refocus = Some(fenetre);
                     }
                 }
             }
@@ -459,6 +462,8 @@ impl Kinesis {
         if nom != self.sous_mode {
             nom.clone_into(&mut self.sous_mode);
             self.annoncer_evenement("keybinds.submap", &[nom.into()]);
+            let dit = self.sous_mode.clone();
+            self.evenement("submap", &dit);
         }
         Ok(())
     }

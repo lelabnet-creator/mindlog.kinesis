@@ -873,6 +873,7 @@ impl Kinesis {
                 }
                 self.redessiner();
                 info!("configuration appliquée en {:?}", charge.depart.elapsed());
+                self.evenement("configreloaded", "");
                 true
             }
             Err(erreur) => {

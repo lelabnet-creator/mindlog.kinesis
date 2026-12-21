@@ -1,0 +1,20 @@
+# Les événements du quotidien : ouvrir, déplacer, changer d'écran, flotter,
+# épingler, couvrir, changer de sous-mode, recharger, fermer.
+ouvrir a
+ouvrir b
+faire hl.dsp.focus({ direction = "left" })
+faire hl.dsp.window.move({ workspace = 2 })
+faire hl.dsp.focus({ workspace = 1 })
+faire hl.dsp.window.move({ follow = false, workspace = 3 })
+faire hl.dsp.focus({ workspace = "+1" })
+faire hl.dsp.window.float({ action = "toggle" })
+faire hl.dsp.window.pin({ action = "toggle" })
+faire hl.dsp.window.pin({ action = "toggle" })
+faire hl.dsp.window.float({ action = "toggle" })
+faire hl.dsp.window.fullscreen()
+faire hl.dsp.window.fullscreen()
+faire hl.dsp.submap("essai")
+faire hl.dsp.submap("reset")
+faire hl.dsp.reload_config()
+fermer a
+fermer b

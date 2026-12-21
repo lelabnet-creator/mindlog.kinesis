@@ -13,11 +13,11 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Reprise
 
-La boucle est arrêtée après IPC-1 (demande du 2026-12-21) et la suite est confiée à zcode. Rien n'est en cours. Le lot 2 n'est pas fini : le prochain ticket est **MLG-777 (IPC-2)**. Consigne donnée avant l'arrêt : à la fin du lot 2, tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md`, et ne pas ouvrir le lot 3.
+La boucle tourne : IPC-1 puis IPC-2 sont faits (le 2026-12-21, par zcode). Le prochain ticket est **MLG-779 (PRO-1)**. Consigne donnée avant l'arrêt de Claude : à la fin du lot 2, tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md`, et ne pas ouvrir le lot 3.
 
 - **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp`.
 - **Porte :** `scripts/verifier.sh`, moins d'une minute une fois compilé. Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
-- **Pour IPC-2 :** le socket des requêtes est dans `crates/kinesis/src/hyprctl.rs` ; celui des événements (`.socket2.sock`) va dans le même dossier. Les événements de Lua partent déjà par `annoncer_evenement`, et l'oracle enregistre ceux d'Hyprland (`kinesis_banc::Etape::evenements`). Les sources d'Hyprland 0.57.2 lues pour cela sont dans `$TMPDIR/ipc-src/src_ipc_s2_*.cpp`.
+- **Sources d'Hyprland 0.57.2 :** tout le dépôt est cloné en shallow dans `$TMPDIR/hyprland-git` (commit de la 0.57.2) ; les extraits lus par Claude sont dans `$TMPDIR/ipc-src/`.
 
 ## Limites
 
@@ -49,8 +49,8 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 | MLG-770 | LUA-3 bac à sable | fait : un rappel est coupé à 5 ms, une relecture ne retient aucune image ; `kinesis-config/tests/moteur.rs`, `tests/essais/configuration.rs` |
 | MLG-772 | LUA-5 `kinesis check` | fait : même verdict qu'Hyprland sur 17 226 appels, `tests/essais/verification.rs` |
 | MLG-776 | IPC-1 requêtes Hyprland | fait : mêmes réponses qu'Hyprland, `crates/kinesis/src/hyprctl.rs`, `tests/essais/hyprctl.rs` |
-| MLG-777 | IPC-2 événements Hyprland | **le prochain** |
-| MLG-779 | PRO-1 protocoles du bureau | à faire |
+| MLG-777 | IPC-2 événements Hyprland | fait : mêmes suites qu'Hyprland sur `evenements` et `tuiles`, `tests/essais/evenements.rs` |
+| MLG-779 | PRO-1 protocoles du bureau | **le prochain** |
 | MLG-773 | STO-1 stockage | à faire |
 | MLG-774 | STO-2 historique | à faire, après STO-1 |
 | MLG-775 | STO-3 texte | à faire, après STO-1 |
@@ -153,3 +153,7 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **Écarts d'IPC-1 avec Hyprland :** les mots des fautes sont les nôtres ; la version annonce 0.57.2, sans les bibliothèques d'Hyprland ; `decorations` ne donne que la bordure et `animations` est vide (REN-1) ; `layers` est vide (PRO-1) ; `output`, `rollinglog` et les greffons répondent qu'ils manquent. `default = true` d'une règle d'écran est rendu, mais ne choisit pas l'écran de départ (AFF-2). Les réglages que Kinesis n'applique pas encore sont gardés et relus, sans effet. `descriptions` ne donne pas les phrases d'explication.
 - **Hors session, Kinesis n'apparaît pas dans `hyprctl instances` :** ouvert dans une fenêtre, il ne doit pas recevoir les ordres destinés à Hyprland.
 - **Pas encore essayé :** hyprdesk lui-même contre ce socket (HYP-1) ; ses formes de demandes ont seulement été relues.
+- **2026-12-21 — les événements d'Hyprland (IPC-2).** Kinesis ouvre `.socket2.sock` à côté du socket de requêtes, et parle la même langue : `nom>>données`, 1024 octets au plus, retour à la ligne devenu espace, un client qui ne lit pas est largué après 64 événements en attente. Le même scénario joué par un Hyprland 0.57.2 qui tourne et par Kinesis donne la même suite après chaque geste : `tests/essais/evenements.rs`, sur `essais/scenarios/evenements.txt` (ouvrir, déplacer, changer d'écran, flotter, épingler, couvrir, sous-modes, recharger, fermer) et sur `tuiles.txt` du lot 1.
+- **Ce que dit Kinesis :** `openwindow`, `closewindow`, `windowtitle` et `windowtitlev2` (à l'ouverture, puis quand elle renomme), `activewindow` et `activewindowv2`, `workspace` et `workspacev2`, `createworkspace` et `destroyworkspace` (+v2), `movewindow` et `movewindowv2`, `changefloatingmode`, `pin`, `fullscreen`, `submap`, `configreloaded`. Les suites se suivent d'un diff sur l'état posé à chaque arranger, et un drapeau `refocus` dit le focus qui suit un déplacement, à la place d'Hyprland entre le déplacement et le changement d'écran.
+- **Hors des scénarios, à leurs tickets :** `espaces.txt` n'est pas joué : sa partie `special:magic` attend FEN-3. `openlayer` et `closelayer` attendent PRO-1, `monitoradded` et `monitorremoved` AFF-2, `minimized` et `screencast` les protocoles qui vont avec, `togglegroup` et ses frères FEN-3, `urgent` un client capable de le dire. `focusedmon`, `activelayout`, `changeworkspaceid`, `renameworkspace`, `custom`, `kill` ne sont pas émis : rien ne les change dans un bac à un écran, et aucun scénario ne les demande encore.
+- **Écarts acceptés :** `openwindow` se dit avant `createworkspace` quand une fenêtre s'ouvre sur un écran qui n'existait pas (aucun scénario ne le fait) ; un titre changé avant la première image ne dit rien (l'ouverture dit le sien, comme chez Hyprland). Les mots des adresses sont les nôtres (`1800000`…), l'essai les rend comparables en les nommant dans l'ordre où ils paraissent.

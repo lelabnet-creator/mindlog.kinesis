@@ -5,6 +5,7 @@ mod banc;
 mod configuration;
 mod dialogues;
 mod espace;
+mod evenements;
 mod hyprctl;
 mod navigation;
 mod nettete;

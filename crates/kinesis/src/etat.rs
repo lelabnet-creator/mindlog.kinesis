@@ -39,6 +39,7 @@ use tracing::{info, warn};
 use crate::annonce::Annonce;
 use crate::configuration::{Configuration, Guet};
 use crate::curseur::Curseur;
+use crate::evenements::{Instantane, Public};
 use crate::fenetres::Suivie;
 use crate::hl::Prise;
 use crate::hyprctl::{Echange, Maison};
@@ -119,6 +120,12 @@ pub struct Kinesis {
     pub fautes: Vec<String>,
     /// Là où `hyprctl` nous trouve.
     pub maison: Option<Maison>,
+    /// Ceux qui écoutent ses événements.
+    pub public: Option<Public>,
+    /// Ce qu'on leur a dit pour la dernière fois.
+    pub(crate) dernier_instantane: Instantane,
+    /// La fenêtre déplacée dont le focus a suivi : à dire à part.
+    pub(crate) refocus: Option<kinesis_core::Fenetre>,
     /// Les demandes qui attendent la fin d'une relecture.
     pub en_attente: Vec<Echange>,
     /// Le prochain clic arrête un programme.
@@ -251,6 +258,9 @@ impl Kinesis {
             fin_de_l_avis: None,
             fautes: Vec::new(),
             maison: None,
+            public: None,
+            dernier_instantane: Instantane::default(),
+            refocus: None,
             en_attente: Vec::new(),
             a_tuer: false,
             peripheriques: Vec::new(),

@@ -53,6 +53,8 @@ pub struct Suivie {
     pub etiquettes: BTreeSet<String>,
     /// Sa classe et son titre quand elle s'est présentée.
     pub initiale: (String, String),
+    /// Les siens, tels que le socket des événements les a dits.
+    pub annonces: (String, String),
     /// Rangée, mais à sa taille, bordure comprise.
     pub pseudo: Option<(f64, f64)>,
     /// L'état qu'on lui dit dans cet état-ci, s'il n'est pas le vrai.
@@ -311,6 +313,7 @@ impl Kinesis {
             propres: Vec::new(),
             etiquettes: BTreeSet::new(),
             initiale: Default::default(),
+            annonces: Default::default(),
             pseudo: None,
             feint: None,
             demande: None,
@@ -435,11 +438,34 @@ impl Kinesis {
 
     /// Une fenêtre dit son nom, ou en change.
     pub fn renommer(&mut self, surface: &WlSurface) {
-        if !self.configuration.regles.est_vide()
-            && self
-                .suivie(surface)
-                .is_some_and(|suivie| suivie.place.is_some())
-        {
+        let dite = {
+            let Some(suivie) = self
+                .fenetres
+                .iter()
+                .find(|f| f.surface() == Some(surface))
+                .filter(|suivie| suivie.place.is_some())
+            else {
+                return;
+            };
+            let noms = suivie.noms();
+            (noms != suivie.annonces).then_some((suivie.numero, suivie.identite(), noms))
+        };
+        let Some((numero, adresse, (classe, titre))) = dite else {
+            if !self.configuration.regles.est_vide() {
+                self.arranger();
+            }
+            return;
+        };
+        if let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == numero) {
+            suivie.annonces = (classe.clone(), titre.clone());
+        }
+        self.evenement("windowtitle", &adresse);
+        self.evenement("windowtitlev2", &format!("{adresse},{titre}"));
+        if Some(numero) == self.monde.active() {
+            self.evenement("activewindow", &format!("{classe},{titre}"));
+            self.evenement("activewindowv2", &adresse);
+        }
+        if !self.configuration.regles.est_vide() {
             self.arranger();
         }
     }
@@ -653,13 +679,32 @@ impl Kinesis {
             None if flotte => Etat::Flottante,
             None => Etat::Rangee,
         };
-        let suivie = &mut self.fenetres[rang];
-        suivie.imposee = imposee;
-        suivie.feint = jugement.dit().map(|dit| (etat, dit));
-        suivie.pseudo = jugement.pseudo.then(|| taille.unwrap_or_default());
-        suivie.ouverte = Some(Instant::now());
-        suivie.jugement = jugement;
+        let dits = {
+            let suivie = &mut self.fenetres[rang];
+            suivie.imposee = imposee;
+            suivie.feint = jugement.dit().map(|dit| (etat, dit));
+            suivie.pseudo = jugement.pseudo.then(|| taille.unwrap_or_default());
+            let premiere = suivie.ouverte.is_none();
+            suivie.ouverte = Some(Instant::now());
+            suivie.jugement = jugement;
+            if premiere {
+                let (classe, titre) = suivie.noms();
+                suivie.annonces = (classe.clone(), titre.clone());
+                Some((suivie.identite(), classe, titre))
+            } else {
+                // Montrée de nouveau : elle s'était déjà annoncée.
+                None
+            }
+        };
         self.recentes.push(numero);
+        if let Some((adresse, classe, titre)) = dits
+            && let Some(ecran) = self.monde.ou(numero)
+        {
+            let nom = self.ficher_un_ecran(ecran).adresse();
+            self.evenement("windowtitle", &adresse);
+            self.evenement("windowtitlev2", &format!("{adresse},{titre}"));
+            self.evenement("openwindow", &format!("{adresse},{nom},{classe},{titre}"));
+        }
         self.arranger();
     }
 
@@ -707,6 +752,9 @@ impl Kinesis {
             return;
         };
         let suivie = self.fenetres.remove(rang);
+        if suivie.ouverte.is_some() {
+            self.evenement("closewindow", &suivie.identite());
+        }
         self.espace.unmap_elem(&suivie.fenetre);
         self.monde.fermer(suivie.numero);
         self.recentes.retain(|recente| *recente != suivie.numero);
@@ -751,6 +799,7 @@ impl Kinesis {
             self.camera[1].cible = but.y;
             self.derniere_image = None;
         }
+        self.raconter();
         self.redessiner();
     }
 

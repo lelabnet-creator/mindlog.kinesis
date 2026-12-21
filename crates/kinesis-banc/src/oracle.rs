@@ -129,7 +129,8 @@ impl Oracle {
         bail!("Hyprland ne répond pas")
     }
 
-    fn relier(&self, socket: &str) -> Result<UnixStream> {
+    /// Se relie à l'un de ses sockets, même si son chemin est trop long.
+    pub fn relier(&self, socket: &str) -> Result<UnixStream> {
         let instance = self.instance.as_ref().context("Hyprland n'est pas prêt")?;
         let chemin = format!("/proc/self/fd/{}/{socket}", instance.as_raw_fd());
         Ok(UnixStream::connect(chemin)?)
@@ -180,7 +181,8 @@ impl Oracle {
         Ok(())
     }
 
-    fn recolter(&self) -> Vec<String> {
+    /// Tout ce qu'il a dit depuis la dernière fois.
+    pub fn recolter(&self) -> Vec<String> {
         let mut evenements = self
             .evenements
             .lock()

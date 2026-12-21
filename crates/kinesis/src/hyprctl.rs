@@ -38,6 +38,11 @@ impl Maison {
     pub fn signature(&self) -> &std::ffi::OsStr {
         self.dossier.file_name().unwrap_or_default()
     }
+
+    /// Le dossier de l'instance, où vit aussi le socket des événements.
+    pub fn dossier(&self) -> &Path {
+        &self.dossier
+    }
 }
 
 impl Drop for Maison {

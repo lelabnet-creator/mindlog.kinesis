@@ -10,6 +10,7 @@ mod curseur;
 mod ecran;
 mod entrees;
 mod etat;
+mod evenements;
 mod fenetres;
 mod fiches;
 mod hl;
@@ -151,7 +152,13 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     }
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
     match hyprctl::ecouter(&boucle, &kinesis) {
-        Ok(maison) => kinesis.maison = Some(maison),
+        Ok(maison) => {
+            match evenements::ouvrir(maison.dossier(), &boucle.handle()) {
+                Ok(public) => kinesis.public = Some(public),
+                Err(erreur) => tracing::warn!("les événements ne partiront pas : {erreur:#}"),
+            }
+            kinesis.maison = Some(maison);
+        }
         Err(erreur) => tracing::warn!("hyprctl ne répondra pas : {erreur:#}"),
     }
     configuration::surveiller(&boucle, &mut kinesis)?;
