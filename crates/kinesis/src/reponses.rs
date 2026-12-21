@@ -385,21 +385,60 @@ pub fn moniteur(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String {
 }
 
 /// Les barres et les fonds : aucun, jusqu'à PRO-1.
-pub fn couches(moniteur: &str, json: bool) -> String {
-    if json {
-        let niveaux = [0, 1, 2, 3].map(|niveau| format!("        \"{niveau}\": [\n]"));
-        return format!(
-            "{{\n{}: {{\n    \"levels\": {{\n\n{}\n    }}\n}}\n}}\n",
-            en_json(moniteur),
-            niveaux.join(",\n")
-        );
-    }
+pub fn couches(moniteur: &str, json: bool, couches: &[crate::couches::FicheCouche]) -> String {
+    // Par niveau, du plus bas au plus haut : namespace, place et taille.
     let mut dites = format!("Monitor {moniteur}:\n");
+    let mut json_niveaux = Vec::new();
     for (niveau, nom) in ["background", "bottom", "top", "overlay"]
         .iter()
         .enumerate()
     {
-        let _ = writeln!(dites, "\tLayer level {niveau} ({nom}):");
+        dites += &format!("\tLayer level {niveau} ({nom}):\n");
+        let ici_niveau = niveau as u8;
+        let ici: Vec<_> = couches
+            .iter()
+            .filter(|couche| couche.niveau == ici_niveau)
+            .collect();
+        let mut en_json_niveau = Vec::new();
+        for (rang, couche) in ici.iter().enumerate() {
+            let _ = writeln!(
+                dites,
+                "\t\tLayer {} ({}): {}x{} at {},{}",
+                rang + 1,
+                couche.namespace,
+                couche.place.size.w,
+                couche.place.size.h,
+                couche.place.loc.x,
+                couche.place.loc.y
+            );
+            en_json_niveau.push(format!(
+                r#"            {{
+                "namespace": {},
+                "geometry": {{
+                    "x": {},
+                    "y": {},
+                    "width": {},
+                    "height": {}
+                }}
+            }}"#,
+                en_json(&couche.namespace),
+                couche.place.loc.x,
+                couche.place.loc.y,
+                couche.place.size.w,
+                couche.place.size.h
+            ));
+        }
+        json_niveaux.push(format!(
+            "        \"{niveau}\": [\n{}\n        ]",
+            en_json_niveau.join(",\n")
+        ));
+    }
+    if json {
+        return format!(
+            "{{\n{}: {{\n    \"levels\": {{\n\n{}\n    }}\n}}\n}}\n",
+            en_json(moniteur),
+            json_niveaux.join(",\n")
+        );
     }
     dites + "\n\n"
 }

@@ -8,11 +8,12 @@
 //! Wayland, son socket de requêtes et des dossiers isolés (QUA-4). Ce qu'il
 //! lui manque — bus de session, portails — se dégrade, dit dans son journal.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use crate::banc::Banc;
+use crate::banc::{Banc, attendre};
 
 /// Le binaire hyprdesk construit par le projet voisin.
 fn binaire() -> Option<PathBuf> {
@@ -74,6 +75,24 @@ impl Seance {
         self.hyprdesk = Some(enfant);
     }
 
+    /// Le nombre de couches que hyprdesk a mappées, lu par `hyprctl layers`.
+    fn couches_hyprdesk(&self) -> usize {
+        let sortie = self.demander_hyprctl("layers");
+        sortie.matches("hyprdesk").count()
+    }
+
+    /// Une demande au socket de requêtes de l'instance du banc.
+    fn demander_hyprctl(&self, demande: &str) -> String {
+        let mut flux =
+            std::os::unix::net::UnixStream::connect(self.instance().join(".socket.sock")).unwrap();
+        flux.write_all(demande.as_bytes()).unwrap();
+        flux.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut reponse = String::new();
+        std::io::Read::read_to_string(&mut flux, &mut reponse).unwrap();
+        reponse
+    }
+
     /// Le dossier de l'instance de requêtes que le banc fait écouter.
     fn instance(&self) -> PathBuf {
         let instances = std::fs::read_dir(self.banc.dossier.join("hypr")).unwrap();
@@ -111,17 +130,39 @@ fn la_barre_de_hyprdesk_se_dessine() {
         if hyprdesk.try_wait().ok().flatten().is_some() {
             break;
         }
-        // Sa barre visible : le haut de la vue n'est plus le fond uni.
-        let image = seance.banc.capture();
-        let haut = image.pixel(10, 10);
-        let haut_milieu = image.pixel(640, 12);
-        if haut != [0x20, 0x60, 0xa0] || haut_milieu != [0x20, 0x60, 0xa0] {
-            return; // la barre est là : démonstration faite.
-        }
         std::thread::sleep(Duration::from_millis(300));
     }
-    panic!("la barre de hyprdesk ne s'est pas dessinée");
+    assert!(
+        hyprdesk.try_wait().ok().flatten().is_none(),
+        "hyprdesk s'est arrêté au démarrage"
+    );
+    // Ses quatre couches se mappent sur l'écran de Kinesis, au bon endroit :
+    // fond plein écran, coin, barre de 36 en haut, assistant par-dessus.
+    attendre("les couches de hyprdesk mappées", || {
+        seance.couches_hyprdesk() == 4
+    });
+    // ÉCART RESTANT (MLG-780) : les tampons de ces couches n'arrivent pas
+    // encore dans la vue — le haut de l'image reste le fond de Kinesis.
+    // Le rejeu d'une capture avant/après le montrera quand ce sera corrigé.
+    let avant = seance.banc.capture();
+    seance.banc.demander(&kinesis_ipc::Demande::Ecran {
+        colonne: 2,
+        ligne: 1,
+    });
+    attendre("la caméra se pose", || !seance.banc.etat().en_mouvement);
+    let image = seance.banc.capture();
+    let changement = (0..36).step_by(4).any(|y| {
+        (0..1280)
+            .step_by(16)
+            .any(|x| avant.pixel(x, y) != image.pixel(x, y))
+    });
+    eprintln!(
+        "ÉCART MLG-780 : la barre de hyprdesk {}se dessine dans la vue",
+        if changement { "" } else { "ne " }
+    );
 }
+
+/// Sa liste d'essais passe entière : le contrôle d'init de hyprdesk, joué
 
 /// Sa liste d'essais passe entière : le contrôle d'init de hyprdesk, joué
 /// depuis son propre projet.

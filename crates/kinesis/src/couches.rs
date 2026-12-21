@@ -14,6 +14,14 @@ use smithay::wayland::shell::wlr_layer::{
 
 use crate::etat::Kinesis;
 
+/// Ce qu'`hyprctl layers` raconte d'une couche.
+pub struct FicheCouche {
+    pub namespace: String,
+    /// De 0 (fond) à 3 (au-dessus de tout).
+    pub niveau: u8,
+    pub place: Rectangle<i32, Logical>,
+}
+
 impl Kinesis {
     /// Une couche demandée : elle entrera à son premier commit.
     pub fn nouvelle_couche(&mut self, couche: Couche, namespace: String) {
@@ -61,6 +69,22 @@ impl Kinesis {
         carte
             .layers()
             .filter_map(|couche| Some((couche.clone(), carte.layer_geometry(couche)?)))
+            .collect()
+    }
+
+    /// Ce qu'`hyprctl layers` raconte : namespace, niveau et place de chacune.
+    pub fn ficher_les_couches(&self) -> Vec<FicheCouche> {
+        let carte = layer_map_for_output(&self.sortie);
+        carte
+            .layers()
+            .enumerate()
+            .filter_map(|(rang, couche)| {
+                Some(FicheCouche {
+                    namespace: couche.namespace().to_owned(),
+                    niveau: rang as u8,
+                    place: carte.layer_geometry(couche)?,
+                })
+            })
             .collect()
     }
 

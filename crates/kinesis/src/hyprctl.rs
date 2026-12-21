@@ -346,7 +346,7 @@ impl Kinesis {
                 let actif = self.ficher_un_ecran(self.monde.actif());
                 reponses::moniteur(&self.ficher_le_moniteur(), &actif, json)
             }
-            "layers" => reponses::couches(&self.sortie.name(), json),
+            "layers" => reponses::couches(&self.sortie.name(), json, &self.ficher_les_couches()),
             "devices" => {
                 let (souris, claviers) = self.ficher_les_peripheriques();
                 let disposition = self.ficher_la_disposition();

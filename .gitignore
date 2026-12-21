@@ -2,3 +2,6 @@ target/
 .dual-graph/
 .claude/settings.local.json
 /sandbox-state/
+
+# Les bases d essai posees a la main.
+reglages.db*
