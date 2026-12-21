@@ -163,8 +163,6 @@ fn la_barre_de_hyprdesk_se_dessine() {
 }
 
 /// Sa liste d'essais passe entière : le contrôle d'init de hyprdesk, joué
-
-/// Sa liste d'essais passe entière : le contrôle d'init de hyprdesk, joué
 /// depuis son propre projet.
 #[test]
 fn sa_liste_d_essais_passe() {

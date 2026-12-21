@@ -62,13 +62,19 @@ impl Kinesis {
         }
     }
 
-    /// Les couches posées, de la plus basse à la plus haute, avec leur place
-    /// sur l'écran.
-    pub fn les_couches(&self) -> Vec<(CouchePosee, Rectangle<i32, Logical>)> {
+    /// Les couches posées, avec leur niveau (0 fond à 3 au-dessus de tout) et
+    /// leur place sur l'écran.
+    pub fn les_couches(&self) -> Vec<(CouchePosee, u8, Rectangle<i32, Logical>)> {
         let carte = layer_map_for_output(&self.sortie);
         carte
             .layers()
-            .filter_map(|couche| Some((couche.clone(), carte.layer_geometry(couche)?)))
+            .filter_map(|couche| {
+                Some((
+                    couche.clone(),
+                    couche.layer() as u8,
+                    carte.layer_geometry(couche)?,
+                ))
+            })
             .collect()
     }
 

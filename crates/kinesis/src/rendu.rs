@@ -28,7 +28,7 @@ use crate::annonce::{self, Annonce};
 use crate::etat::Kinesis;
 use crate::fenetres::{Place, Suivie, visibles};
 use crate::{curseur, reglages};
-use smithay::desktop::LayerSurface as CouchePosee;
+use smithay::desktop::LayerSurface as Couche;
 
 /// Ce qu'on voit si le fond venait à manquer.
 const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
@@ -187,7 +187,7 @@ impl Kinesis {
                 Some(self.sortie.clone())
             });
         }
-        for (couche, _) in &scene.couches {
+        for (couche, _, _) in &scene.couches {
             couche.send_frame(&self.sortie, temps, Some(Duration::ZERO), |_, _| {
                 Some(self.sortie.clone())
             });
@@ -252,7 +252,7 @@ struct Scene<'a> {
     fond: &'a Fond,
     annonce: Option<&'a annonce::Dessin>,
     /// Les couches du bureau, fixes devant la vue.
-    couches: Vec<(CouchePosee, Rectangle<i32, Logical>)>,
+    couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
     vue: Point<i32, Physical>,
     echelle: f64,
 }
@@ -274,24 +274,42 @@ impl Scene<'_> {
         {
             elements.push(Element::Annonce(annonce));
         }
+        // Les couches du bas (fond, écran de veille) passent sous les
+        // fenêtres ; celles du haut (barre, dock, menus) au-dessus, comme
+        // chez Hyprland. Une couche est fixe à l'écran : sans l'écart de la
+        // vue.
+        for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau < 2) {
+            self.couche_en_elements(moteur, couche, place, &mut elements);
+        }
         for (suivie, place) in visibles(self.espace, self.fenetres) {
             self.fenetre(moteur, suivie, place, &mut elements);
         }
-        // Une couche est fixe à l'écran : sans l'écart de la vue.
-        for (couche, place) in &self.couches {
-            elements.extend(render_elements_from_surface_tree::<_, Element>(
-                moteur,
-                couche.wl_surface(),
-                place
-                    .loc
-                    .to_physical_precise_round(Scale::from(self.echelle)),
-                Scale::from(self.echelle),
-                1.0,
-                Kind::Unspecified,
-            ));
+        for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau >= 2) {
+            self.couche_en_elements(moteur, couche, place, &mut elements);
         }
         elements.push(Element::from(self.fond.element.clone()));
         elements
+    }
+
+    /// Une couche en éléments de rendu, fixe à l'écran : sans l'écart de la
+    /// vue.
+    fn couche_en_elements(
+        &self,
+        moteur: &mut GlesRenderer,
+        couche: &Couche,
+        place: &Rectangle<i32, Logical>,
+        elements: &mut Vec<Element>,
+    ) {
+        elements.extend(render_elements_from_surface_tree::<_, Element>(
+            moteur,
+            couche.wl_surface(),
+            place
+                .loc
+                .to_physical_precise_round(Scale::from(self.echelle)),
+            Scale::from(self.echelle),
+            1.0,
+            Kind::Unspecified,
+        ));
     }
 
     fn fenetre(
