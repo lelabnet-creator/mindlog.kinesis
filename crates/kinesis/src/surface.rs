@@ -1,9 +1,10 @@
-//! Là où Kinesis dessine : la fenêtre d'une session hôte, ou la mémoire.
+//! Là où Kinesis dessine : un écran, la fenêtre d'une session hôte, ou la mémoire.
 //!
 //! Sans fenêtre, tout le reste est identique : mêmes clients, mêmes images,
 //! mêmes captures. C'est le mode des essais automatiques.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -19,11 +20,12 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Physical, Size};
 use tracing::error;
 
+use crate::ecran::Ecran;
 use crate::etat::Kinesis;
 use crate::hote::Hote;
 
 /// Le format des images de Kinesis.
-const FORMAT: Fourcc = Fourcc::Abgr8888;
+pub const FORMAT: Fourcc = Fourcc::Abgr8888;
 
 pub struct Surface {
     moteur: GlesRenderer,
@@ -34,6 +36,7 @@ pub struct Surface {
 }
 
 enum Cible {
+    Ecran(Box<Ecran>),
     Fenetre(Box<Hote>),
     Memoire {
         texture: GlesTexture,
@@ -42,10 +45,16 @@ enum Cible {
 }
 
 impl Surface {
+    /// L'écran de la machine : Kinesis est la session.
+    pub fn en_session(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
+        let (ecran, carte) = Ecran::ouvrir(boucle)?;
+        Self::vers(boucle, moteur(Some(&carte))?, Cible::Ecran(Box::new(ecran)))
+    }
+
     /// Une fenêtre de la session Wayland en cours.
     pub fn en_fenetre(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
         let hote = Box::new(Hote::ouvrir(boucle)?);
-        Self::vers(boucle, moteur()?, Cible::Fenetre(hote))
+        Self::vers(boucle, moteur(None)?, Cible::Fenetre(hote))
     }
 
     /// Une surface en mémoire de cette taille.
@@ -53,8 +62,8 @@ impl Surface {
         boucle: &EventLoop<'static, Kinesis>,
         taille: Size<i32, Physical>,
     ) -> Result<Self> {
-        let mut moteur = moteur()?;
-        let texture = texture(&mut moteur, taille)?;
+        let mut moteur = moteur(None)?;
+        let texture = texture(&mut moteur, FORMAT, taille)?;
         Self::vers(boucle, moteur, Cible::Memoire { texture, taille })
     }
 
@@ -68,7 +77,7 @@ impl Surface {
         boucle
             .handle()
             .insert_source(source, move |(), (), kinesis| {
-                if matches!(kinesis.surface.cible, Cible::Fenetre(_)) {
+                if !matches!(kinesis.surface.cible, Cible::Memoire { .. }) {
                     kinesis.image_voulue();
                     return;
                 }
@@ -96,12 +105,37 @@ impl Surface {
     pub fn hote(&mut self) -> Option<&mut Hote> {
         match &mut self.cible {
             Cible::Fenetre(hote) => Some(hote),
-            Cible::Memoire { .. } => None,
+            _ => None,
+        }
+    }
+
+    pub fn ecran(&mut self) -> Option<&mut Ecran> {
+        match &mut self.cible {
+            Cible::Ecran(ecran) => Some(ecran),
+            _ => None,
+        }
+    }
+
+    /// Vrai si une image peut partir maintenant.
+    fn prete(&self) -> bool {
+        match &self.cible {
+            Cible::Ecran(ecran) => ecran.pret(),
+            Cible::Fenetre(hote) => hote.pret(),
+            Cible::Memoire { .. } => true,
+        }
+    }
+
+    /// La fréquence de l'écran, en millihertz.
+    pub fn frequence(&self) -> i32 {
+        match &self.cible {
+            Cible::Ecran(ecran) => ecran.frequence(),
+            _ => 60_000,
         }
     }
 
     pub fn taille(&self) -> Size<i32, Physical> {
         match &self.cible {
+            Cible::Ecran(ecran) => ecran.taille(),
             Cible::Fenetre(hote) => hote.taille(),
             Cible::Memoire { taille, .. } => *taille,
         }
@@ -110,7 +144,7 @@ impl Surface {
     pub fn echelle(&self) -> f64 {
         match &self.cible {
             Cible::Fenetre(hote) => hote.echelle(),
-            Cible::Memoire { .. } => 1.0,
+            _ => 1.0,
         }
     }
 
@@ -136,6 +170,7 @@ impl Surface {
         dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         match &mut self.cible {
+            Cible::Ecran(ecran) => ecran.dessiner(&mut self.moteur, dessin),
             Cible::Fenetre(hote) => hote.dessiner(&mut self.moteur, dessin),
             Cible::Memoire { texture, .. } => {
                 let mut tampon = self.moteur.bind(texture)?;
@@ -148,8 +183,7 @@ impl Surface {
 impl Kinesis {
     /// Dessine l'image demandée, dès que la cible peut la recevoir.
     pub fn image_voulue(&mut self) {
-        let prete = self.surface.hote().is_none_or(|hote| hote.pret());
-        if !prete || !self.surface.voulue.replace(false) {
+        if !self.surface.prete() || !self.surface.voulue.replace(false) {
             return;
         }
         if let Err(erreur) = self.image() {
@@ -159,14 +193,25 @@ impl Kinesis {
 }
 
 /// Une image vide où dessiner.
-pub fn texture(moteur: &mut GlesRenderer, taille: Size<i32, Physical>) -> Result<GlesTexture> {
-    Ok(moteur.create_buffer(FORMAT, (taille.w, taille.h).into())?)
+pub fn texture(
+    moteur: &mut GlesRenderer,
+    format: Fourcc,
+    taille: Size<i32, Physical>,
+) -> Result<GlesTexture> {
+    Ok(moteur.create_buffer(format, (taille.w, taille.h).into())?)
 }
 
-/// Le rendu par la première carte graphique qui répond.
-fn moteur() -> Result<GlesRenderer> {
-    EGLDevice::enumerate()
+/// Le rendu par la carte de cet écran, ou par la première qui répond.
+fn moteur(ecran: Option<&Path>) -> Result<GlesRenderer> {
+    let mut cartes: Vec<_> = EGLDevice::enumerate()
         .context("cartes graphiques")?
+        .collect();
+    cartes.sort_by_key(|carte| {
+        let chemin = carte.drm_device_path().ok();
+        ecran.is_some() && chemin.as_deref() != ecran
+    });
+    cartes
+        .into_iter()
         .find_map(|carte| moteur_de(carte).ok())
         .context("aucune carte graphique utilisable")
 }
@@ -193,7 +238,7 @@ mod tests {
     /// Le HDR demande des lumières au-delà du blanc : GLES doit les garder.
     #[test]
     fn gles_garde_les_lumieres_au_dela_du_blanc() {
-        let mut moteur = moteur().unwrap();
+        let mut moteur = moteur(None).unwrap();
         let mut texture: super::GlesTexture = moteur
             .create_buffer(Fourcc::Abgr16161616f, (4, 4).into())
             .unwrap();

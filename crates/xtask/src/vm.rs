@@ -11,6 +11,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -30,6 +31,15 @@ const MODULES: [&str; 4] = [
 /// Ce qu'il faut au premier programme avant que `/usr` soit monté.
 const BIBLIOTHEQUES: [&str; 3] = ["ld-linux-x86-64.so.2", "libc.so.6", "libgcc_s.so.1"];
 
+/// Comment montrer la machine, et ce que sait faire sa carte d'affichage.
+#[derive(Clone, Copy, Debug)]
+pub struct Materiel {
+    /// La machine a une fenêtre dans la session en cours.
+    pub fenetre: bool,
+    /// L'écran lit les textures là où elles sont ; sinon il faut les copier.
+    pub partage: bool,
+}
+
 /// Une machine en marche, arrêtée et effacée quand on la lâche.
 pub struct Machine {
     qemu: Child,
@@ -48,7 +58,7 @@ impl Machine {
     }
 
     /// Démarre la machine et lance Kinesis avec ces arguments.
-    pub fn demarrer(racine: &Path, arguments: &[&str], fenetre: bool) -> Result<Self> {
+    pub fn demarrer(racine: &Path, arguments: &[&str], materiel: Materiel) -> Result<Self> {
         let statut = Command::new(env!("CARGO"))
             .args(["build", "--quiet", "-p", "kinesis", "-p", "kinesis-amorce"])
             .current_dir(racine)
@@ -56,7 +66,10 @@ impl Machine {
         ensure!(statut.success(), "la compilation a échoué");
         let programmes = racine.join("target/debug");
 
-        let dossier = std::env::temp_dir().join(format!("kinesis-vm-{}", std::process::id()));
+        static RANG: AtomicU32 = AtomicU32::new(0);
+        let rang = RANG.fetch_add(1, Ordering::Relaxed);
+        let dossier =
+            std::env::temp_dir().join(format!("kinesis-vm-{}-{rang}", std::process::id()));
         fs::create_dir(&dossier).with_context(|| format!("création de {}", dossier.display()))?;
         let echange = dossier.join("echange");
         fs::create_dir(&echange)?;
@@ -69,17 +82,34 @@ impl Machine {
         qemu.args(["-nodefaults", "-no-user-config", "-no-reboot"])
             .args(["-machine", "q35,accel=kvm", "-cpu", "host"])
             .args(["-smp", "4", "-m", "2G", "-nic", "none"])
+            // Une mémoire que l'écran de la machine peut lire directement.
+            .args([
+                "-object",
+                "memory-backend-memfd,id=memoire,size=2G,share=on",
+            ])
+            .args(["-machine", "memory-backend=memoire"])
             .arg("-kernel")
             .arg(noyau.join("vmlinuz"))
             .arg("-initrd")
             .arg(dossier.join("amorce.cpio"))
             .args(["-append", "console=ttyS0 quiet panic=-1 rdinit=/init"])
-            .args(["-device", "virtio-gpu-pci,xres=1280,yres=800"])
+            .arg("-device")
+            .arg(format!(
+                "virtio-gpu-pci,xres=1280,yres=800,blob={}",
+                materiel.partage
+            ))
             .args(["-device", "virtio-keyboard-pci"])
             .args(["-device", "virtio-tablet-pci"])
             .args(["-device", "virtio-serial-pci"])
             .args(["-device", "virtserialport,chardev=pilotage"])
-            .args(["-display", if fenetre { "gtk" } else { "none" }]);
+            .args([
+                "-display",
+                if materiel.fenetre {
+                    "gtk,show-cursor=off"
+                } else {
+                    "none"
+                },
+            ]);
         for (nom, chemin, option) in [
             ("usr", Path::new("/usr"), ",readonly=on"),
             ("polices", Path::new("/etc/fonts"), ",readonly=on"),
@@ -268,8 +298,12 @@ pub fn ouvrir(racine: &Path, programmes: &[String]) -> Result<()> {
         arguments.extend(["--lancer", programme]);
     }
     ctrlc::set_handler(|| {}).context("interception de Ctrl-C")?;
+    let materiel = Materiel {
+        fenetre: true,
+        partage: true,
+    };
     let depart = Instant::now();
-    let mut machine = Machine::demarrer(racine, &arguments, true)?;
+    let mut machine = Machine::demarrer(racine, &arguments, materiel)?;
     eprintln!("machine ouverte en {} ms", depart.elapsed().as_millis());
     let repere = crate::bac::repere(racine);
     fs::write(&repere, machine.socket().as_os_str().as_encoded_bytes())?;

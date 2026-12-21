@@ -76,6 +76,6 @@ impl Kinesis {
 fn mode(surface: &Surface) -> Mode {
     Mode {
         size: surface.taille(),
-        refresh: 60_000,
+        refresh: surface.frequence(),
     }
 }

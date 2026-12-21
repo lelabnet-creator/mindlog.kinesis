@@ -33,6 +33,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
 use tracing::{info, warn};
 
+use crate::curseur::Curseur;
 use crate::reglages::Reglages;
 use crate::rendu::Fond;
 use crate::surface::Surface;
@@ -71,6 +72,8 @@ pub struct Kinesis {
     pub camera: [Ressort; 2],
     pub derniere_image: Option<Instant>,
     pub glisse: Option<Glisse>,
+    /// Le curseur, si c'est à nous de le dessiner.
+    pub curseur: Option<Curseur>,
 
     // Protocoles.
     pub compositeur: CompositorState,
@@ -138,6 +141,7 @@ impl Kinesis {
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,
+            curseur: None,
             compositeur: CompositorState::new_v6::<Self>(&poignee),
             xdg: XdgShellState::new::<Self>(&poignee),
             shm: ShmState::new::<Self>(&poignee, vec![]),

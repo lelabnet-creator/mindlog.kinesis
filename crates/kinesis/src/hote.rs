@@ -7,11 +7,9 @@ use std::fs::File;
 use std::os::fd::AsFd;
 use std::os::unix::fs::FileExt;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use calloop_wayland_source::WaylandSource;
 use smithay::backend::allocator::Buffer;
-use smithay::backend::allocator::dmabuf::Dmabuf;
-use smithay::backend::egl::ffi::egl as ffi;
 use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
@@ -44,7 +42,8 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::etat::Kinesis;
-use crate::surface::texture;
+use crate::partage::exporter;
+use crate::surface::{FORMAT, texture};
 
 /// La taille de la fenêtre si la session hôte n'en impose pas.
 const TAILLE: (i32, i32) = (1440, 900);
@@ -192,7 +191,7 @@ impl Hote {
 
     /// Une texture, et le tampon Wayland qui la partage avec l'hôte.
     fn tampon(&self, moteur: &mut GlesRenderer, taille: Size<i32, Physical>) -> Result<Tampon> {
-        let texture = texture(moteur, taille)?;
+        let texture = texture(moteur, FORMAT, taille)?;
         let partage = exporter(moteur, &texture, taille).context("partage de l'image")?;
         let plans = self.dmabuf.create_params(&self.file, ());
         let modificateur = u64::from(partage.format().modifier);
@@ -235,34 +234,6 @@ impl Hote {
             CursorImageStatus::Surface(_) => {}
         }
     }
-}
-
-/// Partage une texture hors de ce processus.
-fn exporter(
-    moteur: &mut GlesRenderer,
-    texture: &GlesTexture,
-    taille: Size<i32, Physical>,
-) -> Result<Dmabuf> {
-    let affichage = moteur.egl_context().display().clone();
-    let contexte = moteur.egl_context().get_context_handle();
-    let brut = affichage.get_display_handle();
-    let numero = texture.tex_id();
-    // SAFETY: la texture vit dans ce contexte, rendu courant par
-    // `with_context` ; l'image EGL n'est libérée qu'après l'export.
-    #[allow(unsafe_code)]
-    moteur.with_context(|_| unsafe {
-        let image = ffi::CreateImageKHR(
-            **brut,
-            contexte,
-            ffi::GL_TEXTURE_2D,
-            numero as usize as *const _,
-            std::ptr::null(),
-        );
-        ensure!(image != ffi::NO_IMAGE_KHR, "image EGL refusée");
-        let partage = affichage.create_dmabuf_from_image(image, (taille.w, taille.h).into(), false);
-        ffi::DestroyImageKHR(**brut, image);
-        Ok(partage?)
-    })?
 }
 
 fn forme_du_curseur(icone: CursorIcon) -> Shape {

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use xtask::{bac, comparaison};
+use xtask::{bac, comparaison, vm};
 
 const USAGE: &str = "\
 usage : cargo xtask <commande>
@@ -14,6 +14,8 @@ usage : cargo xtask <commande>
                                       pilote le bac à sable ouvert
   comparer [SCENARIO] [MS]            joue un scénario de essais/scenarios dans Kinesis et
                                       dans Hyprland, côte à côte ; MS : pause entre actions
+  vm [PROGRAMME]...                   démarre Kinesis comme session complète dans une machine
+                                      virtuelle : seul maître de l'écran et du clavier
   purity [--rapport]                  vérifie qu'aucune dépendance ne lie de C
                                       --rapport : montre les écarts sans échouer";
 
@@ -57,6 +59,10 @@ fn commande() -> Result<ExitCode> {
             let pause = reste.get(1).map_or(Ok(700), |ms| ms.parse())?;
             let pause = Duration::from_millis(pause);
             comparaison::comparer(&bac::racine(), scenario, pause)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "vm" => {
+            vm::ouvrir(&bac::racine(), &reste)?;
             Ok(ExitCode::SUCCESS)
         }
         "purity" => {

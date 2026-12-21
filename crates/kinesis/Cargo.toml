@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 calloop-wayland-source.workspace = true
+evdev = "0.13"
 kinesis-core.workspace = true
 kinesis-ipc.workspace = true
 kinesis-motion.workspace = true
@@ -22,6 +23,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
+xcursor = "0.3"
 
 [dev-dependencies]
 kinesis-banc.workspace = true

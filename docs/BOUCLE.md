@@ -41,7 +41,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 | MLG-753 | P3 Hyprland comme oracle | fait : `crates/kinesis-banc`, scénarios et traces dans `essais/` |
 | MLG-750 | SBX-7 côte à côte | fait : `cargo xtask comparer [SCENARIO]` |
 | MLG-754 | P4 état du HDR | fait : GLES seul, voir `docs/HDR.md` |
-| MLG-749 | SBX-6 machine virtuelle | à faire |
+| MLG-749 | SBX-6 machine virtuelle | fait : `cargo xtask vm`, 1,4 s |
 | MLG-751 | P1 session DRM sur NVIDIA | attend l'utilisateur |
 | MLG-755 | P5 mesures de référence | attend l'utilisateur |
 
@@ -61,3 +61,6 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **Trouvé par l'oracle :** Kinesis n'offrait que `wl_compositor` 5, aquamarine exige la 6. Corrigé.
 - **2026-12-21 — côte à côte.** `cargo xtask comparer tuiles` ouvre Kinesis et Hyprland, joue le même scénario dans les deux et écrit la place des fenêtres. Kinesis n'en comprend encore que l'ouverture et la fermeture : les commandes `hl.*` arrivent avec Lua. Essayé dans un hôte sans fenêtre, pas encore dans la session réelle.
 - **2026-12-21 — HDR : GLES suffit.** Un essai garde des lumières au-delà du blanc sur la RTX 3070. Aucun des trois écrans d'ici n'est HDR : AFF-6 ne pourra pas être vérifié sans en brancher un. Détail dans `docs/HDR.md`.
+- **2026-12-21 — session complète, dans une machine virtuelle.** `cargo xtask vm` démarre en 1,4 s sur le noyau de l'hôte, sans rien installer ni télécharger. Kinesis (`--session`) y est seul maître de l'écran (DRM), du clavier et de la souris (evdev), et dessine son curseur. À chaque vérification, l'écran de la machine est photographié et comparé au pixel, un mot est frappé au clavier du matériel, la vue est glissée à la souris.
+- **Sans `libgbm`, `libinput` ni `libudev`.** Les textures GL vont droit à l'écran ; une carte qui ne le permet pas reçoit une copie. Les deux chemins sont essayés.
+- **Reste pour une vraie console (P1) :** demander l'écran et les claviers à `logind` au lieu d'être root, changer de console, brancher à chaud, piloter plusieurs écrans. Le chemin direct n'est pas encore prouvé sur la carte NVIDIA.

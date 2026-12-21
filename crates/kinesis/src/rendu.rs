@@ -20,7 +20,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 
 use crate::etat::Kinesis;
-use crate::reglages;
+use crate::{curseur, reglages};
 
 /// Ce qu'on voit si le fond venait à manquer.
 const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
@@ -29,6 +29,7 @@ smithay::backend::renderer::element::render_elements! {
     Element<=GlesRenderer>;
     Fenetre=SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
     Fond=PixelShaderElement,
+    Curseur=curseur::Element,
 }
 
 /// Le fond de l'espace, dessiné par un shader attaché au plan.
@@ -135,8 +136,14 @@ impl Kinesis {
         // ses tampons.
         let (espace, sortie, fond, suivi) =
             (&self.espace, &self.sortie, &self.fond, &mut self.degats);
+        let curseur = &mut self.curseur;
+        let echelle = sortie.current_scale().fractional_scale();
         let change = self.surface.dessiner(|moteur, tampon| {
-            let elements = elements(moteur, espace, sortie, fond)?;
+            let mut elements = elements(moteur, espace, sortie, fond)?;
+            if let Some(curseur) = curseur {
+                let dessus = curseur.elements(moteur, echelle)?;
+                elements.splice(0..0, dessus.into_iter().map(Element::from));
+            }
             let rendu = suivi
                 .render_output(moteur, tampon, 0, &elements, VIDE)
                 .map_err(|erreur| anyhow!("rendu : {erreur}"))?;

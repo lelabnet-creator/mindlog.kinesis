@@ -227,6 +227,10 @@ impl SeatHandler for Kinesis {
 
     fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
         self.surface.curseur(&image);
+        if let Some(curseur) = &mut self.curseur {
+            curseur.image = image;
+            self.redessiner();
+        }
     }
 
     fn focus_changed(&mut self, siege: &Seat<Self>, surface: Option<&WlSurface>) {
