@@ -29,6 +29,14 @@ pub enum Demande {
     /// Joue un raccourci : touches enfoncées dans l'ordre, puis relâchées.
     /// Les codes sont ceux d'evdev. Réservé aux essais.
     Touches(Vec<u32>),
+    /// Enfoncer ou relâcher une touche (code evdev).
+    Touche { code: u32, enfoncee: bool },
+    /// Mener la souris à ce point de la vue, puis bouger le bouton gauche.
+    Souris {
+        x: f64,
+        y: f64,
+        bouton: Option<bool>,
+    },
     /// Capture la prochaine image en PNG, à ce chemin absolu.
     Capture(PathBuf),
     /// Arrête le compositeur.

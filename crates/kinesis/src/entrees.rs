@@ -4,10 +4,7 @@
 
 use std::time::Instant;
 
-use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-    InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
-};
+use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym, ModifiersState};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
@@ -15,7 +12,8 @@ use tracing::warn;
 
 use crate::etat::{Glisse, Kinesis};
 
-const BOUTON_GAUCHE: u32 = 0x110;
+/// Le code evdev du bouton gauche.
+pub const BOUTON_GAUCHE: u32 = 0x110;
 
 /// Un geste de Kinesis au clavier.
 enum Geste {
@@ -43,20 +41,6 @@ fn geste(modificateurs: &ModifiersState, touche: Keysym) -> Option<Geste> {
 }
 
 impl Kinesis {
-    pub fn entree<B: InputBackend>(&mut self, evenement: InputEvent<B>) {
-        match evenement {
-            InputEvent::Keyboard { event } => self.touche::<B>(&event),
-            InputEvent::PointerMotionAbsolute { event } => self.souris::<B>(&event),
-            InputEvent::PointerButton { event } => self.bouton::<B>(&event),
-            InputEvent::PointerAxis { event } => self.molette::<B>(&event),
-            _ => {}
-        }
-    }
-
-    fn touche<B: InputBackend>(&mut self, evenement: &B::KeyboardKeyEvent) {
-        self.frapper(evenement.key_code(), evenement.state(), evenement.time());
-    }
-
     /// Joue un raccourci comme s'il venait du clavier.
     pub fn jouer(&mut self, touches: &[u32]) {
         let temps = InputTime::now();
@@ -70,7 +54,8 @@ impl Kinesis {
         }
     }
 
-    fn frapper(&mut self, code: Keycode, etat: KeyState, temps: InputTime) {
+    /// Une touche bouge.
+    pub fn frapper(&mut self, code: Keycode, etat: KeyState, temps: InputTime) {
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
@@ -118,13 +103,26 @@ impl Kinesis {
             .is_some_and(|clavier| clavier.modifier_state().alt)
     }
 
-    fn souris<B: InputBackend>(&mut self, evenement: &B::PointerMotionAbsoluteEvent) {
-        let sur_vue: Point<f64, Logical> = evenement.position_transformed(self.taille_vue());
+    /// Lâche toutes les touches : le clavier est parti ailleurs.
+    pub fn lacher(&mut self) {
+        let Some(clavier) = self.siege.get_keyboard() else {
+            return;
+        };
+        for touche in clavier.pressed_keys() {
+            self.frapper(touche, KeyState::Released, InputTime::now());
+        }
+    }
+
+    /// La souris va à cette position de la vue.
+    pub fn souris(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
         if let Some(glisse) = &mut self.glisse {
             let maintenant = Instant::now();
             let dt = (maintenant - glisse.instant).as_secs_f64().max(0.001);
             let (dx, dy) = (glisse.souris.x - sur_vue.x, glisse.souris.y - sur_vue.y);
-            let lisser = |avant: f64, delta: f64| avant * 0.7 + delta / dt * 0.3;
+            // Une pause efface la vitesse d'avant : 25 ms suffisent à en perdre
+            // les deux tiers.
+            let reste = (-dt / 0.025).exp();
+            let lisser = |avant: f64, delta: f64| avant * reste + delta / dt * (1.0 - reste);
             glisse.vitesse = (lisser(glisse.vitesse.0, dx), lisser(glisse.vitesse.1, dy));
             glisse.souris = sur_vue;
             glisse.instant = maintenant;
@@ -142,18 +140,18 @@ impl Kinesis {
         let mouvement = MotionEvent {
             location: position,
             serial: SERIAL_COUNTER.next_serial(),
-            time: evenement.time(),
+            time: temps,
         };
         pointeur.motion(self, dessous, &mouvement);
         pointeur.frame(self);
     }
 
-    fn bouton<B: InputBackend>(&mut self, evenement: &B::PointerButtonEvent) {
+    /// Un bouton de la souris bouge.
+    pub fn bouton(&mut self, bouton: u32, etat: ButtonState, temps: InputTime) {
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
-        let etat = evenement.state();
-        if evenement.button_code() == BOUTON_GAUCHE {
+        if bouton == BOUTON_GAUCHE {
             if etat == ButtonState::Pressed && self.alt() && !pointeur.is_grabbed() {
                 let souris = pointeur.current_location() - self.vue().to_f64();
                 self.glisse = Some(Glisse {
@@ -180,35 +178,20 @@ impl Kinesis {
             self.activer(dessous.as_ref());
         }
         let clic = ButtonEvent {
-            button: evenement.button_code(),
+            button: bouton,
             state: etat,
             serial: SERIAL_COUNTER.next_serial(),
-            time: evenement.time(),
+            time: temps,
         };
         pointeur.button(self, &clic);
         pointeur.frame(self);
     }
 
-    fn molette<B: InputBackend>(&mut self, evenement: &B::PointerAxisEvent) {
+    /// La molette ou le pavé tactile fait défiler.
+    pub fn molette(&mut self, trame: AxisFrame) {
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
-        let source = evenement.source();
-        let mut trame = AxisFrame::new(evenement.time()).source(source);
-        for axe in [Axis::Horizontal, Axis::Vertical] {
-            let crans = evenement.amount_v120(axe);
-            let quantite = evenement
-                .amount(axe)
-                .unwrap_or_else(|| crans.unwrap_or(0.0) * 15.0 / 120.0);
-            if quantite != 0.0 {
-                trame = trame.value(axe, quantite);
-                if let Some(crans) = crans {
-                    trame = trame.v120(axe, crans as i32);
-                }
-            } else if source == AxisSource::Finger && evenement.amount(axe) == Some(0.0) {
-                trame = trame.stop(axe);
-            }
-        }
         pointeur.axis(self, trame);
         pointeur.frame(self);
     }

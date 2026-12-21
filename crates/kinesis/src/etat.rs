@@ -96,10 +96,10 @@ impl Kinesis {
         mut surface: Surface,
     ) -> Result<Self> {
         let poignee = affichage.handle();
-        let sortie = crate::fenetre::sortie(&poignee, &surface);
+        let sortie = crate::sortie::sortie(&poignee, &surface);
         let degats = OutputDamageTracker::from_output(&sortie);
         let fond = Fond::new(surface.moteur())?;
-        let (dmabuf, dmabuf_global) = crate::fenetre::dmabuf(&poignee, &mut surface)?;
+        let (dmabuf, dmabuf_global) = crate::sortie::dmabuf(&poignee, &mut surface)?;
 
         let reglages = Reglages::default();
         let ressort = Ressort::immobile(0.0, reglages.mouvement.raideur);

@@ -5,11 +5,12 @@
 
 mod entrees;
 mod etat;
-mod fenetre;
+mod hote;
 mod pilotage;
 mod protocoles;
 mod reglages;
 mod rendu;
+mod sortie;
 mod surface;
 
 use std::path::Path;
@@ -63,17 +64,11 @@ fn composer(programmes: Vec<Vec<String>>, taille: Option<Size<i32, Physical>>) -
 
     let mut boucle: EventLoop<etat::Kinesis> = EventLoop::try_new()?;
     let affichage: Display<etat::Kinesis> = Display::new()?;
-    let (surface, evenements) = match taille {
-        Some(taille) => (Surface::en_memoire(&boucle, taille)?, None),
-        None => {
-            let (fenetre, evenements) = fenetre::ouvrir()?;
-            (Surface::Fenetre(Box::new(fenetre)), Some(evenements))
-        }
+    let surface = match taille {
+        Some(taille) => Surface::en_memoire(&boucle, taille)?,
+        None => Surface::en_fenetre(&boucle)?,
     };
     let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface)?;
-    if let Some(evenements) = evenements {
-        fenetre::brancher(&boucle, evenements)?;
-    }
     reglages::surveiller(&boucle)?;
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
     for programme in &programmes {

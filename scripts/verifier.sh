@@ -13,5 +13,4 @@ if command -v cargo-deny >/dev/null; then
 else
     echo "cargo-deny absent : licences et failles non vérifiées" >&2
 fi
-# Rapport seul jusqu'à la preuve P6 (MLG-756), qui retire libxkbcommon.
-cargo xtask purity --rapport | grep -v '^info:'
+cargo xtask purity

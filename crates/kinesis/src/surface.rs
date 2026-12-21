@@ -10,159 +10,168 @@ use anyhow::{Context, Result};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
+use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::{Bind, Offscreen};
-use smithay::backend::winit::WinitGraphicsBackend;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::calloop::ping::{Ping, make_ping};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::utils::{Physical, Rectangle, Size, Transform};
+use smithay::utils::{Physical, Size};
 use tracing::error;
 
 use crate::etat::Kinesis;
+use crate::hote::Hote;
 
-type Degats = Option<Vec<Rectangle<i32, Physical>>>;
+/// Le format des images de Kinesis.
+const FORMAT: Fourcc = Fourcc::Abgr8888;
 
-pub enum Surface {
-    Fenetre(Box<WinitGraphicsBackend<GlesRenderer>>),
-    Memoire(Box<Memoire>),
+pub struct Surface {
+    moteur: GlesRenderer,
+    cible: Cible,
+    reveil: Ping,
+    /// Vrai quand une image est demandée et pas encore dessinée.
+    voulue: Cell<bool>,
 }
 
-/// Un écran sans écran.
-pub struct Memoire {
-    moteur: GlesRenderer,
-    texture: GlesTexture,
-    taille: Size<i32, Physical>,
-    reveil: Ping,
-    /// Vrai quand une image est déjà prévue.
-    prevue: Cell<bool>,
+enum Cible {
+    Fenetre(Box<Hote>),
+    Memoire {
+        texture: GlesTexture,
+        taille: Size<i32, Physical>,
+    },
 }
 
 impl Surface {
-    /// Une surface en mémoire de cette taille, rendue par la première carte
-    /// graphique qui répond.
+    /// Une fenêtre de la session Wayland en cours.
+    pub fn en_fenetre(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
+        let hote = Box::new(Hote::ouvrir(boucle)?);
+        Self::vers(boucle, moteur()?, Cible::Fenetre(hote))
+    }
+
+    /// Une surface en mémoire de cette taille.
     pub fn en_memoire(
         boucle: &EventLoop<'static, Kinesis>,
         taille: Size<i32, Physical>,
     ) -> Result<Self> {
-        let mut moteur = EGLDevice::enumerate()
-            .context("cartes graphiques")?
-            .find_map(|carte| moteur(carte).ok())
-            .context("aucune carte graphique utilisable")?;
-        let texture = moteur.create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())?;
+        let mut moteur = moteur()?;
+        let texture = texture(&mut moteur, taille)?;
+        Self::vers(boucle, moteur, Cible::Memoire { texture, taille })
+    }
+
+    fn vers(
+        boucle: &EventLoop<'static, Kinesis>,
+        moteur: GlesRenderer,
+        cible: Cible,
+    ) -> Result<Self> {
         let (reveil, source) = make_ping()?;
         let poignee = boucle.handle();
         boucle
             .handle()
-            .insert_source(source, move |(), (), _| {
-                // Au rythme d'un écran à 60 Hz.
+            .insert_source(source, move |(), (), kinesis| {
+                if matches!(kinesis.surface.cible, Cible::Fenetre(_)) {
+                    kinesis.image_voulue();
+                    return;
+                }
+                // En mémoire, au rythme d'un écran à 60 Hz.
                 let minuterie = Timer::from_duration(Duration::from_micros(16_667));
                 let _ = poignee.insert_source(minuterie, |_, (), kinesis| {
-                    kinesis.surface.image_partie();
-                    if let Err(erreur) = kinesis.image() {
-                        error!("image perdue : {erreur:#}");
-                    }
+                    kinesis.image_voulue();
                     TimeoutAction::Drop
                 });
             })
             .map_err(|erreur| erreur.error)?;
-        Ok(Self::Memoire(Box::new(Memoire {
+        Ok(Self {
             moteur,
-            texture,
-            taille,
+            cible,
             reveil,
-            prevue: Cell::new(false),
-        })))
+            voulue: Cell::new(false),
+        })
     }
 
     pub fn moteur(&mut self) -> &mut GlesRenderer {
-        match self {
-            Self::Fenetre(fenetre) => fenetre.renderer(),
-            Self::Memoire(memoire) => &mut memoire.moteur,
+        &mut self.moteur
+    }
+
+    /// La fenêtre hôte, s'il y en a une.
+    pub fn hote(&mut self) -> Option<&mut Hote> {
+        match &mut self.cible {
+            Cible::Fenetre(hote) => Some(hote),
+            Cible::Memoire { .. } => None,
         }
     }
 
     pub fn taille(&self) -> Size<i32, Physical> {
-        match self {
-            Self::Fenetre(fenetre) => fenetre.window_size(),
-            Self::Memoire(memoire) => memoire.taille,
+        match &self.cible {
+            Cible::Fenetre(hote) => hote.taille(),
+            Cible::Memoire { taille, .. } => *taille,
         }
     }
 
     pub fn echelle(&self) -> f64 {
-        match self {
-            Self::Fenetre(fenetre) => fenetre.scale_factor(),
-            Self::Memoire(_) => 1.0,
-        }
-    }
-
-    /// Le sens de l'image : le tampon d'une fenêtre EGL est à l'envers.
-    pub fn sens(&self) -> Transform {
-        match self {
-            Self::Fenetre(_) => Transform::Flipped180,
-            Self::Memoire(_) => Transform::Normal,
+        match &self.cible {
+            Cible::Fenetre(hote) => hote.echelle(),
+            Cible::Memoire { .. } => 1.0,
         }
     }
 
     /// Demande une image.
     pub fn redessiner(&self) {
-        match self {
-            Self::Fenetre(fenetre) => fenetre.window().request_redraw(),
-            Self::Memoire(memoire) => {
-                if !memoire.prevue.replace(true) {
-                    memoire.reveil.ping();
-                }
-            }
-        }
-    }
-
-    fn image_partie(&self) {
-        if let Self::Memoire(memoire) = self {
-            memoire.prevue.set(false);
+        if !self.voulue.replace(true) {
+            self.reveil.ping();
         }
     }
 
     /// Montre le curseur demandé par un client.
-    pub fn curseur(&self, image: CursorImageStatus) {
+    pub fn curseur(&self, image: &CursorImageStatus) {
         // Dans une fenêtre, c'est la session hôte qui dessine le curseur.
-        let Self::Fenetre(fenetre) = self else {
-            return;
-        };
-        let fenetre = fenetre.window();
-        fenetre.set_cursor_visible(!matches!(image, CursorImageStatus::Hidden));
-        if let CursorImageStatus::Named(forme) = image {
-            fenetre.set_cursor(forme.into());
+        if let Cible::Fenetre(hote) = &self.cible {
+            hote.curseur(image);
         }
     }
 
-    /// Dessine et montre une image. Vrai si quelque chose a changé.
+    /// Dessine et montre une image. Le dessin rend `None` si rien n'a changé.
+    /// Vrai si une image est partie.
     pub fn dessiner(
         &mut self,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Degats>,
+        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
-        match self {
-            Self::Fenetre(fenetre) => {
-                let degats = {
-                    let (moteur, mut tampon) = fenetre.bind()?;
-                    dessin(moteur, &mut tampon)?
-                };
-                if let Some(degats) = &degats {
-                    fenetre.submit(Some(degats))?;
-                }
-                Ok(degats.is_some())
-            }
-            Self::Memoire(memoire) => {
-                let Memoire {
-                    moteur, texture, ..
-                } = &mut **memoire;
-                let mut tampon = moteur.bind(texture)?;
-                Ok(dessin(moteur, &mut tampon)?.is_some())
+        match &mut self.cible {
+            Cible::Fenetre(hote) => hote.dessiner(&mut self.moteur, dessin),
+            Cible::Memoire { texture, .. } => {
+                let mut tampon = self.moteur.bind(texture)?;
+                Ok(dessin(&mut self.moteur, &mut tampon)?.is_some())
             }
         }
     }
 }
 
-fn moteur(carte: EGLDevice) -> Result<GlesRenderer> {
+impl Kinesis {
+    /// Dessine l'image demandée, dès que la cible peut la recevoir.
+    pub fn image_voulue(&mut self) {
+        let prete = self.surface.hote().is_none_or(|hote| hote.pret());
+        if !prete || !self.surface.voulue.replace(false) {
+            return;
+        }
+        if let Err(erreur) = self.image() {
+            error!("image perdue : {erreur:#}");
+        }
+    }
+}
+
+/// Une image vide où dessiner.
+pub fn texture(moteur: &mut GlesRenderer, taille: Size<i32, Physical>) -> Result<GlesTexture> {
+    Ok(moteur.create_buffer(FORMAT, (taille.w, taille.h).into())?)
+}
+
+/// Le rendu par la première carte graphique qui répond.
+fn moteur() -> Result<GlesRenderer> {
+    EGLDevice::enumerate()
+        .context("cartes graphiques")?
+        .find_map(|carte| moteur_de(carte).ok())
+        .context("aucune carte graphique utilisable")
+}
+
+fn moteur_de(carte: EGLDevice) -> Result<GlesRenderer> {
     // SAFETY: l'affichage naît d'une carte énumérée par EGL et vit aussi
     // longtemps que le contexte ; ce contexte n'est courant sur aucun autre fil.
     #[allow(unsafe_code)]

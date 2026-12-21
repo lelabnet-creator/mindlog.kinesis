@@ -33,9 +33,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
 tracing = "0.1"
-# Le client des essais.
+# Kinesis client de la session hôte, et les clients des essais.
+calloop-wayland-source = "0.4"
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Smithay suit `master`, figé sur un commit : la version publiée 0.7.1 n'a ni
@@ -45,7 +46,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 git = "https://github.com/Smithay/smithay"
 rev = "0316804243e4a37f200b98dfc0c63cc0418fa28f"
 default-features = false
-features = ["backend_winit", "backend_drm", "renderer_gl", "wayland_frontend", "desktop"]
+features = ["backend_egl", "backend_drm", "renderer_gl", "wayland_frontend", "desktop"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"

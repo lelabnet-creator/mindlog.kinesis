@@ -126,14 +126,13 @@ impl Kinesis {
         );
     }
 
-    /// Rend une image dans la fenêtre hôte.
+    /// Rend et montre une image.
     pub fn image(&mut self) -> Result<()> {
         let en_route = self.avancer();
         self.cadrer();
 
-        // L'image entière à chaque fois : importer la texture d'un client change
-        // de contexte graphique, et l'âge du tampon de la fenêtre n'est alors
-        // plus lisible. La session réelle (DRM) tiendra ses propres âges.
+        // L'image entière à chaque fois : la session réelle (DRM) tiendra l'âge de
+        // ses tampons.
         let (espace, sortie, fond, suivi) =
             (&self.espace, &self.sortie, &self.fond, &mut self.degats);
         let change = self.surface.dessiner(|moteur, tampon| {
@@ -141,7 +140,7 @@ impl Kinesis {
             let rendu = suivi
                 .render_output(moteur, tampon, 0, &elements, VIDE)
                 .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
-            Ok(rendu.damage.cloned())
+            Ok(rendu.damage.is_some().then_some(rendu.sync))
         })?;
         self.images += u64::from(change);
 

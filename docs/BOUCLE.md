@@ -36,7 +36,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 | MLG-748 | SBX-5 captures et pilotage | fait : `tests/espace.rs` compare à `tests/references/` |
 | MLG-757 | P7 Lua en Rust pur | en suspens : comparaison des moteurs non exécutée (refusée par le contrôle automatique) |
 | MLG-752 | P2 configuration Hyprland chargée | à faire, après P7 |
-| MLG-756 | P6 Smithay sans C | en cours : `libxkbcommon` remplacée ; reste `winit` (`libdl`, X11) |
+| MLG-756 | P6 Smithay sans C | fait pour la fenêtre : `cargo xtask purity` passe et bloque. `libinput`, `libseat` et `libudev` seront remplacées avec la session réelle (P1) |
 | MLG-758 | P8 Turso Database | à faire |
 | MLG-753 | P3 Hyprland comme oracle | à faire |
 | MLG-750 | SBX-7 côte à côte | à faire, après P3 |
@@ -52,3 +52,5 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **2026-12-21 — Lua, repérage.** Hyprland 0.57.2 embarque Lua 5.5 : `piccolo` ne vise pas cette version. Candidats en Rust pur : `luna-core` 4.0.3 (aucune dépendance) et `luars` 0.26.3. La configuration de l'utilisateur, relevée sous le Lua officiel, fait appel à 19 fonctions `hl.*` ; aucun moteur n'y a encore été comparé.
 - **2026-12-21 — clavier en Rust pur.** `crates/xkbcommon` remplace la bibliothèque C sans modifier Smithay (`[patch.crates-io]`) : `kbvm` compile les dispositions, notre code suit les touches. L'essai `oracle` compare au vrai `libxkbcommon` 1.13.3 : 12 dispositions, tous les symboles, 1 080 séquences de frappe au hasard, loquets compris, sans écart. Écart accepté : les modificateurs virtuels non liés (`Hyper`, `ScrollLock`) reçoivent un autre bit que dans l'original, sans effet pour les clients. Vérifié dans kitty en `fr(oss)` : `é à A @ €`.
 - **2026-12-21 — espace temporaire.** `/tmp` a un quota : les gros fichiers d'essai vont dans `/run/media/jacques/EXTERN16T/tmp/kinesis` (`TMPDIR`).
+- **2026-12-21 — fenêtre sans `winit`.** `hote.rs` est notre propre client Wayland : images partagées par dmabuf, trois tampons, disposition de clavier reprise de la session hôte. 122 paquets au lieu de 175, plus aucun lien C hors du système. La pureté est devenue bloquante dans `scripts/verifier.sh`.
+- **2026-12-21 — souris.** Glisse, élan, aimantation et clic sont essayés pour la première fois, par IPC. Défaut trouvé et corrigé : après une pause, un frémissement relançait la vue. Kinesis s'essaie aussi dans Kinesis, sans rien ouvrir à l'écran.

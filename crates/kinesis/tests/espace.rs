@@ -101,3 +101,101 @@ fn une_demande_illisible_est_refusee() {
     );
     banc.etat();
 }
+
+/// Fait glisser la vue à la souris, Alt tenu, et rend l'écran d'arrivée.
+fn glisser(banc: &Banc, distance: f64, pause: Duration) -> (i32, i32) {
+    const ALT: u32 = 56;
+    let souris = |x: f64, bouton| {
+        assert_eq!(
+            banc.demander(&Demande::Souris { x, y: 40.0, bouton }),
+            Reponse::Fait
+        );
+    };
+    let alt = |enfoncee| {
+        banc.demander(&Demande::Touche {
+            code: ALT,
+            enfoncee,
+        })
+    };
+    alt(true);
+    souris(1200.0, None);
+    souris(1200.0, Some(true));
+    for pas in 1..=10 {
+        std::thread::sleep(Duration::from_millis(8));
+        souris(1200.0 - distance * f64::from(pas) / 10.0, None);
+    }
+    // La vue suit la souris au pixel près.
+    assert!((banc.etat().camera.0 - distance).abs() < 0.5);
+    std::thread::sleep(pause);
+    souris(1200.0 - distance, Some(false));
+    alt(false);
+    attendre("la vue est posée", || !banc.etat().en_mouvement);
+    banc.etat().ecran
+}
+
+#[test]
+fn la_vue_glissee_s_aimante_sur_l_ecran_le_plus_proche() {
+    // Les écrans sont espacés de 1400 pixels.
+    let arretee = Duration::from_millis(150);
+    assert_eq!(glisser(&Banc::new(), 600.0, arretee), (0, 0));
+    assert_eq!(glisser(&Banc::new(), 800.0, arretee), (1, 0));
+}
+
+#[test]
+fn l_elan_porte_la_vue_plus_loin() {
+    // Même distance, trop courte à l'arrêt, mais lâchée en mouvement.
+    assert_eq!(glisser(&Banc::new(), 600.0, Duration::ZERO), (1, 0));
+}
+
+#[test]
+fn un_clic_active_la_fenetre() {
+    let banc = Banc::new();
+    let _dessous = banc.fenetre("dessous", (600, 400));
+    let _dessus = banc.fenetre("dessus", (200, 100));
+    let active = || {
+        let fenetres = banc.etat().fenetres;
+        fenetres
+            .into_iter()
+            .find(|f| f.active)
+            .map(|f| f.application)
+    };
+    assert_eq!(active().as_deref(), Some("dessus"));
+    // Un point que seule la grande fenêtre couvre.
+    for bouton in [None, Some(true), Some(false)] {
+        banc.demander(&Demande::Souris {
+            x: 360.0,
+            y: 220.0,
+            bouton,
+        });
+    }
+    assert_eq!(active().as_deref(), Some("dessous"));
+}
+
+#[test]
+fn kinesis_s_ouvre_dans_kinesis() {
+    let banc = Banc::new();
+    banc.demander(&Demande::Lancer(vec![env!("CARGO_BIN_EXE_kinesis").into()]));
+    attendre("la fenêtre imbriquée est affichée", || {
+        let fenetres = banc.etat().fenetres;
+        fenetres
+            .iter()
+            .any(|f| f.application == "kinesis" && f.taille.0 > 1)
+    });
+    let imbrique = banc.dossier.join("kinesis-wayland-2.sock");
+    let demander = |demande| kinesis_ipc::demander(&imbrique, &demande).unwrap();
+    // Ce que montre la fenêtre est ce que l'imbriqué dessine.
+    fs::write(
+        banc.dossier.join("reglages.toml"),
+        fs::read_to_string(banc.dossier.join("reglages.toml"))
+            .unwrap()
+            .replace("haut = \"#101214\"", "haut = \"#00ff00\""),
+    )
+    .unwrap();
+    attendre("l'image imbriquée arrive à l'écran", || {
+        banc.capture().pixel(640, 200)[1] > 150
+    });
+    assert_eq!(demander(Demande::Quitter), Reponse::Fait);
+    attendre("la fenêtre imbriquée est partie", || {
+        banc.etat().fenetres.is_empty()
+    });
+}

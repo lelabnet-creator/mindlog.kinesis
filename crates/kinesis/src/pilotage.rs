@@ -7,6 +7,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use kinesis_core::Case;
 use kinesis_ipc::{Demande, Etat, Fenetre, Reponse};
+use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, generic::Generic,
 };
@@ -14,6 +16,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 use tracing::warn;
 
+use crate::entrees::BOUTON_GAUCHE;
 use crate::etat::Kinesis;
 
 /// Au-delà, la ligne n'est pas une demande : on coupe.
@@ -97,6 +100,29 @@ impl Kinesis {
             Demande::Lancer(commande) => fait(self.lancer(&commande)),
             Demande::Ecran { colonne, ligne } => {
                 self.aller(Case { colonne, ligne });
+                Reponse::Fait
+            }
+            Demande::Touche { code, enfoncee } => {
+                let etat = if enfoncee {
+                    KeyState::Pressed
+                } else {
+                    KeyState::Released
+                };
+                // XKB numérote les touches à partir de 8.
+                self.frapper(Keycode::new(code.saturating_add(8)), etat, InputTime::now());
+                Reponse::Fait
+            }
+            Demande::Souris { x, y, bouton } => {
+                let temps = InputTime::now();
+                self.souris((x, y).into(), temps);
+                if let Some(enfonce) = bouton {
+                    let etat = if enfonce {
+                        ButtonState::Pressed
+                    } else {
+                        ButtonState::Released
+                    };
+                    self.bouton(BOUTON_GAUCHE, etat, temps);
+                }
                 Reponse::Fait
             }
             Demande::Touches(touches) => {
