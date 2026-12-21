@@ -9,5 +9,4 @@
 
 **Next Steps**
 - Feu vert de l'utilisateur pour le lot 3 (session DRM, plusieurs écrans, XWayland, capture) : ouvrir les tickets de son module. Le plein usage de hyprdesk (notifications, lanceur, réglages) y attendra le bus de session et les portails.
-- Les zones exclusives des couches ne réservent pas encore leur place (la barre ne refoule pas les fenêtres).
 - Les remontées amont à faire sont listées dans `docs/BOUCLE.md` (« Ce qui attend l'utilisateur »).

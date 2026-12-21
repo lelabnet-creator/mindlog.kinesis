@@ -215,6 +215,9 @@ pub struct Kinesis {
     /// Les couches du bureau (barres, docks), posées sur l'écran.
     pub couches: WlrLayerShellState,
     pub couches_attendues: Vec<CouchePosee>,
+    /// Ce que ces couches réservent sur les bords de la vue, la dernière
+    /// fois qu'on l'a mesuré : si cela change, les fenêtres s'écartent.
+    pub reserve: Marges,
     /// Les mises en veille demandées, écran par écran.
     pub veilles: crate::etrangers::Veilles,
     /// Les tables de gamma posées, écran par écran.
@@ -363,6 +366,7 @@ impl Kinesis {
             activation,
             couches: WlrLayerShellState::new::<Self>(&poignee),
             couches_attendues: Vec::new(),
+            reserve: Marges::default(),
             veilles: Default::default(),
             gammas: Default::default(),
             etranges_wlr: Default::default(),
@@ -464,12 +468,15 @@ impl Kinesis {
             .unwrap_or_else(|| self.taille_vue().to_f64().downscale(2.0).to_point())
     }
 
-    /// Refait la place après un changement de taille ou de réglages.
+    /// Refait la place après un changement de taille, de réglages ou de
+    /// zones exclusives des couches : les tuiles s'arrêtent là où elles
+    /// commencent, comme chez Hyprland.
     pub fn mesurer(&mut self) {
         let reglages = &self.configuration.reglages;
         let plan = plan(self.taille_vue(), reglages);
         let regles = reglages.regles();
-        self.monde.regler(plan, Marges::default(), regles);
+        self.reserve = self.zones_exclusives();
+        self.monde.regler(plan, self.reserve, regles);
         self.arranger();
     }
 

@@ -9,9 +9,11 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::wlr_layer::{
-    KeyboardInteractivity, Layer, LayerSurface as Couche, LayerSurfaceData, WlrLayerShellHandler,
-    WlrLayerShellState,
+    Anchor, ExclusiveZone, KeyboardInteractivity, Layer, LayerSurface as Couche, LayerSurfaceData,
+    WlrLayerShellHandler, WlrLayerShellState,
 };
+
+use kinesis_core::Marges;
 
 use crate::etat::Kinesis;
 
@@ -52,7 +54,8 @@ impl Kinesis {
     }
 
     /// Met les couches en accord avec ce que les clients ont demandé. Une
-    /// couche qui arrive ou part peut vouloir, ou rendre, le clavier.
+    /// couche qui arrive ou part peut vouloir, ou rendre, le clavier ; et si
+    /// ses zones exclusives changent, les fenêtres s'écartent d'elles-mêmes.
     pub fn arranger_les_couches(&mut self) {
         let changee = {
             let mut carte = layer_map_for_output(&self.sortie);
@@ -60,6 +63,11 @@ impl Kinesis {
             carte.arrange()
         };
         self.accorder_le_clavier();
+        if self.reserve != self.zones_exclusives() {
+            // Le refoulement refait toute la place : plus rien à faire ici.
+            self.mesurer();
+            return;
+        }
         if changee {
             self.redessiner();
         }
@@ -108,6 +116,59 @@ impl Kinesis {
                 couche.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
             })
             .map(|couche| couche.wl_surface().clone())
+    }
+
+    /// Ce que les couches à zone exclusive réservent sur les bords de la vue :
+    /// la place des barres et des docks, d'où les fenêtres s'écartent. Chez
+    /// Hyprland, une couche ne réserve qu'un bord — celui de son bord
+    /// exclusif, de son ancre seule ou de son ancre avec ses deux bords
+    /// opposés (une barre ancrée haut, gauche et droite réserve le haut) —
+    /// et les couches se cumulent bord par bord.
+    pub fn zones_exclusives(&self) -> Marges {
+        let mut reserve = Marges::default();
+        for couche in layer_map_for_output(&self.sortie).layers() {
+            let etat = couche.cached_state();
+            let ExclusiveZone::Exclusive(zone) = etat.exclusive_zone else {
+                continue;
+            };
+            let marge_de = |bord: Anchor| match bord {
+                Anchor::TOP => etat.margin.top,
+                Anchor::BOTTOM => etat.margin.bottom,
+                Anchor::LEFT => etat.margin.left,
+                Anchor::RIGHT => etat.margin.right,
+                _ => 0,
+            };
+            let bord = etat.exclusive_edge.or_else(|| {
+                [
+                    (Anchor::TOP, Anchor::TOP | Anchor::LEFT | Anchor::RIGHT),
+                    (
+                        Anchor::BOTTOM,
+                        Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                    ),
+                    (Anchor::LEFT, Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM),
+                    (Anchor::RIGHT, Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM),
+                ]
+                .into_iter()
+                .find(|(seule, triplet)| etat.anchor == *seule || etat.anchor == *triplet)
+                .map(|(seule, _)| seule)
+            });
+            let Some(bord) = bord else {
+                continue;
+            };
+            let place = i32::try_from(zone).unwrap_or(i32::MAX) + marge_de(bord);
+            if place <= 0 {
+                continue;
+            }
+            let place = f64::from(place);
+            match bord {
+                Anchor::TOP => reserve.haut += place,
+                Anchor::BOTTOM => reserve.bas += place,
+                Anchor::LEFT => reserve.gauche += place,
+                Anchor::RIGHT => reserve.droite += place,
+                _ => {}
+            }
+        }
+        reserve
     }
 
     /// Une couche cliquée veut-elle le clavier ? Les interactives (exclusive
