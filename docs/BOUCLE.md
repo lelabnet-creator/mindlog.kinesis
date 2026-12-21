@@ -39,7 +39,7 @@ Branche `lot-1`. Démonstration : trois écrans virtuels, de vraies applications
 | MLG-763 | ECR-4 navigation | fait : trois écrans sans souris, `tests/essais/navigation.rs` |
 | MLG-762 | ECR-3 caméra | fait à la souris ; les gestes du pavé tactile viendront avec la session réelle |
 | MLG-761 | ECR-2 taille | fait : `tests/essais/nettete.rs`, échelles 1, 1,25 et 1,5. Deux moniteurs à la fois : AFF-2 |
-| MLG-766 | FEN-2 dialogues et menus | à faire |
+| MLG-766 | FEN-2 dialogues et menus | fait : sélecteurs et listes GTK 4 et Qt 6, `tests/essais/dialogues.rs` |
 
 ## File du lot 0
 
@@ -92,3 +92,4 @@ Branche `lot-1`. Démonstration : trois écrans virtuels, de vraies applications
 - **À juger à la main :** les flèches sautent les écrans vides ; on va dans un écran vide par son numéro.
 - **Défauts trouvés et corrigés :** la souris Wayland partait du coin alors que le curseur s'affichait au milieu ; elle ne suivait pas la vue ; `new_toplevel` activait une fenêtre avant qu'elle ne montre quoi que ce soit.
 - **2026-12-21 — net au pixel.** Un Kinesis imbriqué apparaît dans son hôte exactement tel qu'il s'est dessiné, sans tolérance, à trois échelles. La vue se cale sur les pixels de l'écran, pas sur les pixels logiques. `case = [1920, 1080]` dans `reglages.toml` fixe la taille des écrans virtuels.
+- **2026-12-21 — dialogues et menus.** Le sélecteur de fichiers de GTK 4 et celui de Qt 6 s'ouvrent centrés sur leur parent, dans l'écran de celui-ci, sans que la vue bouge ; trop larges, ils sont ramenés dans l'écran, bordure comprise. Un menu ouvert au ras du bord se replie, prend le clavier, et un clic ailleurs le ferme. Un dialogue ouvert sur un plein écran se voit : avant, il restait caché en tenant le clavier.

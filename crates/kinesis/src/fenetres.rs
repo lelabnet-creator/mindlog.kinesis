@@ -11,7 +11,7 @@ use smithay::backend::renderer::utils::{CommitCounter, with_renderer_surface_sta
 use smithay::desktop::{Space, Window, WindowSurfaceType};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
@@ -231,7 +231,11 @@ impl Kinesis {
         let voulue = (f64::from(taille.w), f64::from(taille.h));
         match suivie.place {
             None if montre && !taille.is_empty() => {
-                if suivie.a_part() {
+                let parent = suivie.fenetre.toplevel().and_then(|t| t.parent());
+                let parent = parent.and_then(|parent| Some(self.suivie(&parent)?.numero));
+                if let Some(parent) = parent {
+                    self.monde.ouvrir_sur(numero, parent, voulue);
+                } else if suivie.a_part() {
                     self.monde.ouvrir_flottante(numero, voulue);
                 } else {
                     self.monde.ouvrir(numero, self.souris_dans_l_ecran());
@@ -273,7 +277,6 @@ impl Kinesis {
     pub fn arranger(&mut self) {
         self.poser();
         let active = self.active().map(|suivie| suivie.fenetre.clone());
-        let surface = self.active().and_then(|suivie| suivie.surface().cloned());
         for suivie in &self.fenetres {
             suivie
                 .fenetre
@@ -284,11 +287,7 @@ impl Kinesis {
                 toplevel.send_pending_configure();
             }
         }
-        if let Some(clavier) = self.siege.get_keyboard()
-            && clavier.current_focus() != surface
-        {
-            clavier.set_focus(self, surface, smithay::utils::SERIAL_COUNTER.next_serial());
-        }
+        self.accorder_le_clavier();
         let but = self.but();
         if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
             self.camera[0].cible = but.x;
@@ -298,13 +297,42 @@ impl Kinesis {
         self.redessiner();
     }
 
+    /// Le clavier va à la fenêtre active, sauf si un menu ouvert le tient.
+    pub fn accorder_le_clavier(&mut self) {
+        let surface = self.active().and_then(|suivie| suivie.surface().cloned());
+        if let Some(clavier) = self.siege.get_keyboard()
+            && !clavier.is_grabbed()
+            && clavier.current_focus() != surface
+        {
+            clavier.set_focus(self, surface, SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    /// Ce que montrera la vue une fois posée devant cette fenêtre.
+    pub fn cadre_de(&self, suivie: &Suivie) -> Rectangle<i32, Logical> {
+        let vue = self.taille_vue();
+        let case = self
+            .monde
+            .ou(suivie.numero)
+            .and_then(|numero| self.monde.case(numero));
+        let coin = case.map_or_else(
+            || self.vue().to_i32_round(),
+            |case| {
+                let coin = self.monde.plan().cadrer(case, vue.to_f64().into());
+                Point::<f64, Logical>::from((coin.x, coin.y)).to_i32_round()
+            },
+        );
+        Rectangle::new(coin, vue)
+    }
+
     /// Pose les fenêtres là où le plan les veut.
     pub fn poser(&mut self) {
         // Au pixel logique : une épinglée garde ainsi sa distance à la vue.
-        let vue = self.vue().to_i32_round::<i32>();
+        let vue = self.vue().to_i32_round::<i32>().to_f64();
+        let marge = self.monde.plan().marge(self.taille_vue().to_f64().into());
         let vue = PointDuPlan {
-            x: vue.x.into(),
-            y: vue.y.into(),
+            x: vue.x - marge.x,
+            y: vue.y - marge.y,
         };
         let poses = self.monde.poses(vue);
         let active = self.monde.active();

@@ -220,7 +220,20 @@ impl Monde {
 
     pub fn ouvrir_flottante(&mut self, fenetre: Fenetre, taille: (f64, f64)) {
         self.epinglee_active = None;
-        self.courant().0.ouvrir_flottante(fenetre, taille);
+        let (ecran, regles) = self.courant();
+        ecran.ouvrir_flottante(fenetre, taille, regles);
+    }
+
+    /// Ouvre un dialogue au milieu de son parent, dans l'écran de celui-ci :
+    /// la vue ne bouge pas si l'on regarde ailleurs.
+    pub fn ouvrir_sur(&mut self, fenetre: Fenetre, parent: Fenetre, taille: (f64, f64)) {
+        match self.ou(parent).and_then(|n| self.lieux.get_mut(&n)) {
+            Some(lieu) => {
+                self.epinglee_active = None;
+                lieu.ecran.ouvrir_sur(fenetre, parent, taille, &self.regles);
+            }
+            None => self.ouvrir_flottante(fenetre, taille),
+        }
     }
 
     pub fn fermer(&mut self, fenetre: Fenetre) {
@@ -375,7 +388,7 @@ impl Monde {
     /// Suit la taille qu'une flottante s'est donnée.
     pub fn mesurer(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
         for lieu in self.lieux.values_mut() {
-            lieu.ecran.mesurer(fenetre, (l, h));
+            lieu.ecran.mesurer(fenetre, (l, h), &self.regles);
         }
         if let Some((_, boite)) = self.epinglees.iter_mut().find(|(f, _)| *f == fenetre) {
             *boite = Rect::autour(boite.milieu(), l, h);

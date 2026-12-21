@@ -79,6 +79,8 @@ pub struct Fenetre {
     pub ecran: Option<u32>,
     pub etat: EtatFenetre,
     pub active: bool,
+    /// Ses menus ouverts, position puis taille.
+    pub menus: Vec<((i32, i32), (i32, i32))>,
 }
 
 /// Comment une fenêtre tient sa place.

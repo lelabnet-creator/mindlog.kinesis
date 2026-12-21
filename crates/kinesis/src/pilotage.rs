@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use kinesis_core::{Case, Plein};
 use kinesis_ipc::{Demande, Etat, EtatFenetre, Fenetre, Reponse};
 use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::desktop::PopupManager;
 use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, generic::Generic,
@@ -156,6 +157,7 @@ impl Kinesis {
                         .ok()?;
                     Some((donnees.app_id.clone(), donnees.title.clone()))
                 })?;
+                let menus: Vec<_> = PopupManager::popups_for_surface(&surface).collect();
                 Some(Fenetre {
                     application: application.unwrap_or_default(),
                     titre: titre.unwrap_or_default(),
@@ -168,7 +170,17 @@ impl Kinesis {
                         kinesis_core::Etat::Pleine(Plein::Entier) => EtatFenetre::PleinEcran,
                         kinesis_core::Etat::Pleine(Plein::Maximise) => EtatFenetre::Maximisee,
                     },
-                    active: clavier.as_ref() == Some(&surface),
+                    active: clavier.as_ref() == Some(&surface)
+                        || menus
+                            .iter()
+                            .any(|(menu, _)| clavier.as_ref() == Some(menu.wl_surface())),
+                    menus: menus
+                        .iter()
+                        .map(|(menu, position)| {
+                            let position = place.boite.loc + *position;
+                            (position.into(), menu.geometry().size.into())
+                        })
+                        .collect(),
                 })
             })
             .collect();

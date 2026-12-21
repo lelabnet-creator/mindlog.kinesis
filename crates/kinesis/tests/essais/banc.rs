@@ -7,8 +7,8 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use kinesis_banc::{Fenetre, Taille};
-use kinesis_ipc::{Demande, Etat, Reponse};
+use kinesis_banc::{Fenetre, Taille, enfermer};
+use kinesis_ipc::{Demande, Etat, Fenetre as EtatDeFenetre, Reponse};
 
 /// La taille de la vue pendant les essais.
 pub const VUE: (i32, i32) = (1280, 800);
@@ -139,6 +139,65 @@ impl Drop for Banc {
         let _ = self.kinesis.kill();
         let _ = self.kinesis.wait();
         let _ = fs::remove_dir_all(&self.dossier);
+    }
+}
+
+/// Une vraie application, enfermée, cliente de ce banc.
+pub struct Application<'a> {
+    banc: &'a Banc,
+    programme: Child,
+    journal: PathBuf,
+}
+
+impl<'a> Application<'a> {
+    /// Rien si le programme ou `bwrap` manque sur cette machine.
+    pub fn lancer(banc: &'a Banc, nom: &str, programme: &[&str]) -> Option<Self> {
+        let premier = Path::new("/usr/bin").join(programme[0]);
+        if !Path::new("/usr/bin/bwrap").exists() || !premier.exists() {
+            eprintln!("{nom} non essayé : {} ou bwrap absent", premier.display());
+            return None;
+        }
+        let dossier = banc.dossier.join(nom);
+        fs::create_dir(&dossier).unwrap();
+        let clients = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/essais/clients");
+        for client in fs::read_dir(clients).unwrap() {
+            let client = client.unwrap();
+            fs::copy(client.path(), dossier.join(client.file_name())).unwrap();
+        }
+        let journal = dossier.join("journal");
+        let sortie = File::create(&journal).unwrap();
+        let programme = enfermer(&banc.dossier.join("wayland-1"), &dossier)
+            .args(programme)
+            .stdout(sortie.try_clone().unwrap())
+            .stderr(sortie)
+            .spawn()
+            .unwrap();
+        Some(Self {
+            banc,
+            programme,
+            journal,
+        })
+    }
+
+    /// Attend une fenêtre qui remplit cette condition.
+    pub fn fenetre(&self, quoi: &str, condition: &dyn Fn(&EtatDeFenetre) -> bool) -> EtatDeFenetre {
+        let limite = Instant::now() + Duration::from_secs(20);
+        loop {
+            let fenetres = self.banc.etat().fenetres;
+            if let Some(fenetre) = fenetres.iter().find(|f| condition(f)) {
+                return fenetre.clone();
+            }
+            let journal = fs::read_to_string(&self.journal).unwrap_or_default();
+            assert!(Instant::now() < limite, "{quoi}\n{fenetres:#?}\n{journal}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Application<'_> {
+    fn drop(&mut self) {
+        let _ = self.programme.kill();
+        let _ = self.programme.wait();
     }
 }
 

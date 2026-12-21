@@ -7,7 +7,10 @@ use kinesis_core::Plein;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
-use smithay::desktop::{PopupKind, Window, find_popup_root_surface, get_popup_toplevel_coords};
+use smithay::desktop::{
+    PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, find_popup_root_surface,
+    get_popup_toplevel_coords,
+};
 use smithay::input::dnd::{DnDGrab, DndGrabHandler, GrabType, Source};
 use smithay::input::pointer::{CursorImageStatus, Focus};
 use smithay::input::tablet::TabletSeatHandler;
@@ -84,11 +87,13 @@ impl Kinesis {
         let Ok(racine) = find_popup_root_surface(&sorte) else {
             return;
         };
-        let place = self.suivie(&racine).and_then(|suivie| suivie.place);
-        let (Some(mut cible), Some(place)) = (self.espace.output_geometry(&self.sortie), place)
-        else {
+        let Some(suivie) = self.suivie(&racine) else {
             return;
         };
+        let Some(place) = suivie.place else {
+            return;
+        };
+        let mut cible = self.cadre_de(suivie);
         // Le calcul se fait par rapport au parent du menu.
         cible.loc -= get_popup_toplevel_coords(&sorte);
         cible.loc -= place.boite.loc;
@@ -157,7 +162,33 @@ impl XdgShellHandler for Kinesis {
         surface.send_repositioned(jeton);
     }
 
-    fn grab(&mut self, _: PopupSurface, _: WlSeat, _: Serial) {}
+    /// Un menu prend la souris et le clavier : un clic ailleurs le ferme.
+    fn grab(&mut self, menu: PopupSurface, _: WlSeat, serie: Serial) {
+        let sorte = PopupKind::Xdg(menu);
+        let siege = self.siege.clone();
+        let (Ok(racine), Some(clavier), Some(pointeur)) = (
+            find_popup_root_surface(&sorte),
+            siege.get_keyboard(),
+            siege.get_pointer(),
+        ) else {
+            return;
+        };
+        let Ok(mut prise) = self.menus.grab_popup(racine, sorte, &siege, serie) else {
+            return;
+        };
+        // Une autre prise est en cours, un glisser par exemple : le menu cède.
+        let avant = prise.previous_serial().unwrap_or(serie);
+        let libre = |prise: bool, a: &dyn Fn(Serial) -> bool| !prise || a(serie) || a(avant);
+        if !libre(clavier.is_grabbed(), &|s| clavier.has_grab(s))
+            || !libre(pointeur.is_grabbed(), &|s| pointeur.has_grab(s))
+        {
+            prise.ungrab(PopupUngrabStrategy::All);
+            return;
+        }
+        clavier.set_focus(self, prise.current_grab(), serie);
+        clavier.set_grab(self, PopupKeyboardGrab::new(&prise), serie);
+        pointeur.set_grab(self, PopupPointerGrab::new(&prise), serie, Focus::Keep);
+    }
 }
 
 impl XdgDecorationHandler for Kinesis {

@@ -41,6 +41,8 @@ pub struct Ecran {
     /// De la plus basse à la plus haute.
     flottantes: Vec<(Fenetre, Rect)>,
     pleine: Option<(Fenetre, Plein)>,
+    /// Les flottantes ouvertes par-dessus la pleine : elles restent visibles.
+    dessus: Vec<Fenetre>,
     /// De la plus ancienne active à celle qui l'est.
     recentes: Vec<Fenetre>,
     /// Ce que mesurait une fenêtre la dernière fois qu'elle flottait.
@@ -117,12 +119,39 @@ impl Ecran {
     }
 
     /// Ouvre une fenêtre flottante, au milieu de l'écran.
-    pub fn ouvrir_flottante(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
+    pub fn ouvrir_flottante(&mut self, fenetre: Fenetre, taille: (f64, f64), regles: &Regles) {
+        self.ouvrir_autour(fenetre, taille, self.zone.libre.milieu(), regles);
+    }
+
+    /// Ouvre un dialogue, au milieu de son parent.
+    pub fn ouvrir_sur(
+        &mut self,
+        fenetre: Fenetre,
+        parent: Fenetre,
+        taille: (f64, f64),
+        regles: &Regles,
+    ) {
+        let poses = self.poses(regles);
+        let parent = poses.iter().find(|pose| pose.fenetre == parent);
+        let milieu = parent.map_or(self.zone.libre, |pose| pose.boite).milieu();
+        self.ouvrir_autour(fenetre, taille, milieu, regles);
+    }
+
+    fn ouvrir_autour(
+        &mut self,
+        fenetre: Fenetre,
+        (l, h): (f64, f64),
+        milieu: Point,
+        regles: &Regles,
+    ) {
         if self.contient(fenetre) {
             return;
         }
-        self.flottantes
-            .push((fenetre, Rect::autour(self.zone.libre.milieu(), l, h)));
+        let boite = Rect::autour(milieu, l, h).dans(&self.zone.libre.sans(regles.bordure.into()));
+        self.flottantes.push((fenetre, boite));
+        if self.pleine.is_some() {
+            self.dessus.push(fenetre);
+        }
         self.recentes.push(fenetre);
     }
 
@@ -133,6 +162,7 @@ impl Ecran {
         }
         let etait_active = self.active() == Some(fenetre);
         self.recentes.retain(|f| *f != fenetre);
+        self.dessus.retain(|f| *f != fenetre);
         self.mesures.remove(&fenetre);
         if self.pleine.is_some_and(|(f, _)| f == fenetre) {
             self.pleine = None;
@@ -375,23 +405,33 @@ impl Ecran {
         if let Some(active) = self.active() {
             let deja = self.pleine == Some((active, plein));
             self.pleine = (!deja).then_some((active, plein));
+            self.dessus.clear();
         }
     }
 
     /// Couvre l'écran avec une fenêtre, ou cesse si `plein` est absent.
     pub(crate) fn couvrir(&mut self, fenetre: Fenetre, plein: Option<Plein>) {
         match plein {
-            Some(plein) if self.contient(fenetre) => self.pleine = Some((fenetre, plein)),
+            Some(plein) if self.contient(fenetre) => {
+                self.pleine = Some((fenetre, plein));
+                self.dessus.clear();
+            }
             _ => {
                 self.pleine.take_if(|(f, _)| *f == fenetre);
             }
         }
     }
 
-    /// Suit la taille qu'une flottante s'est donnée, sans bouger son milieu.
-    pub(crate) fn mesurer(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
+    /// Suit la taille qu'une flottante s'est donnée, sans bouger son milieu ni
+    /// la pousser hors de l'écran.
+    pub(crate) fn mesurer(&mut self, fenetre: Fenetre, (l, h): (f64, f64), regles: &Regles) {
+        let cadre = self.zone.libre.sans(regles.bordure.into());
         if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == fenetre) {
+            let entiere = *boite == boite.dans(&cadre);
             *boite = Rect::autour(boite.milieu(), l, h);
+            if entiere {
+                *boite = boite.dans(&cadre);
+            }
         }
     }
 
@@ -430,7 +470,7 @@ impl Ecran {
                 fenetre,
                 boite,
                 etat,
-                cachee: self.pleine.is_some(),
+                cachee: self.pleine.is_some() && !self.dessus.contains(&fenetre),
             })
             .collect();
         if let Some((pleine, plein)) = self.pleine
@@ -446,7 +486,10 @@ impl Ecran {
                 }
                 Plein::Maximise => self.zone.utile.sans(regles.bordure.into()),
             };
-            poses.push(pose);
+            // Sous celles ouvertes par-dessus, au-dessus de toutes les autres.
+            let rang = poses.iter().position(|pose| !pose.cachee);
+            poses.insert(rang.unwrap_or(poses.len()), pose);
+            poses.sort_by_key(|pose| !pose.cachee);
         }
         poses
     }

@@ -137,6 +137,17 @@ impl Rect {
         Self::new(milieu.x - l / 2.0, milieu.y - h / 2.0, l, h)
     }
 
+    /// Le même, ramené dans `cadre`. S'il n'y tient pas, son coin haut gauche
+    /// reste visible : c'est là qu'est le début d'un dialogue.
+    #[must_use]
+    pub fn dans(&self, cadre: &Self) -> Self {
+        Self {
+            x: self.x.min(cadre.droite() - self.l).max(cadre.x),
+            y: self.y.min(cadre.bas() - self.h).max(cadre.y),
+            ..*self
+        }
+    }
+
     #[must_use]
     pub fn contient(&self, point: Point) -> bool {
         point.x >= self.x && point.x < self.droite() && point.y >= self.y && point.y < self.bas()

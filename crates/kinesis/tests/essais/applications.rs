@@ -2,69 +2,27 @@
 //!
 //! Chacune recopie dans son titre ce qu'on y tape.
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
-use std::process::Child;
 use std::time::{Duration, Instant};
 
-use kinesis_banc::{SESSION, enfermer};
+use kinesis_banc::SESSION;
 use kinesis_ipc::{Demande, Fenetre};
 
-use crate::banc::{Banc, VUE};
+use crate::banc::{Application, Banc, VUE};
 
 /// Les codes evdev de « bonjour » : les lettres sont au même endroit en
 /// QWERTY et en AZERTY.
 const BONJOUR: [u32; 7] = [48, 24, 49, 36, 24, 22, 19];
 
-struct Application(Child);
-
-impl Drop for Application {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 fn essayer(nom: &str, programme: &[&str]) {
-    let premier = Path::new("/usr/bin").join(programme[0]);
-    if !Path::new("/usr/bin/bwrap").exists() || !premier.exists() {
-        eprintln!("{nom} non essayé : {} ou bwrap absent", premier.display());
-        return;
-    }
     let banc = Banc::new();
-    let dossier = banc.dossier.join(nom);
-    fs::create_dir(&dossier).unwrap();
-    let clients = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/essais/clients");
-    for client in fs::read_dir(clients).unwrap() {
-        let client = client.unwrap();
-        fs::copy(client.path(), dossier.join(client.file_name())).unwrap();
-    }
-    let journal = File::create(dossier.join("journal")).unwrap();
     let depart = Instant::now();
-    let _application = Application(
-        enfermer(&banc.dossier.join("wayland-1"), &dossier)
-            .args(programme)
-            .stdout(journal.try_clone().unwrap())
-            .stderr(journal)
-            .spawn()
-            .unwrap(),
-    );
-    let dit = || fs::read_to_string(dossier.join("journal")).unwrap_or_default();
-    let fenetre = |quoi: &str, condition: &dyn Fn(&Fenetre) -> bool| {
-        let limite = Instant::now() + Duration::from_secs(20);
-        loop {
-            let fenetres = banc.etat().fenetres;
-            if let Some(fenetre) = fenetres.iter().find(|f| condition(f)) {
-                return fenetre.clone();
-            }
-            assert!(
-                Instant::now() < limite,
-                "{nom} : {quoi}\n{fenetres:#?}\n{}",
-                dit()
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    let Some(application) = Application::lancer(&banc, nom, programme) else {
+        return;
     };
+    let fenetre =
+        |quoi: &str, condition: &dyn Fn(&Fenetre) -> bool| application.fenetre(quoi, condition);
 
     let ouverte = fenetre("rien ne s'ouvre", &|f| {
         f.active && f.taille.0 > 1 && f.titre.contains(nom)

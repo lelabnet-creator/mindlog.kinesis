@@ -11,6 +11,8 @@ const PLAN: Plan = Plan {
     ecart: 120.0,
 };
 const SENS: [Sens; 4] = [Sens::Gauche, Sens::Droite, Sens::Haut, Sens::Bas];
+/// La bordure d'Hyprland par défaut.
+const BORD: f64 = 1.0;
 const MILIEU: Point = Point { x: 640.0, y: 400.0 };
 
 struct Hasard(u64);
@@ -231,4 +233,53 @@ fn deplacer_un_ecran_echange_les_cases_prises() {
     monde.fermer(Fenetre(103));
     assert!(monde.retirer_ecran(3));
     assert_eq!(monde.a(case(1, 1)), None);
+}
+
+#[test]
+fn un_dialogue_s_ouvre_sur_son_parent() {
+    let mut monde = trois_ecrans();
+    monde.aller(2);
+    // Le parent n'est pas dans l'écran qu'on regarde : la vue reste là.
+    monde.ouvrir_sur(Fenetre(9), Fenetre(101), (300.0, 200.0));
+    assert_eq!((monde.actif(), monde.ou(Fenetre(9))), (2, Some(1)));
+    let milieu = |n| place(&monde, n, Point::default()).milieu();
+    assert_eq!(milieu(9), milieu(101));
+
+    // Un parent étroit, au bord : le dialogue reste entier dans l'écran.
+    monde.aller(1);
+    monde.ouvrir(
+        Fenetre(10),
+        Point {
+            x: 1000.0,
+            y: 400.0,
+        },
+    );
+    monde.ouvrir_sur(Fenetre(11), Fenetre(10), (900.0, 700.0));
+    assert_eq!(place(&monde, 11, Point::default()).droite(), 1280.0 - BORD);
+    // Trop grand pour l'écran : son début reste visible.
+    monde.mesurer(Fenetre(11), (2000.0, 900.0));
+    let place = place(&monde, 11, Point::default());
+    assert_eq!((place.x, place.y), (BORD, BORD));
+}
+
+#[test]
+fn un_dialogue_se_voit_sur_un_plein_ecran() {
+    let mut monde = Monde::new(PLAN, Regles::default());
+    monde.ouvrir(Fenetre(1), MILIEU);
+    monde.ouvrir_flottante(Fenetre(2), (300.0, 200.0));
+    monde.activer(Fenetre(1));
+    monde.remplir(Plein::Entier);
+    monde.ouvrir_sur(Fenetre(3), Fenetre(1), (300.0, 200.0));
+    let visibles = |monde: &Monde| -> Vec<u64> {
+        let poses = monde.poses(Point::default()).into_iter();
+        poses
+            .filter(|p| !p.pose.cachee)
+            .map(|p| p.pose.fenetre.0)
+            .collect()
+    };
+    // La flottante d'avant reste dessous, le dialogue est au-dessus.
+    assert_eq!(visibles(&monde), [1, 3]);
+    assert_eq!(monde.active(), Some(Fenetre(3)));
+    monde.fermer(Fenetre(3));
+    assert_eq!(monde.active(), Some(Fenetre(1)));
 }

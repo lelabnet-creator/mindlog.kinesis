@@ -150,6 +150,8 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     boucle.run(None, &mut kinesis, |kinesis| {
         kinesis.espace.refresh();
         kinesis.menus.cleanup();
+        // Un menu qui se ferme rend le clavier à la fenêtre d'alors.
+        kinesis.accorder_le_clavier();
         // Un client parti n'empêche pas de servir les autres.
         let _ = kinesis.affichage.flush_clients();
     })?;
