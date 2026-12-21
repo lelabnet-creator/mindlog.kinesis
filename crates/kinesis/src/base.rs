@@ -144,7 +144,11 @@ pub fn importer(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Res
         };
         let evaluation = kinesis.evaluer(&lua);
         if !evaluation.fautes.is_empty() {
-            warn!("réglage importé mais refusé : {} : {}", cle.trim(), evaluation.fautes[0]);
+            warn!(
+                "réglage importé mais refusé : {} : {}",
+                cle.trim(),
+                evaluation.fautes[0]
+            );
         }
     }
     Ok(())

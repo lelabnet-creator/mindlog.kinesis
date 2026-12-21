@@ -373,3 +373,70 @@ fn l_historique_raconte() {
     drop(base);
     drop(sujet);
 }
+
+/// La base s'exporte en texte et se reprend : l'aller-retour est identique
+/// octet pour octet.
+#[test]
+fn le_texte_se_reprend_octet_pour_octet() {
+    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::ouvrir(dossier.clone());
+    // Deux réglages écrits par des outils.
+    assert_eq!(
+        sujet.demander("eval hl.config({ general = { border_size = 12 } })"),
+        "ok"
+    );
+    // Le nom d'Hyprland pour clavier.options est input.kb_options.
+    assert_eq!(
+        sujet.demander("eval hl.config({ input = { kb_options = \"ctrl:nocaps\" } })"),
+        "ok"
+    );
+    // L'export passe par l'IPC, dans un fichier du dossier.
+    let export = dossier.join("export.txt");
+    assert_eq!(
+        kinesis_ipc::demander(
+            &dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Exporter(export.clone()),
+        )
+        .unwrap(),
+        kinesis_ipc::Reponse::Fait
+    );
+    let texte = std::fs::read_to_string(&export).unwrap();
+    assert!(texte.contains("fenetres.bordure = 12"), "{texte}");
+    assert!(
+        texte.contains("clavier.options = \"ctrl:nocaps\""),
+        "{texte}"
+    );
+
+    // Une base toute neuve reprend le même texte : même contenu, mêmes octets.
+    sujet.couper();
+    let neuve = base_chemin(&dossier);
+    std::fs::remove_file(&neuve).unwrap();
+    let base = Base::ouvrir(&neuve).unwrap();
+    base.de_texte(&texte).unwrap();
+    assert_eq!(
+        base.en_texte().unwrap(),
+        texte,
+        "l'aller-retour a changé les octets"
+    );
+    // Idempotent : repris chez lui, le texte ne bouge pas.
+    base.de_texte(&texte).unwrap();
+    assert_eq!(base.en_texte().unwrap(), texte);
+    drop(base);
+
+    // Le compositeur qui reprend la base importée lit les deux réglages.
+    sujet.relever();
+    assert!(
+        sujet
+            .demander("getoption general:border_size")
+            .starts_with("int: 12"),
+        "{}",
+        sujet.demander("getoption general:border_size")
+    );
+    assert!(
+        sujet
+            .demander("getoption input:kb_options")
+            .contains("ctrl:nocaps"),
+        "{}",
+        sujet.demander("getoption input:kb_options")
+    );
+}

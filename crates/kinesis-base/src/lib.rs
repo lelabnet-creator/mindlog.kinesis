@@ -295,8 +295,10 @@ impl Base {
             };
             reglages.push((cle.trim().to_owned(), valeur.trim().to_owned()));
         }
-        let references: Vec<_> =
-            reglages.iter().map(|(cle, valeur)| (cle.as_str(), valeur.as_str())).collect();
+        let references: Vec<_> = reglages
+            .iter()
+            .map(|(cle, valeur)| (cle.as_str(), valeur.as_str()))
+            .collect();
         self.ecrire(&references)
     }
 
