@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use kinesis_config::{Configuration, Erreur, NOMS, PRELUDE, Valeur, charger};
+use kinesis_config::{CLES, Configuration, EVENEMENTS, Erreur, NOMS, PRELUDE, Valeur, charger};
 use luna_core::version::LuaVersion;
 use luna_core::vm::Vm;
 
@@ -245,7 +245,7 @@ fn comme_le_lua_officiel() {
         let arguments = |sortie: &Path| {
             [
                 PRELUDE.to_owned(),
-                format!("{NOMS}\nkinesis.config\nkinesis.get_config"),
+                format!("{NOMS}\nkinesis.config\nkinesis.get_config\nkinesis.dsp.pan"),
                 configuration.display().to_string(),
                 sortie.display().to_string(),
             ]
@@ -275,4 +275,29 @@ fn comme_le_lua_officiel() {
         assert!(luna.lines().count() > 20);
         assert_eq!(luna, officiel, "{}", configuration.display());
     }
+}
+
+/// Les listes de réglages et d'événements sont celles de l'Hyprland installé.
+#[test]
+fn les_listes_suivent_hyprland() {
+    let Ok(types) = std::fs::read_to_string("/usr/share/hypr/stubs/hl.meta.lua") else {
+        eprintln!("Hyprland absent : listes non comparées");
+        return;
+    };
+    let liste = |alias: &str| {
+        let debut = types.find(&format!("---@alias {alias}\n")).unwrap();
+        let lignes = types[debut..].lines().skip(1);
+        let choix = lignes.map_while(|ligne| ligne.strip_prefix("---| \"")?.strip_suffix('"'));
+        choix.collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        EVENEMENTS
+            .lines()
+            .collect::<std::collections::BTreeSet<_>>(),
+        liste("HL.EventName")
+    );
+    assert_eq!(
+        CLES.lines().collect::<std::collections::BTreeSet<_>>(),
+        liste("HL.ConfigKey")
+    );
 }

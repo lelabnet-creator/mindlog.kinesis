@@ -22,17 +22,21 @@ const GESTES: usize = 30;
 const ENSEMBLE: usize = 3;
 
 /// Un tirage qu'une graine suffit à rejouer.
-struct Hasard(u64);
+pub struct Hasard(u64);
 
 impl Hasard {
-    fn sous(&mut self, borne: u64) -> u64 {
+    pub fn new(graine: u64) -> Self {
+        Self(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    pub fn sous(&mut self, borne: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0 % borne
     }
 
-    fn parmi<T: Copy>(&mut self, choix: &[T]) -> T {
+    pub fn parmi<T: Copy>(&mut self, choix: &[T]) -> T {
         choix[self.sous(choix.len() as u64) as usize]
     }
 }
@@ -351,7 +355,7 @@ impl Duel {
 }
 
 fn duel(rangement: Rangement, etats: bool, graine: u64) {
-    let mut hasard = Hasard(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut hasard = Hasard::new(graine);
     let (regles, lua) = reglages(rangement, &mut hasard);
     let banc = Banc::new();
     let hote = banc.dossier.join("wayland-1");
@@ -371,26 +375,25 @@ fn duel(rangement: Rangement, etats: bool, graine: u64) {
     }
 }
 
-fn duels(rangement: Rangement, etats: bool) {
+/// Joue un duel pour chaque graine, ou celui que l'environnement demande.
+pub fn tirages(nombre: u64, duel: impl Fn(u64) + Sync + std::panic::RefUnwindSafe) {
     if !Oracle::disponible() {
-        eprintln!("Hyprland ou bwrap absent : rangement non comparé");
+        eprintln!("Hyprland ou bwrap absent : rien à comparer");
         return;
     }
     let lire = |nom: &str| std::env::var(nom).ok().and_then(|v| v.parse::<u64>().ok());
     if let Some(graine) = lire("KINESIS_GRAINE") {
-        return duel(rangement, etats, graine);
+        return duel(graine);
     }
-    let tirages = lire("KINESIS_TIRAGES").unwrap_or(3);
+    let nombre = lire("KINESIS_TIRAGES").unwrap_or(nombre);
     // Pas plus de quelques Hyprland à la fois : la machine sert à autre chose.
     let graines = AtomicU64::new(1);
     let echecs: usize = std::thread::scope(|fils| {
         let suite = || {
             let prochaine = || graines.fetch_add(1, Ordering::Relaxed);
             std::iter::repeat_with(prochaine)
-                .take_while(|graine| *graine <= tirages)
-                .filter(|graine| {
-                    std::panic::catch_unwind(|| duel(rangement, etats, *graine)).is_err()
-                })
+                .take_while(|graine| *graine <= nombre)
+                .filter(|graine| std::panic::catch_unwind(|| duel(*graine)).is_err())
                 .count()
         };
         let suites: Vec<_> = (0..ENSEMBLE).map(|_| fils.spawn(suite)).collect();
@@ -401,15 +404,15 @@ fn duels(rangement: Rangement, etats: bool) {
 
 #[test]
 fn dwindle_contre_hyprland() {
-    duels(Rangement::Dwindle, false);
+    tirages(3, |graine| duel(Rangement::Dwindle, false, graine));
 }
 
 #[test]
 fn maitre_contre_hyprland() {
-    duels(Rangement::Maitre, false);
+    tirages(3, |graine| duel(Rangement::Maitre, false, graine));
 }
 
 #[test]
 fn etats_contre_hyprland() {
-    duels(Rangement::Dwindle, true);
+    tirages(3, |graine| duel(Rangement::Dwindle, true, graine));
 }

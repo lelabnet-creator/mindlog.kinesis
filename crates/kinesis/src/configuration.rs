@@ -1,25 +1,30 @@
-//! La configuration Lua de Kinesis : son chargement, et ce qu'elle demande.
+//! La configuration Lua de Kinesis : ce qu'elle déclare, et son rechargement.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{CStr, OsStr, OsString};
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use kinesis_config::{Appel, Erreur, Hote, Moteur, Pouvoir, Valeur, au_repos};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
+use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction, RegistrationToken};
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
+use crate::hl::{self, Action, Refus};
+use crate::raccourcis::{self, Declencheur, Options, Raccourci};
 use crate::reglages::Reglages;
 
 /// Variable d'environnement qui nomme la configuration.
 pub const VARIABLE: &str = "KINESIS_CONFIG";
+
+/// La configuration livrée, quand l'utilisateur n'en a pas.
+const LIVREE: &str = include_str!("../../../kinesis.lua");
 
 /// La configuration à lire : celle qu'on nomme, ou celle de l'utilisateur.
 pub fn fichier() -> Option<PathBuf> {
@@ -32,37 +37,321 @@ pub fn fichier() -> Option<PathBuf> {
     Some(dossier.join("kinesis/kinesis.lua"))
 }
 
-/// Ce qu'une configuration construit. Rien n'est appliqué avant la fin : une
-/// faute laisse l'ancienne en place.
+/// Tout ce qu'une configuration a déclaré.
 #[derive(Default)]
-struct Chargement {
-    reglages: Reglages,
+pub struct Configuration {
+    pub reglages: Reglages,
+    pub raccourcis: Vec<Raccourci>,
+    /// Les sous-modes, et celui où l'on va après un raccourci.
+    pub sous_modes: HashMap<String, Option<String>>,
+    /// Les variables des programmes lancés.
+    pub environnement: BTreeMap<String, String>,
+    pub ecoutes: Vec<Ecoute>,
+    pub minuteries: Vec<Minuterie>,
+    /// Ce qui a été compris mais n'a pas encore d'effet : le ticket, quoi, où.
+    pub sans_effet: BTreeMap<(&'static str, String), Vec<String>>,
+    /// À faire dès que la configuration est en place.
+    pub a_faire: Vec<Action>,
+    /// Le sous-mode en cours de définition.
+    en_cours: String,
 }
 
-impl Hote for Chargement {
-    fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
-        let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
-        match appel.nom.as_str() {
-            "kinesis.config" => {
-                self.reglages.appliquer(premier)?;
-                Ok(Valeur::Rien)
-            }
-            "kinesis.get_config" => {
-                let chemin = premier.texte().ok_or("le nom d'un réglage est attendu")?;
-                self.reglages.lire(chemin)
-            }
-            "print" => {
-                info!("{} : {:?}", appel.fichier.display(), appel.arguments);
-                Ok(Valeur::Rien)
-            }
-            // Une action ne fait rien tant qu'on ne la lance pas.
-            nom if nom.starts_with("hl.dsp.") => Ok(Valeur::Rien),
-            nom => {
-                let (fichier, ligne) = (appel.fichier.display(), appel.ligne);
-                warn!("{fichier}:{ligne}: {nom} n'est pas encore appliqué");
-                Ok(au_repos(nom))
+/// Une fonction à appeler quand quelque chose arrive.
+pub struct Ecoute {
+    pub numero: u64,
+    pub evenement: String,
+    pub fonction: u64,
+}
+
+pub struct Minuterie {
+    pub numero: u64,
+    pub fonction: u64,
+    pub delai: Duration,
+    pub repete: bool,
+    pub active: bool,
+    pub jeton: Option<RegistrationToken>,
+}
+
+/// Les événements que Kinesis annonce déjà.
+const EVENEMENTS: &[&str] = &[
+    "hyprland.start",
+    "hyprland.shutdown",
+    "config.reloaded",
+    "keybinds.submap",
+];
+
+impl Configuration {
+    /// Enregistre ce que dit un appel, et y répond.
+    pub fn declarer(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        match self.traduire(appel) {
+            Ok(valeur) => Ok(valeur),
+            // Un réglage se nomme déjà dans son message.
+            Err(Refus::Faute(message)) if appel.nom.ends_with(".config") => Err(message),
+            Err(Refus::Faute(message)) => Err(format!("{} : {message}", appel.nom)),
+            Err(Refus::PlusTard(ticket)) => {
+                self.attendre(ticket, appel, appel.nom.clone());
+                Ok(au_repos(&appel.nom))
             }
         }
+    }
+
+    fn attendre(&mut self, ticket: &'static str, appel: &Appel, quoi: String) {
+        let lieu = format!("{}:{}", appel.fichier.display(), appel.ligne);
+        self.sans_effet
+            .entry((ticket, quoi))
+            .or_default()
+            .push(lieu);
+    }
+
+    fn traduire(&mut self, appel: &Appel) -> hl::Lu<Valeur> {
+        let rien = Valeur::Rien;
+        let argument = |rang: usize| appel.arguments.get(rang).unwrap_or(&rien);
+        let texte = |rang: usize| match argument(rang) {
+            Valeur::Texte(texte) => Ok(texte.clone()),
+            Valeur::Entier(entier) => Ok(entier.to_string()),
+            Valeur::Nombre(nombre) => Ok(nombre.to_string()),
+            _ => Err(Refus::Faute(format!(
+                "argument {} : un texte est attendu",
+                rang + 1
+            ))),
+        };
+        let fonction = |rang: usize| match argument(rang) {
+            Valeur::Fonction(numero) => Ok(*numero),
+            _ => Err(Refus::Faute(format!(
+                "argument {} : une fonction est attendue",
+                rang + 1
+            ))),
+        };
+        if let Some((objet, methode)) = appel.nom.split_once(':')
+            && appel.sur.is_some()
+        {
+            return self.methode(objet, methode, appel);
+        }
+        match appel.nom.as_str() {
+            "kinesis.config" => {
+                self.reglages.appliquer(argument(0)).map_err(Refus::Faute)?;
+            }
+            "hl.config" => self.regler(appel)?,
+            "kinesis.get_config" => return self.reglages.lire(&texte(0)?).map_err(Refus::Faute),
+            "hl.get_config" => {
+                let cle = texte(0)?;
+                return match hl::reglage_de(&cle) {
+                    Some(reglage) => self.reglages.lire(reglage).map_err(Refus::Faute),
+                    None if kinesis_config::cle_connue(&cle) => Err(Refus::PlusTard("IPC-1")),
+                    None => Ok(Valeur::Rien),
+                };
+            }
+            "hl.bind" => self.lier(appel, &texte(0)?, argument(1), argument(2))?,
+            "hl.unbind" => {
+                let ecrit = texte(0)?;
+                let vise = raccourcis::lire(&ecrit).map_err(Refus::Faute)?;
+                self.raccourcis
+                    .retain(|r| (r.modificateurs, r.declencheur) != (vise.0, vise.1[0]));
+            }
+            "hl.define_submap" => {
+                let retour = argument(1).texte().map(|retour| match retour {
+                    "reset" => String::new(),
+                    retour => retour.to_owned(),
+                });
+                self.en_cours = texte(0)?;
+                self.sous_modes.insert(self.en_cours.clone(), retour);
+            }
+            "hl.define_submap:fin" => self.en_cours.clear(),
+            "hl.env" => {
+                self.environnement.insert(texte(0)?, texte(1)?);
+            }
+            "hl.exec_cmd" => {
+                self.a_faire.push(Action::Lancer(texte(0)?));
+                if matches!(argument(1), Valeur::Table(regles) if !regles.is_empty()) {
+                    self.attendre("LUA-4", appel, "hl.exec_cmd : ses règles".into());
+                }
+            }
+            "hl.dispatch" => self.a_faire.push(Action::donnee(appel.arguments.first())?),
+            "hl.on" => {
+                let evenement = texte(0)?;
+                let fonction = fonction(1)?;
+                if !kinesis_config::EVENEMENTS
+                    .lines()
+                    .any(|connu| connu == evenement)
+                {
+                    return Err(Refus::Faute(format!("événement inconnu : {evenement}")));
+                }
+                if !EVENEMENTS.contains(&evenement.as_str()) {
+                    self.attendre("IPC-2", appel, format!("hl.on {evenement}"));
+                }
+                self.ecoutes.push(Ecoute {
+                    numero: appel.numero,
+                    evenement,
+                    fonction,
+                });
+            }
+            "hl.timer" => {
+                let fonction = fonction(0)?;
+                let delai = match argument(1).champ("timeout") {
+                    Some(Valeur::Entier(delai)) => u64::try_from(*delai).ok(),
+                    Some(Valeur::Nombre(delai)) => Some(*delai as u64),
+                    _ => None,
+                };
+                let repete = match argument(1).champ("type").map(Valeur::texte) {
+                    None | Some(Some("oneshot")) => false,
+                    Some(Some("repeat")) => true,
+                    _ => return Err(Refus::Faute("type : repeat ou oneshot est attendu".into())),
+                };
+                let Some(delai) = delai.filter(|delai| *delai > 0) else {
+                    return Err(Refus::Faute(
+                        "timeout : un nombre de millisecondes est attendu".into(),
+                    ));
+                };
+                self.minuteries.push(Minuterie {
+                    numero: appel.numero,
+                    fonction,
+                    delai: Duration::from_millis(delai),
+                    repete,
+                    active: true,
+                    jeton: None,
+                });
+            }
+            "hl.version" => return Ok(au_repos("hl.version")),
+            "print" => info!("{} : {:?}", appel.fichier.display(), appel.arguments),
+            // Une action ne fait rien tant qu'on ne la lance pas.
+            nom if nom.contains(".dsp.") => {
+                Action::lire(appel)?;
+            }
+            nom => return Err(Refus::PlusTard(hl::ticket_d_appel(nom))),
+        }
+        Ok(Valeur::Rien)
+    }
+
+    /// `hl.config` : chaque clé à part, car toutes n'ont pas d'effet.
+    fn regler(&mut self, appel: &Appel) -> hl::Lu<()> {
+        let table = appel.arguments.first().unwrap_or(&Valeur::Rien);
+        if !matches!(table, Valeur::Table(_)) {
+            return Err(Refus::Faute("une table est attendue".into()));
+        }
+        let mut voulus = Vec::new();
+        for (cle, valeur) in hl::cles(table) {
+            match hl::reglage(&cle, valeur) {
+                Ok(Some((reglage, valeur))) => voulus.push((reglage.to_owned(), valeur)),
+                Ok(None) => {}
+                Err(Refus::PlusTard(ticket)) => self.attendre(ticket, appel, cle),
+                Err(faute) => return Err(faute),
+            }
+        }
+        self.reglages.poser(voulus).map_err(Refus::Faute)
+    }
+
+    fn lier(
+        &mut self,
+        appel: &Appel,
+        ecrit: &str,
+        action: &Valeur,
+        options: &Valeur,
+    ) -> hl::Lu<()> {
+        let (modificateurs, declencheurs) = raccourcis::lire(ecrit).map_err(Refus::Faute)?;
+        if declencheurs[0] == Declencheur::Toutes && self.en_cours.is_empty() {
+            return Err(Refus::Faute(
+                "catchall ne sert que dans un sous-mode".into(),
+            ));
+        }
+        if declencheurs.len() > 1 {
+            self.attendre("ENT-1", appel, "hl.bind : plusieurs touches".into());
+            return Ok(());
+        }
+        let action = match Action::donnee(Some(action)) {
+            Ok(action) => action,
+            // L'action elle-même a déjà dit ce qui manque. Le raccourci reste
+            // pris : sa touche ne doit pas arriver au client.
+            Err(Refus::PlusTard(_)) => Action::Rien,
+            Err(faute) => return Err(faute),
+        };
+        let (options, a_venir) = Options::lire(options);
+        for option in a_venir {
+            self.attendre("ENT-1", appel, format!("hl.bind : {option}"));
+        }
+        self.raccourcis.push(Raccourci {
+            numero: appel.numero,
+            ecrit: ecrit.to_owned(),
+            modificateurs,
+            declencheur: declencheurs[0],
+            action,
+            options,
+            sous_mode: self.en_cours.clone(),
+            actif: true,
+        });
+        Ok(())
+    }
+
+    /// Une méthode de ce qu'a rendu `hl.bind`, `hl.on` ou `hl.timer`.
+    fn methode(&mut self, objet: &str, methode: &str, appel: &Appel) -> hl::Lu<Valeur> {
+        let vise = appel.sur.unwrap_or(0);
+        let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
+        let voulu = premier != &Valeur::Logique(false);
+        let raccourci = self.raccourcis.iter_mut().find(|r| r.numero == vise);
+        let minuterie = self.minuteries.iter_mut().find(|m| m.numero == vise);
+        match (objet, methode) {
+            ("hl.bind", "set_enabled") => {
+                if let Some(raccourci) = raccourci {
+                    raccourci.actif = voulu;
+                }
+            }
+            ("hl.bind", "is_enabled") => return Ok(raccourci.is_some_and(|r| r.actif).into()),
+            ("hl.bind", "remove" | "unbind") => self.raccourcis.retain(|r| r.numero != vise),
+            ("hl.on", "is_active") => {
+                return Ok(self.ecoutes.iter().any(|e| e.numero == vise).into());
+            }
+            ("hl.on", "remove") => self.ecoutes.retain(|e| e.numero != vise),
+            ("hl.timer", "set_enabled") => {
+                if let Some(minuterie) = minuterie {
+                    minuterie.active = voulu;
+                }
+            }
+            ("hl.timer", "is_enabled") => return Ok(minuterie.is_some_and(|m| m.active).into()),
+            ("hl.timer", "set_timeout") => match premier {
+                Valeur::Entier(delai @ 1..) => {
+                    if let Some(minuterie) = minuterie {
+                        minuterie.delai = Duration::from_millis(delai.unsigned_abs());
+                    }
+                }
+                _ => {
+                    return Err(Refus::Faute(
+                        "un nombre de millisecondes est attendu".into(),
+                    ));
+                }
+            },
+            _ => return Err(Refus::PlusTard(hl::ticket_d_appel(objet))),
+        }
+        Ok(Valeur::Rien)
+    }
+}
+
+/// L'hôte pendant un chargement : il répond sur l'état présent, et n'applique
+/// rien avant la fin. Une faute laisse ainsi l'ancienne configuration en place.
+struct Chargement<'a> {
+    kinesis: &'a Kinesis,
+    configuration: Configuration,
+}
+
+impl Hote for Chargement<'_> {
+    fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        match self.kinesis.interroger(appel) {
+            Some(reponse) => Ok(reponse),
+            None => self.configuration.declarer(appel),
+        }
+    }
+}
+
+/// L'hôte d'une fonction rejouée : tout prend effet aussitôt.
+struct Vivant<'a>(&'a mut Kinesis);
+
+impl Hote for Vivant<'_> {
+    fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        if let Some(reponse) = self.0.interroger(appel) {
+            return Ok(reponse);
+        }
+        let avant = self.0.configuration.reglages.clone();
+        let reponse = self.0.configuration.declarer(appel)?;
+        self.0.suivre_la_configuration(&avant);
+        Ok(reponse)
     }
 }
 
@@ -75,17 +364,19 @@ const CHANGEMENTS: WatchFlags = WatchFlags::CLOSE_WRITE
 
 /// Prévient quand un fichier de la configuration change. On surveille les
 /// dossiers : un éditeur remplace souvent le fichier au lieu de l'écrire.
-struct Guet {
+pub struct Guet {
     inotify: OwnedFd,
+    fichier: PathBuf,
     /// Les noms attendus, pour chaque dossier surveillé.
     noms: HashMap<i32, HashSet<OsString>>,
 }
 
 impl Guet {
-    fn new() -> Result<Self> {
+    fn new(fichier: PathBuf) -> Result<Self> {
         let drapeaux = CreateFlags::NONBLOCK | CreateFlags::CLOEXEC;
         Ok(Self {
             inotify: inotify::init(drapeaux)?,
+            fichier,
             noms: HashMap::new(),
         })
     }
@@ -127,51 +418,93 @@ impl Guet {
 /// Lit la configuration, puis la relit à chaque changement de l'un de ses
 /// fichiers.
 pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -> Result<()> {
-    let Some(fichier) = fichier() else {
-        return Ok(());
-    };
-    let mut guet = Guet::new()?;
-    // Avant de lire : une écriture pendant la lecture ne se perd pas.
-    guet.suivre(std::slice::from_ref(&fichier));
-    if fichier.exists() {
-        guet.suivre(&kinesis.configurer_avec(&fichier));
-    }
-    let source = guet.inotify.try_clone()?;
-    boucle
-        .handle()
-        .insert_source(
-            Generic::new(source, Interest::READ, Mode::Level),
-            move |_, _, kinesis| {
-                if guet.change() && fichier.exists() {
-                    guet.suivre(&kinesis.configurer_avec(&fichier));
+    if let Some(fichier) = fichier() {
+        let mut guet = Guet::new(fichier.clone())?;
+        // Avant de lire : une écriture pendant la lecture ne se perd pas.
+        guet.suivre(&[fichier]);
+        let source = Generic::new(guet.inotify.try_clone()?, Interest::READ, Mode::Level);
+        kinesis.guet = Some(guet);
+        boucle
+            .handle()
+            .insert_source(source, move |_, _, kinesis| {
+                if kinesis.guet.as_ref().is_some_and(Guet::change) {
+                    kinesis.recharger();
                 }
                 Ok(PostAction::Continue)
-            },
-        )
-        .map_err(|erreur| erreur.error)?;
+            })
+            .map_err(|erreur| erreur.error)?;
+        kinesis.recharger();
+    }
+    if kinesis.moteur.is_none() {
+        // Ni configuration, ni raccourci : on prend ceux d'origine.
+        let faute = kinesis.annonce.take();
+        kinesis.charger_avec(|moteur, hote| moteur.charger_texte("kinesis.lua", LIVREE, hote));
+        kinesis.annonce = faute;
+    }
+    kinesis.annoncer_evenement("hyprland.start", &[]);
     Ok(())
 }
 
 impl Kinesis {
-    /// Charge une configuration et l'applique, si elle est sans faute. Rend les
-    /// fichiers dont elle dépend.
-    fn configurer_avec(&mut self, fichier: &Path) -> Vec<PathBuf> {
+    /// Relit la configuration de l'utilisateur, si elle existe.
+    pub fn recharger(&mut self) {
+        let Some(mut guet) = self.guet.take() else {
+            return;
+        };
+        if guet.fichier.exists() {
+            let premiere = self.moteur.is_none();
+            let (bien, mut lus) =
+                self.charger_avec(|moteur, hote| moteur.charger(&guet.fichier, hote));
+            lus.push(guet.fichier.clone());
+            guet.suivre(&lus);
+            self.guet = Some(guet);
+            if bien && !premiere {
+                self.annoncer_evenement("config.reloaded", &[]);
+            }
+        } else {
+            self.guet = Some(guet);
+        }
+    }
+
+    /// Charge une configuration et l'applique, si elle est sans faute. Dit si
+    /// elle l'est, et quels fichiers elle a lus.
+    fn charger_avec(
+        &mut self,
+        lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur>,
+    ) -> (bool, Vec<PathBuf>) {
         let depart = Instant::now();
-        let mut lus = vec![fichier.to_owned()];
-        let mut chargement = Chargement::default();
+        let mut lus = Vec::new();
+        let mut chargement = Chargement {
+            kinesis: self,
+            configuration: Configuration::default(),
+        };
         let charge = Moteur::new(Pouvoir::Entier).and_then(|mut moteur| {
-            let charge = moteur.charger(fichier, &mut chargement);
-            lus.extend(moteur.fichiers());
+            let charge = lire(&mut moteur, &mut chargement);
+            lus = moteur.fichiers();
             charge.map(|()| moteur)
         });
+        let configuration = chargement.configuration;
         match charge {
             Ok(moteur) => {
-                self.moteur = Some(moteur);
-                self.annoncer(None);
-                if chargement.reglages != self.reglages {
-                    self.regler(chargement.reglages);
+                for ((ticket, quoi), lieux) in &configuration.sans_effet {
+                    warn!(
+                        "sans effet pour l'instant ({ticket}) : {quoi}, {}",
+                        lieux[0]
+                    );
                 }
+                self.cesser_de_repeter();
+                for minuterie in &self.configuration.minuteries {
+                    if let Some(jeton) = minuterie.jeton {
+                        self.boucle.remove(jeton);
+                    }
+                }
+                self.annonce = None;
+                let avant = std::mem::replace(&mut self.configuration, configuration).reglages;
+                self.moteur = Some(moteur);
+                self.suivre_la_configuration(&avant);
+                self.redessiner();
                 info!("configuration appliquée en {:?}", depart.elapsed());
+                (true, lus)
             }
             Err(erreur) => {
                 // Les derniers réglages valides restent.
@@ -181,9 +514,45 @@ impl Kinesis {
                 };
                 warn!("configuration ignorée : {erreur}{cause}");
                 self.annoncer(Some(format!("{erreur}{cause}")));
+                (false, lus)
             }
         }
-        lus
+    }
+
+    /// Met Kinesis en accord avec sa configuration, après un changement.
+    fn suivre_la_configuration(&mut self, avant: &Reglages) {
+        if self.configuration.reglages != *avant {
+            self.regler(avant);
+        }
+        self.armer_les_minuteries();
+        for action in std::mem::take(&mut self.configuration.a_faire) {
+            self.agir(&action);
+        }
+    }
+
+    /// Rejoue une fonction de la configuration.
+    pub fn rappeler(&mut self, fonction: u64, arguments: &[Valeur]) {
+        // Absent : une fonction est déjà en cours, et ne se relance pas.
+        let Some(mut moteur) = self.moteur.take() else {
+            return;
+        };
+        if let Err(erreur) = moteur.rappeler(fonction, arguments, &mut Vivant(self)) {
+            warn!("{erreur}");
+            self.annoncer(Some(erreur.to_string()));
+        }
+        self.moteur = Some(moteur);
+    }
+
+    /// Appelle ceux qui attendent cet événement.
+    pub fn annoncer_evenement(&mut self, evenement: &str, arguments: &[Valeur]) {
+        let ecoutes = self.configuration.ecoutes.iter();
+        let fonctions: Vec<_> = ecoutes
+            .filter(|ecoute| ecoute.evenement == evenement)
+            .map(|ecoute| ecoute.fonction)
+            .collect();
+        for fonction in fonctions {
+            self.rappeler(fonction, arguments);
+        }
     }
 }
 
@@ -191,29 +560,38 @@ impl Kinesis {
 mod tests {
     use super::*;
 
-    /// La configuration livrée dit les réglages d'origine, tous.
+    impl Hote for Configuration {
+        fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
+            self.declarer(appel)
+        }
+    }
+
+    /// La configuration livrée dit les réglages d'origine, tous, et n'emploie
+    /// rien qui n'ait d'effet.
     #[test]
     fn la_configuration_livree_reprend_les_reglages_d_origine() {
-        struct Livree(Valeur);
+        struct Livree(Valeur, Configuration);
         impl Hote for Livree {
             fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
-                assert_eq!(appel.nom, "kinesis.config");
-                self.0 = appel.arguments[0].clone();
-                Ok(Valeur::Rien)
+                if appel.nom == "kinesis.config" {
+                    self.0 = appel.arguments[0].clone();
+                }
+                self.1.declarer(appel)
             }
         }
-        let fichier = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinesis.lua");
-        let mut livree = Livree(Valeur::Rien);
+        let mut livree = Livree(Valeur::Rien, Configuration::default());
         let mut moteur = Moteur::new(Pouvoir::Entier).unwrap();
-        moteur.charger(&fichier, &mut livree).unwrap();
-
-        let mut reglages = Reglages::default();
-        reglages.appliquer(&livree.0).unwrap();
-        assert_eq!(reglages, Reglages::default());
-        let origine = serde_json::to_value(&reglages).unwrap();
+        moteur
+            .charger_texte("kinesis.lua", LIVREE, &mut livree)
+            .unwrap();
+        let Livree(table, configuration) = livree;
+        assert_eq!(configuration.reglages, Reglages::default());
+        assert!(configuration.sans_effet.is_empty());
+        assert_eq!(configuration.raccourcis.len(), 12 + 18 + 1 + 8 + 3);
+        let origine = serde_json::to_value(&configuration.reglages).unwrap();
         for (groupe, contenu) in origine.as_object().unwrap() {
             for (nom, valeur) in contenu.as_object().unwrap() {
-                let dite = livree.0.champ(groupe).and_then(|g| g.champ(nom));
+                let dite = table.champ(groupe).and_then(|g| g.champ(nom));
                 assert!(dite.is_some() || valeur.is_null(), "{groupe}.{nom} manque");
             }
         }

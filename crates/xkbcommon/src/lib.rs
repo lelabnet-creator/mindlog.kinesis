@@ -60,9 +60,24 @@ pub mod xkb {
     pub const MOD_NAME_LOGO: &str = "Mod4";
     pub const MOD_NAME_ISO_LEVEL3_SHIFT: &str = "Mod5";
 
+    pub const KEYSYM_NO_FLAGS: u32 = 0;
+    pub const KEYSYM_CASE_INSENSITIVE: u32 = 1 << 0;
+
     pub const LED_NAME_CAPS: &str = "Caps Lock";
     pub const LED_NAME_NUM: &str = "Num Lock";
     pub const LED_NAME_SCROLL: &str = "Scroll Lock";
+
+    /// Le symbole de ce nom. La crate d'origine rend `NoSymbol` s'il n'existe
+    /// pas ; ici, rien.
+    #[must_use]
+    pub fn keysym_from_name(nom: &str, drapeaux: u32) -> Option<Keysym> {
+        let symbole = if drapeaux & KEYSYM_CASE_INSENSITIVE == 0 {
+            kbvm::Keysym::from_str(nom)
+        } else {
+            kbvm::Keysym::from_str_insensitive(nom)
+        };
+        symbole.map(|symbole| Keysym::new(symbole.0))
+    }
 
     /// Le nom d'un symbole, comme `Return` ou `eacute`.
     #[must_use]

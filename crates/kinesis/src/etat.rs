@@ -1,5 +1,6 @@
 //! L'état du compositeur, et ce qui le fait vivre.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -8,6 +9,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use kinesis_config::Moteur;
+use kinesis_core::tuiles::Coin;
 use kinesis_core::{Case, Marges, Monde, Plan, Point as PointDuPlan};
 use kinesis_motion::Ressort;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -15,7 +17,8 @@ use smithay::desktop::{PopupManager, Space, Window};
 use smithay::input::{Seat, SeatState, keyboard::XkbConfig};
 use smithay::output::Output;
 use smithay::reexports::calloop::{
-    EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic,
+    EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
+    generic::Generic,
 };
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
@@ -34,8 +37,11 @@ use smithay::wayland::viewporter::ViewporterState;
 use tracing::{info, warn};
 
 use crate::annonce::Annonce;
+use crate::configuration::{Configuration, Guet};
 use crate::curseur::Curseur;
 use crate::fenetres::Suivie;
+use crate::hl::Prise;
+use crate::raccourcis::{Modificateurs, Touche};
 use crate::reglages::Reglages;
 use crate::rendu::Fond;
 use crate::session::Acces;
@@ -43,11 +49,34 @@ use crate::surface::Surface;
 
 /// Un déplacement de la vue à la souris, bouton tenu.
 pub struct Glisse {
+    pub bouton: u32,
     /// Où la souris était sur la vue au dernier mouvement.
     pub souris: Point<f64, Logical>,
     pub instant: Instant,
     /// Vitesse lissée de la vue, en pixels par seconde.
     pub vitesse: (f64, f64),
+}
+
+/// Une touche ou un bouton qu'on n'a pas encore relâché.
+pub struct Tenue {
+    pub touche: Touche,
+    /// Les modificateurs quand on l'a enfoncé.
+    pub modificateurs: Modificateurs,
+    pub sous_mode: String,
+    /// Le client n'en sait rien.
+    pub avalee: bool,
+}
+
+/// Une fenêtre qu'on déplace, ou dont on tire un coin.
+pub struct FenetrePrise {
+    pub numero: kinesis_core::Fenetre,
+    pub bouton: u32,
+    pub sorte: Prise,
+    /// Où la souris était sur la vue.
+    pub souris: Point<f64, Logical>,
+    pub coin: Coin,
+    /// Elle était rangée : elle le sera de nouveau, là où on la lâche.
+    pub rangee: bool,
 }
 
 pub struct Kinesis {
@@ -69,7 +98,9 @@ pub struct Kinesis {
     pub images: u64,
 
     // L'espace.
-    pub reglages: Reglages,
+    pub configuration: Configuration,
+    /// Ce qui dit que ses fichiers ont changé.
+    pub guet: Option<Guet>,
     /// Le Lua de la configuration en cours, avec les fonctions qu'elle a données.
     pub moteur: Option<Moteur>,
     /// Ce qu'il faut dire à l'utilisateur, en haut de la vue.
@@ -85,11 +116,28 @@ pub struct Kinesis {
     pub camera: [Ressort; 2],
     pub derniere_image: Option<Instant>,
     pub glisse: Option<Glisse>,
+    /// Une fenêtre tenue à la souris.
+    pub prise: Option<FenetrePrise>,
     /// Où est la souris sur la vue : elle y reste quand la vue bouge. Absente
     /// tant qu'aucune n'est entrée.
     pub souris: Option<Point<f64, Logical>>,
     /// Le curseur, si c'est à nous de le dessiner.
     pub curseur: Option<Curseur>,
+
+    // Les raccourcis.
+    /// Le sous-mode en cours ; vide, aucun.
+    pub sous_mode: String,
+    /// Les touches et boutons tenus.
+    pub tenues: HashMap<u32, Tenue>,
+    /// Celles dont les raccourcis se taisent jusqu'au prochain relâchement.
+    pub masquees: Vec<Touche>,
+    /// Le raccourci qui se répète.
+    pub repetition: Option<RegistrationToken>,
+    /// Quand la molette a joué un raccourci pour la dernière fois.
+    pub molette: Option<Instant>,
+    /// L'écran d'où l'on vient, et celui où l'on est.
+    pub precedent: u32,
+    pub dernier: u32,
 
     // Protocoles.
     pub compositeur: CompositorState,
@@ -135,7 +183,7 @@ impl Kinesis {
         let vue = espace.output_geometry(&sortie).map(|vue| vue.size);
         let vue = vue.unwrap_or_default();
         let plan = plan(vue, &reglages);
-        let monde = Monde::new(plan, reglages.fenetres.regles());
+        let monde = Monde::new(plan, reglages.regles());
 
         let socket_wayland = ecouter(boucle, affichage)?;
         let dossier = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR absent")?;
@@ -160,14 +208,23 @@ impl Kinesis {
             fenetres: Vec::new(),
             prochain: 0,
             menus: PopupManager::default(),
-            reglages,
+            configuration: Configuration::default(),
+            guet: None,
             moteur: None,
             annonce: None,
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,
+            prise: None,
             souris: None,
             curseur: None,
+            sous_mode: String::new(),
+            tenues: HashMap::new(),
+            masquees: Vec::new(),
+            repetition: None,
+            molette: None,
+            precedent: 1,
+            dernier: 1,
             compositeur: CompositorState::new_v6::<Self>(&poignee),
             xdg: XdgShellState::new::<Self>(&poignee),
             shm: ShmState::new::<Self>(&poignee, vec![]),
@@ -197,9 +254,10 @@ impl Kinesis {
         let (programme, arguments) = commande.split_first().context("commande vide")?;
         let enfant = Command::new(programme)
             .args(arguments)
+            .env("XDG_CURRENT_DESKTOP", "kinesis")
+            .envs(&self.configuration.environnement)
             .env("WAYLAND_DISPLAY", &self.socket_wayland)
             .env(kinesis_ipc::VARIABLE, &self.socket_ipc)
-            .env("XDG_CURRENT_DESKTOP", "kinesis")
             .env("XDG_SESSION_TYPE", "wayland")
             .env_remove("DISPLAY")
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
@@ -226,8 +284,9 @@ impl Kinesis {
 
     /// Refait la place après un changement de taille ou de réglages.
     pub fn mesurer(&mut self) {
-        let plan = plan(self.taille_vue(), &self.reglages);
-        let regles = self.reglages.fenetres.regles();
+        let reglages = &self.configuration.reglages;
+        let plan = plan(self.taille_vue(), reglages);
+        let regles = reglages.regles();
         self.monde.regler(plan, Marges::default(), regles);
         self.arranger();
     }
@@ -249,13 +308,16 @@ impl Kinesis {
         self.vue_au_pixel().to_f64().to_logical(self.echelle())
     }
 
-    /// Applique de nouveaux réglages sans rien interrompre.
-    pub fn regler(&mut self, reglages: Reglages) {
-        self.reglages = reglages;
+    /// Applique les réglages qui viennent de changer, sans rien interrompre.
+    pub fn regler(&mut self, avant: &Reglages) {
+        let reglages = &self.configuration.reglages;
         for ressort in &mut self.camera {
-            ressort.raideur = self.reglages.mouvement.raideur;
+            ressort.raideur = reglages.mouvement.raideur;
         }
         self.fond.oublier();
+        if reglages.clavier != avant.clavier {
+            self.regler_le_clavier(&avant.clavier);
+        }
         self.mesurer();
     }
 
@@ -268,7 +330,7 @@ impl Kinesis {
 
     /// Relâche la vue : elle rejoint l'écran vers lequel son élan la porte.
     pub fn relacher(&mut self, vitesse: (f64, f64)) {
-        let elan = self.reglages.mouvement.elan;
+        let elan = self.configuration.reglages.mouvement.elan;
         let portee = |ressort: &Ressort, v: f64| ressort.position + v * elan;
         let vise = PointDuPlan {
             x: portee(&self.camera[0], vitesse.0),

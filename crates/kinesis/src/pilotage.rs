@@ -7,9 +7,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use kinesis_core::{Case, Plein};
 use kinesis_ipc::{Demande, Etat, EtatFenetre, Fenetre, Reponse};
-use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::desktop::PopupManager;
 use smithay::input::keyboard::Keycode;
+use smithay::input::pointer::AxisFrame;
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, generic::Generic,
 };
@@ -126,6 +127,21 @@ impl Kinesis {
                 }
                 Reponse::Fait
             }
+            Demande::Bouton { code, enfonce } => {
+                let etat = if enfonce {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                };
+                self.bouton(code, etat, InputTime::now());
+                Reponse::Fait
+            }
+            Demande::Molette(crans) => {
+                let trame = AxisFrame::new(InputTime::now()).source(AxisSource::Wheel);
+                let trame = trame.value(Axis::Vertical, f64::from(crans) * 15.0);
+                self.molette(trame.v120(Axis::Vertical, crans * 120));
+                Reponse::Fait
+            }
             Demande::Touches(touches) => {
                 self.jouer(&touches);
                 Reponse::Fait
@@ -188,6 +204,7 @@ impl Kinesis {
             camera: (self.camera[0].position, self.camera[1].position),
             ecran: (self.case().colonne, self.case().ligne),
             numero: self.monde.actif(),
+            sous_mode: self.sous_mode.clone(),
             en_mouvement: self.en_mouvement(),
             images: self.images,
             erreur: self.annonce.as_ref().map(|a| a.texte().to_owned()),

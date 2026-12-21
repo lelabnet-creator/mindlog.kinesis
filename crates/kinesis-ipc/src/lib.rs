@@ -37,6 +37,10 @@ pub enum Demande {
         y: f64,
         bouton: Option<bool>,
     },
+    /// Enfoncer ou relâcher un bouton de la souris (code evdev), sans la bouger.
+    Bouton { code: u32, enfonce: bool },
+    /// Tourner la molette de tant de crans ; vers le bas si c'est positif.
+    Molette(i32),
     /// Capture la prochaine image en PNG, à ce chemin absolu.
     Capture(PathBuf),
     /// Arrête le compositeur.
@@ -61,6 +65,8 @@ pub struct Etat {
     pub ecran: (i32, i32),
     /// Son numéro.
     pub numero: u32,
+    /// Le sous-mode de raccourcis ; vide, aucun.
+    pub sous_mode: String,
     /// Vrai pendant un déplacement.
     pub en_mouvement: bool,
     /// Nombre d'images rendues depuis le démarrage.

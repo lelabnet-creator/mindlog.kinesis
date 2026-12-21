@@ -6,6 +6,9 @@ use crate::tuiles::{Coin, Refus, Regles, Tuiles, Zone};
 use crate::voisinage::{Candidate, voisine};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
+/// Une flottante qu'on tire ne disparaît pas : c'est le minimum d'Hyprland.
+const MINIMUM: f64 = 20.0;
+
 /// Comment une fenêtre couvre son écran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Plein {
@@ -368,11 +371,36 @@ impl Ecran {
             return;
         }
         if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == active) {
-            *boite = Rect::autour(boite.milieu(), boite.l + dx, boite.h + dy);
+            *boite = match coin {
+                None => Rect::autour(boite.milieu(), boite.l + dx, boite.h + dy),
+                // Le coin opposé ne bouge pas.
+                Some(coin) => {
+                    let tirer = |debut: f64, longueur: f64, d: f64, au_debut: bool| {
+                        let voulue = (longueur + if au_debut { -d } else { d }).max(MINIMUM);
+                        let debut = if au_debut {
+                            debut + longueur - voulue
+                        } else {
+                            debut
+                        };
+                        (debut, voulue)
+                    };
+                    let (x, l) = tirer(boite.x, boite.l, dx, coin.gauche);
+                    let (y, h) = tirer(boite.y, boite.h, dy, coin.haut);
+                    Rect::new(x, y, l, h)
+                }
+            };
             return;
         }
         self.tuiles
             .redimensionner(active, (dx, dy), coin, &self.zone, regles);
+    }
+
+    /// Pousse l'active de `dx` et `dy` pixels, si elle flotte.
+    pub fn pousser(&mut self, (dx, dy): (f64, f64)) {
+        let active = self.active();
+        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| Some(*f) == active) {
+            *boite = boite.decale(dx, dy);
+        }
     }
 
     /// Fait flotter l'active, ou la range. `voulue` est la taille qu'elle

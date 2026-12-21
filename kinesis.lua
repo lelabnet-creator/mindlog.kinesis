@@ -20,6 +20,30 @@ kinesis.config({
     active = "#73edc2",
     inactive = "#2a3134",
   },
+  dwindle = {
+    cote = "souris", -- où va la nouvelle fenêtre ; ou "avant", "apres"
+    garder_sens = true, -- garde le sens d'un partage quand sa tuile change de forme
+    partage_fin = false, -- coupe selon le quart de la tuile où est la souris
+    redimension_fine = true, -- tirer un bord ne bouge que ce bord
+    direction_durable = false,
+    forme = 1.0, -- coupe côte à côte si la largeur dépasse la hauteur fois ce nombre
+    part = 1.0, -- part de la première moitié, de 0.1 à 1.9
+    part_a_la_nouvelle = false,
+  },
+  maitre = {
+    part = 0.55, -- part de la zone maîtresse
+    nouvelle = "slave", -- ou "master", "inherit"
+    pres_de_l_active = "none", -- ou "before", "after"
+    en_tete = false,
+    orientation = "left", -- ou "top", "right", "bottom", "center"
+    pile_pour_centrer = 2,
+    a_defaut_de_centre = "left",
+    centre_sur_l_ecran = false,
+    redimension_fine = true,
+    petites_parts = false,
+    garder_place = false,
+    activer_maitre = false,
+  },
   fond = {
     haut = "#101214",
     bas = "#0a0c0e",
@@ -29,4 +53,56 @@ kinesis.config({
     force_contour = 0.30,
     parallaxe = 0.45, -- vitesse de la couche lointaine (1 = comme la proche)
   },
+  clavier = {
+    disposition = "", -- comme "fr" ; vide, celle du système
+    variante = "",
+    modele = "",
+    options = "",
+    regles = "",
+    cadence = 30, -- répétitions par seconde d'une touche tenue
+    delai = 400, -- avant la première, en millisecondes
+    verr_num = false,
+  },
+  souris = {
+    suivre = false, -- la fenêtre survolée devient active
+  },
 })
+
+-- Les raccourcis. Dans le bac à sable, `Super` appartient à la session hôte :
+-- Kinesis prend `Alt`.
+local mod = "ALT"
+local dsp = kinesis.dsp
+
+for touche, sens in pairs({ left = "left", right = "right", up = "up", down = "down" }) do
+  kinesis.bind(mod .. " + " .. touche, dsp.focus({ direction = sens }))
+  kinesis.bind(mod .. " + SHIFT + " .. touche, dsp.window.move({ direction = sens }))
+end
+for touche, pas in pairs({ left = { -40, 0 }, right = { 40, 0 }, up = { 0, -40 }, down = { 0, 40 } }) do
+  kinesis.bind(
+    mod .. " + CTRL + " .. touche,
+    dsp.window.resize({ x = pas[1], y = pas[2], relative = true }),
+    { repeating = true }
+  )
+end
+
+-- Les chiffres par leur place : la même sur tous les claviers. 1 a le code 10.
+for numero = 1, 9 do
+  local touche = "code:" .. (numero + 9)
+  kinesis.bind(mod .. " + " .. touche, dsp.focus({ workspace = numero }))
+  kinesis.bind(mod .. " + SHIFT + " .. touche, dsp.window.move({ workspace = numero }))
+end
+kinesis.bind(mod .. " + Home", dsp.focus({ workspace = 1 }))
+
+kinesis.bind(mod .. " + Return", dsp.exec_cmd(os.getenv("KINESIS_TERMINAL") or "kitty"))
+kinesis.bind(mod .. " + Q", dsp.window.close())
+kinesis.bind(mod .. " + V", dsp.window.float())
+kinesis.bind(mod .. " + F", dsp.window.fullscreen())
+kinesis.bind(mod .. " + M", dsp.window.fullscreen({ mode = "maximized" }))
+kinesis.bind(mod .. " + P", dsp.window.pin())
+kinesis.bind(mod .. " + C", dsp.window.center())
+kinesis.bind(mod .. " + J", dsp.layout("togglesplit"))
+
+-- À la souris : la vue, une fenêtre, son coin.
+kinesis.bind(mod .. " + mouse:272", dsp.pan(), { mouse = true })
+kinesis.bind(mod .. " + SHIFT + mouse:272", dsp.window.drag(), { mouse = true })
+kinesis.bind(mod .. " + mouse:273", dsp.window.resize(), { mouse = true })

@@ -30,17 +30,21 @@ impl Banc {
     /// Un banc de cette taille (`1920x1080@1.5`), avec ces réglages en plus
     /// dans `espace`.
     pub fn regle(taille: &str, espace: &str) -> Self {
+        Self::avec(
+            taille,
+            &include_str!("../../../../kinesis.lua")
+                .replace("espace = {", &format!("espace = {{\n{espace}")),
+        )
+    }
+
+    /// Un banc de cette taille, avec cette configuration et rien d'autre.
+    pub fn avec(taille: &str, configuration: &str) -> Self {
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
         let dossier =
             std::env::temp_dir().join(format!("kinesis-banc-{}-{rang}", std::process::id()));
         fs::create_dir(&dossier).unwrap();
         fs::set_permissions(&dossier, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(
-            dossier.join("kinesis.lua"),
-            include_str!("../../../../kinesis.lua")
-                .replace("espace = {", &format!("espace = {{\n{espace}")),
-        )
-        .unwrap();
+        fs::write(dossier.join("kinesis.lua"), configuration).unwrap();
         let kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"))
             .args(["--sans-fenetre", taille])
             .env("XDG_RUNTIME_DIR", &dossier)
@@ -88,6 +92,28 @@ impl Banc {
     pub fn alt(&self, touches: &[u32]) {
         let raccourci = [&[56], touches].concat();
         assert_eq!(self.demander(&Demande::Touches(raccourci)), Reponse::Fait);
+    }
+
+    /// Enfonce ces touches dans l'ordre, puis les relâche.
+    pub fn touches(&self, touches: &[u32]) {
+        let demande = Demande::Touches(touches.to_vec());
+        assert_eq!(self.demander(&demande), Reponse::Fait);
+    }
+
+    pub fn touche(&self, code: u32, enfoncee: bool) {
+        let demande = Demande::Touche { code, enfoncee };
+        assert_eq!(self.demander(&demande), Reponse::Fait);
+    }
+
+    /// Mène la souris à ce point de la vue.
+    pub fn souris(&self, x: f64, y: f64) {
+        let demande = Demande::Souris { x, y, bouton: None };
+        assert_eq!(self.demander(&demande), Reponse::Fait);
+    }
+
+    pub fn bouton(&self, code: u32, enfonce: bool) {
+        let demande = Demande::Bouton { code, enfonce };
+        assert_eq!(self.demander(&demande), Reponse::Fait);
     }
 
     /// La place d'une fenêtre : position, puis taille.

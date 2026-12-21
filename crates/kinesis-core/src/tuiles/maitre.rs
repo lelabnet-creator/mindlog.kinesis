@@ -1,16 +1,23 @@
 //! `master` : une ou plusieurs fenêtres maîtresses, et la pile des autres.
 
+use serde::{Deserialize, Serialize};
+
 use super::{Coin, Refus, Zone};
 use crate::{Fenetre, Rect};
 
 /// Où se tient la zone maîtresse.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Orientation {
     #[default]
+    #[serde(rename = "left")]
     Gauche,
+    #[serde(rename = "top")]
     Haut,
+    #[serde(rename = "right")]
     Droite,
+    #[serde(rename = "bottom")]
     Bas,
+    #[serde(rename = "center")]
     Centre,
 }
 
@@ -43,25 +50,32 @@ impl Orientation {
 }
 
 /// Ce que devient une nouvelle fenêtre.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StatutNouvelle {
     #[default]
+    #[serde(rename = "slave")]
     Pile,
+    #[serde(rename = "master")]
     Maitresse,
     /// Comme la fenêtre active.
+    #[serde(rename = "inherit")]
     Heritee,
 }
 
 /// Où elle va dans la pile, par rapport à la fenêtre active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum VoisinageNouvelle {
     #[default]
+    #[serde(rename = "none")]
     Aucun,
+    #[serde(rename = "before")]
     Avant,
+    #[serde(rename = "after")]
     Apres,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReglesMaitre {
     /// La part de la zone maîtresse, de 0 à 1.
     pub part: f64,

@@ -8,4 +8,5 @@ mod espace;
 mod navigation;
 mod nettete;
 mod oracle;
+mod raccourcis;
 mod rangement;

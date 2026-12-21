@@ -47,14 +47,91 @@
 ---Vitesse de la couche lointaine. 1 : comme la proche.
 ---@field parallaxe? number
 
+---@alias kinesis.Orientation "left"|"top"|"right"|"bottom"|"center"
+
+---Le rangement `dwindle` : chaque fenêtre coupe en deux la tuile où elle s'ouvre.
+---@class kinesis.Dwindle
+---Où va la nouvelle fenêtre : du côté de la souris, avant ou après.
+---@field cote? "souris"|"avant"|"apres"
+---Garde le sens de chaque partage, même si sa tuile change de forme.
+---@field garder_sens? boolean
+---Coupe selon le quart de la tuile où se trouve la souris.
+---@field partage_fin? boolean
+---Tirer un bord ne bouge que ce bord.
+---@field redimension_fine? boolean
+---Une direction choisie d'avance sert à toutes les ouvertures suivantes.
+---@field direction_durable? boolean
+---Coupe côte à côte si la largeur dépasse la hauteur fois ce nombre.
+---@field forme? number
+---La part de la première moitié, de 0,1 à 1,9. 1 partage en deux.
+---@field part? number
+---La part va à la nouvelle fenêtre, où qu'elle soit.
+---@field part_a_la_nouvelle? boolean
+
+---Le rangement `master` : une grande fenêtre, et les autres en pile.
+---@class kinesis.Maitre
+---La part de la zone maîtresse, de 0 à 1.
+---@field part? number
+---Ce que devient une nouvelle fenêtre.
+---@field nouvelle? "slave"|"master"|"inherit"
+---Où elle va dans la pile, par rapport à la fenêtre active.
+---@field pres_de_l_active? "none"|"before"|"after"
+---En haut de la pile plutôt qu'en bas.
+---@field en_tete? boolean
+---@field orientation? kinesis.Orientation
+---Au centre seulement à partir de ce nombre de fenêtres dans la pile.
+---@field pile_pour_centrer? integer
+---L'orientation en attendant.
+---@field a_defaut_de_centre? kinesis.Orientation
+---Centre sur l'écran, barres comprises.
+---@field centre_sur_l_ecran? boolean
+---@field redimension_fine? boolean
+---Plusieurs maîtresses même s'il ne reste personne dans la pile.
+---@field petites_parts? boolean
+---Une fenêtre seule garde la place d'une maîtresse.
+---@field garder_place? boolean
+---Fermer une fenêtre active la maîtresse.
+---@field activer_maitre? boolean
+
+---Vide, un texte laisse le choix à XKB.
+---@class kinesis.Clavier
+---Comme "fr", ou "fr,us" pour en avoir deux.
+---@field disposition? string
+---@field variante? string
+---@field modele? string
+---@field options? string
+---@field regles? string
+---Répétitions par seconde d'une touche tenue.
+---@field cadence? integer
+---Le temps avant la première répétition, en millisecondes.
+---@field delai? integer
+---Verrouillage numérique au démarrage.
+---@field verr_num? boolean
+
+---@class kinesis.Souris
+---La fenêtre survolée devient active.
+---@field suivre? boolean
+
 ---@class kinesis.Reglages
 ---@field mouvement? kinesis.Mouvement
 ---@field espace? kinesis.Espace
 ---@field fenetres? kinesis.Fenetres
+---@field dwindle? kinesis.Dwindle
+---@field maitre? kinesis.Maitre
 ---@field fond? kinesis.Fond
+---@field clavier? kinesis.Clavier
+---@field souris? kinesis.Souris
 
 ---@class kinesis.API : HL.API
 kinesis = {}
+
+---@class kinesis.Actions : HL.DspNamespace
+kinesis.dsp = {}
+
+---Fait glisser la vue tant que le bouton de la souris est tenu. À donner à
+---`kinesis.bind` avec l'option `mouse = true`.
+---@return HL.Dispatcher
+function kinesis.dsp.pan() end
 
 ---Change des réglages. Ceux qu'on ne nomme pas gardent leur valeur.
 ---@param reglages kinesis.Reglages

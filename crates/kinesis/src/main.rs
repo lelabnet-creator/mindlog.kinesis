@@ -3,6 +3,7 @@
 //! Il tourne dans une fenêtre d'une session existante (le bac à sable,
 //! `cargo xtask sandbox`), ou seul sur l'écran (`--session`).
 
+mod actions;
 mod annonce;
 mod configuration;
 mod curseur;
@@ -10,11 +11,13 @@ mod ecran;
 mod entrees;
 mod etat;
 mod fenetres;
+mod hl;
 mod hote;
 mod partage;
 mod peripheriques;
 mod pilotage;
 mod protocoles;
+mod raccourcis;
 mod reglages;
 mod rendu;
 mod session;
@@ -79,37 +82,37 @@ fn verifier(fichier: Option<String>) -> Result<()> {
         None => Path::new(&std::env::var_os("HOME").context("HOME absent")?)
             .join(".config/hypr/hyprland.lua"),
     };
-    let mut lignes = Vec::new();
-    let configuration = kinesis_config::charger(&fichier)?;
-    for erreur in &configuration.erreurs {
-        lignes.push(format!("rappel en erreur : {erreur}"));
+    let releve = kinesis_config::charger(&fichier)?;
+    let mut configuration = configuration::Configuration::default();
+    let mut lignes: Vec<_> = releve
+        .erreurs
+        .iter()
+        .map(|e| format!("faute : {e}"))
+        .collect();
+    for appel in &releve.appels {
+        if let Err(faute) = configuration.declarer(appel) {
+            let (fichier, ligne) = (appel.fichier.display(), appel.ligne);
+            lignes.push(format!("faute : {fichier}:{ligne}: {faute}"));
+        }
     }
-    let manques = configuration.non_geres(GERES);
     lignes.push(format!(
-        "{} : {} appels, {} non gérés",
+        "{} : {} appels, {} raccourcis, {} sans effet pour l'instant",
         fichier.display(),
-        configuration.appels.len(),
-        manques
-            .iter()
-            .map(|manque| manque.lieux.len())
+        releve.appels.len(),
+        configuration.raccourcis.len(),
+        configuration
+            .sans_effet
+            .values()
+            .map(Vec::len)
             .sum::<usize>()
     ));
-    for manque in manques {
-        let champs = manque.champs.into_iter().collect::<Vec<_>>().join(", ");
-        lignes.push(format!(
-            "{:4}  {}  {}{champs}",
-            manque.lieux.len(),
-            manque.nom,
-            if champs.is_empty() { "" } else { ": " }
-        ));
+    for ((ticket, quoi), lieux) in &configuration.sans_effet {
+        lignes.push(format!("{:4}  {ticket}  {quoi}", lieux.len()));
     }
     // `| head` ferme le tuyau avant la fin : ce n'est pas une erreur.
     let _ = writeln!(std::io::stdout(), "{}", lignes.join("\n"));
     Ok(())
 }
-
-/// Les appels `hl.*` que Kinesis applique.
-const GERES: &[&str] = &[];
 
 /// Où Kinesis dessine.
 enum Ou {
@@ -148,8 +151,8 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         peripheriques::ecouter(&boucle.handle(), &mut acces)?;
         kinesis.acces = Some(acces);
     }
-    configuration::surveiller(&boucle, &mut kinesis)?;
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
+    configuration::surveiller(&boucle, &mut kinesis)?;
     for programme in &programmes {
         kinesis.lancer(programme)?;
     }
@@ -162,6 +165,7 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         // Un client parti n'empêche pas de servir les autres.
         let _ = kinesis.affichage.flush_clients();
     })?;
+    kinesis.annoncer_evenement("hyprland.shutdown", &[]);
     let _ = std::fs::remove_file(&kinesis.socket_ipc);
     Ok(())
 }

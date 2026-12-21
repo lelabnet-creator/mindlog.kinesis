@@ -82,6 +82,21 @@ impl Moteur {
         Ok(())
     }
 
+    /// Exécute une configuration qui n'est pas dans un fichier.
+    pub fn charger_texte(
+        &mut self,
+        nom: &str,
+        texte: &str,
+        hote: &mut dyn Hote,
+    ) -> Result<(), Erreur> {
+        self.avec(hote, |vm| {
+            let nom = format!("@{nom}");
+            let configuration = vm.load_buffer(texte.as_bytes(), nom.as_bytes(), None)?;
+            vm.call_value(configuration, &[])
+        })?;
+        Ok(())
+    }
+
     /// Rejoue une fonction que la configuration a donnée.
     pub fn rappeler(
         &mut self,

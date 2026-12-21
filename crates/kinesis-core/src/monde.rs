@@ -255,6 +255,17 @@ impl Monde {
         }
     }
 
+    /// Donne le clavier à la fenêtre que la souris survole, sans rien bouger :
+    /// ni la vue, ni l'ordre des fenêtres.
+    pub fn survoler(&mut self, fenetre: Fenetre) {
+        if self.epinglee(fenetre) {
+            self.epinglee_active = Some(fenetre);
+        } else if self.ou(fenetre) == Some(self.actif) {
+            self.epinglee_active = None;
+            self.courant().0.activer(fenetre);
+        }
+    }
+
     /// Va dans ce sens : à la fenêtre d'à côté, sinon à l'écran voisin, sinon
     /// au bord opposé. Tout est ainsi à portée de quatre touches.
     pub fn naviguer(&mut self, sens: Sens) {
@@ -367,6 +378,15 @@ impl Monde {
     pub fn redimensionner(&mut self, delta: (f64, f64), coin: Option<Coin>) {
         let (ecran, regles) = self.courant();
         ecran.redimensionner(delta, coin, regles);
+    }
+
+    /// Pousse l'active, si elle flotte ou si elle est épinglée.
+    pub fn pousser(&mut self, delta: (f64, f64)) {
+        let active = self.epinglee_active;
+        match self.epinglees.iter_mut().find(|(f, _)| Some(*f) == active) {
+            Some((_, boite)) => *boite = boite.decale(delta.0, delta.1),
+            None => self.courant().0.pousser(delta),
+        }
     }
 
     pub fn flotter(&mut self, voulue: (f64, f64), souris: Point) {

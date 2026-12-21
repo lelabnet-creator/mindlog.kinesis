@@ -92,6 +92,7 @@ end
 hl, kinesis = espaces.hl, espaces.kinesis
 -- `kinesis` offre aussi tout ce qu'offre `hl`.
 setmetatable(kinesis, { __index = hl })
+setmetatable(kinesis.dsp, { __index = hl.dsp })
 
 if vivant then
   -- Une fonction se joue tout de suite : ses appels suivent celui-ci.

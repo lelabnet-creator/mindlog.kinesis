@@ -18,7 +18,16 @@ pub const PRELUDE: &str = include_str!("prelude.lua");
 /// Les fonctions de l'API `hl.*` d'Hyprland 0.57.2, une par ligne.
 pub const NOMS: &str = include_str!("noms.txt");
 /// Celles que Kinesis ajoute.
-const PROPRES: &str = "kinesis.config\nkinesis.get_config";
+const PROPRES: &str = "kinesis.config\nkinesis.get_config\nkinesis.dsp.pan";
+/// Les réglages que `hl.config` accepte, dans Hyprland 0.57.2.
+pub const CLES: &str = include_str!("cles.txt");
+/// Les événements que `hl.on` accepte.
+pub const EVENEMENTS: &str = include_str!("evenements.txt");
+
+/// Vrai si `hl.config` accepte ce réglage.
+pub fn cle_connue(cle: &str) -> bool {
+    CLES.lines().any(|connue| connue == cle)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Erreur {

@@ -3,18 +3,43 @@
 use std::num::NonZeroU16;
 
 use kinesis_config::Valeur;
-use kinesis_core::tuiles::{self, Regles};
+use kinesis_core::tuiles::{self, Regles, ReglesDwindle, ReglesMaitre};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value as Json;
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-#[derive(Default)]
 pub struct Reglages {
     pub mouvement: Mouvement,
     pub espace: Espace,
     pub fenetres: Fenetres,
+    pub dwindle: ReglesDwindle,
+    pub maitre: ReglesMaitre,
     pub fond: Fond,
+    pub clavier: Clavier,
+    pub souris: Souris,
+}
+
+/// La disposition du clavier. Vide, un champ laisse le choix à XKB.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clavier {
+    pub disposition: String,
+    pub variante: String,
+    pub modele: String,
+    pub options: String,
+    pub regles: String,
+    /// Répétitions par seconde d'une touche tenue, et le temps avant la première.
+    pub cadence: u16,
+    pub delai: u16,
+    pub verr_num: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Souris {
+    /// La fenêtre survolée devient active.
+    pub suivre: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -54,22 +79,20 @@ pub enum Rangement {
     Master,
 }
 
-impl Fenetres {
-    /// Les règles de rangement. Le sens d'un partage est gardé : sans cela, le
-    /// changer à la main n'aurait pas d'effet.
+impl Reglages {
     pub fn regles(&self) -> Regles {
-        let mut regles = Regles {
-            rangement: match self.rangement {
+        let fenetres = &self.fenetres;
+        Regles {
+            rangement: match fenetres.rangement {
                 Rangement::Dwindle => tuiles::Rangement::Dwindle,
                 Rangement::Master => tuiles::Rangement::Maitre,
             },
-            bordure: self.bordure.into(),
-            entre: f64::from(self.entre).into(),
-            autour: f64::from(self.autour).into(),
-            ..Regles::default()
-        };
-        regles.dwindle.garder_sens = true;
-        regles
+            bordure: fenetres.bordure.into(),
+            entre: f64::from(fenetres.entre).into(),
+            autour: f64::from(fenetres.autour).into(),
+            dwindle: self.dwindle.clone(),
+            maitre: self.maitre.clone(),
+        }
     }
 }
 
@@ -121,6 +144,41 @@ fn positif<'de, D: Deserializer<'de>>(source: D) -> Result<f64, D::Error> {
 }
 
 // Les réglages d'origine. `kinesis.lua`, à la racine du dépôt, les reprend tous.
+impl Default for Reglages {
+    fn default() -> Self {
+        Self {
+            mouvement: Mouvement::default(),
+            espace: Espace::default(),
+            fenetres: Fenetres::default(),
+            // Sans cela, changer le sens d'un partage à la main n'aurait pas
+            // d'effet.
+            dwindle: ReglesDwindle {
+                garder_sens: true,
+                ..ReglesDwindle::default()
+            },
+            maitre: ReglesMaitre::default(),
+            fond: Fond::default(),
+            clavier: Clavier::default(),
+            souris: Souris { suivre: false },
+        }
+    }
+}
+
+impl Default for Clavier {
+    fn default() -> Self {
+        Self {
+            disposition: String::new(),
+            variante: String::new(),
+            modele: String::new(),
+            options: String::new(),
+            regles: String::new(),
+            cadence: 30,
+            delai: 400,
+            verr_num: false,
+        }
+    }
+}
+
 impl Default for Mouvement {
     fn default() -> Self {
         Self {
@@ -176,8 +234,14 @@ impl Reglages {
     /// `kinesis.config(table)`. Tout passe, ou rien ne change.
     pub fn appliquer(&mut self, table: &Valeur) -> Result<(), String> {
         let mut voulus = Vec::new();
-        let mut tout = serde_json::to_value(&*self).map_err(|erreur| erreur.to_string())?;
+        let tout = serde_json::to_value(&*self).map_err(|erreur| erreur.to_string())?;
         feuilles(&Json::try_from(table)?, &tout, "", &mut voulus)?;
+        self.poser(voulus)
+    }
+
+    /// Change ces réglages, nommés par leur chemin. Tous, ou aucun.
+    pub fn poser(&mut self, voulus: Vec<(String, Json)>) -> Result<(), String> {
+        let mut tout = serde_json::to_value(&*self).map_err(|erreur| erreur.to_string())?;
         let mut resultat = self.clone();
         for (chemin, valeur) in voulus {
             if let Some(place) = tout.pointer_mut(&pointeur(&chemin)) {
@@ -208,6 +272,9 @@ fn redire(erreur: &str, valeur: &Json) -> String {
     let attendu = match attendu {
         "f32" | "f64" => "un nombre".to_owned(),
         "u8" => "un entier de 0 à 255".to_owned(),
+        "u16" => "un entier de 0 à 65535".to_owned(),
+        "usize" => "un entier".to_owned(),
+        "a boolean" => "true ou false".to_owned(),
         "a string" => "un texte".to_owned(),
         "a nonzero u16" => "un entier de 1 à 65535".to_owned(),
         "a tuple of size 2" => "deux entiers".to_owned(),

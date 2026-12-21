@@ -2,11 +2,14 @@
 //!
 //! Les partages forment un arbre. Une fermeture rend sa place à la sœur.
 
+use serde::{Deserialize, Serialize};
+
 use super::{Coin, Refus, Zone, plus_proche};
 use crate::{Fenetre, Point, Rect, Sens};
 
 /// De quel côté de la tuile coupée va la nouvelle fenêtre.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Cote {
     /// Du côté de la souris.
     #[default]
@@ -17,7 +20,8 @@ pub enum Cote {
     Apres,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReglesDwindle {
     pub cote: Cote,
     /// Garde le sens de chaque partage, même si sa tuile change de forme.

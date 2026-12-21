@@ -140,7 +140,7 @@ impl Kinesis {
             self.taille_vue(),
             self.echelle(),
             plan,
-            &self.reglages.fond,
+            &self.configuration.reglages.fond,
         );
     }
 

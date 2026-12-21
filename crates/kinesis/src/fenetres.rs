@@ -3,7 +3,7 @@
 //! `kinesis-core` décide de tout ce qui est place et activation ; ici, on le
 //! dit aux clients et à l'écran.
 
-use kinesis_core::{Case, Etat, Fenetre as Numero, Plein, Point as PointDuPlan, Rect, Sens};
+use kinesis_core::{Case, Etat, Fenetre as Numero, Plein, Point as PointDuPlan, Rect};
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
@@ -192,7 +192,7 @@ impl Kinesis {
     }
 
     /// Où est la souris, vue de l'écran actif.
-    fn souris_dans_l_ecran(&self) -> PointDuPlan {
+    pub fn souris_dans_l_ecran(&self) -> PointDuPlan {
         // La vue s'arrête toujours centrée sur l'écran actif.
         let souris = self.souris_ou_milieu();
         let marge = self.monde.plan().marge(self.taille_vue().to_f64().into());
@@ -275,6 +275,10 @@ impl Kinesis {
 
     /// Met tout en accord avec le plan : places, clavier et vue.
     pub fn arranger(&mut self) {
+        let actif = self.monde.actif();
+        if actif != self.dernier {
+            self.precedent = std::mem::replace(&mut self.dernier, actif);
+        }
         self.poser();
         let active = self.active().map(|suivie| suivie.fenetre.clone());
         for suivie in &self.fenetres {
@@ -336,7 +340,7 @@ impl Kinesis {
         };
         let poses = self.monde.poses(vue);
         let active = self.monde.active();
-        let teintes = self.reglages.fenetres.clone();
+        let teintes = self.configuration.reglages.fenetres.clone();
         for suivie in &mut self.fenetres {
             if suivie.place.is_some() && poses.iter().all(|p| p.pose.fenetre != suivie.numero) {
                 suivie.place = None;
@@ -405,22 +409,19 @@ impl Kinesis {
         self.arranger();
     }
 
-    /// Agrandit l'active d'un pas dans ce sens.
-    pub fn agrandir(&mut self, sens: Sens) {
-        const PAS: f64 = 40.0;
-        let delta = match sens {
-            Sens::Gauche => (-PAS, 0.0),
-            Sens::Droite => (PAS, 0.0),
-            Sens::Haut => (0.0, -PAS),
-            Sens::Bas => (0.0, PAS),
-        };
+    /// L'active flotte désormais à la taille qu'on lui donne, plus à la sienne.
+    pub fn imposer_la_taille(&mut self) {
         if let Some(active) = self.monde.active()
             && let Some(suivie) = self.par_numero(active)
         {
             suivie.imposee = true;
         }
-        self.monde.redimensionner(delta, None);
-        self.arranger();
+    }
+
+    /// Le coin haut gauche de la vue, une fois posée devant l'écran actif.
+    pub fn vue_posee(&self) -> Point<i32, Logical> {
+        let but = self.but();
+        Point::<f64, Logical>::from((but.x, but.y)).to_i32_round()
     }
 
     /// Un client demande à couvrir l'écran, ou à ne plus le faire.
