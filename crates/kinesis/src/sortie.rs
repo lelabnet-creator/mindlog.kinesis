@@ -66,7 +66,8 @@ impl Kinesis {
             .change_current_state(Some(mode), None, Some(echelle), None);
         self.sortie.set_preferred(mode);
         // Les cases suivent la taille de la vue : on reste sur la sienne.
-        let origine = self.plan().origine(self.case);
+        self.mesurer();
+        let origine = self.origine();
         self.camera[0].poser(origine.x, 0.0);
         self.camera[1].poser(origine.y, 0.0);
         self.redessiner();

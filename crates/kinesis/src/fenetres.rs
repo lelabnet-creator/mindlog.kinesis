@@ -1,0 +1,419 @@
+//! Les vraies fenêtres, à la place que leur donne le plan.
+//!
+//! `kinesis-core` décide de tout ce qui est place et activation ; ici, on le
+//! dit aux clients et à l'écran.
+
+use kinesis_core::{Case, Etat, Fenetre as Numero, Plein, Point as PointDuPlan, Rect, Sens};
+use smithay::backend::renderer::element::solid::SolidColorBuffer;
+use smithay::backend::renderer::utils::with_renderer_surface_state;
+use smithay::desktop::{Space, Window, WindowSurfaceType};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::wayland::compositor::with_states;
+use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
+
+use crate::etat::Kinesis;
+use crate::reglages::Couleur;
+
+/// La place d'une fenêtre sur le plan, sans sa bordure.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub boite: Rectangle<i32, Logical>,
+    pub etat: Etat,
+    /// Sous un plein écran : ni dessinée, ni cliquable.
+    pub cachee: bool,
+}
+
+/// Une fenêtre que Kinesis connaît, affichée ou pas encore.
+pub struct Suivie {
+    pub numero: Numero,
+    pub fenetre: Window,
+    /// Absente tant qu'elle n'a rien montré.
+    pub place: Option<Place>,
+    /// Flottante, elle choisit sa taille, sauf si on lui en a donné une.
+    imposee: bool,
+    pub cadre: Cadre,
+}
+
+/// La bordure : haut, bas, gauche, droite.
+#[derive(Default)]
+pub struct Cadre {
+    pub cotes: [SolidColorBuffer; 4],
+}
+
+impl Cadre {
+    /// Où va chaque côté autour de cette boîte.
+    pub fn places(boite: Rectangle<i32, Logical>, bord: i32) -> [Rectangle<i32, Logical>; 4] {
+        let (x, y) = (boite.loc.x - bord, boite.loc.y - bord);
+        let (l, h) = (boite.size.w + 2 * bord, boite.size.h);
+        [
+            Rectangle::new((x, y).into(), (l, bord).into()),
+            Rectangle::new((x, boite.loc.y + h).into(), (l, bord).into()),
+            Rectangle::new((x, boite.loc.y).into(), (bord, h).into()),
+            Rectangle::new(
+                (boite.loc.x + boite.size.w, boite.loc.y).into(),
+                (bord, h).into(),
+            ),
+        ]
+    }
+
+    fn peindre(&mut self, boite: Rectangle<i32, Logical>, bord: i32, Couleur([r, g, b]): Couleur) {
+        for (cote, place) in self.cotes.iter_mut().zip(Self::places(boite, bord)) {
+            cote.update(place.size, [r, g, b, 1.0]);
+        }
+    }
+}
+
+fn rectangle(boite: &Rect) -> Rectangle<i32, Logical> {
+    Rectangle::new(
+        (boite.x.round() as i32, boite.y.round() as i32).into(),
+        (boite.l.round() as i32, boite.h.round() as i32).into(),
+    )
+}
+
+impl Suivie {
+    pub fn surface(&self) -> Option<&WlSurface> {
+        self.fenetre
+            .toplevel()
+            .map(|toplevel| toplevel.wl_surface())
+    }
+
+    /// Un dialogue, ou une fenêtre qui n'a qu'une taille : elle flotte.
+    fn a_part(&self) -> bool {
+        let Some(toplevel) = self.fenetre.toplevel() else {
+            return false;
+        };
+        toplevel.parent().is_some()
+            || with_states(toplevel.wl_surface(), |etats| {
+                let mut etat = etats.cached_state.get::<SurfaceCachedState>();
+                let bornes = etat.current();
+                bornes.min_size == bornes.max_size && !bornes.min_size.is_empty()
+            })
+    }
+
+    fn montre_quelque_chose(&self) -> bool {
+        self.surface().is_some_and(|surface| {
+            with_renderer_surface_state(surface, |etat| etat.buffer().is_some()).unwrap_or(false)
+        })
+    }
+
+    /// Dit au client son état et sa taille. Une flottante libre choisit.
+    fn dire(&self, etat: Etat, taille: Option<Size<i32, Logical>>) {
+        let Some(toplevel) = self.fenetre.toplevel() else {
+            return;
+        };
+        toplevel.with_pending_state(|attente| {
+            attente.size = taille;
+            let etats = [
+                (State::Fullscreen, etat == Etat::Pleine(Plein::Entier)),
+                (State::Maximized, etat == Etat::Pleine(Plein::Maximise)),
+                (State::TiledLeft, etat == Etat::Rangee),
+                (State::TiledRight, etat == Etat::Rangee),
+                (State::TiledTop, etat == Etat::Rangee),
+                (State::TiledBottom, etat == Etat::Rangee),
+            ];
+            for (nom, vrai) in etats {
+                if vrai {
+                    attente.states.set(nom);
+                } else {
+                    attente.states.unset(nom);
+                }
+            }
+        });
+        if toplevel.is_initial_configure_sent() {
+            toplevel.send_pending_configure();
+        }
+    }
+}
+
+/// Les fenêtres visibles, de la plus haute à la plus basse.
+pub fn visibles<'a>(
+    espace: &'a Space<Window>,
+    fenetres: &'a [Suivie],
+) -> impl Iterator<Item = (&'a Suivie, Place)> {
+    espace.elements().rev().filter_map(|fenetre| {
+        let suivie = fenetres.iter().find(|f| f.fenetre == *fenetre)?;
+        Some((suivie, suivie.place?))
+    })
+}
+
+impl Kinesis {
+    pub fn suivie(&self, surface: &WlSurface) -> Option<&Suivie> {
+        self.fenetres.iter().find(|f| f.surface() == Some(surface))
+    }
+
+    fn par_numero(&mut self, numero: Numero) -> Option<&mut Suivie> {
+        self.fenetres.iter_mut().find(|f| f.numero == numero)
+    }
+
+    /// La fenêtre active, celle qui a ou aura le clavier.
+    pub fn active(&self) -> Option<&Suivie> {
+        let active = self.monde.active()?;
+        self.fenetres.iter().find(|f| f.numero == active)
+    }
+
+    /// Commence à suivre une fenêtre qui n'a encore rien dit d'elle.
+    pub fn accueillir(&mut self, fenetre: Window) {
+        self.prochain += 1;
+        self.fenetres.push(Suivie {
+            numero: Numero(self.prochain),
+            fenetre,
+            place: None,
+            imposee: false,
+            cadre: Cadre::default(),
+        });
+    }
+
+    /// Où est la souris, vue de l'écran actif.
+    fn souris_dans_l_ecran(&self) -> PointDuPlan {
+        // La vue s'arrête toujours pile sur l'écran actif.
+        let souris = self.souris_ou_milieu();
+        PointDuPlan {
+            x: souris.x,
+            y: souris.y,
+        }
+    }
+
+    /// Propose d'emblée à une fenêtre la place qu'elle aura : elle ne se
+    /// dessine ainsi qu'une fois.
+    pub fn proposer(&mut self, surface: &WlSurface) {
+        let souris = self.souris_dans_l_ecran();
+        let Some(suivie) = self.suivie(surface) else {
+            return;
+        };
+        if suivie.a_part() {
+            suivie.dire(Etat::Flottante, None);
+        } else if let Some(boite) = self.monde.prevoir(suivie.numero, souris) {
+            suivie.dire(Etat::Rangee, Some(rectangle(&boite).size));
+        }
+        if let Some(toplevel) = suivie.fenetre.toplevel() {
+            toplevel.send_configure();
+        }
+    }
+
+    /// Une fenêtre vient de changer d'image : elle s'ouvre à la première, et se
+    /// referme si elle n'en a plus.
+    pub fn suivre(&mut self, surface: &WlSurface) {
+        let Some(suivie) = self.suivie(surface) else {
+            return;
+        };
+        suivie.fenetre.on_commit();
+        let (numero, montre) = (suivie.numero, suivie.montre_quelque_chose());
+        let taille = suivie.fenetre.geometry().size;
+        let voulue = (f64::from(taille.w), f64::from(taille.h));
+        match suivie.place {
+            None if montre && !taille.is_empty() => {
+                if suivie.a_part() {
+                    self.monde.ouvrir_flottante(numero, voulue);
+                } else {
+                    self.monde.ouvrir(numero, self.souris_dans_l_ecran());
+                }
+                self.arranger();
+            }
+            Some(_) if !montre => {
+                self.monde.fermer(numero);
+                self.arranger();
+            }
+            Some(place)
+                if place.etat == Etat::Flottante
+                    && !suivie.imposee
+                    && place.boite.size != taille =>
+            {
+                self.monde.mesurer(numero, voulue);
+                self.arranger();
+            }
+            _ => {}
+        }
+    }
+
+    /// Oublie une fenêtre détruite.
+    pub fn oublier(&mut self, surface: &WlSurface) {
+        let Some(rang) = self
+            .fenetres
+            .iter()
+            .position(|f| f.surface() == Some(surface))
+        else {
+            return;
+        };
+        let suivie = self.fenetres.remove(rang);
+        self.espace.unmap_elem(&suivie.fenetre);
+        self.monde.fermer(suivie.numero);
+        self.arranger();
+    }
+
+    /// Met tout en accord avec le plan : places, clavier et vue.
+    pub fn arranger(&mut self) {
+        self.poser();
+        let active = self.active().map(|suivie| suivie.fenetre.clone());
+        let surface = self.active().and_then(|suivie| suivie.surface().cloned());
+        for suivie in &self.fenetres {
+            suivie
+                .fenetre
+                .set_activated(Some(&suivie.fenetre) == active.as_ref());
+            if let Some(toplevel) = suivie.fenetre.toplevel()
+                && toplevel.is_initial_configure_sent()
+            {
+                toplevel.send_pending_configure();
+            }
+        }
+        if let Some(clavier) = self.siege.get_keyboard()
+            && clavier.current_focus() != surface
+        {
+            clavier.set_focus(self, surface, smithay::utils::SERIAL_COUNTER.next_serial());
+        }
+        let but = self.origine();
+        if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
+            self.camera[0].cible = but.x;
+            self.camera[1].cible = but.y;
+            self.derniere_image = None;
+        }
+        self.redessiner();
+    }
+
+    /// Pose les fenêtres là où le plan les veut.
+    pub fn poser(&mut self) {
+        let vue = PointDuPlan {
+            x: self.camera[0].position.round(),
+            y: self.camera[1].position.round(),
+        };
+        let poses = self.monde.poses(vue);
+        let active = self.monde.active();
+        let bord = self.bordure();
+        let teintes = self.reglages.fenetres.clone();
+        for suivie in &mut self.fenetres {
+            if suivie.place.is_some() && poses.iter().all(|p| p.pose.fenetre != suivie.numero) {
+                suivie.place = None;
+                self.espace.unmap_elem(&suivie.fenetre);
+            }
+        }
+        // De la plus basse à la plus haute : l'ordre où on les pose est celui
+        // de la pile.
+        for posee in &poses {
+            let pose = &posee.pose;
+            let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == pose.fenetre) else {
+                continue;
+            };
+            let place = Place {
+                boite: rectangle(&pose.boite),
+                etat: pose.etat,
+                cachee: pose.cachee,
+            };
+            let avant = suivie.place.replace(place);
+            if avant.map(|p| (p.boite.size, p.etat)) != Some((place.boite.size, place.etat)) {
+                if avant.is_some_and(|avant| avant.etat != place.etat) {
+                    // Elle flotte à la taille qu'on lui choisit.
+                    suivie.imposee = true;
+                }
+                let libre = place.etat == Etat::Flottante && !suivie.imposee;
+                suivie.dire(place.etat, (!libre).then_some(place.boite.size));
+            }
+            let teinte = if Some(suivie.numero) == active {
+                teintes.active
+            } else {
+                teintes.inactive
+            };
+            suivie.cadre.peindre(place.boite, bord, teinte);
+            if place.cachee {
+                self.espace.unmap_elem(&suivie.fenetre);
+            } else {
+                self.espace
+                    .map_element(suivie.fenetre.clone(), place.boite.loc, false);
+            }
+        }
+    }
+
+    pub fn bordure(&self) -> i32 {
+        self.monde.regles().bordure.round() as i32
+    }
+
+    /// Le coin de l'écran actif sur le plan : là où la vue se pose.
+    pub fn origine(&self) -> PointDuPlan {
+        self.monde.plan().origine(self.case())
+    }
+
+    /// La case de l'écran actif.
+    pub fn case(&self) -> Case {
+        self.monde.case(self.monde.actif()).unwrap_or_default()
+    }
+
+    /// Fait flotter l'active, ou la range. Une fenêtre qui n'a jamais flotté
+    /// prend une taille confortable, pas celle de sa tuile.
+    pub fn flotter(&mut self) {
+        let plan = self.monde.plan();
+        let taille = ((plan.largeur * 0.6).round(), (plan.hauteur * 0.65).round());
+        self.monde.flotter(taille, self.souris_dans_l_ecran());
+        self.arranger();
+    }
+
+    /// Agrandit l'active d'un pas dans ce sens.
+    pub fn agrandir(&mut self, sens: Sens) {
+        const PAS: f64 = 40.0;
+        let delta = match sens {
+            Sens::Gauche => (-PAS, 0.0),
+            Sens::Droite => (PAS, 0.0),
+            Sens::Haut => (0.0, -PAS),
+            Sens::Bas => (0.0, PAS),
+        };
+        if let Some(active) = self.monde.active()
+            && let Some(suivie) = self.par_numero(active)
+        {
+            suivie.imposee = true;
+        }
+        self.monde.redimensionner(delta, None);
+        self.arranger();
+    }
+
+    /// Un client demande à couvrir l'écran, ou à ne plus le faire.
+    pub fn couvrir(&mut self, surface: &WlSurface, plein: Option<Plein>) {
+        if let Some(suivie) = self.suivie(surface) {
+            self.monde.couvrir(suivie.numero, plein);
+            self.arranger();
+        }
+    }
+
+    pub fn visibles(&self) -> impl Iterator<Item = (&Suivie, Place)> {
+        visibles(&self.espace, &self.fenetres)
+    }
+
+    /// Ce que la souris touche en ce point du plan : une fenêtre, et la surface
+    /// qui reçoit le geste, avec sa position. Hors de sa place, une fenêtre ne
+    /// reçoit rien ; ses menus, si.
+    pub fn dessous(&self, point: Point<f64, Logical>) -> Option<Dessous> {
+        let bord = self.bordure();
+        self.visibles().find_map(|(suivie, place)| {
+            let origine = place.boite.loc - suivie.fenetre.geometry().loc;
+            let relatif = point - origine.to_f64();
+            let sous = |sorte| suivie.fenetre.surface_under(relatif, sorte);
+            let dans = place.boite.to_f64().contains(point);
+            let surface =
+                sous(WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE).or_else(|| {
+                    dans.then(|| sous(WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE))
+                        .flatten()
+                });
+            let mut avec_bord = place.boite;
+            avec_bord.loc -= (bord, bord).into();
+            avec_bord.size += (2 * bord, 2 * bord).into();
+            (surface.is_some() || avec_bord.to_f64().contains(point)).then(|| Dessous {
+                numero: suivie.numero,
+                surface: surface.map(|(surface, d)| (surface, (d + origine).to_f64())),
+            })
+        })
+    }
+
+    /// Vrai si la première configuration de cette fenêtre reste à envoyer.
+    pub fn attend_une_place(&self, surface: &WlSurface) -> bool {
+        self.suivie(surface).is_some()
+            && !with_states(surface, |etats| {
+                let donnees = etats.data_map.get::<XdgToplevelSurfaceData>()?;
+                Some(donnees.lock().ok()?.initial_configure_sent)
+            })
+            .unwrap_or(true)
+    }
+}
+
+/// Ce qui se trouve sous un point.
+pub struct Dessous {
+    pub numero: Numero,
+    pub surface: Option<(WlSurface, Point<f64, Logical>)>,
+}

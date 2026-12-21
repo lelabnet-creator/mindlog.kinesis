@@ -5,8 +5,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use kinesis_core::Case;
-use kinesis_ipc::{Demande, Etat, Fenetre, Reponse};
+use kinesis_core::{Case, Plein};
+use kinesis_ipc::{Demande, Etat, EtatFenetre, Fenetre, Reponse};
 use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::{
@@ -99,7 +99,7 @@ impl Kinesis {
             Demande::Etat => Reponse::Etat(self.etat()),
             Demande::Lancer(commande) => fait(self.lancer(&commande)),
             Demande::Ecran { colonne, ligne } => {
-                self.aller(Case { colonne, ligne });
+                self.visiter(Case { colonne, ligne });
                 Reponse::Fait
             }
             Demande::Touche { code, enfoncee } => {
@@ -143,10 +143,11 @@ impl Kinesis {
             .get_keyboard()
             .and_then(|clavier| clavier.current_focus());
         let fenetres = self
-            .espace
-            .elements()
-            .filter_map(|fenetre| {
-                let surface = fenetre.toplevel()?.wl_surface().clone();
+            .fenetres
+            .iter()
+            .filter_map(|suivie| {
+                let place = suivie.place?;
+                let surface = suivie.surface()?.clone();
                 let (application, titre) = with_states(&surface, |etats| {
                     let donnees = etats
                         .data_map
@@ -155,20 +156,26 @@ impl Kinesis {
                         .ok()?;
                     Some((donnees.app_id.clone(), donnees.title.clone()))
                 })?;
-                let position = self.espace.element_location(fenetre)?;
-                let taille = fenetre.geometry().size;
                 Some(Fenetre {
                     application: application.unwrap_or_default(),
                     titre: titre.unwrap_or_default(),
-                    position: position.into(),
-                    taille: taille.into(),
+                    position: place.boite.loc.into(),
+                    taille: place.boite.size.into(),
+                    ecran: self.monde.ou(suivie.numero),
+                    etat: match place.etat {
+                        kinesis_core::Etat::Rangee => EtatFenetre::Rangee,
+                        kinesis_core::Etat::Flottante => EtatFenetre::Flottante,
+                        kinesis_core::Etat::Pleine(Plein::Entier) => EtatFenetre::PleinEcran,
+                        kinesis_core::Etat::Pleine(Plein::Maximise) => EtatFenetre::Maximisee,
+                    },
                     active: clavier.as_ref() == Some(&surface),
                 })
             })
             .collect();
         Etat {
             camera: (self.camera[0].position, self.camera[1].position),
-            ecran: (self.case.colonne, self.case.ligne),
+            ecran: (self.case().colonne, self.case().ligne),
+            numero: self.monde.actif(),
             en_mouvement: self.en_mouvement(),
             images: self.images,
             fenetres,

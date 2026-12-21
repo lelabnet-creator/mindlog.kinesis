@@ -6,20 +6,25 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
+use kinesis_core::{Etat, Plein};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Kind;
-use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
+use smithay::backend::renderer::element::surface::{
+    WaylandSurfaceRenderElement, render_elements_from_surface_tree,
+};
+use smithay::backend::renderer::element::utils::CropRenderElement;
 use smithay::backend::renderer::gles::element::PixelShaderElement;
 use smithay::backend::renderer::gles::{
     GlesRenderer, GlesTexture, Uniform, UniformName, UniformType,
 };
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
-use smithay::desktop::space::{SpaceRenderElements, space_render_elements};
-use smithay::output::Output;
-use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
+use smithay::desktop::{PopupManager, Space, Window};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::etat::Kinesis;
+use crate::fenetres::{Cadre, Place, Suivie, visibles};
 use crate::{curseur, reglages};
 
 /// Ce qu'on voit si le fond venait à manquer.
@@ -27,7 +32,9 @@ const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
 
 smithay::backend::renderer::element::render_elements! {
     Element<=GlesRenderer>;
-    Fenetre=SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
+    Menu=WaylandSurfaceRenderElement<GlesRenderer>,
+    Fenetre=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Bordure=SolidColorRenderElement,
     Fond=PixelShaderElement,
     Curseur=curseur::Element,
 }
@@ -116,7 +123,10 @@ impl Kinesis {
     fn cadrer(&mut self) {
         let vue = self.vue();
         self.espace.map_output(&self.sortie, vue);
-        let plan = self.plan();
+        if self.monde.epingle() {
+            self.poser();
+        }
+        let plan = self.monde.plan();
         let echelle = self.sortie.current_scale().fractional_scale();
         self.fond.suivre(
             vue,
@@ -134,12 +144,19 @@ impl Kinesis {
 
         // L'image entière à chaque fois : la session réelle (DRM) tiendra l'âge de
         // ses tampons.
-        let (espace, sortie, fond, suivi) =
-            (&self.espace, &self.sortie, &self.fond, &mut self.degats);
+        let scene = Scene {
+            espace: &self.espace,
+            fenetres: &self.fenetres,
+            fond: &self.fond,
+            vue: self.vue(),
+            bord: self.bordure(),
+            echelle: self.sortie.current_scale().fractional_scale(),
+        };
+        let suivi = &mut self.degats;
         let curseur = &mut self.curseur;
-        let echelle = sortie.current_scale().fractional_scale();
+        let echelle = scene.echelle;
         let change = self.surface.dessiner(|moteur, tampon| {
-            let mut elements = elements(moteur, espace, sortie, fond)?;
+            let mut elements = scene.elements(moteur);
             if let Some(curseur) = curseur {
                 let dessus = curseur.elements(moteur, echelle)?;
                 elements.splice(0..0, dessus.into_iter().map(Element::from));
@@ -159,6 +176,8 @@ impl Kinesis {
         }
         if en_route {
             self.redessiner();
+        } else {
+            self.recaler_la_souris();
         }
         Ok(())
     }
@@ -174,9 +193,17 @@ impl Kinesis {
         let echelle = self.sortie.current_scale().fractional_scale();
         let tampon_taille = (taille.w, taille.h).into();
 
+        let scene = Scene {
+            espace: &self.espace,
+            fenetres: &self.fenetres,
+            fond: &self.fond,
+            vue: self.vue(),
+            bord: self.bordure(),
+            echelle,
+        };
         let moteur = self.surface.moteur();
         let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, tampon_taille)?;
-        let elements = elements(moteur, &self.espace, &self.sortie, &self.fond)?;
+        let elements = scene.elements(moteur);
         let mut suivi = OutputDamageTracker::new(taille, echelle, Transform::Normal);
         let pixels = {
             let mut tampon = moteur.bind(&mut texture)?;
@@ -194,20 +221,93 @@ impl Kinesis {
     }
 }
 
-/// Ce qui compose l'image, du plus proche au plus lointain.
-fn elements(
-    moteur: &mut GlesRenderer,
-    espace: &smithay::desktop::Space<smithay::desktop::Window>,
-    sortie: &Output,
-    fond: &Fond,
-) -> Result<Vec<Element>> {
-    let fenetres =
-        space_render_elements(moteur, [espace], sortie, 1.0).context("sortie sans mode")?;
-    Ok(fenetres
-        .into_iter()
-        .map(Element::from)
-        .chain([Element::from(fond.element.clone())])
-        .collect())
+/// Ce qu'il y a à dessiner, vu d'ici.
+struct Scene<'a> {
+    espace: &'a Space<Window>,
+    fenetres: &'a [Suivie],
+    fond: &'a Fond,
+    vue: Point<i32, Logical>,
+    bord: i32,
+    echelle: f64,
+}
+
+impl Scene<'_> {
+    /// Ce qui compose l'image, du plus proche au plus lointain.
+    fn elements(&self, moteur: &mut GlesRenderer) -> Vec<Element> {
+        let mut elements = Vec::new();
+        for (suivie, place) in visibles(self.espace, self.fenetres) {
+            self.fenetre(moteur, suivie, place, &mut elements);
+        }
+        elements.push(Element::from(self.fond.element.clone()));
+        elements
+    }
+
+    fn fenetre(
+        &self,
+        moteur: &mut GlesRenderer,
+        suivie: &Suivie,
+        place: Place,
+        elements: &mut Vec<Element>,
+    ) {
+        let Some(surface) = suivie.surface() else {
+            return;
+        };
+        let echelle = Scale::from(self.echelle);
+        // Deux tuiles voisines s'arrondissent au même pixel.
+        let au_pixel = |rect: Rectangle<i32, Logical>| {
+            let debut = (rect.loc - self.vue).to_physical_precise_round(echelle);
+            let fin: Point<i32, Physical> =
+                (rect.loc + rect.size - self.vue).to_physical_precise_round(echelle);
+            Rectangle::<i32, Physical>::from_extremities(debut, fin)
+        };
+        let boite = au_pixel(place.boite);
+        // L'ombre qu'un client dessine lui-même déborde de sa géométrie.
+        let marge: Point<i32, Logical> = suivie.fenetre.geometry().loc;
+        let origine = boite.loc - marge.to_physical_precise_round(echelle);
+
+        for (menu, decalage) in PopupManager::popups_for_surface(surface) {
+            let decalage =
+                (marge + decalage - menu.geometry().loc).to_physical_precise_round(echelle);
+            elements.extend(render_elements_from_surface_tree::<_, Element>(
+                moteur,
+                menu.wl_surface(),
+                origine + decalage,
+                echelle,
+                1.0,
+                Kind::Unspecified,
+            ));
+        }
+        // Un client plus grand que sa tuile ne déborde pas sur ses voisines.
+        let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                moteur,
+                surface,
+                origine,
+                echelle,
+                1.0,
+                Kind::Unspecified,
+            );
+        elements.extend(
+            arbre
+                .into_iter()
+                .filter_map(|element| CropRenderElement::from_element(element, echelle, boite))
+                .map(Element::from),
+        );
+        if self.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
+            return;
+        }
+        let places = Cadre::places(place.boite, self.bord);
+        for (cote, place) in suivie.cadre.cotes.iter().zip(places) {
+            let place = au_pixel(place);
+            elements.push(Element::from(SolidColorRenderElement::from_buffer(
+                cote,
+                place.loc,
+                echelle,
+                1.0,
+                Kind::Unspecified,
+            )));
+        }
+    }
 }
 
 fn ecrire_png(fichier: &Path, largeur: u32, hauteur: u32, mut pixels: Vec<u8>) -> Result<()> {

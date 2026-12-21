@@ -160,6 +160,13 @@ impl Monde {
         Some(numero)
     }
 
+    /// Va à l'écran de cette case, et le crée si elle est libre.
+    pub fn visiter(&mut self, case: Case) {
+        if let Some(numero) = self.a(case).or_else(|| self.creer(case)) {
+            self.aller(numero);
+        }
+    }
+
     /// Change un écran de case, à la demande de l'utilisateur. Si la case est
     /// prise, les deux écrans échangent la leur.
     pub fn deplacer_ecran(&mut self, numero: Numero, vers: Case) {
@@ -181,7 +188,8 @@ impl Monde {
     }
 
     /// L'écran voisin dans ce sens : le plus proche sur la même ligne ou
-    /// colonne, trous sautés, ou à défaut le moins de travers.
+    /// colonne, ou à défaut le moins de travers. Les trous et les écrans vides
+    /// sont sautés : un écran vide garde sa case, on y va par son numéro.
     #[must_use]
     pub fn voisin(&self, sens: Sens) -> Option<Numero> {
         let ici = self.case(self.actif)?;
@@ -197,6 +205,7 @@ impl Monde {
             (avance > 0).then_some((travers.abs(), avance, travers))
         };
         self.ecrans()
+            .filter(|e| !e.2.vide())
             .filter_map(|(numero, case, _)| Some((mesurer(case)?, numero)))
             .min()
             .map(|(_, numero)| numero)
@@ -325,6 +334,12 @@ impl Monde {
         }
     }
 
+    /// Vrai s'il y a des fenêtres à faire suivre quand la vue bouge.
+    #[must_use]
+    pub fn epingle(&self) -> bool {
+        !self.epinglees.is_empty()
+    }
+
     #[must_use]
     pub fn epinglee(&self, fenetre: Fenetre) -> bool {
         self.epinglees.iter().any(|(f, _)| *f == fenetre)
@@ -348,6 +363,33 @@ impl Monde {
 
     pub fn remplir(&mut self, plein: Plein) {
         self.courant().0.remplir(plein);
+    }
+
+    /// Couvre son écran avec cette fenêtre, ou cesse si `plein` est absent.
+    pub fn couvrir(&mut self, fenetre: Fenetre, plein: Option<Plein>) {
+        for lieu in self.lieux.values_mut() {
+            lieu.ecran.couvrir(fenetre, plein);
+        }
+    }
+
+    /// Suit la taille qu'une flottante s'est donnée.
+    pub fn mesurer(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
+        for lieu in self.lieux.values_mut() {
+            lieu.ecran.mesurer(fenetre, (l, h));
+        }
+        if let Some((_, boite)) = self.epinglees.iter_mut().find(|(f, _)| *f == fenetre) {
+            *boite = Rect::autour(boite.milieu(), l, h);
+        }
+    }
+
+    /// La place qu'aurait cette fenêtre si elle s'ouvrait maintenant.
+    #[must_use]
+    pub fn prevoir(&self, fenetre: Fenetre, souris: Point) -> Option<Rect> {
+        let mut essai = self.ecran(self.actif)?.clone();
+        essai.ouvrir(fenetre, souris, &self.regles);
+        let poses = essai.poses(&self.regles);
+        let pose = poses.iter().find(|pose| pose.fenetre == fenetre)?;
+        Some(pose.boite)
     }
 
     pub fn centrer(&mut self) {

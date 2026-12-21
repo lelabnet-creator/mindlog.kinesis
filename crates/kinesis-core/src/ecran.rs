@@ -378,6 +378,23 @@ impl Ecran {
         }
     }
 
+    /// Couvre l'écran avec une fenêtre, ou cesse si `plein` est absent.
+    pub(crate) fn couvrir(&mut self, fenetre: Fenetre, plein: Option<Plein>) {
+        match plein {
+            Some(plein) if self.contient(fenetre) => self.pleine = Some((fenetre, plein)),
+            _ => {
+                self.pleine.take_if(|(f, _)| *f == fenetre);
+            }
+        }
+    }
+
+    /// Suit la taille qu'une flottante s'est donnée, sans bouger son milieu.
+    pub(crate) fn mesurer(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
+        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == fenetre) {
+            *boite = Rect::autour(boite.milieu(), l, h);
+        }
+    }
+
     /// Remet une flottante au milieu de l'écran.
     pub fn centrer(&mut self) {
         let active = self.active();

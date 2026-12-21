@@ -7,6 +7,7 @@ mod curseur;
 mod ecran;
 mod entrees;
 mod etat;
+mod fenetres;
 mod hote;
 mod partage;
 mod peripheriques;
@@ -133,8 +134,8 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     };
     let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface)?;
     if let Some(mut acces) = acces {
-        let milieu = kinesis.taille_vue().to_f64().downscale(2.0).to_point();
-        kinesis.curseur = Some(curseur::Curseur::new(milieu));
+        kinesis.curseur = Some(curseur::Curseur::new(kinesis.souris_ou_milieu()));
+        kinesis.souris = Some(kinesis.souris_ou_milieu());
         peripheriques::ecouter(&boucle.handle(), &mut acces)?;
         kinesis.acces = Some(acces);
     }

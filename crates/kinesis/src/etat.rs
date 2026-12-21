@@ -7,19 +7,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use kinesis_core::{Case, Plan, Point as PointDuPlan};
+use kinesis_core::{Case, Marges, Monde, Plan, Point as PointDuPlan};
 use kinesis_motion::Ressort;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::desktop::{PopupManager, Space, Window, WindowSurfaceType};
+use smithay::desktop::{PopupManager, Space, Window};
 use smithay::input::{Seat, SeatState, keyboard::XkbConfig};
 use smithay::output::Output;
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic,
 };
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
-use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
@@ -34,6 +33,7 @@ use smithay::wayland::viewporter::ViewporterState;
 use tracing::{info, warn};
 
 use crate::curseur::Curseur;
+use crate::fenetres::Suivie;
 use crate::reglages::Reglages;
 use crate::rendu::Fond;
 use crate::session::Acces;
@@ -68,14 +68,20 @@ pub struct Kinesis {
 
     // L'espace.
     pub reglages: Reglages,
+    /// Les écrans virtuels et leurs fenêtres : lui seul décide des places.
+    pub monde: Monde,
+    pub fenetres: Vec<Suivie>,
+    /// Le dernier numéro donné à une fenêtre.
+    pub prochain: u64,
+    /// Les fenêtres visibles, là où elles sont, de la plus basse à la plus haute.
     pub espace: Space<Window>,
-    /// Fenêtres qui n'ont encore rien montré : leur taille n'est pas connue.
-    pub a_centrer: Vec<Window>,
     pub menus: PopupManager,
-    pub case: Case,
     pub camera: [Ressort; 2],
     pub derniere_image: Option<Instant>,
     pub glisse: Option<Glisse>,
+    /// Où est la souris sur la vue : elle y reste quand la vue bouge. Absente
+    /// tant qu'aucune n'est entrée.
+    pub souris: Option<Point<f64, Logical>>,
     /// Le curseur, si c'est à nous de le dessiner.
     pub curseur: Option<Curseur>,
 
@@ -120,6 +126,10 @@ impl Kinesis {
 
         let mut espace = Space::default();
         espace.map_output(&sortie, (0, 0));
+        let vue = espace.output_geometry(&sortie).map(|vue| vue.size);
+        let vue = vue.unwrap_or_default();
+        let plan = plan(vue, &reglages);
+        let monde = Monde::new(plan, reglages.fenetres.regles());
 
         let socket_wayland = ecouter(boucle, affichage)?;
         let dossier = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR absent")?;
@@ -140,13 +150,15 @@ impl Kinesis {
             fond,
             images: 0,
             espace,
-            a_centrer: Vec::new(),
+            monde,
+            fenetres: Vec::new(),
+            prochain: 0,
             menus: PopupManager::default(),
-            case: Case::default(),
             reglages,
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,
+            souris: None,
             curseur: None,
             compositeur: CompositorState::new_v6::<Self>(&poignee),
             xdg: XdgShellState::new::<Self>(&poignee),
@@ -198,14 +210,18 @@ impl Kinesis {
             .map_or_else(|| (1, 1).into(), |vue| vue.size)
     }
 
-    /// Le plan : une case a la taille de la vue.
-    pub fn plan(&self) -> Plan {
-        let taille = self.taille_vue();
-        Plan {
-            largeur: f64::from(taille.w),
-            hauteur: f64::from(taille.h),
-            ecart: self.reglages.espace.ecart,
-        }
+    /// La souris sur la vue, au milieu à défaut.
+    pub fn souris_ou_milieu(&self) -> Point<f64, Logical> {
+        self.souris
+            .unwrap_or_else(|| self.taille_vue().to_f64().downscale(2.0).to_point())
+    }
+
+    /// Refait la place après un changement de taille ou de réglages.
+    pub fn mesurer(&mut self) {
+        let plan = plan(self.taille_vue(), &self.reglages);
+        let regles = self.reglages.fenetres.regles();
+        self.monde.regler(plan, Marges::default(), regles);
+        self.arranger();
     }
 
     /// Le coin haut gauche de la vue sur le plan, au pixel : une vue posée
@@ -225,17 +241,14 @@ impl Kinesis {
             ressort.raideur = self.reglages.mouvement.raideur;
         }
         self.fond.oublier();
-        self.aller(self.case);
+        self.mesurer();
     }
 
-    /// Mène la vue à un écran, en glissant depuis là où elle est.
-    pub fn aller(&mut self, case: Case) {
-        self.case = case;
-        let but = self.plan().origine(case);
-        self.camera[0].cible = but.x;
-        self.camera[1].cible = but.y;
+    /// Mène la vue à l'écran de cette case, en glissant depuis là où elle est.
+    pub fn visiter(&mut self, case: Case) {
+        self.monde.visiter(case);
         self.derniere_image = None;
-        self.redessiner();
+        self.arranger();
     }
 
     /// Relâche la vue : elle rejoint l'écran vers lequel son élan la porte.
@@ -248,7 +261,7 @@ impl Kinesis {
         };
         self.camera[0].vitesse = vitesse.0;
         self.camera[1].vitesse = vitesse.1;
-        self.aller(self.plan().plus_proche(vise));
+        self.visiter(self.monde.plan().plus_proche(vise));
     }
 
     /// Avance l'animation de la vue. Vrai s'il reste du chemin.
@@ -277,84 +290,14 @@ impl Kinesis {
                 .iter()
                 .any(|ressort| ressort.position != ressort.cible)
     }
+}
 
-    /// Propose sa taille à une nouvelle fenêtre et la pose sur l'écran courant.
-    pub fn placer(&mut self, fenetre: Window) {
-        let taille = self.taille_vue();
-        let place: Size<i32, Logical> = (taille.w * 6 / 10, taille.h * 65 / 100).into();
-        if let Some(surface) = fenetre.toplevel() {
-            surface.with_pending_state(|etat| etat.size = Some(place));
-        }
-        let position = self.centre(place, &fenetre);
-        self.espace.map_element(fenetre.clone(), position, true);
-        self.a_centrer.push(fenetre);
-    }
-
-    /// Recentre une fenêtre à sa première image : beaucoup de dialogues
-    /// choisissent leur propre taille.
-    pub fn centrer(&mut self, fenetre: &Window) {
-        let taille = fenetre.geometry().size;
-        if taille.is_empty() {
-            return;
-        }
-        let Some(rang) = self.a_centrer.iter().position(|autre| autre == fenetre) else {
-            return;
-        };
-        self.a_centrer.swap_remove(rang);
-        let position = self.centre(taille, fenetre);
-        self.espace.relocate_element(fenetre, position);
-    }
-
-    /// Le milieu de l'écran courant pour une fenêtre de cette taille, décalé
-    /// de celles qui s'y trouvent déjà.
-    fn centre(&self, place: Size<i32, Logical>, fenetre: &Window) -> Point<i32, Logical> {
-        let taille = self.taille_vue();
-        let origine = self.plan().origine(self.case);
-        let ecran = Rectangle::new((origine.x as i32, origine.y as i32).into(), taille);
-        let deja = self.espace.elements().filter(|autre| {
-            *autre != fenetre
-                && self
-                    .espace
-                    .element_location(autre)
-                    .is_some_and(|position| ecran.contains(position))
-        });
-        let decalage = (deja.count() as i32 % 6) * 36;
-        ecran.loc
-            + Point::from((
-                (taille.w - place.w) / 2 + decalage,
-                (taille.h - place.h) / 2 + decalage,
-            ))
-    }
-
-    /// Donne le clavier à une fenêtre, ou à aucune.
-    pub fn activer(&mut self, fenetre: Option<&Window>) {
-        let surface = fenetre
-            .and_then(Window::toplevel)
-            .map(|surface| surface.wl_surface().clone());
-        for autre in self.espace.elements() {
-            autre.set_activated(Some(autre) == fenetre);
-            if let Some(surface) = autre.toplevel() {
-                surface.send_pending_configure();
-            }
-        }
-        if let Some(fenetre) = fenetre {
-            self.espace.raise_element(fenetre, true);
-        }
-        if let Some(clavier) = self.siege.get_keyboard() {
-            clavier.set_focus(self, surface, smithay::utils::SERIAL_COUNTER.next_serial());
-        }
-        self.redessiner();
-    }
-
-    /// La surface sous un point du plan, et sa position.
-    pub fn surface_sous(
-        &self,
-        point: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let (fenetre, position) = self.espace.element_under(point)?;
-        fenetre
-            .surface_under(point - position.to_f64(), WindowSurfaceType::ALL)
-            .map(|(surface, decalage)| (surface, (decalage + position).to_f64()))
+/// Une case a la taille de la vue.
+fn plan(vue: Size<i32, Logical>, reglages: &Reglages) -> Plan {
+    Plan {
+        largeur: f64::from(vue.w),
+        hauteur: f64::from(vue.h),
+        ecart: reglages.espace.ecart,
     }
 }
 

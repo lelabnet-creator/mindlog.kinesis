@@ -67,12 +67,44 @@ impl Banc {
         }
     }
 
-    /// Ouvre une fenêtre d'essai et attend qu'elle soit placée.
+    /// Ouvre une fenêtre rangée en tuile, qui prend la taille qu'on lui donne.
+    pub fn tuile(&self, nom: &str) -> Fenetre {
+        let socket = self.dossier.join("wayland-1");
+        let fenetre = Fenetre::ouvrir(&socket, nom, Taille::Suivie(400, 300)).unwrap();
+        attendre("la tuile est affichée", || {
+            self.etat().fenetres.iter().any(|f| f.application == nom)
+        });
+        fenetre
+    }
+
+    /// Joue un raccourci : `Alt`, puis ces touches.
+    pub fn alt(&self, touches: &[u32]) {
+        let raccourci = [&[56], touches].concat();
+        assert_eq!(self.demander(&Demande::Touches(raccourci)), Reponse::Fait);
+    }
+
+    /// La place d'une fenêtre : position, puis taille.
+    pub fn place(&self, nom: &str) -> [i32; 4] {
+        let etat = self.etat();
+        let fenetre = etat.fenetres.iter().find(|f| f.application == nom);
+        let f = fenetre.unwrap_or_else(|| panic!("pas de fenêtre « {nom} »"));
+        [f.position.0, f.position.1, f.taille.0, f.taille.1]
+    }
+
+    pub fn active(&self) -> Option<String> {
+        let fenetres = self.etat().fenetres;
+        fenetres
+            .into_iter()
+            .find(|f| f.active)
+            .map(|f| f.application)
+    }
+
+    /// Ouvre une fenêtre flottante de cette taille et attend qu'elle soit là.
     pub fn fenetre(&self, nom: &str, taille: (i32, i32)) -> Fenetre {
         let fenetre = Fenetre::ouvrir(
             &self.dossier.join("wayland-1"),
             nom,
-            Taille::Fixe(taille.0, taille.1),
+            Taille::Bornee(taille.0, taille.1),
         )
         .unwrap();
         attendre("la fenêtre est affichée", || {

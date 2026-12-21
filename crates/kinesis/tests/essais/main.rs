@@ -3,5 +3,6 @@
 mod applications;
 mod banc;
 mod espace;
+mod navigation;
 mod oracle;
 mod rangement;

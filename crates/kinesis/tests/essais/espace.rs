@@ -25,11 +25,11 @@ fn une_fenetre_s_ouvre_centree_et_active() {
 }
 
 #[test]
-fn les_fleches_menent_a_l_ecran_voisin() {
+fn un_chiffre_mene_a_son_ecran() {
     let banc = Banc::new();
     let _fenetre = banc.fenetre("essai", (400, 300));
-    // Alt + droite.
-    banc.demander(&Demande::Touches(vec![56, 106]));
+    // Alt + 2 : l'écran n'existe pas encore, il se crée à droite.
+    banc.alt(&[3]);
     assert!(banc.etat().en_mouvement);
     attendre("la vue est arrivée", || !banc.etat().en_mouvement);
     let etat = banc.etat();
@@ -150,14 +150,7 @@ fn un_clic_active_la_fenetre() {
     let banc = Banc::new();
     let _dessous = banc.fenetre("dessous", (600, 400));
     let _dessus = banc.fenetre("dessus", (200, 100));
-    let active = || {
-        let fenetres = banc.etat().fenetres;
-        fenetres
-            .into_iter()
-            .find(|f| f.active)
-            .map(|f| f.application)
-    };
-    assert_eq!(active().as_deref(), Some("dessus"));
+    assert_eq!(banc.active().as_deref(), Some("dessus"));
     // Un point que seule la grande fenêtre couvre.
     for bouton in [None, Some(true), Some(false)] {
         banc.demander(&Demande::Souris {
@@ -166,7 +159,7 @@ fn un_clic_active_la_fenetre() {
             bouton,
         });
     }
-    assert_eq!(active().as_deref(), Some("dessous"));
+    assert_eq!(banc.active().as_deref(), Some("dessous"));
 }
 
 #[test]

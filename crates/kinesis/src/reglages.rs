@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use kinesis_core::tuiles::{self, Regles};
 use serde::{Deserialize, Deserializer};
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -25,6 +26,7 @@ const DEFAUT: &str = include_str!("../../../reglages.toml");
 pub struct Reglages {
     pub mouvement: Mouvement,
     pub espace: Espace,
+    pub fenetres: Fenetres,
     pub fond: Fond,
 }
 
@@ -41,6 +43,44 @@ pub struct Mouvement {
 pub struct Espace {
     #[serde(deserialize_with = "positif")]
     pub ecart: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fenetres {
+    pub rangement: Rangement,
+    pub bordure: u8,
+    pub entre: u8,
+    pub autour: u8,
+    pub active: Couleur,
+    pub inactive: Couleur,
+}
+
+/// Le nom d'un rangement, comme dans la configuration d'Hyprland.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Rangement {
+    Dwindle,
+    Master,
+}
+
+impl Fenetres {
+    /// Les règles de rangement. Le sens d'un partage est gardé : sans cela, le
+    /// changer à la main n'aurait pas d'effet.
+    pub fn regles(&self) -> Regles {
+        let mut regles = Regles {
+            rangement: match self.rangement {
+                Rangement::Dwindle => tuiles::Rangement::Dwindle,
+                Rangement::Master => tuiles::Rangement::Maitre,
+            },
+            bordure: self.bordure.into(),
+            entre: f64::from(self.entre).into(),
+            autour: f64::from(self.autour).into(),
+            ..Regles::default()
+        };
+        regles.dwindle.garder_sens = true;
+        regles
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

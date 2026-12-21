@@ -23,8 +23,10 @@ const EPAISSEUR: i32 = 4;
 /// Qui décide de la taille de la fenêtre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taille {
-    /// La fenêtre garde la sienne.
+    /// La fenêtre garde la sienne, sans prévenir.
     Fixe(i32, i32),
+    /// Elle annonce n'en avoir qu'une : elle flotte, comme un dialogue.
+    Bornee(i32, i32),
     /// Elle prend celle qu'on lui donne ; celle-ci à défaut.
     Suivie(i32, i32),
 }
@@ -52,6 +54,10 @@ impl Fenetre {
         let toplevel = xdg.get_toplevel(&poignee, ());
         toplevel.set_app_id(nom.into());
         toplevel.set_title(nom.into());
+        if let Taille::Bornee(largeur, hauteur) = taille {
+            toplevel.set_min_size(largeur, hauteur);
+            toplevel.set_max_size(largeur, hauteur);
+        }
         surface.commit();
 
         let mut client = Client {
@@ -110,7 +116,7 @@ impl Client {
 
     fn voulue(&self) -> (i32, i32) {
         match self.taille {
-            Taille::Fixe(largeur, hauteur) => (largeur, hauteur),
+            Taille::Fixe(largeur, hauteur) | Taille::Bornee(largeur, hauteur) => (largeur, hauteur),
             Taille::Suivie(largeur, hauteur) => {
                 let ou = |proposee, defaut| if proposee > 0 { proposee } else { defaut };
                 (ou(self.proposee.0, largeur), ou(self.proposee.1, hauteur))

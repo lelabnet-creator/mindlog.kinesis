@@ -52,8 +52,11 @@ fn derouler(
         }
         println!("  Hyprland : {}", places(&etape.etat["fenetres"]));
         match action {
-            Action::Ouvrir(nom) => {
-                let voulue = Taille::Suivie(400, 300);
+            Action::Ouvrir(nom) | Action::OuvrirFixe(nom) => {
+                let voulue = match action {
+                    Action::OuvrirFixe(_) => Taille::Fixe(400, 300),
+                    _ => Taille::Suivie(400, 300),
+                };
                 let fenetre =
                     Fenetre::ouvrir(&bac.dossier().join("session/wayland-1"), nom, voulue)?;
                 fenetres.insert(nom, fenetre);

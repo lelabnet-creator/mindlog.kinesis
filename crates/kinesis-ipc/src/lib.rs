@@ -59,6 +59,8 @@ pub struct Etat {
     pub camera: (f64, f64),
     /// L'écran virtuel visé : (colonne, ligne).
     pub ecran: (i32, i32),
+    /// Son numéro.
+    pub numero: u32,
     /// Vrai pendant un déplacement.
     pub en_mouvement: bool,
     /// Nombre d'images rendues depuis le démarrage.
@@ -73,7 +75,20 @@ pub struct Fenetre {
     pub titre: String,
     pub position: (i32, i32),
     pub taille: (i32, i32),
+    /// Le numéro de son écran ; aucun si elle est épinglée à la vue.
+    pub ecran: Option<u32>,
+    pub etat: EtatFenetre,
     pub active: bool,
+}
+
+/// Comment une fenêtre tient sa place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EtatFenetre {
+    Rangee,
+    Flottante,
+    PleinEcran,
+    Maximisee,
 }
 
 /// Envoie une demande et attend sa réponse.

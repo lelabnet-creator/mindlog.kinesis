@@ -148,9 +148,9 @@ fn kinesis_est_la_session() {
 
     for enfoncee in [true, false] {
         machine.touche("alt", enfoncee).unwrap();
-        machine.touche("right", enfoncee).unwrap();
+        machine.touche("2", enfoncee).unwrap();
     }
-    attendre(&machine, "l'écran de droite", || {
+    attendre(&machine, "l'écran 2", || {
         etat(&machine).ecran == (1, 0) && !etat(&machine).en_mouvement
     });
 
@@ -216,9 +216,9 @@ fn logind_prete_l_ecran_a_un_simple_utilisateur() {
         // Le clavier aussi est revenu.
         for enfoncee in [true, false] {
             machine.touche("alt", enfoncee).unwrap();
-            machine.touche("left", enfoncee).unwrap();
+            machine.touche("1", enfoncee).unwrap();
         }
-        attendre(&machine, "l'écran de gauche", || {
+        attendre(&machine, "l'écran 1", || {
             etat(&machine).ecran == (0, 0) && !etat(&machine).en_mouvement
         });
     }

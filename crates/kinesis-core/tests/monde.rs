@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kinesis_core::tuiles::Regles;
-use kinesis_core::{Case, Fenetre, Marges, Monde, Numero, Plan, Plein, Point, Sens};
+use kinesis_core::{Case, Fenetre, Marges, Monde, Numero, Plan, Plein, Point, Rect, Sens};
 
 const PLAN: Plan = Plan {
     largeur: 1280.0,
@@ -116,7 +116,28 @@ fn trois_ecrans() -> Monde {
     assert_eq!(monde.creer(case(2, 0)), Some(2));
     assert_eq!(monde.creer(case(1, 1)), Some(3));
     assert_eq!(monde.creer(case(2, 0)), None);
+    // Un écran vide n'est pas un voisin : chacun a sa fenêtre.
+    for numero in 1..=3 {
+        monde.aller(numero);
+        monde.ouvrir(Fenetre(100 + u64::from(numero)), MILIEU);
+    }
+    monde.aller(1);
     monde
+}
+
+fn place(monde: &Monde, fenetre: u64, vue: Point) -> Rect {
+    let poses = monde.poses(vue);
+    let posee = poses.iter().find(|p| p.pose.fenetre == Fenetre(fenetre));
+    posee.unwrap().pose.boite
+}
+
+#[test]
+fn un_ecran_vide_garde_sa_case_sans_etre_un_voisin() {
+    let mut monde = trois_ecrans();
+    monde.fermer(Fenetre(102));
+    assert_eq!(monde.voisin(Sens::Droite), Some(3));
+    monde.aller(2);
+    assert_eq!(monde.case(2), Some(case(2, 0)));
 }
 
 #[test]
@@ -139,6 +160,7 @@ fn les_fleches_passent_de_fenetre_en_fenetre_puis_a_l_ecran_voisin() {
     // Deux fenêtres côte à côte dans le premier écran, deux dans le second.
     for (numero, fenetres) in [(1, [1, 2]), (2, [3, 4])] {
         monde.aller(numero);
+        monde.fermer(Fenetre(100 + u64::from(numero)));
         for fenetre in fenetres {
             monde.ouvrir(Fenetre(fenetre), MILIEU);
         }
@@ -171,7 +193,7 @@ fn une_fenetre_au_bord_passe_dans_l_ecran_voisin() {
         monde.deplacer(Sens::Droite);
         assert_eq!(monde.ou(Fenetre(1)), Some(2), "flotte : {flotte}");
         assert_eq!((monde.actif(), monde.active()), (2, Some(Fenetre(1))));
-        let entree = monde.poses(Point::default())[0].pose.boite.x;
+        let entree = place(&monde, 1, Point::default()).x;
         assert!(entree - PLAN.origine(case(2, 0)).x < 25.0);
     }
 }
@@ -180,7 +202,7 @@ fn une_fenetre_au_bord_passe_dans_l_ecran_voisin() {
 fn une_epinglee_suit_la_vue_et_revient_ou_on_la_voit() {
     let mut monde = trois_ecrans();
     monde.ouvrir_flottante(Fenetre(9), (300.0, 200.0));
-    let avant = monde.poses(Point::default())[0].pose.boite;
+    let avant = place(&monde, 9, Point::default());
     monde.epingler();
     assert_eq!(monde.active(), Some(Fenetre(9)));
     assert_eq!(
@@ -189,11 +211,11 @@ fn une_epinglee_suit_la_vue_et_revient_ou_on_la_voit() {
     );
     monde.aller(2);
     let vue = PLAN.origine(case(2, 0));
-    assert_eq!(monde.poses(vue)[0].pose.boite, avant.decale(vue.x, vue.y));
+    assert_eq!(place(&monde, 9, vue), avant.decale(vue.x, vue.y));
     monde.activer(Fenetre(9));
     monde.epingler();
     assert_eq!(monde.ou(Fenetre(9)), Some(2));
-    assert_eq!(monde.poses(vue)[0].pose.boite, avant.decale(vue.x, vue.y));
+    assert_eq!(place(&monde, 9, vue), avant.decale(vue.x, vue.y));
 }
 
 #[test]
@@ -205,6 +227,8 @@ fn deplacer_un_ecran_echange_les_cases_prises() {
         (Some(case(2, 0)), Some(case(0, 0)))
     );
     assert!(!monde.retirer_ecran(1), "l'écran actif ne se retire pas");
+    assert!(!monde.retirer_ecran(3), "un écran occupé non plus");
+    monde.fermer(Fenetre(103));
     assert!(monde.retirer_ecran(3));
     assert_eq!(monde.a(case(1, 1)), None);
 }

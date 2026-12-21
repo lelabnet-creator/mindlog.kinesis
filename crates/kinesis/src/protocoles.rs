@@ -3,6 +3,7 @@
 //! Structure reprise de `smallvil`, l'exemple minimal de Smithay (MIT, voir
 //! CREDITS.md).
 
+use kinesis_core::Plein;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
@@ -12,7 +13,7 @@ use smithay::input::pointer::{CursorImageStatus, Focus};
 use smithay::input::tablet::TabletSeatHandler;
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface};
+use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::{Client as ClientWayland, Resource};
 use smithay::utils::Serial;
 use smithay::wayland::buffer::BufferHandler;
@@ -29,7 +30,7 @@ use smithay::wayland::selection::data_device::{
 };
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 
@@ -55,10 +56,7 @@ impl CompositorHandler for Kinesis {
             while let Some(parent) = get_parent(&racine) {
                 racine = parent;
             }
-            if let Some(fenetre) = self.fenetre_de(&racine).cloned() {
-                fenetre.on_commit();
-                self.centrer(&fenetre);
-            }
+            self.suivre(&racine);
         }
         self.configurer(surface);
         self.redessiner();
@@ -66,35 +64,10 @@ impl CompositorHandler for Kinesis {
 }
 
 impl Kinesis {
-    fn fenetre_de(&self, surface: &WlSurface) -> Option<&Window> {
-        self.espace.elements().find(|fenetre| {
-            fenetre
-                .toplevel()
-                .is_some_and(|toplevel| toplevel.wl_surface() == surface)
-        })
-    }
-
     /// Envoie leur première configuration aux fenêtres et aux menus.
     fn configurer(&mut self, surface: &WlSurface) {
-        if let Some(toplevel) = self
-            .fenetre_de(surface)
-            .and_then(|fenetre| fenetre.toplevel())
-        {
-            let faite = with_states(surface, |etats| {
-                etats
-                    .data_map
-                    .get::<XdgToplevelSurfaceData>()
-                    .and_then(|donnees| {
-                        donnees
-                            .lock()
-                            .ok()
-                            .map(|donnees| donnees.initial_configure_sent)
-                    })
-                    .unwrap_or(true)
-            });
-            if !faite {
-                toplevel.send_configure();
-            }
+        if self.attend_une_place(surface) {
+            self.proposer(surface);
         }
         self.menus.commit(surface);
         if let Some(PopupKind::Xdg(menu)) = self.menus.find_popup(surface)
@@ -111,21 +84,24 @@ impl Kinesis {
         let Ok(racine) = find_popup_root_surface(&sorte) else {
             return;
         };
-        let Some(fenetre) = self.fenetre_de(&racine) else {
-            return;
-        };
-        let (Some(mut cible), Some(cadre)) = (
-            self.espace.output_geometry(&self.sortie),
-            self.espace.element_geometry(fenetre),
-        ) else {
+        let place = self.suivie(&racine).and_then(|suivie| suivie.place);
+        let (Some(mut cible), Some(place)) = (self.espace.output_geometry(&self.sortie), place)
+        else {
             return;
         };
         // Le calcul se fait par rapport au parent du menu.
         cible.loc -= get_popup_toplevel_coords(&sorte);
-        cible.loc -= cadre.loc;
+        cible.loc -= place.boite.loc;
         menu.with_pending_state(|etat| {
             etat.geometry = etat.positioner.get_unconstrained_geometry(cible)
         });
+    }
+}
+
+/// Le protocole veut une réponse à chaque demande d'état, même sans changement.
+fn repondre(surface: &ToplevelSurface) {
+    if surface.is_initial_configure_sent() {
+        surface.send_configure();
     }
 }
 
@@ -135,19 +111,31 @@ impl XdgShellHandler for Kinesis {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let fenetre = Window::new_wayland_window(surface);
-        self.placer(fenetre.clone());
-        self.activer(Some(&fenetre));
+        self.accueillir(Window::new_wayland_window(surface));
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        if let Some(fenetre) = self.fenetre_de(surface.wl_surface()).cloned() {
-            self.espace.unmap_elem(&fenetre);
-            self.a_centrer.retain(|autre| *autre != fenetre);
-        }
-        // Le clavier passe à la fenêtre du dessus.
-        let suivante = self.espace.elements().next_back().cloned();
-        self.activer(suivante.as_ref());
+        self.oublier(surface.wl_surface());
+    }
+
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<WlOutput>) {
+        self.couvrir(surface.wl_surface(), Some(Plein::Entier));
+        repondre(&surface);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.couvrir(surface.wl_surface(), None);
+        repondre(&surface);
+    }
+
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        self.couvrir(surface.wl_surface(), Some(Plein::Maximise));
+        repondre(&surface);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        self.couvrir(surface.wl_surface(), None);
+        repondre(&surface);
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
