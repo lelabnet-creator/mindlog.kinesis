@@ -1,6 +1,6 @@
 # Reprise de Kinesis
 
-**Current Task** : lot 2, branche `lot-2` ; IPC-1 (MLG-776) est fait, rien n'est en cours. La suite est confiée à zcode.
+**Current Task** : lot 2, branche `lot-2` ; IPC-2 (MLG-777) et PRO-1 (MLG-779) sont faits, rien n'est en cours. La suite : STO-1 à 3 (MLG-773 à 775), IPC-3 (MLG-778), HYP-1 (MLG-780).
 
 **Key Decisions**
 - Compatibilité prouvée contre un vrai Hyprland 0.57.2 isolé (`kinesis_banc::Oracle`), pas contre sa documentation.
@@ -8,6 +8,6 @@
 - Fichiers temporaires dans `/run/media/jacques/EXTERN16T/tmp`, jamais `/tmp`.
 
 **Next Steps**
-- Lire `docs/BOUCLE.md` (section « Reprise », file du lot 2, écarts notés au journal).
-- MLG-777 (IPC-2, événements), puis PRO-1, STO-1 à 3, IPC-3 et HYP-1.
+- Lire `docs/BOUCLE.md` (section « Reprise », file du lot 2, écarts au journal).
+- STO-1 : stockage Turso dans `kinesis-base`, schéma typé, migrations ; STO-2 et STO-3 derrière.
 - S'arrêter à la fin du lot 2 : le lot 3 attend l'utilisateur.
