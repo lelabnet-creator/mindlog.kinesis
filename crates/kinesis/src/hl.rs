@@ -58,6 +58,13 @@ pub enum Action {
     /// Tant que le bouton est tenu : déplacer la fenêtre, tirer son coin, ou
     /// faire glisser la vue.
     Prendre(Prise),
+    /// Fait ce geste, qui ne vaut que pour l'active, sur une autre fenêtre.
+    Sur(Cible, Box<Action>),
+    /// Retourne à la fenêtre active d'avant.
+    Revenir,
+    /// Donne ce nom à un écran, ou ce numéro.
+    Nommer(Lieu, String),
+    Renumeroter(Lieu, u32),
     Fermer(Cible),
     /// Arrête son programme par ce signal.
     Signaler(Cible, i32),
@@ -109,14 +116,16 @@ impl Bascule {
 }
 
 /// Une fenêtre désignée.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cible {
     Active,
     Numero(u64),
+    /// La première qui répond à cela : `class:kitty`, `floating`…
+    Choisie(String),
 }
 
 /// Un écran virtuel désigné, comme un espace de travail d'Hyprland.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lieu {
     Numero(u32),
     /// Tant de numéros plus loin, qu'il existe ou non.
@@ -126,6 +135,7 @@ pub enum Lieu {
     Precedent,
     /// Le premier sans fenêtre.
     Vide,
+    Nomme(String),
 }
 
 pub fn faute<T>(message: impl Into<String>) -> Lu<T> {
@@ -183,9 +193,15 @@ fn plein(table: &Valeur) -> Lu<Plein> {
 }
 
 impl Cible {
-    /// L'adresse d'une fenêtre, telle que l'API la donne.
+    /// L'adresse d'une fenêtre, telle que l'API la donne : longue comme celle
+    /// d'un objet, certains programmes comptant ses chiffres.
     pub fn adresse(numero: u64) -> String {
-        format!("0x{numero:x}")
+        format!("0x{:x}", ADRESSES + (numero << 8))
+    }
+
+    fn numero(adresse: &str) -> Option<u64> {
+        let adresse = u64::from_str_radix(adresse, 16).ok()?;
+        Some(adresse.checked_sub(ADRESSES)? >> 8)
     }
 
     fn lire(table: &Valeur) -> Lu<Self> {
@@ -195,31 +211,29 @@ impl Cible {
         }
     }
 
-    fn designee(fenetre: &Valeur) -> Lu<Self> {
+    pub fn designee(fenetre: &Valeur) -> Lu<Self> {
         let designee = fenetre.champ("address").unwrap_or(fenetre);
         let texte = designee.texte().unwrap_or_default();
-        if matches!(texte, "activewindow" | "active") {
+        if matches!(texte, "activewindow" | "active" | "") {
             return Ok(Self::Active);
         }
         let adresse = texte.trim_start_matches("address:").strip_prefix("0x");
-        match adresse.and_then(|a| u64::from_str_radix(a, 16).ok()) {
-            Some(numero) => Ok(Self::Numero(numero)),
-            None => Err(Refus::PlusTard("IPC-1")),
-        }
-    }
-
-    /// Pour les gestes qui ne savent agir que sur l'active.
-    fn active(table: &Valeur) -> Lu<()> {
-        match Self::lire(table)? {
-            Self::Active => Ok(()),
-            Self::Numero(_) => Err(Refus::PlusTard("IPC-1")),
-        }
+        Ok(match adresse {
+            // Inconnue, elle ne désigne personne : aucune ne porte le numéro 0.
+            Some(adresse) => Self::Numero(Self::numero(adresse).unwrap_or(0)),
+            None => Self::Choisie(texte.to_owned()),
+        })
     }
 }
 
+/// D'où partent les adresses des fenêtres.
+const ADRESSES: u64 = 0x5555_0000_0000;
+
 impl Lieu {
     pub fn lire(valeur: &Valeur) -> Lu<Self> {
-        let texte = match valeur.champ("id").unwrap_or(valeur) {
+        let objet = ["id", "addressable_name"];
+        let objet = objet.iter().find_map(|cle| valeur.champ(cle));
+        let texte = match objet.unwrap_or(valeur) {
             Valeur::Entier(numero) => numero.to_string(),
             Valeur::Texte(texte) => texte.clone(),
             _ => return faute("workspace : un numéro ou un nom est attendu"),
@@ -227,7 +241,6 @@ impl Lieu {
         if texte.starts_with("special") {
             return Err(Refus::PlusTard("FEN-3"));
         }
-        // Kinesis n'a pas encore d'écran nommé.
         let ecart = |texte: &str| {
             let signe = texte.starts_with(['+', '-']);
             signe.then(|| texte.parse().ok()).flatten()
@@ -247,8 +260,12 @@ impl Lieu {
             return Ok(Self::Relatif(ecart));
         }
         match texte.parse() {
-            Ok(numero) if numero > 0 => Ok(Self::Numero(numero)),
-            _ => Err(Refus::PlusTard("IPC-1")),
+            Ok(numero) if (1..regles::NOMMES).contains(&numero) => Ok(Self::Numero(numero)),
+            Ok(_) => faute(format!("workspace : « {texte} » n'est pas un numéro")),
+            Err(_) => match texte.strip_prefix("name:").unwrap_or(&texte) {
+                "" => faute("workspace : un nom est attendu"),
+                nom => Ok(Self::Nomme(nom.to_owned())),
+            },
         }
     }
 }
@@ -270,6 +287,30 @@ impl Action {
 
     /// La même, qui dit aussi ce qu'une part de l'action attend encore.
     pub fn lire_et_dire(appel: &Appel, attentes: &mut Attentes) -> Lu<Self> {
+        let action = Self::traduire(appel, attentes)?;
+        let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
+        Ok(match action {
+            Self::Deplacer(_)
+            | Self::Echanger(_)
+            | Self::EchangerLaSuivante(_)
+            | Self::EchangerAvec(_)
+            | Self::Placer { .. }
+            | Self::Redimensionner { .. }
+            | Self::Pseudo(_)
+            | Self::EtatPlein(..)
+            | Self::Lever
+            | Self::Flotter(_)
+            | Self::Couvrir(..)
+            | Self::Epingler(_)
+            | Self::Centrer => match Cible::lire(premier)? {
+                Cible::Active => action,
+                cible => Self::Sur(cible, Box::new(action)),
+            },
+            _ => action,
+        })
+    }
+
+    fn traduire(appel: &Appel, attentes: &mut Attentes) -> Lu<Self> {
         let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
         let texte = || match premier {
             Valeur::Texte(texte) => Ok(texte.clone()),
@@ -310,7 +351,8 @@ impl Action {
                     .iter()
                     .any(|n| premier.champ(n).is_some())
                 {
-                    return Err(Refus::PlusTard("IPC-1"));
+                    // Aucune fenêtre n'est encore urgente (PRO-1).
+                    Self::Revenir
                 } else {
                     return faute(
                         "un de ces champs est attendu : direction, workspace, monitor, window, \
@@ -323,7 +365,6 @@ impl Action {
             "window.resize" if appel.arguments.is_empty() => Self::Prendre(Prise::Coin),
             "window.resize" => match coordonnees() {
                 Some((x, y)) => {
-                    Cible::active(premier)?;
                     let relatif = vrai(premier, "relative") == Some(true);
                     Self::Redimensionner { x, y, relatif }
                 }
@@ -332,7 +373,6 @@ impl Action {
             },
             "window.move" => {
                 if let Some(sens) = sens(premier)? {
-                    Cible::active(premier)?;
                     Self::Deplacer(sens)
                 } else if let Some(lieu) = premier.champ("workspace") {
                     Self::Envoyer {
@@ -341,7 +381,6 @@ impl Action {
                         suivre: vrai(premier, "follow") != Some(false),
                     }
                 } else if let Some((x, y)) = coordonnees() {
-                    Cible::active(premier)?;
                     let relatif = vrai(premier, "relative") == Some(true);
                     Self::Placer { x, y, relatif }
                 } else if premier.champ("monitor").is_some() {
@@ -407,12 +446,8 @@ impl Action {
                 let effet = regles::propriete(prop, valeur)?;
                 Self::Regler(Cible::lire(premier)?, prop.to_owned(), effet)
             }
-            "window.pseudo" => {
-                Cible::active(premier)?;
-                Self::Pseudo(bascule(premier))
-            }
+            "window.pseudo" => Self::Pseudo(bascule(premier)),
             "window.fullscreen_state" => {
-                Cible::active(premier)?;
                 let etat = |nom| nombre(premier.champ(nom)).filter(|n| (0.0..=3.0).contains(n));
                 let (Some(montre), Some(dit)) = (etat("internal"), etat("client")) else {
                     return faute("internal et client sont attendus, de 0 à 3");
@@ -424,21 +459,26 @@ impl Action {
                 Self::EtatPlein(montre as u8, dit as u8, bascule)
             }
             "window.bring_to_top" => Self::Lever,
-            "window.fullscreen" => {
-                Cible::active(premier)?;
-                Self::Couvrir(plein(premier)?, bascule(premier))
-            }
-            "window.float" => {
-                Cible::active(premier)?;
-                Self::Flotter(bascule(premier))
-            }
-            "window.pin" => {
-                Cible::active(premier)?;
-                Self::Epingler(bascule(premier))
-            }
-            "window.center" => {
-                Cible::active(premier)?;
-                Self::Centrer
+            "window.fullscreen" => Self::Couvrir(plein(premier)?, bascule(premier)),
+            "window.float" => Self::Flotter(bascule(premier)),
+            "window.pin" => Self::Epingler(bascule(premier)),
+            "window.center" => Self::Centrer,
+            "workspace.rename" | "workspace.change_id" => {
+                let Some(lieu) = premier.champ("workspace") else {
+                    return faute("workspace est attendu");
+                };
+                let lieu = Lieu::lire(lieu)?;
+                if nom == "workspace.rename" {
+                    let nom = premier.champ("name").and_then(Valeur::texte);
+                    Self::Nommer(lieu, nom.unwrap_or_default().to_owned())
+                } else {
+                    match nombre(premier.champ("id")) {
+                        Some(numero) if numero >= 1.0 && numero < f64::from(regles::NOMMES) => {
+                            Self::Renumeroter(lieu, numero as u32)
+                        }
+                        _ => return faute("un numéro d'au moins 1 est attendu"),
+                    }
+                }
             }
             _ => return Err(Refus::PlusTard(ticket(nom, ACTIONS))),
         })
@@ -456,7 +496,6 @@ const ACTIONS: &[(&str, &str)] = &[
     ("workspace.toggle_special", "FEN-3"),
     ("workspace.swap_monitors", "AFF-2"),
     ("workspace.move", "AFF-2"),
-    ("workspace", "IPC-1"),
     ("window.deny_from_group", "FEN-3"),
     ("window", "PAR-1"),
     ("cursor", "ENT-1"),
@@ -485,7 +524,6 @@ pub fn ticket_d_appel(nom: &str) -> &'static str {
             ("hl.clear_crashed", "SEC-1"),
             ("hl.notification", "HYP-1"),
             ("hl.layout", "RAN-2"),
-            ("hl.get_", "IPC-1"),
         ],
     )
 }
@@ -690,6 +728,20 @@ pub fn reglage(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)>> {
     Ok(Some((reglage, json)))
 }
 
+/// L'inverse de [`reglage`] : ce qu'il aurait fallu écrire dans `hl.config`.
+pub fn rendre_un_reglage(cle: &str, valeur: &Valeur) -> Valeur {
+    let passage = REGLAGES.iter().find(|(nom, ..)| *nom == cle).map(|r| r.2);
+    match (passage, valeur) {
+        (Some(Passage::Cote), _) => match valeur.texte() {
+            Some("avant") => 1.into(),
+            Some("apres") => 2.into(),
+            _ => 0.into(),
+        },
+        (Some(Passage::Suivi), Valeur::Logique(suit)) => i64::from(*suit).into(),
+        _ => valeur.clone(),
+    }
+}
+
 /// La valeur d'une clé de `hl.config`, si Kinesis la règle.
 pub fn reglage_de(cle: &str) -> Option<&'static str> {
     REGLAGES.iter().find(|(nom, ..)| *nom == cle).map(|r| r.1)
@@ -799,11 +851,12 @@ mod tests {
             ("previous", Ok(Lieu::Precedent)),
             ("empty", Ok(Lieu::Vide)),
             ("special:magic", Err(Refus::PlusTard("FEN-3"))),
-            ("name:web", Err(Refus::PlusTard("IPC-1"))),
-            ("0", Err(Refus::PlusTard("IPC-1"))),
+            ("name:web", Ok(Lieu::Nomme("web".into()))),
+            ("web", Ok(Lieu::Nomme("web".into()))),
         ] {
             assert_eq!(Lieu::lire(&ecrit.into()), lu, "{ecrit}");
         }
+        assert!(Lieu::lire(&"0".into()).is_err());
     }
 
     /// Une clé traduite est une clé d'Hyprland, et mène à un vrai réglage.

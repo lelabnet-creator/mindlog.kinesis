@@ -157,6 +157,11 @@ impl Suivie {
         (classe.unwrap_or_default(), titre.unwrap_or_default())
     }
 
+    /// Ce qui la désigne toute sa vie, en hexadécimal.
+    pub fn identite(&self) -> String {
+        format!("{:x}", 0x1800_0000 + self.numero.0 - 1)
+    }
+
     /// L'état qu'on dit au client : 1 maximisé, 2 en plein écran, 3 les deux.
     pub fn dit(&self, etat: Etat) -> u8 {
         let feint = self.feint.filter(|(quand, _)| *quand == etat);
@@ -323,6 +328,7 @@ impl Kinesis {
         let (rangees, flottantes) = nombres(false);
         EcranVu {
             numero,
+            nom: self.nom_d_ecran(numero).map(str::to_owned),
             rangees,
             flottantes,
             visibles: nombres(true),
@@ -439,10 +445,10 @@ impl Kinesis {
     }
 
     /// L'écran où s'ouvrira cette fenêtre, et s'il faut rester ici.
-    fn destination(&self, jugement: &Jugement) -> (u32, bool) {
+    fn destination(&mut self, jugement: &Jugement) -> (u32, bool) {
         let ici = self.monde.actif();
-        let (la, silencieux) = match jugement.ecran {
-            Some((lieu, silencieux)) => (self.numero_de(lieu), silencieux),
+        let (la, silencieux) = match &jugement.ecran {
+            Some((lieu, silencieux)) => (self.numero_de(lieu), *silencieux),
             None => (ici, false),
         };
         let muette = jugement.sans_activation || jugement.sans_clavier;
@@ -470,8 +476,8 @@ impl Kinesis {
         let jugement = self.juger(&self.fenetres[rang]);
         self.fenetres[rang].jugement = jugement.clone();
 
-        let suivie = &self.fenetres[rang];
         let (ecran, _) = self.destination(&jugement);
+        let suivie = &self.fenetres[rang];
         let souris = self.souris_dans_l_ecran();
         // Sa propre taille n'est pas encore connue.
         let calcul = |paire: &Option<regles::Paire>| self.calculer(paire.as_ref()?, None);
@@ -563,9 +569,9 @@ impl Kinesis {
     /// Ouvre une fenêtre qui vient de se montrer, comme ses règles le veulent.
     fn ouvrir(&mut self, rang: usize, voulue: (f64, f64)) {
         let jugement = self.juger(&self.fenetres[rang]);
+        let (ecran, ailleurs) = self.destination(&jugement);
         let suivie = &self.fenetres[rang];
         let numero = suivie.numero;
-        let (ecran, ailleurs) = self.destination(&jugement);
         let parent = suivie.parent().filter(|_| jugement.ecran.is_none());
         let parent = parent.and_then(|parent| Some(self.suivie(&parent)?.numero));
         let souris = self.souris_dans_l_ecran();
@@ -653,6 +659,7 @@ impl Kinesis {
         suivie.pseudo = jugement.pseudo.then(|| taille.unwrap_or_default());
         suivie.ouverte = Some(Instant::now());
         suivie.jugement = jugement;
+        self.recentes.push(numero);
         self.arranger();
     }
 
@@ -674,6 +681,7 @@ impl Kinesis {
                 }
             }
             Some(_) if !montre => {
+                self.recentes.retain(|recente| *recente != numero);
                 self.monde.fermer(numero);
                 self.arranger();
             }
@@ -701,11 +709,15 @@ impl Kinesis {
         let suivie = self.fenetres.remove(rang);
         self.espace.unmap_elem(&suivie.fenetre);
         self.monde.fermer(suivie.numero);
+        self.recentes.retain(|recente| *recente != suivie.numero);
         self.arranger();
     }
 
     /// Met tout en accord avec le plan : places, clavier et vue.
     pub fn arranger(&mut self) {
+        if self.en_visee {
+            return;
+        }
         let actif = self.monde.actif();
         if actif != self.dernier {
             self.precedent = std::mem::replace(&mut self.dernier, actif);
@@ -727,6 +739,12 @@ impl Kinesis {
             }
         }
         self.accorder_le_clavier();
+        if let Some(active) = self.monde.active()
+            && self.recentes.first() != Some(&active)
+        {
+            self.recentes.retain(|recente| *recente != active);
+            self.recentes.insert(0, active);
+        }
         let but = self.but();
         if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
             self.camera[0].cible = but.x;

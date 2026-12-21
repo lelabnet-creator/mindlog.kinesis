@@ -11,8 +11,10 @@ mod ecran;
 mod entrees;
 mod etat;
 mod fenetres;
+mod fiches;
 mod hl;
 mod hote;
+mod hyprctl;
 mod partage;
 mod peripheriques;
 mod pilotage;
@@ -21,6 +23,7 @@ mod raccourcis;
 mod reglages;
 mod regles;
 mod rendu;
+mod reponses;
 mod session;
 mod sortie;
 mod surface;
@@ -143,10 +146,14 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     if let Some(mut acces) = acces {
         kinesis.curseur = Some(curseur::Curseur::new(kinesis.souris_ou_milieu()));
         kinesis.souris = Some(kinesis.souris_ou_milieu());
-        peripheriques::ecouter(&boucle.handle(), &mut acces)?;
+        kinesis.peripheriques = peripheriques::ecouter(&boucle.handle(), &mut acces)?;
         kinesis.acces = Some(acces);
     }
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
+    match hyprctl::ecouter(&boucle, &kinesis) {
+        Ok(maison) => kinesis.maison = Some(maison),
+        Err(erreur) => tracing::warn!("hyprctl ne répondra pas : {erreur:#}"),
+    }
     configuration::surveiller(&boucle, &mut kinesis)?;
     for programme in &programmes {
         kinesis.lancer(programme, Vec::new())?;

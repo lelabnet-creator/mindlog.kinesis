@@ -3,6 +3,7 @@
 //! Elles se lisent et se jugent comme dans Hyprland : la dernière qui convient
 //! l'emporte, effet par effet, et une règle nommée deux fois se complète.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -168,12 +169,26 @@ pub struct Profil {
 #[derive(Debug, Clone, Default)]
 pub struct EcranVu {
     pub numero: u32,
+    /// Le nom qu'on lui a donné, s'il en a un.
+    pub nom: Option<String>,
     pub rangees: usize,
     pub flottantes: usize,
     /// Rangées, puis flottantes, qu'un plein écran ne cache pas.
     pub visibles: (usize, usize),
     pub plein: Option<Plein>,
     pub moniteur: String,
+}
+
+/// Les écrans qui ont un nom et pas de numéro en reçoivent un à partir d'ici.
+pub const NOMMES: u32 = 1 << 31;
+
+impl EcranVu {
+    fn nom(&self) -> Cow<'_, str> {
+        match &self.nom {
+            Some(nom) => nom.into(),
+            None => self.numero.to_string().into(),
+        }
+    }
 }
 
 /// Les écrans que désigne une règle : `3`, `r[1-3]`, `w[tv1]f[-1]`…
@@ -184,6 +199,11 @@ struct Selecteur(Vec<Condition>);
 enum Condition {
     Jamais,
     Entre(u32, u32),
+    /// Nommé ou non ; puis un nom entier, son début ou sa fin.
+    Nomme(bool),
+    Nom(String),
+    Debut(String),
+    Fin(String),
     /// Tant de fenêtres : les rangées, les flottantes ou les deux, et si seules
     /// comptent les visibles.
     Fenetres(Option<bool>, bool, usize, usize),
@@ -199,9 +219,22 @@ fn plage<T: std::str::FromStr + Copy>(texte: &str) -> Option<(T, T)> {
 }
 
 impl Selecteur {
+    /// `web` ou `name:web`.
+    fn nom(texte: &str) -> Option<&str> {
+        let nom = texte.strip_prefix("name:");
+        nom.or_else(|| {
+            let simple = !texte.contains(['[', ']']) && !texte.starts_with("special");
+            simple.then_some(texte)
+        })
+        .filter(|nom| !nom.is_empty())
+    }
+
     fn lire(texte: &str) -> Self {
         if let Ok(numero) = texte.parse() {
             return Self(vec![Condition::Entre(numero, numero)]);
+        }
+        if let Some(nom) = Self::nom(texte) {
+            return Self(vec![Condition::Nom(nom.to_owned())]);
         }
         let mut conditions = Vec::new();
         let mut reste = texte;
@@ -230,8 +263,14 @@ impl Selecteur {
                         .filter(|_| !genres.contains(['g', 'p']))
                         .map(|(de, a)| Condition::Fenetres(genre, genres.contains('v'), de, a))
                 }
-                // Aucun écran n'est nommé ni spécial, pour l'instant.
-                "s" | "n" if contenu == "false" => continue,
+                "n" => match (contenu, contenu.split_once(':')) {
+                    ("true" | "false", _) => Some(Condition::Nomme(contenu == "true")),
+                    (_, Some(("s", debut))) => Some(Condition::Debut(debut.to_owned())),
+                    (_, Some(("e", fin))) => Some(Condition::Fin(fin.to_owned())),
+                    _ => None,
+                },
+                // Aucun écran n'est spécial, pour l'instant.
+                "s" if contenu == "false" => continue,
                 _ => None,
             };
             conditions.push(condition.unwrap_or(Condition::Jamais));
@@ -243,6 +282,10 @@ impl Selecteur {
         self.0.iter().all(|condition| match condition {
             Condition::Jamais => false,
             Condition::Entre(de, a) => (*de..=*a).contains(&ecran.numero),
+            Condition::Nomme(voulu) => (ecran.numero >= NOMMES) == *voulu,
+            Condition::Nom(nom) => ecran.nom() == *nom,
+            Condition::Debut(debut) => ecran.nom().starts_with(debut),
+            Condition::Fin(fin) => ecran.nom().ends_with(fin),
             Condition::Fenetres(genre, visibles, de, a) => {
                 let (rangees, flottantes) = if *visibles {
                     ecran.visibles
@@ -265,10 +308,11 @@ impl Selecteur {
         })
     }
 
-    /// L'unique écran désigné par son numéro.
-    fn seul(&self) -> Option<u32> {
-        match self.0[..] {
-            [Condition::Entre(de, a)] if de == a => Some(de),
+    /// L'unique écran désigné par son numéro ou son nom.
+    fn seul(&self) -> Option<Lieu> {
+        match &self.0[..] {
+            [Condition::Entre(de, a)] if de == a && *de > 0 => Some(Lieu::Numero(*de)),
+            [Condition::Nom(nom)] => Some(Lieu::Nomme(nom.clone())),
             _ => None,
         }
     }
@@ -276,14 +320,14 @@ impl Selecteur {
 
 /// Un texte attendu : la classe entière doit convenir, pas un morceau.
 #[derive(Debug, Clone)]
-struct Motif {
+pub struct Motif {
     /// Aucune, elle est mal écrite : rien ne lui convient.
     expression: Option<Regex>,
     contraire: bool,
 }
 
 impl Motif {
-    fn lire(texte: &str) -> Self {
+    pub fn lire(texte: &str) -> Self {
         let (contraire, texte) = match texte.strip_prefix("negative:") {
             Some(texte) => (true, texte),
             None => (false, texte),
@@ -298,7 +342,7 @@ impl Motif {
         }
     }
 
-    fn convient(&self, texte: &str) -> bool {
+    pub fn convient(&self, texte: &str) -> bool {
         self.expression
             .as_ref()
             .is_some_and(|e| e.is_match(texte) != self.contraire)
@@ -405,21 +449,25 @@ enum EffetEcran {
     Garder(bool),
     /// Quand on le crée et qu'il est vide.
     Lancer(String),
+    Nommer(String),
 }
 
 #[derive(Debug, Clone)]
-struct RegleEcran {
+pub struct RegleEcran {
     numero: u64,
-    ecrit: String,
-    actif: bool,
+    /// Les écrans, tels que la configuration les a écrits.
+    pub ecrit: String,
+    pub actif: bool,
     selecteur: Selecteur,
     effets: Vec<(String, EffetEcran)>,
+    /// Ce que dit la règle, même ce qui n'a pas encore d'effet.
+    pub dits: Vec<(String, Valeur)>,
 }
 
 #[derive(Debug, Default)]
 pub struct Regles {
     fenetres: Vec<Regle>,
-    ecrans: Vec<RegleEcran>,
+    pub ecrans: Vec<RegleEcran>,
     /// Vrai tant que les fenêtres ouvertes ne les ont pas suivies.
     pub changees: bool,
 }
@@ -535,17 +583,20 @@ impl Regles {
         };
         if ecrit.starts_with("special") {
             attentes.push(("FEN-3", format!("workspace = {ecrit}")));
-        } else if ecrit.starts_with("name:") {
-            attentes.push(("IPC-1", format!("workspace = {ecrit}")));
         }
         let actif = table.champ("enabled").and_then(logique).unwrap_or(true);
         let autres = champs(table)?.into_iter();
         let autres = autres.filter(|(nom, _)| !matches!(*nom, "workspace" | "enabled"));
+        let autres: Vec<_> = autres.collect();
+        let dits = autres.iter();
+        let dits = dits.map(|(nom, v)| ((*nom).to_owned(), (*v).clone()));
+        let dits = dits.collect();
         let effets = trier(autres, effet_d_ecran, &mut attentes)?;
         self.changees = true;
         if let Some(regle) = self.ecrans.iter_mut().find(|r| r.ecrit == ecrit) {
             (regle.numero, regle.actif) = (numero, actif);
             completer(&mut regle.effets, effets);
+            completer(&mut regle.dits, dits);
         } else {
             self.ecrans.push(RegleEcran {
                 numero,
@@ -553,6 +604,7 @@ impl Regles {
                 ecrit,
                 actif,
                 effets,
+                dits,
             });
         }
         Ok(attentes)
@@ -631,7 +683,7 @@ impl Regles {
                 EffetEcran::Decorer(oui) => nu = !oui,
                 EffetEcran::Ranger(rangement) => reglage.rangement = *rangement,
                 EffetEcran::Orienter(sens) => reglage.maitre.orientation = *sens,
-                EffetEcran::Garder(_) | EffetEcran::Lancer(_) => {}
+                EffetEcran::Garder(_) | EffetEcran::Lancer(_) | EffetEcran::Nommer(_) => {}
             }
         }
         if nu {
@@ -651,8 +703,31 @@ impl Regles {
             .last()
     }
 
+    /// Le nom que les règles donnent à l'écran de ce numéro.
+    pub fn nom(&self, numero: u32) -> Option<&str> {
+        let siennes = self.ecrans.iter().filter(|regle| regle.actif);
+        siennes
+            .filter(|regle| regle.selecteur.seul() == Some(Lieu::Numero(numero)))
+            .flat_map(|regle| &regle.effets)
+            .filter_map(|(_, effet)| match effet {
+                EffetEcran::Nommer(nom) => Some(nom.as_str()),
+                _ => None,
+            })
+            .next_back()
+    }
+
+    /// Le numéro de l'écran que les règles appellent ainsi.
+    pub fn nomme(&self, nom: &str) -> Option<u32> {
+        let numeros = self.ecrans.iter().filter_map(|r| r.selecteur.seul());
+        let mut numeros = numeros.filter_map(|lieu| match lieu {
+            Lieu::Numero(numero) => Some(numero),
+            _ => None,
+        });
+        numeros.find(|numero| self.nom(*numero) == Some(nom))
+    }
+
     /// Les écrans qui existent même vides.
-    pub fn permanents(&self) -> impl Iterator<Item = u32> {
+    pub fn permanents(&self) -> impl Iterator<Item = Lieu> {
         let actives = self.ecrans.iter().filter(|regle| regle.actif);
         actives
             .filter(|regle| {
@@ -660,7 +735,6 @@ impl Regles {
                 effets.any(|(_, effet)| *effet == EffetEcran::Garder(true))
             })
             .filter_map(|regle| regle.selecteur.seul())
-            .filter(|numero| *numero > 0)
     }
 }
 
@@ -939,7 +1013,10 @@ fn effet_d_ecran(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             };
         }
         "monitor" => return Err(Refus::PlusTard("AFF-2")),
-        "default_name" => return Err(Refus::PlusTard("IPC-1")),
+        "default_name" => match valeur.texte() {
+            Some(nom) if !nom.is_empty() => EffetEcran::Nommer(nom.to_owned()),
+            _ => return faute("un nom est attendu"),
+        },
         "animation" | "float_gaps" => return Err(Refus::PlusTard("REN-1")),
         _ => return faute("effet inconnu"),
     }))
@@ -1068,6 +1145,7 @@ mod tests {
     fn les_ecrans_designes() {
         let ecran = EcranVu {
             numero: 2,
+            nom: Some("web".into()),
             rangees: 1,
             flottantes: 2,
             visibles: (1, 0),
@@ -1077,6 +1155,12 @@ mod tests {
         for (ecrit, designe) in [
             ("2", true),
             ("3", false),
+            ("web", true),
+            ("name:web", true),
+            ("name:2", false),
+            ("n[s:we]", true),
+            ("n[e:x]", false),
+            ("n[true]", false),
             ("r[1-3]", true),
             ("r[3-4]", false),
             ("w[tv1]", true),

@@ -13,6 +13,11 @@ use crate::hl::Action;
 pub struct Modificateurs(u32);
 
 impl Modificateurs {
+    /// Leur valeur pour Hyprland.
+    pub fn valeur(self) -> u32 {
+        self.0
+    }
+
     fn lire(nom: &str) -> Option<Self> {
         Some(Self(match nom.to_ascii_uppercase().as_str() {
             "SHIFT" => 1,
@@ -63,8 +68,9 @@ pub enum Declencheur {
     Molette(Cran),
     /// Toute touche sans autre raccourci, dans un sous-mode.
     Toutes,
-    /// Un interrupteur, comme le capot : pas encore suivi (ENT-1).
-    Interrupteur,
+    /// Un interrupteur, comme le capot, ou plusieurs touches ensemble : pas
+    /// encore suivi (ENT-1).
+    Jamais,
 }
 
 /// Un cran de molette. Les noms sont ceux d'Hyprland, où `mouse_down` remonte.
@@ -109,6 +115,50 @@ pub struct Raccourci {
     pub options: Options,
     pub sous_mode: String,
     pub actif: bool,
+    /// L'action, telle que la montre `hyprctl binds`.
+    pub geste: String,
+    pub description: Option<String>,
+    /// Ses options, sous les noms et dans l'ordre d'Hyprland.
+    pub marques: Vec<&'static str>,
+}
+
+impl Raccourci {
+    /// Sa dernière touche, comme on l'a écrite.
+    pub fn touche(&self) -> &str {
+        self.ecrit.rsplit('+').next().unwrap_or_default().trim()
+    }
+}
+
+/// Une option de `hl.bind`, et le nom que lui donne `hyprctl binds`.
+const MARQUES: &[(&str, &str)] = &[
+    ("locked", "locked"),
+    ("release", "release"),
+    ("repeating", "repeat"),
+    ("long_press", "long_press"),
+    ("non_consuming", "non_consuming"),
+    ("auto_consuming", "auto_consuming"),
+    ("transparent", "transparent"),
+    ("ignore_mods", "ignore_mods"),
+    ("dont_inhibit", "dont_inhibit"),
+    ("click", "click"),
+    ("drag", "drag"),
+    ("submap_universal", "submap_universal"),
+    ("allow_input_capture", "allow_input_capture"),
+    ("catch_all", "catch_all"),
+    ("mouse", "mouse"),
+];
+
+/// Les marques d'un raccourci, d'après ses options et ce qui le déclenche.
+pub fn marques(options: &Valeur, declencheur: Declencheur) -> Vec<&'static str> {
+    let mise = |nom: &str| options.champ(nom) == Some(&Valeur::Logique(true));
+    // Un clic ou un glissement se juge quand le bouton remonte.
+    let relache = mise("click") || mise("drag");
+    let mises = MARQUES.iter().filter(|(option, _)| match *option {
+        "catch_all" => declencheur == Declencheur::Toutes,
+        "release" => mise("release") || relache,
+        option => mise(option),
+    });
+    mises.map(|(_, marque)| *marque).collect()
 }
 
 /// Une ou plusieurs touches, écrites comme `SUPER + SHIFT + S`.
@@ -143,7 +193,7 @@ fn declencheur(nom: &str) -> Option<Declencheur> {
         return Some(Declencheur::Bouton(numero("mouse:").unwrap_or(0)));
     }
     if nom.starts_with("switch:") {
-        return Some(Declencheur::Interrupteur);
+        return Some(Declencheur::Jamais);
     }
     Some(match nom {
         "mouse_down" => Declencheur::Molette(Cran::Haut),

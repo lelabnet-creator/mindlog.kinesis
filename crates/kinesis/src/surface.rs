@@ -157,6 +157,15 @@ impl Surface {
         }
     }
 
+    /// Où Kinesis dessine, dans les mots d'Hyprland.
+    pub fn nature(&self) -> &'static str {
+        match &self.cible {
+            Cible::Ecran(_) => "drm",
+            Cible::Fenetre(_) => "wayland",
+            Cible::Memoire { .. } => "headless",
+        }
+    }
+
     /// Demande une image.
     pub fn redessiner(&self) {
         if !self.voulue.replace(true) {

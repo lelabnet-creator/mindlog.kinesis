@@ -77,6 +77,10 @@ pub fn cles(table: &Valeur) -> Vec<(String, &Valeur)> {
     trouvees
 }
 
+pub(crate) fn forme_du_reglage(cle: &str) -> Option<&'static str> {
+    REGLAGES.get(cle).copied()
+}
+
 /// La valeur que prend ce réglage, écrite comme on l'attend.
 pub fn lire_un_reglage(cle: &str, valeur: &Valeur) -> Result<Valeur, String> {
     let Some(forme) = REGLAGES.get(cle) else {

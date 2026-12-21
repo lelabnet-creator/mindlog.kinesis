@@ -132,7 +132,7 @@ impl Kinesis {
         }
         let plan = self.monde.plan();
         let (largeur, echelle) = (self.surface.taille().w, self.echelle());
-        if let Some(annonce) = &mut self.annonce {
+        if let Some(annonce) = self.annonce.as_mut().or(self.avis.as_mut()) {
             annonce.dessiner(largeur, echelle);
         }
         self.fond.suivre(
@@ -155,7 +155,11 @@ impl Kinesis {
             espace: &self.espace,
             fenetres: &self.fenetres,
             fond: &self.fond,
-            annonce: self.annonce.as_ref().and_then(Annonce::dessin),
+            annonce: self
+                .annonce
+                .as_ref()
+                .or(self.avis.as_ref())
+                .and_then(Annonce::dessin),
             vue: self.vue_au_pixel(),
             echelle: self.echelle(),
         };
@@ -204,7 +208,11 @@ impl Kinesis {
             espace: &self.espace,
             fenetres: &self.fenetres,
             fond: &self.fond,
-            annonce: self.annonce.as_ref().and_then(Annonce::dessin),
+            annonce: self
+                .annonce
+                .as_ref()
+                .or(self.avis.as_ref())
+                .and_then(Annonce::dessin),
             vue: self.vue_au_pixel(),
             echelle,
         };

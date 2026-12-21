@@ -20,6 +20,9 @@ use crate::{Erreur, NOMS, PRELUDE, PROPRES};
 const LECTURE: Duration = Duration::from_secs(2);
 /// Pour une fonction rejouée : l'affichage l'attend.
 const RAPPEL: Duration = Duration::from_millis(5);
+/// Pour ce que demande `hyprctl eval` : trois images, au pire, et c'est
+/// l'utilisateur qui l'a voulu.
+const EVALUATION: Duration = Duration::from_millis(50);
 /// Au-delà, elle remplit la mémoire.
 const MEMOIRE: usize = 256 << 20;
 /// Ce qu'une fonction rejouée peut ajouter à ce qui est déjà pris.
@@ -49,6 +52,8 @@ pub struct Moteur {
     oublier: Value,
     /// Et pour lister les fichiers lus.
     lus: Value,
+    /// Et pour évaluer un texte.
+    evaluer: Value,
 }
 
 // SAFETY: `Vm` n'est pas `Send` à cause de ses pointeurs, qui mènent tous dans
@@ -70,6 +75,7 @@ impl Moteur {
             rejouer: piece(0),
             oublier: piece(1),
             lus: piece(2),
+            evaluer: piece(3),
             vm,
         };
         Ok(moteur)
@@ -128,6 +134,19 @@ impl Moteur {
         Ok(lire(&mut self.vm, premier(&rendu)))
     }
 
+    /// Exécute ce texte, et rend ce qu'il vaut, écrit par `tostring`. Rien : il
+    /// ne vaut rien.
+    pub fn evaluer(&mut self, texte: &str, hote: &mut dyn Hote) -> Result<Option<String>, Erreur> {
+        let evaluer = self.evaluer;
+        let rendu = self.avec(EVALUATION, hote, |vm| {
+            let texte = Value::Str(vm.intern_str(texte));
+            vm.call_value(evaluer, &[texte])
+        })?;
+        Ok(lire(&mut self.vm, premier(&rendu))
+            .texte()
+            .map(str::to_owned))
+    }
+
     /// Libère une fonction que plus rien ne rappellera.
     pub fn oublier(&mut self, fonction: u64) {
         self.borner(RAPPEL);
@@ -163,7 +182,7 @@ impl Moteur {
     /// Ce que l'exécution qui vient a le droit de prendre.
     fn borner(&mut self, duree: Duration) {
         LIMITE.set(processeur() + duree);
-        let memoire = if duree == RAPPEL {
+        let memoire = if duree != LECTURE {
             MEMOIRE.min(self.vm.memory_used() + MEMOIRE_RAPPEL)
         } else {
             MEMOIRE

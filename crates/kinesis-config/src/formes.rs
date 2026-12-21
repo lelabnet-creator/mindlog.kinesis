@@ -68,35 +68,62 @@ pub fn rangs(valeur: &Valeur) -> Vec<&Valeur> {
         .collect()
 }
 
-pub fn couleur(texte: &str) -> bool {
+/// Une couleur, en `0xAARRVVBB`.
+pub fn argb(texte: &str) -> Option<u32> {
     let hexa = |chiffres: &str, nombre: usize| {
-        chiffres.len() == nombre && chiffres.chars().all(|c| c.is_ascii_hexdigit())
+        let bien = chiffres.len() == nombre && chiffres.chars().all(|c| c.is_ascii_hexdigit());
+        bien.then(|| u32::from_str_radix(chiffres, 16).ok())?
     };
+    // `rrvvbbaa`, l'ordre des pages web.
+    let web = |chiffres| hexa(chiffres, 8).map(|rvba| rvba.rotate_right(8));
+    let pleine = |chiffres| hexa(chiffres, 6).map(|rvb| rvb | 0xff00_0000);
     let dans = |nom: &str| Some(texte.strip_prefix(nom)?.strip_suffix(')')?.trim());
-    let teintes = |morceaux: &[&str]| morceaux.iter().all(|m| m.trim().parse::<u8>().is_ok());
+    let teintes = |morceaux: &[&str]| {
+        let teintes = morceaux.iter().map(|m| m.trim().parse::<u8>().ok());
+        teintes.collect::<Option<Vec<_>>>()
+    };
+    let assembler = |opacite: u8, teintes: &[u8]| {
+        teintes
+            .iter()
+            .fold(u32::from(opacite), |argb, t| argb << 8 | u32::from(*t))
+    };
     if let Some(contenu) = dans("rgba(") {
         let morceaux: Vec<_> = contenu.split(',').collect();
         return match morceaux[..] {
-            [seul] => hexa(seul, 8),
-            [_, _, _, opacite] => teintes(&morceaux[..3]) && opacite.trim().parse::<f64>().is_ok(),
-            _ => false,
+            [seul] => web(seul),
+            [_, _, _, opacite] => {
+                let opacite = opacite.trim().parse::<f64>().ok()?;
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let opacite = (opacite.clamp(0.0, 1.0) * 255.0) as u8;
+                Some(assembler(opacite, &teintes(&morceaux[..3])?))
+            }
+            _ => None,
         };
     }
     if let Some(contenu) = dans("rgb(") {
         let morceaux: Vec<_> = contenu.split(',').collect();
         return match morceaux[..] {
-            [seul] => hexa(seul, 6),
-            [_, _, _] => teintes(&morceaux),
-            _ => false,
+            [seul] => pleine(seul),
+            [_, _, _] => Some(assembler(255, &teintes(&morceaux)?)),
+            _ => None,
         };
     }
     if let Some(chiffres) = texte.strip_prefix("0x") {
-        return u64::from_str_radix(chiffres, 16).is_ok();
+        #[allow(clippy::cast_possible_truncation)]
+        return u64::from_str_radix(chiffres, 16).ok().map(|n| n as u32);
     }
     if let Some(chiffres) = texte.strip_prefix('#') {
-        return [3, 6, 8].iter().any(|nombre| hexa(chiffres, *nombre));
+        return match chiffres.len() {
+            3 => pleine(&chiffres.chars().flat_map(|c| [c, c]).collect::<String>()),
+            6 => pleine(chiffres),
+            _ => web(chiffres),
+        };
     }
-    texte.parse::<u32>().is_ok()
+    texte.parse().ok()
+}
+
+pub fn couleur(texte: &str) -> bool {
+    argb(texte).is_some()
 }
 
 fn degrade(table: &Valeur) -> Lu {
@@ -116,20 +143,26 @@ fn degrade(table: &Valeur) -> Lu {
     }
 }
 
-const GRAISSES: &[&str] = &[
-    "thin",
-    "ultralight",
-    "light",
-    "semilight",
-    "book",
-    "normal",
-    "medium",
-    "semibold",
-    "bold",
-    "ultrabold",
-    "heavy",
-    "ultraheavy",
+const GRAISSES: &[(&str, i64)] = &[
+    ("thin", 100),
+    ("ultralight", 200),
+    ("light", 300),
+    ("semilight", 350),
+    ("book", 380),
+    ("normal", 400),
+    ("medium", 500),
+    ("semibold", 600),
+    ("bold", 700),
+    ("ultrabold", 800),
+    ("heavy", 900),
+    ("ultraheavy", 1000),
 ];
+
+/// La graisse qui porte ce nom, en minuscules.
+pub fn graisse(nom: &str) -> Option<i64> {
+    let connue = GRAISSES.iter().find(|(connu, _)| *connu == nom);
+    connue.map(|(_, graisse)| *graisse)
+}
 
 /// Un mode d'écran : « 1920x1080@60 », « preferred »…
 fn mode(texte: &str) -> bool {
@@ -220,6 +253,10 @@ impl<'a> Forme<'a> {
         Self { genre, suite }
     }
 
+    pub fn genre(&self) -> &'a str {
+        self.genre
+    }
+
     /// La valeur a-t-elle cette forme ? Sinon, dit laquelle est attendue.
     pub fn verifier(&self, valeur: &Valeur) -> Lu {
         let attendu = |quoi: &str| Err(format!("{quoi} est attendu"));
@@ -285,9 +322,7 @@ impl<'a> Forme<'a> {
             },
             "graisse" => match nombre(valeur) {
                 Some(vaut) if vaut >= 0.0 => Ok(()),
-                None if texte(valeur)
-                    .is_some_and(|nom| GRAISSES.contains(&nom.to_lowercase().as_str())) =>
-                {
+                None if texte(valeur).is_some_and(|nom| graisse(&nom.to_lowercase()).is_some()) => {
                     Ok(())
                 }
                 _ => attendue("une graisse, comme 400 ou « bold »,"),

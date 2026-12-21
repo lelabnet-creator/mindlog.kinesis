@@ -1,6 +1,6 @@
 //! L'état du compositeur, et ce qui le fait vivre.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -41,6 +41,8 @@ use crate::configuration::{Configuration, Guet};
 use crate::curseur::Curseur;
 use crate::fenetres::Suivie;
 use crate::hl::Prise;
+use crate::hyprctl::{Echange, Maison};
+use crate::peripheriques::Branche;
 use crate::raccourcis::{Modificateurs, Touche};
 use crate::reglages::Reglages;
 use crate::regles::Effet;
@@ -110,6 +112,19 @@ pub struct Kinesis {
     pub lecture: u64,
     /// Ce qu'il faut dire à l'utilisateur, en haut de la vue.
     pub annonce: Option<Annonce>,
+    /// Ce qu'un programme veut dire, et quand cela s'efface.
+    pub avis: Option<Annonce>,
+    pub fin_de_l_avis: Option<RegistrationToken>,
+    /// Les fautes de la dernière lecture de la configuration.
+    pub fautes: Vec<String>,
+    /// Là où `hyprctl` nous trouve.
+    pub maison: Option<Maison>,
+    /// Les demandes qui attendent la fin d'une relecture.
+    pub en_attente: Vec<Echange>,
+    /// Le prochain clic arrête un programme.
+    pub a_tuer: bool,
+    /// Les claviers et les souris lus par Kinesis.
+    pub peripheriques: Vec<Branche>,
     /// Les écrans virtuels et leurs fenêtres : lui seul décide des places.
     pub monde: Monde,
     pub fenetres: Vec<Suivie>,
@@ -142,6 +157,13 @@ pub struct Kinesis {
     pub molette: Option<Instant>,
     /// L'écran d'où l'on vient, et celui où l'on est.
     pub precedent: u32,
+    /// Les noms donnés aux écrans.
+    pub noms: BTreeMap<u32, String>,
+    /// Les fenêtres affichées, de la dernière active à la plus ancienne.
+    pub recentes: Vec<kinesis_core::Fenetre>,
+    /// Un geste porte sur une autre fenêtre que l'active : rien ne se place
+    /// avant sa fin.
+    pub en_visee: bool,
     /// Les écrans déjà vus : un nouveau, vide, lance ce que veut sa règle.
     pub connus: BTreeSet<u32>,
     pub dernier: u32,
@@ -207,6 +229,9 @@ impl Kinesis {
             programmes: Vec::new(),
             lances: Vec::new(),
             connus: BTreeSet::new(),
+            noms: BTreeMap::new(),
+            recentes: Vec::new(),
+            en_visee: false,
             surface,
             sortie,
             degats,
@@ -222,6 +247,13 @@ impl Kinesis {
             moteur: None,
             lecture: 0,
             annonce: None,
+            avis: None,
+            fin_de_l_avis: None,
+            fautes: Vec::new(),
+            maison: None,
+            en_attente: Vec::new(),
+            a_tuer: false,
+            peripheriques: Vec::new(),
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,
@@ -264,7 +296,8 @@ impl Kinesis {
         let vivants: Vec<_> = self.programmes.iter().map(Child::id).collect();
         self.lances.retain(|(pid, _)| vivants.contains(pid));
         let (programme, arguments) = commande.split_first().context("commande vide")?;
-        let enfant = Command::new(programme)
+        let mut enfant = Command::new(programme);
+        enfant
             .args(arguments)
             .env("XDG_CURRENT_DESKTOP", "kinesis")
             .envs(&self.configuration.environnement)
@@ -273,7 +306,11 @@ impl Kinesis {
             .env("XDG_SESSION_TYPE", "wayland")
             .env_remove("DISPLAY")
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
-            .stdin(Stdio::null())
+            .stdin(Stdio::null());
+        if let Some(maison) = &self.maison {
+            enfant.env("HYPRLAND_INSTANCE_SIGNATURE", maison.signature());
+        }
+        let enfant = enfant
             .spawn()
             .with_context(|| format!("lancement de {programme}"))?;
         info!(programme, pid = enfant.id(), "lancé");

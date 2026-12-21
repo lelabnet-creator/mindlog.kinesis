@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use evdev::{
@@ -22,6 +23,14 @@ use crate::session::Acces;
 /// Un cran de molette, en unités haute définition du noyau, et en pixels.
 const CRAN: f64 = 120.0;
 const PIXELS_PAR_CRAN: f64 = 15.0;
+
+/// Ce qu'on sait d'un clavier ou d'une souris branchés.
+pub struct Branche {
+    pub numero: u64,
+    /// Sans majuscule ni espace, comme Hyprland l'écrit.
+    pub nom: String,
+    pub clavier: bool,
+}
 
 /// Un clavier ou une souris.
 struct Peripherique {
@@ -43,7 +52,7 @@ impl AsFd for Peripherique {
 }
 
 /// Écoute tous les claviers et souris branchés.
-pub fn ecouter(boucle: &LoopHandle<'static, Kinesis>, session: &mut Acces) -> Result<()> {
+pub fn ecouter(boucle: &LoopHandle<'static, Kinesis>, session: &mut Acces) -> Result<Vec<Branche>> {
     let mut chemins: Vec<_> = fs::read_dir("/dev/input")
         .context("aucun périphérique d'entrée")?
         .filter_map(Result::ok)
@@ -54,27 +63,51 @@ pub fn ecouter(boucle: &LoopHandle<'static, Kinesis>, session: &mut Acces) -> Re
         })
         .collect();
     chemins.sort();
+    let mut branches: Vec<Branche> = Vec::new();
     for chemin in chemins {
         let resultat = session
             .ouvrir(&chemin)
             .and_then(|acces| brancher(boucle, acces));
-        if let Err(erreur) = resultat {
-            warn!("{} : {erreur:#}", chemin.display());
+        match resultat {
+            Ok(None) => {}
+            Ok(Some(branche)) => ajouter(&mut branches, branche),
+            Err(erreur) => warn!("{} : {erreur:#}", chemin.display()),
         }
     }
-    Ok(())
+    Ok(branches)
+}
+
+/// Deux appareils semblables n'ont pas le même nom.
+pub fn ajouter(branches: &mut Vec<Branche>, mut branche: Branche) {
+    let porte = |nom: &str| branches.iter().any(|b| b.nom == nom);
+    if porte(&branche.nom) {
+        let numerotes = (1..).map(|rang| format!("{}-{rang}", branche.nom));
+        branche.nom = { numerotes }.find(|nom| !porte(nom)).unwrap_or_default();
+    }
+    branches.push(branche);
 }
 
 /// Écoute un périphérique, s'il est de ceux qu'on comprend.
-pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result<()> {
+pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result<Option<Branche>> {
     let appareil = Device::from_fd(acces)?;
     let touches = appareil.supported_keys();
     let a = |touche| touches.is_some_and(|touches| touches.contains(touche));
     // Un écran tactile n'est pas une souris : il aura ses propres gestes.
     let direct = appareil.properties().contains(PropType::DIRECT);
     if direct || !(a(KeyCode::KEY_A) || a(KeyCode::BTN_LEFT) || a(KeyCode::KEY_POWER)) {
-        return Ok(());
+        return Ok(None);
     }
+    static NUMERO: AtomicU64 = AtomicU64::new(1);
+    let branche = Branche {
+        numero: NUMERO.fetch_add(1, Ordering::Relaxed),
+        nom: appareil
+            .name()
+            .unwrap_or("?")
+            .to_lowercase()
+            .replace(' ', "-"),
+        clavier: !a(KeyCode::BTN_LEFT),
+    };
+    let numero = branche.numero;
     appareil.set_nonblocking(true)?;
     let mut bornes = [None; 2];
     for (axe, information) in appareil.get_absinfo()? {
@@ -99,7 +132,7 @@ pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result
     };
     let source = Generic::new(peripherique, Interest::READ, Mode::Level);
     boucle
-        .insert_source(source, |_, peripherique, kinesis| {
+        .insert_source(source, move |_, peripherique, kinesis| {
             // SAFETY: le descripteur appartient au périphérique, qui n'est ni
             // remplacé ni fermé tant que la source existe.
             #[allow(unsafe_code)]
@@ -111,6 +144,7 @@ pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result
                 }
                 Err(erreur) => {
                     info!("périphérique débranché : {erreur}");
+                    kinesis.peripheriques.retain(|b| b.numero != numero);
                     kinesis.lacher();
                     return Ok(PostAction::Remove);
                 }
@@ -121,7 +155,7 @@ pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result
             Ok(PostAction::Continue)
         })
         .map_err(|erreur| erreur.error)?;
-    Ok(())
+    Ok(Some(branche))
 }
 
 impl Peripherique {

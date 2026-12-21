@@ -1,9 +1,12 @@
 //! Un bandeau en haut de la vue, pour ce que l'utilisateur doit savoir : une
-//! faute dans sa configuration.
+//! faute dans sa configuration, ou ce qu'un programme lui dit par `hyprctl`.
+
+use std::time::Duration;
 
 use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Physical, Point, Transform};
 
 use crate::etat::Kinesis;
@@ -15,11 +18,17 @@ const TEXTE: [u8; 3] = [0xec, 0xed, 0xee];
 /// Au-delà, le texte devient pénible à suivre.
 const COLONNES: usize = 100;
 
+/// Celles du titre et du liseré.
+type Teintes = [[u8; 3]; 2];
+
 /// Une image et sa place sur la vue.
 pub type Dessin = (MemoryRenderBuffer, Point<i32, Physical>);
 
 pub struct Annonce {
+    /// Une ligne au-dessus, dans la même couleur que le liseré.
+    titre: Option<&'static str>,
     texte: String,
+    teintes: Teintes,
     /// L'image et sa place, pour cette largeur de vue et cette échelle.
     dessin: Option<(i32, f64, Dessin)>,
 }
@@ -28,10 +37,43 @@ impl Kinesis {
     /// Montre une faute, ou retire celle qu'on montrait.
     pub fn annoncer(&mut self, texte: Option<String>) {
         self.annonce = texte.map(|texte| Annonce {
+            titre: Some("Configuration ignorée : les derniers réglages valides restent."),
             texte,
+            teintes: [TITRE, LISERE],
             dessin: None,
         });
         self.redessiner();
+    }
+
+    /// Montre ce qu'un programme veut dire, pour un temps ou jusqu'au
+    /// prochain. Une faute de configuration passe devant.
+    pub fn aviser(&mut self, texte: String, teinte: [u8; 3], duree: Option<Duration>) {
+        self.taire_l_avis();
+        self.avis = Some(Annonce {
+            titre: None,
+            texte,
+            teintes: [teinte; 2],
+            dessin: None,
+        });
+        if let Some(duree) = duree {
+            let source = Timer::from_duration(duree);
+            let jeton = self.boucle.insert_source(source, |_, (), kinesis| {
+                kinesis.fin_de_l_avis = None;
+                kinesis.taire_l_avis();
+                TimeoutAction::Drop
+            });
+            self.fin_de_l_avis = jeton.ok();
+        }
+        self.redessiner();
+    }
+
+    pub fn taire_l_avis(&mut self) {
+        if let Some(jeton) = self.fin_de_l_avis.take() {
+            self.boucle.remove(jeton);
+        }
+        if self.avis.take().is_some() {
+            self.redessiner();
+        }
     }
 }
 
@@ -66,13 +108,8 @@ impl Annonce {
         let colonnes = place.clamp(1, COLONNES);
 
         let mut lignes = Vec::new();
-        for (titre, texte) in [
-            (
-                true,
-                "Configuration ignorée : les derniers réglages valides restent.",
-            ),
-            (false, self.texte.as_str()),
-        ] {
+        let titre = self.titre.map(|titre| (true, titre));
+        for (titre, texte) in titre.into_iter().chain([(false, self.texte.as_str())]) {
             lignes.extend(
                 plier(texte, colonnes)
                     .into_iter()
@@ -85,10 +122,11 @@ impl Annonce {
             longueur.unwrap_or(0) * chasse + 2 * marge,
             lignes.len() * interligne + marge,
             hauteur / 8,
+            self.teintes[1],
         );
         for (rang, (titre, ligne)) in lignes.iter().enumerate() {
             let y = marge / 2 + rang * interligne + (interligne - hauteur) / 2;
-            let teinte = if *titre { TITRE } else { TEXTE };
+            let teinte = if *titre { self.teintes[0] } else { TEXTE };
             for (colonne, lettre) in ligne.chars().enumerate() {
                 toile.lettre(marge + colonne * chasse, y, lettre, corps, teinte);
             }
@@ -114,13 +152,13 @@ struct Toile {
 }
 
 impl Toile {
-    fn new(largeur: usize, hauteur: usize, lisere: usize) -> Self {
+    fn new(largeur: usize, hauteur: usize, lisere: usize, teinte: [u8; 3]) -> Self {
         let mut pixels = Vec::with_capacity(largeur * hauteur * 4);
         for y in 0..hauteur {
             for x in 0..largeur {
                 let bord =
                     x < lisere || y < lisere || x + lisere >= largeur || y + lisere >= hauteur;
-                let [r, g, b] = if bord { LISERE } else { FOND };
+                let [r, g, b] = if bord { teinte } else { FOND };
                 pixels.extend_from_slice(&[r, g, b, 255]);
             }
         }

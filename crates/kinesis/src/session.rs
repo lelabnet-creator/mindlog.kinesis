@@ -195,7 +195,11 @@ impl Kinesis {
                     ecran.map_or(Ok(()), crate::ecran::Ecran::reveiller)
                 } else {
                     // Le noyau a coupé l'ancien accès : celui-ci le remplace.
-                    crate::peripheriques::brancher(&self.boucle, acces)
+                    crate::peripheriques::brancher(&self.boucle, acces).map(|branche| {
+                        if let Some(branche) = branche {
+                            crate::peripheriques::ajouter(&mut self.peripheriques, branche);
+                        }
+                    })
                 };
                 if let Err(erreur) = resultat {
                     warn!("{} : {erreur:#}", chemin.display());

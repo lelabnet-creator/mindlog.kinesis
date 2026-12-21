@@ -6,6 +6,7 @@
 mod controle;
 mod formes;
 mod moteur;
+pub mod options;
 mod valeur;
 
 use std::path::PathBuf;

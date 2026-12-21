@@ -424,7 +424,8 @@ fn les_ecrans_permanents_et_ce_qu_ils_lancent() {
     attendre("la commande de l'écran 3", || cree.exists());
     banc.touches(&[60]);
     banc.touches(&[59]);
-    assert_eq!(demander(&banc), "1 3 5");
+    // Quitté vide, l'écran 1 n'est plus compté, comme chez Hyprland.
+    assert_eq!(demander(&banc), "3 5");
     assert_eq!(std::fs::read_to_string(&cree).unwrap(), "x\n");
 }
 

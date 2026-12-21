@@ -1,7 +1,7 @@
 -- Donne `hl` et `kinesis` à une configuration. Chaque appel est remis à `agir`,
 -- qui répond. Reçoit aussi les noms valides, de quoi savoir si l'heure est
 -- passée, et si la configuration peut agir sur la machine. Rend de quoi rejouer
--- une fonction, l'oublier, et lister les fichiers lus.
+-- une fonction, l'oublier, lister les fichiers lus, et évaluer un texte.
 local noms, agir, depassee, vivant = ...
 package.cpath = ""
 
@@ -74,10 +74,24 @@ local methodes = {
     .. "set_font_size set_icon set_paused set_text set_timeout",
 }
 
+-- Ce que dit `tostring` d'un objet d'Hyprland.
+local titres = {
+  ["hl.bind"] = "HL.Keybind", ["hl.on"] = "HL.EventSubscription", ["hl.timer"] = "HL.Timer",
+  ["hl.window_rule"] = "HL.WindowRule", ["hl.workspace_rule"] = "HL.WorkspaceRule",
+  ["hl.layer_rule"] = "HL.LayerRule", ["hl.notification.create"] = "HL.Notification",
+}
+
 local function objet(appel)
   local rendu, meta = {}, {}
   rendus[rendu] = appel
+  local titre = titres[appel.nom]
+  if titre then
+    meta.__name = titre
+    meta.__tostring = function() return ("%s(0x%x)"):format(titre, appel.numero) end
+  end
   if appel.nom:find("%.dsp%.") then
+    meta.__name = "HL.Dispatcher"
+    meta.__tostring = function() return ("HL.Dispatcher(%s)"):format(appel.nom:match("[^.]+$")) end
     meta.__index = function() error("une action n'a pas de champ", 2) end
     meta.__call = function()
       noter("faute", nil, "une action se lance avec hl.dispatch")
@@ -85,7 +99,8 @@ local function objet(appel)
     return setmetatable(rendu, meta)
   end
   local permises = methodes[appel.nom]
-  if not permises then return nil end
+  -- Rien, plutôt que `nil` : c'est ce qu'en voit `hyprctl repl`.
+  if not permises then return end
   meta.__index = {}
   for methode in permises:gmatch("%S+") do
     meta.__index[methode] = function(_, ...)
@@ -94,6 +109,44 @@ local function objet(appel)
   end
   meta.__newindex = function() noter("faute", nil, "un objet de hl ne se modifie pas") end
   return setmetatable(rendu, meta)
+end
+
+-- Les fenêtres, les espaces et les écrans se nomment et se comparent comme les
+-- objets d'Hyprland, où deux lectures donnent le même.
+local genres = {
+  Window = { cle = "address", dire = function(t) return t.address end },
+  Workspace = {
+    cle = "addressable_name",
+    dire = function(t) return ("%s:%s"):format(t.id or "?", t.name) end,
+  },
+  Monitor = { cle = "name", dire = function(t) return ("%s:%s"):format(t.id, t.name) end },
+}
+local metas = {}
+for nom, genre in pairs(genres) do
+  metas[nom] = {
+    __name = "HL." .. nom,
+    __tostring = function(t) return ("HL.%s(%s)"):format(nom, genre.dire(t)) end,
+    __eq = function(a, b) return a[genre.cle] == b[genre.cle] end,
+  }
+end
+local champs = {
+  Window = { workspace = "Workspace", monitor = "Monitor" },
+  Workspace = { monitor = "Monitor", last_window = "Window", fullscreen_window = "Window" },
+  Monitor = { active_workspace = "Workspace" },
+}
+local function habiller(genre, valeur)
+  if type(valeur) ~= "table" then return valeur end
+  for champ, sien in pairs(champs[genre]) do habiller(sien, valeur[champ]) end
+  return setmetatable(valeur, metas[genre])
+end
+local function genre_rendu(nom)
+  if nom == "hl.get_workspace_windows" then return "Window", true end
+  local quoi = nom:match("^hl%.get_.-([%l]+)$")
+  if nom:find("^hl%.get_monitor_at") then quoi = "monitor" end
+  for genre in pairs(genres) do
+    if quoi == genre:lower() then return genre, false end
+    if quoi == genre:lower() .. "s" then return genre, true end
+  end
 end
 
 local espaces, usines = { hl = {}, kinesis = {} }, {}
@@ -106,12 +159,21 @@ for nom in noms:gmatch("%S+") do
   end
   local lecture = nom:find("%.get_") or nom:find("%.is_") or nom == "hl.version"
     or nom == "hl.notification.get"
+  local genre, plusieurs = genre_rendu(nom)
   espace[dernier] = function(...)
     if usines[select(2, ...)] or nom == "hl.dispatch" and usines[(...)] then
       noter("faute", nil, nom .. " : il manque les parenthèses de l'action")
       return nil
     end
     local reponse, appel = noter(nom, nil, ...)
+    if nom == "hl.get_config" and reponse == nil then
+      return nil, "unknown config key '" .. tostring((...)) .. "'"
+    end
+    if genre and plusieurs then
+      for _, une in ipairs(reponse or {}) do habiller(genre, une) end
+    elseif genre then
+      habiller(genre, reponse)
+    end
     if lecture then return reponse end
     -- L'hôte refuse l'appel : pas d'objet.
     if reponse == false then return nil end
@@ -174,7 +236,13 @@ else
     return ouvrir(fichier, mode)
   end
 end
-print = function(...) noter("print", nil, ...) end
+local ecrire = tostring
+local function ligne(...)
+  local mots = rang(...)
+  for i = 1, mots.n do mots[i] = ecrire(mots[i]) end
+  return table.concat(mots, "\t")
+end
+print = function(...) noter("print", nil, ligne(...)) end
 
 -- Les fichiers lus, notés avant de l'être : une faute n'en cache aucun.
 local lus, deja = {}, {}
@@ -275,6 +343,7 @@ end
 debug = { traceback = debug.traceback, getinfo = debug.getinfo }
 package.loaded.debug = debug
 
+local traduire, assembler, nombre = load, ligne, select
 return function(numero, ...)
   local rendu = fonctions[numero](...)
   return figer(rendu, {})
@@ -282,4 +351,13 @@ end, function(numero)
   fonctions[numero] = nil
 end, function()
   return lus
+end, function(texte)
+  -- Une valeur, sinon des instructions.
+  local fonction, erreur = traduire("return " .. texte .. ";", "@eval", "t"), nil
+  if not fonction then fonction, erreur = traduire(texte, "@eval", "t") end
+  if not fonction then error(erreur, 0) end
+  local function rendre(...)
+    if nombre("#", ...) > 0 then return assembler(...) end
+  end
+  return rendre(fonction())
 end

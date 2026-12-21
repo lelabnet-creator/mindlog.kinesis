@@ -11,7 +11,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
 use crate::etat::{FenetrePrise, Glisse, Kinesis, Tenue};
-use crate::hl::{Action, Prise};
+use crate::hl::{Action, Cible, Prise};
 use crate::raccourcis::{self, Cran, Frappe, Modificateurs, Touche};
 use crate::reglages::Clavier;
 
@@ -169,7 +169,8 @@ impl Kinesis {
                 _ => self.agir(&action),
             }
             if let Some(retour) = retour {
-                self.changer_de_sous_mode(&retour);
+                // Défini en même temps que celui qu'on quitte.
+                let _ = self.changer_de_sous_mode(&retour);
             }
         }
         self.repeter(repetees);
@@ -337,6 +338,15 @@ impl Kinesis {
         };
         let enfonce = etat == ButtonState::Pressed;
         let modificateurs = self.modificateurs();
+        if enfonce && self.a_tuer {
+            // `hyprctl kill` : ce clic désigne un programme à arrêter. Hors
+            // d'une fenêtre, il y renonce.
+            self.a_tuer = false;
+            if let Some(dessous) = self.dessous(pointeur.current_location()) {
+                self.agir(&Action::Signaler(Cible::Numero(dessous.numero.0), 9));
+            }
+            return;
+        }
         let avale = self.declencher(bouton, Touche::Bouton(bouton), enfonce, modificateurs);
         if !enfonce {
             self.lacher_la_prise(bouton);

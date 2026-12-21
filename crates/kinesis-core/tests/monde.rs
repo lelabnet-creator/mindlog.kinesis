@@ -283,3 +283,33 @@ fn un_dialogue_se_voit_sur_un_plein_ecran() {
     monde.fermer(Fenetre(3));
     assert_eq!(monde.active(), Some(Fenetre(1)));
 }
+
+#[test]
+fn viser_une_fenetre_ne_deplace_pas_le_clavier() {
+    let mut monde = Monde::new(PLAN, Regles::default());
+    monde.ouvrir(Fenetre(1), MILIEU);
+    monde.ouvrir(Fenetre(2), MILIEU);
+    monde.aller(2);
+    monde.ouvrir(Fenetre(3), MILIEU);
+    let avant = (monde.actif(), monde.active());
+    let visee = monde.viser(Fenetre(1)).unwrap();
+    assert_eq!(monde.active(), Some(Fenetre(1)));
+    monde.revenir(visee);
+    assert_eq!((monde.actif(), monde.active()), avant);
+    monde.aller(1);
+    assert_eq!(monde.active(), Some(Fenetre(2)));
+    assert!(monde.viser(Fenetre(9)).is_none());
+}
+
+#[test]
+fn un_ecran_change_de_numero_avec_ses_fenetres() {
+    let mut monde = Monde::new(PLAN, Regles::default());
+    monde.ouvrir(Fenetre(1), MILIEU);
+    monde.aller(2);
+    monde.ouvrir(Fenetre(2), MILIEU);
+    assert!(!monde.renumeroter(2, 1));
+    assert!(!monde.renumeroter(7, 8));
+    assert!(monde.renumeroter(2, 5));
+    assert_eq!((monde.actif(), monde.ou(Fenetre(2))), (5, Some(5)));
+    assert_eq!(monde.ou(Fenetre(1)), Some(1));
+}

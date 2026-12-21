@@ -11,9 +11,13 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 5. Noter l'avancement ici : résultat, mesures, ce qui manque. Avancer l'état du ticket dans Plane.
 6. Enchaîner. Deux échecs de suite sur le même point : écrire le blocage ici et passer au ticket suivant.
 
-## Arrêt demandé
+## Reprise
 
-La boucle s'arrête à la fin du lot 2 (demande du 2026-12-21). Au dernier ticket : tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md` pour la reprise, ne pas réarmer, ne pas ouvrir le lot 3.
+La boucle est arrêtée après IPC-1 (demande du 2026-12-21) et la suite est confiée à zcode. Rien n'est en cours. Le lot 2 n'est pas fini : le prochain ticket est **MLG-777 (IPC-2)**. Consigne donnée avant l'arrêt : à la fin du lot 2, tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md`, et ne pas ouvrir le lot 3.
+
+- **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp`.
+- **Porte :** `scripts/verifier.sh`, moins d'une minute une fois compilé. Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
+- **Pour IPC-2 :** le socket des requêtes est dans `crates/kinesis/src/hyprctl.rs` ; celui des événements (`.socket2.sock`) va dans le même dossier. Les événements de Lua partent déjà par `annoncer_evenement`, et l'oracle enregistre ceux d'Hyprland (`kinesis_banc::Etape::evenements`). Les sources d'Hyprland 0.57.2 lues pour cela sont dans `$TMPDIR/ipc-src/src_ipc_s2_*.cpp`.
 
 ## Limites
 
@@ -44,8 +48,8 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 | MLG-769 | LUA-2 rechargement | fait : 10 à 17 ms, faute affichée dans la vue, `tests/essais/configuration.rs` |
 | MLG-770 | LUA-3 bac à sable | fait : un rappel est coupé à 5 ms, une relecture ne retient aucune image ; `kinesis-config/tests/moteur.rs`, `tests/essais/configuration.rs` |
 | MLG-772 | LUA-5 `kinesis check` | fait : même verdict qu'Hyprland sur 17 226 appels, `tests/essais/verification.rs` |
-| MLG-776 | IPC-1 requêtes Hyprland | à faire |
-| MLG-777 | IPC-2 événements Hyprland | à faire, après IPC-1 |
+| MLG-776 | IPC-1 requêtes Hyprland | fait : mêmes réponses qu'Hyprland, `crates/kinesis/src/hyprctl.rs`, `tests/essais/hyprctl.rs` |
+| MLG-777 | IPC-2 événements Hyprland | **le prochain** |
 | MLG-779 | PRO-1 protocoles du bureau | à faire |
 | MLG-773 | STO-1 stockage | à faire |
 | MLG-774 | STO-2 historique | à faire, après STO-1 |
@@ -142,3 +146,10 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **2026-12-21 — quatre défauts de `luna-core` 4.0.3, corrigés chez nous.** `{ ["a" .. s] = v }`, `{ [a ~= b] = v }`, `{ [a < b and c] = v }` et `{ f(), x = 1 }` donnaient une table fausse, sans aucun message. La suite officielle de Lua ne les voyait pas. Trouvés et corrigés en comparant luna au Lua officiel sur des programmes tirés au hasard : ensuite, 1,2 million d'expressions sans écart. `crates/luna-core` est la version publiée plus ces corrections, marquées « Kinesis: » ; `kinesis-config/tests/luna.rs` dira quand l'amont suffira.
 - **LUA-3, précision :** les boucles qui remplissent la mémoire prennent de 4 à 12 ms selon la charge de la machine, à cause du noyau. Leur borne d'essai est une image à 60 Hz, celle des autres reste 7 ms.
 - **Vérification :** les mesures de durée et la comparaison des verdicts se jouent après les autres suites, pas en même temps : 26 s en tout. Le relais de la machine virtuelle réessaie quand Kinesis n'écoute pas encore ; il abandonnait, une fois sur quelques passages.
+- **2026-12-21 — `hyprctl` parle à Kinesis (IPC-1).** Kinesis ouvre le socket de requêtes d'Hyprland ; les programmes qu'il lance reçoivent `HYPRLAND_INSTANCE_SIGNATURE`. Un vrai Hyprland et Kinesis, dans la même situation, reçoivent les mêmes demandes : 20 états en texte et en JSON, à trois moments ; 48 demandes à la réponse identique au caractère près ; les 407 réglages de `getoption`, sauf une dizaine que le banc fixe lui-même ou qu'Hyprland ne sait pas dire. Aucun écart hors de ceux ci-dessous. Le vrai programme `hyprctl` est essayé aussi.
+- **`eval`, `repl`, `dispatch` et `reload` agissent.** `reload` ne répond qu'une fois la configuration en place. `notify` et `seterror` s'affichent en haut de la vue, `kill` arrête le programme cliqué. Un demandeur lent ou muet ne retient ni l'image ni les autres.
+- **Avec LUA-4 :** les sélecteurs de fenêtres (`class:`, `title:`, `tag:`…), les écrans nommés, `workspace.rename`, `workspace.change_id`, `focus({ last = true })` et le reste de `hl.get_*`, sauf `hl.get_layers` (PRO-1).
+- **Écrans vides :** un écran quitté vide n'est plus compté par `workspaces` ni `hl.get_workspaces`, comme chez Hyprland. Sa case reste dans Kinesis.
+- **Écarts d'IPC-1 avec Hyprland :** les mots des fautes sont les nôtres ; la version annonce 0.57.2, sans les bibliothèques d'Hyprland ; `decorations` ne donne que la bordure et `animations` est vide (REN-1) ; `layers` est vide (PRO-1) ; `output`, `rollinglog` et les greffons répondent qu'ils manquent. `default = true` d'une règle d'écran est rendu, mais ne choisit pas l'écran de départ (AFF-2). Les réglages que Kinesis n'applique pas encore sont gardés et relus, sans effet. `descriptions` ne donne pas les phrases d'explication.
+- **Hors session, Kinesis n'apparaît pas dans `hyprctl instances` :** ouvert dans une fenêtre, il ne doit pas recevoir les ordres destinés à Hyprland.
+- **Pas encore essayé :** hyprdesk lui-même contre ce socket (HYP-1) ; ses formes de demandes ont seulement été relues.

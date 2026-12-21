@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use kinesis_config::{Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Valeur, au_repos};
+use kinesis_config::{Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Valeur, au_repos, options};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use smithay::reexports::calloop::channel::{self, Event};
 use smithay::reexports::calloop::generic::Generic;
@@ -44,6 +44,8 @@ pub fn fichier() -> Option<PathBuf> {
 #[derive(Default)]
 pub struct Configuration {
     pub reglages: Reglages,
+    /// Ce qu'`hl.config` a posé, même ce qui n'a pas encore d'effet.
+    pub poses: BTreeMap<String, Valeur>,
     pub regles: Regles,
     pub raccourcis: Vec<Raccourci>,
     /// Les sous-modes, et celui où l'on va après un raccourci.
@@ -223,21 +225,16 @@ impl Configuration {
             "hl.config" => self.regler(appel)?,
             "kinesis.get_config" => return self.reglages.lire(&texte(0)?).map_err(Refus::Faute),
             "hl.get_config" => {
-                let cle = texte(0)?;
-                return match hl::reglage_de(&cle) {
-                    Some(reglage) => self.reglages.lire(reglage).map_err(Refus::Faute),
-                    None if kinesis_config::cle_connue(&cle) => Err(Refus::PlusTard("IPC-1")),
-                    None => Ok(Valeur::Rien),
-                };
+                return Ok(self.valeur_de(&texte(0)?).unwrap_or(Valeur::Rien));
             }
             "hl.bind" => self.lier(appel, &texte(0)?, argument(1), argument(2))?,
             "hl.unbind" => {
                 let ecrit = texte(0)?;
                 // Un raccourci qu'on ne comprend pas n'a pas pu être posé.
-                if let Ok((modificateurs, touches)) = raccourcis::lire(&ecrit) {
-                    self.raccourcis.retain(|r| {
-                        (r.modificateurs, r.declencheur) != (modificateurs, touches[0])
-                    });
+                if let Ok(touches) = raccourcis::lire(&ecrit) {
+                    let siennes = |r: &Raccourci| raccourcis::lire(&r.ecrit).ok();
+                    let garde = |r: &Raccourci| siennes(r).as_ref() != Some(&touches);
+                    self.raccourcis.retain(garde);
                 }
             }
             "hl.define_submap" => {
@@ -313,6 +310,9 @@ impl Configuration {
                 return Err(Refus::PlusTard("PRO-1"));
             }
             "hl.version" => return Ok(au_repos("hl.version")),
+            // Hors d'un bureau, il n'y a rien à décrire.
+            "hl.get_layers" => return Err(Refus::PlusTard("PRO-1")),
+            nom if nom.starts_with("hl.get_") => return Ok(au_repos(nom)),
             "print" => info!("{} : {:?}", appel.fichier.display(), appel.arguments),
             // Une action ne fait rien tant qu'on ne la lance pas.
             nom if nom.contains(".dsp.") => {
@@ -333,6 +333,7 @@ impl Configuration {
             let Ok(valeur) = kinesis_config::lire_un_reglage(&cle, valeur) else {
                 continue;
             };
+            self.poses.insert(cle.clone(), valeur.clone());
             // Une valeur que Kinesis ne prend pas n'empêche pas les autres.
             let pose = hl::reglage(&cle, &valeur).and_then(|regle| {
                 let regle = regle.map(|(reglage, valeur)| (reglage.to_owned(), valeur));
@@ -356,14 +357,27 @@ impl Configuration {
         options: &Valeur,
     ) -> hl::Lu<()> {
         let (modificateurs, declencheurs) = self.lire_les_touches(appel).map_err(Refus::Faute)?;
-        if declencheurs.contains(&Declencheur::Interrupteur) {
-            self.attendre("ENT-1", appel, "hl.bind : interrupteur".into());
-            return Ok(());
-        }
-        if declencheurs.len() > 1 {
-            self.attendre("ENT-1", appel, "hl.bind : plusieurs touches".into());
-            return Ok(());
-        }
+        let declencheur = match declencheurs[..] {
+            [Declencheur::Jamais] => {
+                self.attendre("ENT-1", appel, "hl.bind : interrupteur".into());
+                Declencheur::Jamais
+            }
+            [seul] => seul,
+            _ => {
+                self.attendre("ENT-1", appel, "hl.bind : plusieurs touches".into());
+                Declencheur::Jamais
+            }
+        };
+        let geste = match action {
+            Valeur::Appel(appel) => {
+                let nom = appel.nom.rsplit('.').next().unwrap_or_default();
+                format!("HL.Dispatcher({nom})")
+            }
+            Valeur::Fonction(numero) => format!("function: 0x{numero:x}"),
+            _ => String::new(),
+        };
+        let marques = raccourcis::marques(options, declencheur);
+        let description = options.champ("description").and_then(texte);
         let action = match Action::donnee(Some(action)) {
             Ok(action) => action,
             // L'action elle-même a déjà dit ce qui manque. Le raccourci reste
@@ -378,13 +392,45 @@ impl Configuration {
             numero: appel.numero,
             ecrit: ecrit.to_owned(),
             modificateurs,
-            declencheur: declencheurs[0],
+            declencheur,
             action,
             options,
             sous_mode: self.en_cours.clone(),
             actif: true,
+            geste,
+            description,
+            marques,
         });
         Ok(())
+    }
+
+    /// Ce que vaut une clé d'Hyprland, écrite avec « . » ou « : ». Rien : elle
+    /// n'existe pas.
+    pub fn valeur_de(&self, cle: &str) -> Option<Valeur> {
+        let cle = cle.replace(':', ".");
+        let origine = options::origine(&cle)?;
+        let posee = self.poses.get(&cle);
+        let rendue = |valeur: &Valeur| options::rendue(&cle, valeur);
+        let Some(reglage) = hl::reglage_de(&cle) else {
+            return Some(posee.map_or(origine, rendue));
+        };
+        // `kinesis.config` a pu la changer depuis.
+        let actuelle = self.reglages.lire(reglage).unwrap_or(Valeur::Rien);
+        let tient = |posee: &&Valeur| match hl::reglage(&cle, posee) {
+            Ok(Some((_, json))) => Valeur::from(json) == actuelle,
+            _ => true,
+        };
+        Some(match posee.filter(tient) {
+            Some(posee) => rendue(posee),
+            // Vide, XKB choisit : c'est la valeur d'origine.
+            None if actuelle.texte() == Some("") => origine,
+            None => rendue(&hl::rendre_un_reglage(&cle, &actuelle)),
+        })
+    }
+
+    /// `hl.config` a-t-il posé cette clé ?
+    pub fn est_posee(&self, cle: &str) -> bool {
+        self.poses.contains_key(&cle.replace(':', "."))
     }
 
     /// Une méthode de ce qu'a rendu `hl.bind`, `hl.on` ou `hl.timer`.
@@ -546,25 +592,67 @@ enum Nouvelle {
     Finie(Box<Charge>),
 }
 
-/// L'hôte d'une fonction rejouée : tout prend effet aussitôt.
-struct Vivant<'a>(&'a mut Kinesis);
+/// Ce qu'un texte évalué a donné.
+#[derive(Default)]
+pub struct Evaluation {
+    /// Sa valeur, s'il en a une.
+    pub valeur: Option<String>,
+    pub fautes: Vec<String>,
+    /// Ce qui n'a rien fait, et pourquoi.
+    pub avis: Vec<String>,
+    pub imprime: Vec<String>,
+}
+
+/// L'hôte d'un Lua joué après le chargement : tout prend effet aussitôt.
+struct Vivant<'a> {
+    kinesis: &'a mut Kinesis,
+    /// Pour un texte évalué, celui qui l'a envoyé apprend ce qu'il a donné.
+    /// Pour une fonction de la configuration, l'écran et le journal le disent.
+    evaluation: Option<&'a mut Evaluation>,
+}
 
 impl Hote for Vivant<'_> {
     fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
-        if let Some(reponse) = self.0.interroger(appel) {
+        if let Some(reponse) = self.kinesis.interroger(appel) {
             return Ok(reponse);
         }
-        let avant = self.0.configuration.reglages.clone();
-        let reponse = self.0.configuration.declarer(appel)?;
-        for avis in self.0.configuration.avis.drain(..) {
+        if appel.nom == "print"
+            && let Some(evaluation) = &mut self.evaluation
+        {
+            let ligne = appel.arguments.first().and_then(texte);
+            evaluation.imprime.push(ligne.unwrap_or_default());
+            return Ok(Valeur::Rien);
+        }
+        let configuration = &mut self.kinesis.configuration;
+        let avant = configuration.reglages.clone();
+        // Un rappel joué chaque seconde n'allonge pas cette liste sans fin.
+        let deja = std::mem::take(&mut configuration.sans_effet);
+        let reponse = configuration.declarer(appel);
+        let sans_effet = std::mem::replace(&mut configuration.sans_effet, deja);
+        let mut avis = std::mem::take(&mut configuration.avis);
+        let fautes = std::mem::take(&mut configuration.fautes);
+        for (ticket, quoi) in sans_effet.into_keys() {
+            let texte = format!("{quoi} : sans effet pour l'instant ({ticket})");
+            // Un réglage est gardé, et se relit : Hyprland dirait « ok ».
+            if quoi.contains(".dsp.") {
+                avis.push(texte);
+            } else {
+                info!("{texte}");
+            }
+        }
+        avis.extend(self.kinesis.suivre_la_configuration(&avant));
+        if let Some(evaluation) = &mut self.evaluation {
+            evaluation.fautes.extend(fautes);
+            evaluation.avis.extend(avis);
+            return reponse;
+        }
+        for avis in avis {
             warn!("{avis}");
         }
-        let fautes = std::mem::take(&mut self.0.configuration.fautes);
         if !fautes.is_empty() {
-            self.0.annoncer(annonce(&fautes));
+            self.kinesis.annoncer(annonce(&fautes));
         }
-        self.0.suivre_la_configuration(&avant);
-        Ok(reponse)
+        reponse
     }
 }
 
@@ -658,6 +746,7 @@ pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -
     if kinesis.moteur.is_none() {
         // Ni configuration, ni raccourci : on prend ceux d'origine.
         let faute = kinesis.annonce.take();
+        let fautes = std::mem::take(&mut kinesis.fautes);
         let charge = Charge::lire(
             |appel| kinesis.interroger(appel),
             |moteur, hote| moteur.charger_texte("kinesis.lua", LIVREE, hote),
@@ -665,18 +754,24 @@ pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -
         kinesis.appliquer(charge);
         kinesis.configuration.provisoire = true;
         kinesis.annonce = faute;
+        kinesis.fautes = fautes;
     }
     kinesis.annoncer_evenement("hyprland.start", &[]);
     Ok(())
 }
 
 impl Kinesis {
-    /// Relit la configuration de l'utilisateur, si elle existe. Un autre fil la
-    /// lit : aucune image ne l'attend, même si elle tourne sans fin.
     pub fn recharger(&mut self) {
+        self.relire();
+    }
+
+    /// Relit la configuration de l'utilisateur, si elle existe. Un autre fil la
+    /// lit : aucune image ne l'attend, même si elle tourne sans fin. Dit si une
+    /// lecture a commencé : [`Kinesis::servir_ceux_qui_attendent`] la suivra.
+    pub fn relire(&mut self) -> bool {
         let fichier = self.guet.as_ref().map(|guet| guet.fichier.clone());
         let Some(fichier) = fichier.filter(|fichier| fichier.exists()) else {
-            return;
+            return false;
         };
         self.lecture += 1;
         let lecture = self.lecture;
@@ -697,15 +792,17 @@ impl Kinesis {
                         if kinesis.appliquer(*charge) {
                             kinesis.annoncer_evenement("config.reloaded", &[]);
                         }
+                        kinesis.servir_ceux_qui_attendent();
                     }
                     Event::Closed => {
                         kinesis.annoncer(Some("la lecture de la configuration a échoué".into()));
+                        kinesis.servir_ceux_qui_attendent();
                     }
                 }
             });
         if let Err(erreur) = source {
             warn!("configuration non relue : {erreur}");
-            return;
+            return false;
         }
         let questions = envoi.clone();
         let interroger = move |appel: &Appel| {
@@ -726,9 +823,10 @@ impl Kinesis {
                     Charge::lire(interroger, |moteur, hote| moteur.charger(&fichier, hote));
                 let _ = envoi.send(Nouvelle::Finie(Box::new(charge)));
             });
-        if let Err(erreur) = fil {
+        if let Err(erreur) = &fil {
             warn!("configuration non relue : {erreur}");
         }
+        fil.is_ok()
     }
 
     /// Met en place une configuration lue, si elle est sans faute. Dit si elle
@@ -741,10 +839,12 @@ impl Kinesis {
         }
         match charge.rendu {
             Ok((moteur, mut configuration)) => {
-                for message in configuration.fautes.iter().chain(&configuration.avis) {
+                self.fautes = std::mem::take(&mut configuration.fautes);
+                for message in self.fautes.iter().chain(&configuration.avis) {
                     warn!("{message}");
                 }
-                let annonce = annonce(&configuration.fautes);
+                configuration.avis.clear();
+                let annonce = annonce(&self.fautes);
                 configuration.provisoire |= annonce.is_some();
                 if annonce.is_some() && self.moteur.is_some() && !self.configuration.provisoire {
                     // La dernière version sans faute reste.
@@ -768,7 +868,9 @@ impl Kinesis {
                 self.moteur = Some(moteur);
                 // Les règles d'avant ont pu partir.
                 self.configuration.regles.changees = true;
-                self.suivre_la_configuration(&avant);
+                for avis in self.suivre_la_configuration(&avant) {
+                    warn!("{avis}");
+                }
                 self.redessiner();
                 info!("configuration appliquée en {:?}", charge.depart.elapsed());
                 true
@@ -780,27 +882,61 @@ impl Kinesis {
                     _ => String::new(),
                 };
                 warn!("configuration ignorée : {erreur}{cause}");
+                self.fautes = vec![format!("{erreur}{cause}")];
                 self.annoncer(Some(format!("{erreur}{cause}")));
                 false
             }
         }
     }
 
-    /// Met Kinesis en accord avec sa configuration, après un changement.
-    fn suivre_la_configuration(&mut self, avant: &Reglages) {
+    /// Met Kinesis en accord avec sa configuration, après un changement. Rend
+    /// ce qui était impossible.
+    fn suivre_la_configuration(&mut self, avant: &Reglages) -> Vec<String> {
         if self.configuration.reglages != *avant {
             self.regler(avant);
         }
         if std::mem::take(&mut self.configuration.regles.changees) {
-            for numero in self.configuration.regles.permanents().collect::<Vec<_>>() {
+            for lieu in self.configuration.regles.permanents().collect::<Vec<_>>() {
+                let numero = self.numero_de(&lieu);
                 self.monde.preparer(numero);
             }
             self.arranger();
         }
         self.armer_les_minuteries();
+        let mut impossibles = Vec::new();
         for action in std::mem::take(&mut self.configuration.a_faire) {
-            self.agir(&action);
+            if let Err(erreur) = self.tenter(&action) {
+                impossibles.push(format!("hl.dispatch : {erreur:#}"));
+            }
         }
+        impossibles
+    }
+
+    /// Ce que vaut une clé d'Hyprland.
+    pub fn valeur_de(&self, cle: &str) -> Option<Valeur> {
+        self.configuration.valeur_de(cle)
+    }
+
+    /// Joue un texte, comme `hyprctl eval`.
+    pub fn evaluer(&mut self, texte: &str) -> Evaluation {
+        let mut evaluation = Evaluation::default();
+        let Some(mut moteur) = self.moteur.take() else {
+            evaluation
+                .fautes
+                .push("la configuration est occupée".into());
+            return evaluation;
+        };
+        let mut hote = Vivant {
+            kinesis: self,
+            evaluation: Some(&mut evaluation),
+        };
+        let rendu = moteur.evaluer(texte, &mut hote);
+        self.moteur = Some(moteur);
+        match rendu {
+            Ok(valeur) => evaluation.valeur = valeur,
+            Err(erreur) => evaluation.fautes.push(erreur.to_string()),
+        }
+        evaluation
     }
 
     /// Rejoue une fonction de la configuration.
@@ -810,7 +946,11 @@ impl Kinesis {
             return;
         };
         let depart = Instant::now();
-        if let Err(erreur) = moteur.rappeler(fonction, arguments, &mut Vivant(self)) {
+        let mut hote = Vivant {
+            kinesis: self,
+            evaluation: None,
+        };
+        if let Err(erreur) = moteur.rappeler(fonction, arguments, &mut hote) {
             warn!("{erreur}");
             self.annoncer(Some(erreur.to_string()));
         }

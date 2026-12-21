@@ -32,6 +32,7 @@ pub struct Curseur {
     pub position: Point<f64, Logical>,
     pub image: CursorImageStatus,
     theme: CursorTheme,
+    taille: u32,
     dessins: HashMap<CursorIcon, (MemoryRenderBuffer, Point<i32, Physical>)>,
 }
 
@@ -42,8 +43,18 @@ impl Curseur {
             position,
             image: CursorImageStatus::default_named(),
             theme: CursorTheme::load(&theme),
+            taille: TAILLE,
             dessins: HashMap::new(),
         }
+    }
+
+    /// Prend un autre thème, ou le même à une autre taille.
+    pub fn changer(&mut self, theme: &str, taille: u32) {
+        if !theme.is_empty() {
+            self.theme = CursorTheme::load(theme);
+        }
+        self.taille = taille;
+        self.dessins.clear();
     }
 
     /// Ce qu'il faut dessiner, au-dessus de tout le reste.
@@ -76,7 +87,7 @@ impl Curseur {
                 let (dessin, pointe) = self
                     .dessins
                     .entry(*icone)
-                    .or_insert_with(|| charger(&self.theme, *icone));
+                    .or_insert_with(|| charger(&self.theme, *icone, self.taille));
                 let element = MemoryRenderBufferRenderElement::from_buffer(
                     moteur,
                     (place - *pointe).to_f64(),
@@ -93,7 +104,11 @@ impl Curseur {
 }
 
 /// Le dessin de cette icône dans le thème ; à défaut, une flèche à nous.
-fn charger(theme: &CursorTheme, icone: CursorIcon) -> (MemoryRenderBuffer, Point<i32, Physical>) {
+fn charger(
+    theme: &CursorTheme,
+    icone: CursorIcon,
+    taille: u32,
+) -> (MemoryRenderBuffer, Point<i32, Physical>) {
     let noms = [icone.name()]
         .into_iter()
         .chain(icone.alt_names().iter().copied())
@@ -102,7 +117,7 @@ fn charger(theme: &CursorTheme, icone: CursorIcon) -> (MemoryRenderBuffer, Point
         .filter_map(|nom| std::fs::read(theme.load_icon(nom)?).ok())
         .filter_map(|contenu| parse_xcursor(&contenu))
         .flatten()
-        .min_by_key(|image| image.size.abs_diff(TAILLE));
+        .min_by_key(|image| image.size.abs_diff(taille));
     let (pixels, taille, pointe) = image.map_or_else(
         || (fleche(), (FLECHE as i32, FLECHE as i32), (0, 0)),
         |image| {

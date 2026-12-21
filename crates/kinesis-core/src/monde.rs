@@ -28,6 +28,17 @@ struct Lieu {
     regles: Option<Regles>,
 }
 
+/// Ce qu'il faut remettre après un geste sur une fenêtre qui n'est pas l'active.
+#[derive(Debug, Clone, Copy)]
+#[must_use]
+pub struct Visee {
+    fenetre: Fenetre,
+    actif: Numero,
+    epinglee: Option<Fenetre>,
+    /// L'écran de la fenêtre visée, et celle qu'il avait pour active.
+    dans: Option<(Numero, Option<Fenetre>)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Monde {
     plan: Plan,
@@ -208,6 +219,55 @@ impl Monde {
             self.courant().0.activer(avant);
         }
         (self.actif, self.epinglee_active) = ici;
+    }
+
+    /// Fait comme si cette fenêtre était l'active, le temps de quelques gestes.
+    /// Rien, si elle n'est nulle part.
+    pub fn viser(&mut self, fenetre: Fenetre) -> Option<Visee> {
+        let mut visee = Visee {
+            fenetre,
+            actif: self.actif,
+            epinglee: self.epinglee_active,
+            dans: None,
+        };
+        if self.epinglee(fenetre) {
+            self.epinglee_active = Some(fenetre);
+        } else {
+            let numero = self.ou(fenetre)?;
+            self.epinglee_active = None;
+            self.actif = numero;
+            let ecran = self.courant().0;
+            visee.dans = Some((numero, ecran.active()));
+            ecran.activer(fenetre);
+        }
+        Some(visee)
+    }
+
+    /// Remet le clavier où il était avant [`Self::viser`].
+    pub fn revenir(&mut self, visee: Visee) {
+        if let Some((numero, Some(avant))) = visee.dans
+            && avant != visee.fenetre
+            && let Some(lieu) = self.lieux.get_mut(&numero)
+        {
+            lieu.ecran.activer(avant);
+        }
+        self.actif = visee.actif;
+        self.epinglee_active = visee.epinglee.filter(|f| self.epinglee(*f));
+    }
+
+    /// Donne un autre numéro à un écran, si aucun ne le porte.
+    pub fn renumeroter(&mut self, numero: Numero, voulu: Numero) -> bool {
+        if voulu == 0 || self.lieux.contains_key(&voulu) {
+            return false;
+        }
+        let Some(lieu) = self.lieux.remove(&numero) else {
+            return false;
+        };
+        self.lieux.insert(voulu, lieu);
+        if self.actif == numero {
+            self.actif = voulu;
+        }
+        true
     }
 
     /// Prive une fenêtre du clavier, à jamais ou jusqu'à ce qu'on l'active ;
