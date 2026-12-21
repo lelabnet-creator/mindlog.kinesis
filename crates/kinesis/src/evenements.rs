@@ -275,6 +275,13 @@ impl Kinesis {
         if maintenant.couvre != avant.couvre {
             self.evenement("fullscreen", &u8::from(maintenant.couvre).to_string());
         }
+        // Un écran né ou parti se dit aussi aux espaces d'ext-workspace.
+        let compte = self
+            .ficher_les_ecrans()
+            .filter_map(|fiche| fiche.numero)
+            .collect();
+        let actif = self.monde.actif();
+        self.espaces_wlr.redire(&compte, actif);
         self.dernier_instantane = maintenant;
     }
 

@@ -59,13 +59,18 @@ impl Kinesis {
         else {
             return;
         };
+        let active = self.monde.active() == Some(numero);
         if let Some(handle) = self.etrangers_connus.get(&numero.0) {
             handle.send_title(&titre);
             handle.send_done();
+            self.etranges_wlr.renommer(numero, &classe, &titre, active);
             return;
         }
         let handle = self.etrangers.new_toplevel::<Self>(&titre, &classe);
         self.etrangers_connus.insert(numero.0, handle);
+        let affichage = self.affichage.clone();
+        self.etranges_wlr
+            .ouvrir(&affichage, numero, &classe, &titre, active);
     }
 
     /// Une fenêtre de moins à dire à ceux qui les listent.
@@ -73,6 +78,7 @@ impl Kinesis {
         if let Some(handle) = self.etrangers_connus.remove(&numero.0) {
             handle.send_closed();
         }
+        self.etranges_wlr.fermer(numero);
     }
 
     /// La surface qui tient le clavier pendant un verrouillage, sinon rien.

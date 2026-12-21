@@ -1,5 +1,6 @@
 //! Les services du bureau, vus par leurs clients : chaque protocole a le sien.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsFd;
@@ -12,7 +13,7 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
     wl_surface,
 };
-use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
+use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1, ext_foreign_toplevel_list_v1,
 };
@@ -21,6 +22,9 @@ use wayland_protocols::ext::idle_notify::v1::client::{
 };
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
+};
+use wayland_protocols::ext::workspace::v1::client::{
+    ext_workspace_group_handle_v1, ext_workspace_handle_v1, ext_workspace_manager_v1,
 };
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
@@ -33,7 +37,20 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_device_v1, zwlr_data_control_manager_v1, zwlr_data_control_offer_v1,
     zwlr_data_control_source_v1,
 };
+use wayland_protocols_wlr::foreign_toplevel::v1::client::{
+    zwlr_foreign_toplevel_handle_v1, zwlr_foreign_toplevel_manager_v1,
+};
+use wayland_protocols_wlr::gamma_control::v1::client::{
+    zwlr_gamma_control_manager_v1, zwlr_gamma_control_v1,
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use wayland_protocols_wlr::output_management::v1::client::{
+    zwlr_output_configuration_head_v1, zwlr_output_configuration_v1, zwlr_output_head_v1,
+    zwlr_output_manager_v1, zwlr_output_mode_v1,
+};
+use wayland_protocols_wlr::output_power_management::v1::client::{
+    zwlr_output_power_manager_v1, zwlr_output_power_v1,
+};
 use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1, zwlr_virtual_pointer_v1,
 };
@@ -68,6 +85,22 @@ enum Dit {
         largeur: u32,
         hauteur: u32,
     },
+    /// La mise en veille de l'écran, dite par le protocole wlr.
+    Veille(zwlr_output_power_v1::Mode),
+    /// La taille de table de gamma annoncée.
+    GammaTaille(u32),
+    /// La table a été refusée.
+    GammaEchec,
+    /// Le nom d'une tête d'écran vue par la gestion d'écrans.
+    EcranNomme(String),
+    /// Le résultat d'une configuration d'écran : vraie si passée.
+    ConfigurationEcran(bool),
+}
+
+/// Un espace vu par ext-workspace : sa poignée, et le nom arrivé dessus.
+struct PoigneeEspace {
+    poignee: ext_workspace_handle_v1::ExtWorkspaceHandleV1,
+    nom: Option<String>,
 }
 
 /// Un client qui parle les services du bureau.
@@ -106,6 +139,21 @@ struct Etat {
     /// Le matériel du dessin : la couche s'y montre.
     shm: wl_shm::WlShm,
     serie_couche: Option<u32>,
+    /// La mise en veille de l'écran.
+    veille: Option<zwlr_output_power_v1::ZwlrOutputPowerV1>,
+    gamma: Option<zwlr_gamma_control_v1::ZwlrGammaControlV1>,
+    /// Les fenêtres étrangères, par titre, dans l'ordre où elles sont venues.
+    etrangeres: Vec<(
+        zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
+        String,
+    )>,
+    /// Les espaces vus par ext-workspace : leur nom, et s'ils sont actifs.
+    espaces: BTreeMap<String, bool>,
+    manager_espaces: Option<ext_workspace_manager_v1::ExtWorkspaceManagerV1>,
+    poignees_espaces: Vec<PoigneeEspace>,
+    /// La tête d'écran vue par la gestion wlr, et sa configuration en cours.
+    tete: Option<zwlr_output_head_v1::ZwlrOutputHeadV1>,
+    configuration: Option<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1>,
 }
 
 impl Sujet {
@@ -141,6 +189,14 @@ impl Sujet {
             pointeur: None,
             shm,
             serie_couche: None,
+            veille: None,
+            gamma: None,
+            tete: None,
+            configuration: None,
+            etrangeres: Vec::new(),
+            espaces: BTreeMap::new(),
+            manager_espaces: None,
+            poignees_espaces: Vec::new(),
         };
         let mut sujet = Self { file, etat };
         sujet.tour();
@@ -320,7 +376,7 @@ impl Sujet {
         };
         couche.ack_configure(serie);
         // Elle se montre : un aplat de la teinte voulue.
-        let (fichier, taille, mouvement) = aplat(1280, hauteur, teinte);
+        let (fichier, taille, _) = aplat(1280, hauteur, teinte);
         let reserve: wl_shm_pool::WlShmPool =
             etat.shm
                 .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
@@ -335,7 +391,131 @@ impl Sujet {
         );
         surface.attach(Some(&tampon), 0, 0);
         surface.commit();
-        let _ = mouvement;
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Écoute la mise en veille de l'écran, et la pousse vers le repos ou la
+    /// lumière.
+    fn veille(&mut self, off: bool) {
+        let Self { file, etat } = self;
+        let manager: zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1 = etat.gale(1..=1);
+        etat.veille = Some(manager.get_output_power(&etat.sortie, &etat.poignee, ()));
+        let veille = etat.veille.as_ref().unwrap();
+        if off {
+            veille.set_mode(zwlr_output_power_v1::Mode::Off);
+        }
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Écoute les espaces d'ext-workspace.
+    fn ecouter_les_espaces(&mut self) {
+        let Self { file, etat } = self;
+        etat.manager_espaces =
+            Some(etat.gale::<ext_workspace_manager_v1::ExtWorkspaceManagerV1>(1..=1));
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Demande l'activation de l'espace nommé, puis commite.
+    fn activer_l_espace(&mut self, nom: &str) {
+        let Self { file, etat } = self;
+        let Some((_, actif)) = etat.espaces.iter().find(|(vu, _)| vu.as_str() == nom) else {
+            panic!("pas d'espace « {nom} »");
+        };
+        let _ = actif;
+        // La poignée du nom : celle qui porte ce nom.
+        let rang = etat
+            .poignees_espaces
+            .iter()
+            .rposition(|poignee| poignee.nom.as_deref() == Some(nom))
+            .expect("pas de poignée d'espace à ce nom");
+        etat.poignees_espaces[rang].poignee.activate();
+        etat.manager_espaces.as_ref().unwrap().commit();
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Écoute la gestion d'écrans wlr, et fait tester une configuration.
+    fn ecouter_la_gestion_ecran(&mut self) {
+        let Self { file, etat } = self;
+        let manager: zwlr_output_manager_v1::ZwlrOutputManagerV1 = etat.gale(1..=4);
+        etat.configuration = Some(manager.create_configuration(0, &etat.poignee, ()));
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Fait passer une configuration : la tête est activée telle quelle.
+    fn tester_la_configuration(&mut self) {
+        let Self { file, etat } = self;
+        let configuration = etat.configuration.as_ref().unwrap();
+        let tete = etat.tete.as_ref().expect("pas de tête vue");
+        configuration.enable_head(tete, &etat.poignee, ());
+        configuration.test();
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Écoute la liste étrangère wlr.
+    fn ecouter_les_etranges(&mut self) {
+        let Self { file, etat } = self;
+        etat.gale::<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1>(1..=3);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Demande le clavier pour la fenêtre nommée, vue par le protocole wlr.
+    fn activer_etrangere(&mut self, titre: &str) {
+        let Self { file, etat } = self;
+        let Some((poignee, _)) = etat.etrangeres.iter().rev().find(|(_, vue)| vue == titre) else {
+            panic!("pas de fenêtre étrangère « {titre} »");
+        };
+        poignee.activate(&etat.siege);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Ferme la fenêtre nommée, vue par le protocole wlr.
+    fn fermer_etrangere(&mut self, titre: &str) {
+        let Self { file, etat } = self;
+        let Some((poignee, _)) = etat.etrangeres.iter().rev().find(|(_, vue)| vue == titre) else {
+            panic!("pas de fenêtre étrangère « {titre} »");
+        };
+        poignee.close();
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Écoute la table de gamma de l'écran, puis y pose une rampe complète.
+    fn gamma(&mut self) {
+        let Self { file, etat } = self;
+        let manager: zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1 = etat.gale(1..=1);
+        etat.gamma = Some(manager.get_gamma_control(&etat.sortie, &etat.poignee, ()));
+        file.roundtrip(etat).unwrap();
+    }
+
+    fn poser_la_rampe(&mut self, taille: u32) {
+        let Self { file, etat } = self;
+        let mut rampe = Vec::new();
+        // Rouge montante, verte et bleu pâles : un contenu recognizable.
+        for canal in 0..3 {
+            for rang in 0..taille {
+                rampe.push(match canal {
+                    0 => (rang * 257) as u16,
+                    _ => u16::MAX / 2,
+                });
+            }
+        }
+        let mut octets = Vec::new();
+        for valeur in &rampe {
+            octets.extend_from_slice(&valeur.to_le_bytes());
+        }
+        let chemin = chemin_sans_nom();
+        let mut fichier = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&chemin)
+            .unwrap();
+        fichier.write_all(&octets).unwrap();
+        // Le curseur du fichier se partage avec le serveur : on le remet au
+        // début, ou il lirait la fin.
+        use std::io::Seek as _;
+        fichier.rewind().unwrap();
+        std::fs::remove_file(&chemin).unwrap();
+        etat.gamma.as_ref().unwrap().set_gamma(fichier.as_fd());
         file.roundtrip(etat).unwrap();
     }
 
@@ -611,7 +791,7 @@ impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, ()> for Etat {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let ext_idle_notification_v1::Event::Idled {} = evenement {
+        if let ext_idle_notification_v1::Event::Idled = evenement {
             etat.dits.push(Dit::Inactif);
         }
     }
@@ -627,8 +807,8 @@ impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for Etat {
         _: &QueueHandle<Self>,
     ) {
         match evenement {
-            ext_session_lock_v1::Event::Locked {} => etat.dits.push(Dit::Verrouille),
-            ext_session_lock_v1::Event::Finished {} => etat.dits.push(Dit::Deverrouille),
+            ext_session_lock_v1::Event::Locked => etat.dits.push(Dit::Verrouille),
+            ext_session_lock_v1::Event::Finished => etat.dits.push(Dit::Deverrouille),
             _ => {}
         }
     }
@@ -705,7 +885,7 @@ impl Dispatch<ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1, ()> fo
                     etat.dits.push(Dit::Fenetre(title));
                 }
             }
-            ext_foreign_toplevel_handle_v1::Event::Closed {} => {
+            ext_foreign_toplevel_handle_v1::Event::Closed => {
                 etat.dits.push(Dit::FenetreFermee);
             }
             _ => {}
@@ -762,6 +942,219 @@ impl Dispatch<zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, ()> for Etat {
     }
 }
 
+impl Dispatch<zwlr_output_manager_v1::ZwlrOutputManagerV1, ()> for Etat {
+    wayland_client::event_created_child!(
+        Etat,
+        zwlr_output_manager_v1::ZwlrOutputManagerV1,
+        [
+            zwlr_output_manager_v1::EVT_HEAD_OPCODE => (
+                zwlr_output_head_v1::ZwlrOutputHeadV1,
+                ()
+            ),
+        ]
+    );
+
+    fn event(
+        _: &mut Self,
+        _: &zwlr_output_manager_v1::ZwlrOutputManagerV1,
+        _: zwlr_output_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwlr_output_head_v1::ZwlrOutputHeadV1, ()> for Etat {
+    wayland_client::event_created_child!(
+        Etat,
+        zwlr_output_head_v1::ZwlrOutputHeadV1,
+        [
+            zwlr_output_head_v1::EVT_MODE_OPCODE => (
+                zwlr_output_mode_v1::ZwlrOutputModeV1,
+                ()
+            ),
+        ]
+    );
+
+    fn event(
+        etat: &mut Self,
+        tete: &zwlr_output_head_v1::ZwlrOutputHeadV1,
+        evenement: zwlr_output_head_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_output_head_v1::Event::Name { name } = evenement {
+            etat.dits.push(Dit::EcranNomme(name));
+            etat.tete = Some(tete.clone());
+        }
+    }
+}
+
+impl Dispatch<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwlr_output_configuration_v1::ZwlrOutputConfigurationV1,
+        evenement: zwlr_output_configuration_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            zwlr_output_configuration_v1::Event::Succeeded => {
+                etat.dits.push(Dit::ConfigurationEcran(true));
+            }
+            zwlr_output_configuration_v1::Event::Failed => {
+                etat.dits.push(Dit::ConfigurationEcran(false));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ext_workspace_manager_v1::ExtWorkspaceManagerV1, ()> for Etat {
+    wayland_client::event_created_child!(
+        Etat,
+        ext_workspace_manager_v1::ExtWorkspaceManagerV1,
+        [
+            ext_workspace_manager_v1::EVT_WORKSPACE_GROUP_OPCODE => (
+                ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1,
+                ()
+            ),
+            ext_workspace_manager_v1::EVT_WORKSPACE_OPCODE => (
+                ext_workspace_handle_v1::ExtWorkspaceHandleV1,
+                ()
+            ),
+        ]
+    );
+
+    fn event(
+        _: &mut Self,
+        _: &ext_workspace_manager_v1::ExtWorkspaceManagerV1,
+        _: ext_workspace_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1, ()> for Etat {
+    wayland_client::event_created_child!(
+        Etat,
+        ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1,
+        []
+    );
+
+    fn event(
+        etat: &mut Self,
+        _: &ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1,
+        evenement: ext_workspace_group_handle_v1::Event,
+        _: &(),
+        _: &Connection,
+        poignee: &QueueHandle<Self>,
+    ) {
+        if let ext_workspace_group_handle_v1::Event::WorkspaceEnter { workspace } = evenement {
+            etat.poignees_espaces.push(PoigneeEspace {
+                poignee: workspace,
+                nom: None,
+            });
+            let _ = poignee;
+        }
+    }
+}
+
+impl Dispatch<ext_workspace_handle_v1::ExtWorkspaceHandleV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &ext_workspace_handle_v1::ExtWorkspaceHandleV1,
+        evenement: ext_workspace_handle_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            ext_workspace_handle_v1::Event::Name { name } => {
+                if let Some(derniere) = etat.poignees_espaces.last_mut()
+                    && derniere.nom.is_none()
+                {
+                    derniere.nom = Some(name.clone());
+                }
+                etat.espaces.entry(name).or_insert(false);
+            }
+            ext_workspace_handle_v1::Event::State {
+                state: WEnum::Value(ext_workspace_handle_v1::State::Active),
+            } => {
+                // L'état est un seul entier : actif ou pas.
+                for actif in etat.espaces.values_mut() {
+                    *actif = false;
+                }
+                if let Some((_, actif)) = etat.espaces.iter_mut().last() {
+                    *actif = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        poignee: &zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
+        evenement: zwlr_foreign_toplevel_handle_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_foreign_toplevel_handle_v1::Event::Title { title } = evenement {
+            match etat.etrangeres.iter_mut().find(|(vue, _)| vue == poignee) {
+                Some((_, vue)) => *vue = title,
+                None => etat.etrangeres.push((poignee.clone(), title)),
+            }
+        }
+    }
+}
+
+impl Dispatch<zwlr_gamma_control_v1::ZwlrGammaControlV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwlr_gamma_control_v1::ZwlrGammaControlV1,
+        evenement: zwlr_gamma_control_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            zwlr_gamma_control_v1::Event::GammaSize { size } => {
+                etat.dits.push(Dit::GammaTaille(size));
+            }
+            zwlr_gamma_control_v1::Event::Failed => etat.dits.push(Dit::GammaEchec),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwlr_output_power_v1::ZwlrOutputPowerV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwlr_output_power_v1::ZwlrOutputPowerV1,
+        evenement: zwlr_output_power_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_output_power_v1::Event::Mode { mode } = evenement {
+            let mode = match mode {
+                WEnum::Value(mode) => mode,
+                WEnum::Unknown(_) => return,
+            };
+            etat.dits.push(Dit::Veille(mode));
+        }
+    }
+}
+
 impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Etat {
     fn event(
         etat: &mut Self,
@@ -810,6 +1203,32 @@ delegate_noop!(Etat: ignore ext_session_lock_manager_v1::ExtSessionLockManagerV1
 delegate_noop!(Etat: ignore zwlr_data_control_manager_v1::ZwlrDataControlManagerV1);
 delegate_noop!(Etat: ignore zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1);
 delegate_noop!(Etat: ignore zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1);
+delegate_noop!(Etat: ignore zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1);
+delegate_noop!(Etat: ignore zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1);
+delegate_noop!(Etat: ignore zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1);
+delegate_noop!(Etat: ignore zwlr_output_mode_v1::ZwlrOutputModeV1);
+impl Dispatch<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, ()> for Etat {
+    wayland_client::event_created_child!(
+        Etat,
+        zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1,
+        [
+            zwlr_foreign_toplevel_manager_v1::EVT_TOPLEVEL_OPCODE => (
+                zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
+                ()
+            ),
+        ]
+    );
+
+    fn event(
+        _: &mut Self,
+        _: &zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1,
+        _: zwlr_foreign_toplevel_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
 delegate_noop!(Etat: ignore wl_output::WlOutput);
 delegate_noop!(Etat: ignore wl_surface::WlSurface);
 delegate_noop!(Etat: ignore zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1);
@@ -842,4 +1261,124 @@ fn une_couche_se_pose_et_se_dessine() {
         [255, 40, 40],
         "la couche couvre plus que sa place"
     );
+}
+
+/// La mise en veille de l'écran se lit, puis se pousse vers le repos.
+#[test]
+fn la_mise_en_veille_se_demande() {
+    let banc = Banc::avec("1280x800", CONFIG);
+    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
+    sujet.veille(false);
+    attendre("l'écran éclairé", || {
+        sujet
+            .etat
+            .dits
+            .contains(&Dit::Veille(zwlr_output_power_v1::Mode::On))
+    });
+    sujet.veille(true);
+    attendre("l'écran mis au repos", || {
+        sujet
+            .etat
+            .dits
+            .contains(&Dit::Veille(zwlr_output_power_v1::Mode::Off))
+    });
+}
+
+/// La table de gamma se lit : sa taille est annoncée et la rampe passe.
+#[test]
+fn la_table_de_gamma_se_pose() {
+    let banc = Banc::avec("1280x800", CONFIG);
+    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
+    sujet.gamma();
+    attendre("la taille du gamma", || {
+        sujet.dit(&|dit| matches!(dit, Dit::GammaTaille(1024)))
+    });
+    sujet.poser_la_rampe(1024);
+    for _ in 0..3 {
+        sujet.tour();
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert!(
+        !sujet.dit(&|dit| matches!(dit, Dit::GammaEchec)),
+        "la rampe a été refusée"
+    );
+}
+
+/// La liste étrangère wlr montre les fenêtres et porte leurs ordres.
+#[test]
+fn la_liste_etrangere_wlr_se_tient() {
+    let banc = Banc::avec("1280x800", CONFIG);
+    let a = banc.tuile("a");
+    let b = banc.tuile("b");
+    assert_eq!(banc.active().as_deref(), Some("b"));
+    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
+    sujet.ecouter_les_etranges();
+    attendre("les deux fenêtres vues", || {
+        sujet
+            .etat
+            .etrangeres
+            .iter()
+            .map(|(_, vue)| vue.as_str())
+            .eq(["a", "b"])
+            || sujet
+                .etat
+                .etrangeres
+                .iter()
+                .map(|(_, vue)| vue.as_str())
+                .eq(["b", "a"])
+    });
+    // Le clavier va à a, à la demande du protocole.
+    sujet.activer_etrangere("a");
+    attendre("a active par la liste", || {
+        banc.active().as_deref() == Some("a")
+    });
+    // b se ferme, à la demande du protocole.
+    sujet.fermer_etrangere("b");
+    attendre("b fermée par la liste", || {
+        banc.etat().fenetres.iter().all(|f| f.application != "b")
+    });
+    drop((a, b));
+}
+
+/// Les écrans virtuels se voient comme des espaces d'ext-workspace, et
+/// l'activation passe.
+#[test]
+fn les_espaces_se_voient_et_s_activent() {
+    let banc = Banc::avec("1280x800", CONFIG);
+    let a = banc.tuile("a");
+    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
+    sujet.ecouter_les_espaces();
+    attendre("l'espace 1 vu", || {
+        sujet.tour();
+        sujet.etat.espaces.contains_key("1")
+    });
+    // Le 1 est actif au départ. Un second écran naît quand on le visite.
+    banc.demander(&kinesis_ipc::Demande::Ecran {
+        colonne: 2,
+        ligne: 1,
+    });
+    attendre("l'espace 2 vu", || {
+        sujet.tour();
+        sujet.etat.espaces.contains_key("2")
+    });
+    sujet.activer_l_espace("1");
+    attendre("l'espace 1 réactivé", || {
+        banc.active().as_deref() == Some("a")
+    });
+    drop(a);
+}
+
+/// La gestion d'écrans wlr annonce la tête et passe les configurations.
+#[test]
+fn la_gestion_ecran_annonce_et_passe() {
+    let banc = Banc::avec("1280x800", CONFIG);
+    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
+    sujet.ecouter_la_gestion_ecran();
+    attendre("la tête annoncée", || {
+        sujet.dit(&|dit| matches!(dit, Dit::EcranNomme(_)))
+    });
+    sujet.tester_la_configuration();
+    attendre("la configuration passée", || {
+        sujet.dit(&|dit| matches!(dit, Dit::ConfigurationEcran(true)))
+    });
 }

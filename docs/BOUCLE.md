@@ -13,7 +13,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Reprise
 
-La boucle tourne : IPC-1 puis IPC-2 sont faits (le 2026-12-21, par zcode). Le prochain ticket est **MLG-779 (PRO-1)**. Consigne donnée avant l'arrêt de Claude : à la fin du lot 2, tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md`, et ne pas ouvrir le lot 3.
+La boucle tourne : IPC-1, IPC-2 et PRO-1 sont faits (le 2026-12-21, par zcode). Le prochain ticket est **MLG-773 (STO-1)**. Consigne donnée avant l'arrêt de Claude : à la fin du lot 2, tout commiter, mettre à jour ce fichier, Plane et `CONTEXT.md`, et ne pas ouvrir le lot 3.
 
 - **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp`.
 - **Porte :** `scripts/verifier.sh`, moins d'une minute une fois compilé. Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
@@ -44,14 +44,14 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 | Ticket | Attendu | État |
 |---|---|---|
 | MLG-768 | LUA-1 moteur | fait : `kinesis.lua`, `types/kinesis.meta.lua`, `crates/kinesis-config/src/moteur.rs` |
-| MLG-771 | LUA-4 niveau 1 de `hl.*` | sa part est faite, critère pas encore atteint : 21 appels de ta configuration attendent AFF-2, ENT-1, FEN-3, REN-1 et SEC-1 ; `layer_rule` attend PRO-1 |
+| MLG-771 | LUA-4 niveau 1 de `hl.*` | sa part est faite, critère pas encore atteint : 21 appels de ta configuration attendent AFF-2, ENT-1, FEN-3, REN-1 et SEC-1 ; `layer_rule` est servi (PRO-1) |
 | MLG-769 | LUA-2 rechargement | fait : 10 à 17 ms, faute affichée dans la vue, `tests/essais/configuration.rs` |
 | MLG-770 | LUA-3 bac à sable | fait : un rappel est coupé à 5 ms, une relecture ne retient aucune image ; `kinesis-config/tests/moteur.rs`, `tests/essais/configuration.rs` |
 | MLG-772 | LUA-5 `kinesis check` | fait : même verdict qu'Hyprland sur 17 226 appels, `tests/essais/verification.rs` |
 | MLG-776 | IPC-1 requêtes Hyprland | fait : mêmes réponses qu'Hyprland, `crates/kinesis/src/hyprctl.rs`, `tests/essais/hyprctl.rs` |
 | MLG-777 | IPC-2 événements Hyprland | fait : mêmes suites qu'Hyprland sur `evenements` et `tuiles`, `tests/essais/evenements.rs` |
-| MLG-779 | PRO-1 protocoles du bureau | **le prochain** |
-| MLG-773 | STO-1 stockage | à faire |
+| MLG-779 | PRO-1 protocoles du bureau | fait : chacun des 15 a un client, `tests/essais/protocoles.rs` |
+| MLG-773 | STO-1 stockage | **le prochain** |
 | MLG-774 | STO-2 historique | à faire, après STO-1 |
 | MLG-775 | STO-3 texte | à faire, après STO-1 |
 | MLG-778 | IPC-3 IPC natif | à faire |
@@ -157,3 +157,6 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **Ce que dit Kinesis :** `openwindow`, `closewindow`, `windowtitle` et `windowtitlev2` (à l'ouverture, puis quand elle renomme), `activewindow` et `activewindowv2`, `workspace` et `workspacev2`, `createworkspace` et `destroyworkspace` (+v2), `movewindow` et `movewindowv2`, `changefloatingmode`, `pin`, `fullscreen`, `submap`, `configreloaded`. Les suites se suivent d'un diff sur l'état posé à chaque arranger, et un drapeau `refocus` dit le focus qui suit un déplacement, à la place d'Hyprland entre le déplacement et le changement d'écran.
 - **Hors des scénarios, à leurs tickets :** `espaces.txt` n'est pas joué : sa partie `special:magic` attend FEN-3. `openlayer` et `closelayer` attendent PRO-1, `monitoradded` et `monitorremoved` AFF-2, `minimized` et `screencast` les protocoles qui vont avec, `togglegroup` et ses frères FEN-3, `urgent` un client capable de le dire. `focusedmon`, `activelayout`, `changeworkspaceid`, `renameworkspace`, `custom`, `kill` ne sont pas émis : rien ne les change dans un bac à un écran, et aucun scénario ne les demande encore.
 - **Écarts acceptés :** `openwindow` se dit avant `createworkspace` quand une fenêtre s'ouvre sur un écran qui n'existait pas (aucun scénario ne le fait) ; un titre changé avant la première image ne dit rien (l'ouverture dit le sien, comme chez Hyprland). Les mots des adresses sont les nôtres (`1800000`…), l'essai les rend comparables en les nommant dans l'ordre où ils paraissent.
+- **2026-12-21 — les protocoles du bureau (PRO-1).** Les quinze familles d'ATTENDUS ont chacune leur client dans `tests/essais/protocoles.rs`. Chez Smithay : idle-notify et idle-inhibit (l'inactivité repart de chaque entrée, un inhibiteur la retient), session-lock (la surface du verrou reçoit la taille de la vue et garde le clavier), foreign-toplevel ext (les fenêtres se listent et disent leur fin), data-control wlr (un gestionnaire offre, l'autre reçoit), virtual-keyboard et virtual-pointer (ils jouent raccourcis et clics comme de vrais appareils), xdg-activation (un jeton donne le clavier), xdg-decoration (déjà là). Layer-shell : la couche entre à son premier commit, reçoit sa place, se dessine au pixel devant la vue, sans que la caméra la suive ; son clavier passe avant celui des fenêtres ; l'essai montre la barre rouge à l'image.
+- **À la main, dans `etrangers.rs`** (Smithay ne les sert pas) : output-power (la mise en veille se lit et se répond ; son vrai effet attend AFF-1), gamma-control (la rampe se lit entière, trois canaux), foreign-toplevel wlr (titres vus, activer et fermer à la demande), ext-workspace (un écran virtuel égale un espace, le nom suit le numéro, l'activation passe par un aller), output-management (la tête est annoncée avec son mode, une configuration testée passe).
+- **Limites de PRO-1 :** le contenu du presse-papiers de data-control reste chez le client donneur (`send_selection` ne renvoie encore rien : un gestionnaire qui lit recevra un échec) ; la configuration reçue par output-management passe sans appliquer ses modes (AFF-2) ; les couches ne reçoivent pas encore la souris ni les zones exclusives ; la vraie mise en veille et le vrai gamma attendent la session DRM (AFF-1).

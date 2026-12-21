@@ -11,6 +11,7 @@ mod curseur;
 mod ecran;
 mod entrees;
 mod etat;
+mod etrangers;
 mod evenements;
 mod fenetres;
 mod fiches;
@@ -163,6 +164,11 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         }
         Err(erreur) => tracing::warn!("hyprctl ne répondra pas : {erreur:#}"),
     }
+    etrangers::poser_la_veille(&kinesis.affichage);
+    etrangers::poser_le_gamma(&kinesis.affichage);
+    etrangers::poser_les_etranges(&kinesis.affichage);
+    etrangers::poser_les_espaces(&kinesis.affichage);
+    etrangers::poser_la_gestion_ecran(&kinesis.affichage);
     configuration::surveiller(&boucle, &mut kinesis)?;
     for programme in &programmes {
         kinesis.lancer(programme, Vec::new())?;

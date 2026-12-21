@@ -215,6 +215,16 @@ pub struct Kinesis {
     /// Les couches du bureau (barres, docks), posées sur l'écran.
     pub couches: WlrLayerShellState,
     pub couches_attendues: Vec<CouchePosee>,
+    /// Les mises en veille demandées, écran par écran.
+    pub veilles: crate::etrangers::Veilles,
+    /// Les tables de gamma posées, écran par écran.
+    pub gammas: crate::etrangers::Gammas,
+    /// Ce que les clients de la liste étrangère wlr voient de nos fenêtres.
+    pub etranges_wlr: crate::etrangers::Etranges,
+    /// Ce que les clients d'ext-workspace voient de nos écrans.
+    pub espaces_wlr: crate::etrangers::Espaces,
+    /// Ce que les clients de la gestion d'écrans wlr en voient.
+    pub gestion_ecran: crate::etrangers::Germecran,
 
     // Gardés en vie pour que leurs objets globaux restent annoncés.
     _inhibes: IdleInhibitManagerState,
@@ -341,6 +351,11 @@ impl Kinesis {
             activation,
             couches: WlrLayerShellState::new::<Self>(&poignee),
             couches_attendues: Vec::new(),
+            veilles: Default::default(),
+            gammas: Default::default(),
+            etranges_wlr: Default::default(),
+            espaces_wlr: Default::default(),
+            gestion_ecran: Default::default(),
             _inhibes: inhibes,
             _claviers_virtuels: claviers_virtuels,
             _pointeurs_virtuels: pointeurs_virtuels,
