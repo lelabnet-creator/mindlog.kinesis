@@ -3,6 +3,7 @@
 //! Il tourne dans une fenêtre d'une session existante (le bac à sable,
 //! `cargo xtask sandbox`), ou seul sur l'écran (`--session`).
 
+mod annonce;
 mod configuration;
 mod curseur;
 mod ecran;
@@ -147,7 +148,7 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         peripheriques::ecouter(&boucle.handle(), &mut acces)?;
         kinesis.acces = Some(acces);
     }
-    configuration::surveiller(&boucle)?;
+    configuration::surveiller(&boucle, &mut kinesis)?;
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
     for programme in &programmes {
         kinesis.lancer(programme)?;

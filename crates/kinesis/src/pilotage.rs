@@ -190,6 +190,7 @@ impl Kinesis {
             numero: self.monde.actif(),
             en_mouvement: self.en_mouvement(),
             images: self.images,
+            erreur: self.annonce.as_ref().map(|a| a.texte().to_owned()),
             fenetres,
         }
     }

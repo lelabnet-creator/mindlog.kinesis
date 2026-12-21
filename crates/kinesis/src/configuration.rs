@@ -1,12 +1,18 @@
 //! La configuration Lua de Kinesis : son chargement, et ce qu'elle demande.
 
+use std::collections::{HashMap, HashSet};
+use std::ffi::{CStr, OsStr, OsString};
+use std::mem::MaybeUninit;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Instant;
 
 use anyhow::Result;
 use kinesis_config::{Appel, Erreur, Hote, Moteur, Pouvoir, Valeur, au_repos};
-use smithay::reexports::calloop::EventLoop;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
@@ -60,37 +66,97 @@ impl Hote for Chargement {
     }
 }
 
-/// Surveille la configuration : lue au départ, puis à chaque changement de l'un
-/// de ses fichiers.
-pub fn surveiller(boucle: &EventLoop<'static, Kinesis>) -> Result<()> {
+/// Ce qui change dans un dossier quand un éditeur enregistre : une écriture
+/// finie, ou un nouveau fichier mis à la place de l'ancien.
+const CHANGEMENTS: WatchFlags = WatchFlags::CLOSE_WRITE
+    .union(WatchFlags::MOVED_TO)
+    .union(WatchFlags::DELETE)
+    .union(WatchFlags::ONLYDIR);
+
+/// Prévient quand un fichier de la configuration change. On surveille les
+/// dossiers : un éditeur remplace souvent le fichier au lieu de l'écrire.
+struct Guet {
+    inotify: OwnedFd,
+    /// Les noms attendus, pour chaque dossier surveillé.
+    noms: HashMap<i32, HashSet<OsString>>,
+}
+
+impl Guet {
+    fn new() -> Result<Self> {
+        let drapeaux = CreateFlags::NONBLOCK | CreateFlags::CLOEXEC;
+        Ok(Self {
+            inotify: inotify::init(drapeaux)?,
+            noms: HashMap::new(),
+        })
+    }
+
+    /// Surveille ces fichiers, et là où mènent leurs liens.
+    fn suivre(&mut self, fichiers: &[PathBuf]) {
+        let vrais = fichiers.iter().filter_map(|f| f.canonicalize().ok());
+        let tous: Vec<_> = fichiers.iter().cloned().chain(vrais).collect();
+        self.noms.clear();
+        for fichier in &tous {
+            let (Some(dossier), Some(nom)) = (fichier.parent(), fichier.file_name()) else {
+                continue;
+            };
+            // Déjà surveillé, un dossier garde son numéro. Absent, il n'y a
+            // rien à surveiller.
+            if let Ok(numero) = inotify::add_watch(&self.inotify, dossier, CHANGEMENTS) {
+                self.noms.entry(numero).or_default().insert(nom.to_owned());
+            }
+        }
+    }
+
+    /// Vide ce qui est arrivé. Vrai si l'un des fichiers a changé.
+    fn change(&self) -> bool {
+        let mut tampon = [MaybeUninit::uninit(); 4096];
+        let mut evenements = inotify::Reader::new(&self.inotify, &mut tampon);
+        let mut change = false;
+        while let Ok(evenement) = evenements.next() {
+            // File pleine : on ne sait plus, donc on relit.
+            change |= evenement.events().contains(ReadFlags::QUEUE_OVERFLOW)
+                || self.noms.get(&evenement.wd()).is_some_and(|noms| {
+                    let nom = evenement.file_name().map(CStr::to_bytes);
+                    nom.is_some_and(|nom| noms.contains(OsStr::from_bytes(nom)))
+                });
+        }
+        change
+    }
+}
+
+/// Lit la configuration, puis la relit à chaque changement de l'un de ses
+/// fichiers.
+pub fn surveiller(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -> Result<()> {
     let Some(fichier) = fichier() else {
         return Ok(());
     };
-    let mut lus = vec![fichier.clone()];
-    let mut vus = None;
+    let mut guet = Guet::new()?;
+    // Avant de lire : une écriture pendant la lecture ne se perd pas.
+    guet.suivre(std::slice::from_ref(&fichier));
+    if fichier.exists() {
+        guet.suivre(&kinesis.configurer_avec(&fichier));
+    }
+    let source = guet.inotify.try_clone()?;
     boucle
         .handle()
-        .insert_source(Timer::immediate(), move |_, (), kinesis| {
-            let dates = dates(&lus);
-            if vus.as_ref() != Some(&dates) && fichier.exists() {
-                lus = kinesis.configurer_avec(&fichier);
-                vus = Some(self::dates(&lus));
-            }
-            TimeoutAction::ToDuration(Duration::from_millis(200))
-        })
+        .insert_source(
+            Generic::new(source, Interest::READ, Mode::Level),
+            move |_, _, kinesis| {
+                if guet.change() && fichier.exists() {
+                    guet.suivre(&kinesis.configurer_avec(&fichier));
+                }
+                Ok(PostAction::Continue)
+            },
+        )
         .map_err(|erreur| erreur.error)?;
     Ok(())
-}
-
-fn dates(fichiers: &[PathBuf]) -> Vec<Option<SystemTime>> {
-    let date = |fichier: &PathBuf| std::fs::metadata(fichier).ok()?.modified().ok();
-    fichiers.iter().map(date).collect()
 }
 
 impl Kinesis {
     /// Charge une configuration et l'applique, si elle est sans faute. Rend les
     /// fichiers dont elle dépend.
     fn configurer_avec(&mut self, fichier: &Path) -> Vec<PathBuf> {
+        let depart = Instant::now();
         let mut lus = vec![fichier.to_owned()];
         let mut chargement = Chargement::default();
         let charge = Moteur::new(Pouvoir::Entier).and_then(|mut moteur| {
@@ -101,10 +167,11 @@ impl Kinesis {
         match charge {
             Ok(moteur) => {
                 self.moteur = Some(moteur);
-                info!("configuration appliquée");
+                self.annoncer(None);
                 if chargement.reglages != self.reglages {
                     self.regler(chargement.reglages);
                 }
+                info!("configuration appliquée en {:?}", depart.elapsed());
             }
             Err(erreur) => {
                 // Les derniers réglages valides restent.
@@ -113,6 +180,7 @@ impl Kinesis {
                     _ => String::new(),
                 };
                 warn!("configuration ignorée : {erreur}{cause}");
+                self.annoncer(Some(format!("{erreur}{cause}")));
             }
         }
         lus

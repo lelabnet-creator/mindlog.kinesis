@@ -65,6 +65,8 @@ pub struct Etat {
     pub en_mouvement: bool,
     /// Nombre d'images rendues depuis le démarrage.
     pub images: u64,
+    /// Pourquoi la dernière configuration a été ignorée, si elle l'a été.
+    pub erreur: Option<String>,
     pub fenetres: Vec<Fenetre>,
 }
 

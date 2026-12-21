@@ -181,11 +181,11 @@ impl Reglages {
         let mut resultat = self.clone();
         for (chemin, valeur) in voulus {
             if let Some(place) = tout.pointer_mut(&pointeur(&chemin)) {
-                *place = valeur;
+                *place = valeur.clone();
             }
             // Un à la fois : l'erreur dit ainsi lequel.
             resultat = serde_json::from_value(tout.clone())
-                .map_err(|erreur| format!("{chemin} : {erreur}"))?;
+                .map_err(|erreur| format!("{chemin} : {}", redire(&erreur.to_string(), &valeur)))?;
         }
         *self = resultat;
         Ok(())
@@ -198,6 +198,22 @@ impl Reglages {
             .map(|valeur| valeur.clone().into())
             .ok_or_else(|| format!("réglage inconnu : {chemin}"))
     }
+}
+
+/// Les refus de `serde` sont en anglais et parlent de types Rust.
+fn redire(erreur: &str, valeur: &Json) -> String {
+    let Some((_, attendu)) = erreur.split_once(", expected ") else {
+        return erreur.to_owned();
+    };
+    let attendu = match attendu {
+        "f32" | "f64" => "un nombre".to_owned(),
+        "u8" => "un entier de 0 à 255".to_owned(),
+        "a string" => "un texte".to_owned(),
+        "a nonzero u16" => "un entier de 1 à 65535".to_owned(),
+        "a tuple of size 2" => "deux entiers".to_owned(),
+        autre => autre.replace(" or ", " ou "),
+    };
+    format!("{valeur} ne convient pas, il faut {attendu}")
 }
 
 fn pointeur(chemin: &str) -> String {
@@ -282,8 +298,27 @@ mod tests {
                 r#"{"fond": {"haut": "rouge"}}"#,
                 "fond.haut : couleur attendue",
             ),
+            (
+                r#"{"mouvement": {"raideur": "vite"}}"#,
+                "mouvement.raideur : \"vite\" ne convient pas, il faut un nombre",
+            ),
+            (
+                r#"{"fenetres": {"rangement": "grille"}}"#,
+                "fenetres.rangement : \"grille\" ne convient pas, il faut `dwindle` ou `master`",
+            ),
+            (
+                r#"{"espace": {"case": [0, 5]}}"#,
+                "espace.case : [0,5] ne convient pas, il faut un entier de 1 à 65535",
+            ),
+            (
+                r#"{"espace": {"case": [5]}}"#,
+                "espace.case : [5] ne convient pas, il faut deux entiers",
+            ),
             (r#"{"fond": 3}"#, "fond : une table"),
-            (r#"{"fenetres": {"bordure": 300}}"#, "fenetres.bordure : "),
+            (
+                r#"{"fenetres": {"bordure": 300}}"#,
+                "fenetres.bordure : 300 ne convient pas, il faut un entier de 0 à 255",
+            ),
         ] {
             let mut reglages = Reglages::default();
             let voulus = table(serde_json::from_str(json).unwrap());

@@ -2,6 +2,7 @@
 
 mod applications;
 mod banc;
+mod configuration;
 mod dialogues;
 mod espace;
 mod navigation;

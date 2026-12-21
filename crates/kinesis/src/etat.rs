@@ -33,6 +33,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
 use tracing::{info, warn};
 
+use crate::annonce::Annonce;
 use crate::curseur::Curseur;
 use crate::fenetres::Suivie;
 use crate::reglages::Reglages;
@@ -71,6 +72,8 @@ pub struct Kinesis {
     pub reglages: Reglages,
     /// Le Lua de la configuration en cours, avec les fonctions qu'elle a données.
     pub moteur: Option<Moteur>,
+    /// Ce qu'il faut dire à l'utilisateur, en haut de la vue.
+    pub annonce: Option<Annonce>,
     /// Les écrans virtuels et leurs fenêtres : lui seul décide des places.
     pub monde: Monde,
     pub fenetres: Vec<Suivie>,
@@ -159,6 +162,7 @@ impl Kinesis {
             menus: PopupManager::default(),
             reglages,
             moteur: None,
+            annonce: None,
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,

@@ -10,6 +10,7 @@ use kinesis_core::{Etat, Plan, Plein};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
@@ -23,6 +24,7 @@ use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::desktop::{PopupManager, Space, Window};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
+use crate::annonce::{self, Annonce};
 use crate::etat::Kinesis;
 use crate::fenetres::{Place, Suivie, visibles};
 use crate::{curseur, reglages};
@@ -37,6 +39,7 @@ smithay::backend::renderer::element::render_elements! {
     Bordure=SolidColorRenderElement,
     Fond=PixelShaderElement,
     Curseur=curseur::Element,
+    Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
 /// Le fond de l'espace, dessiné par un shader attaché au plan.
@@ -128,6 +131,10 @@ impl Kinesis {
             self.poser();
         }
         let plan = self.monde.plan();
+        let (largeur, echelle) = (self.surface.taille().w, self.echelle());
+        if let Some(annonce) = &mut self.annonce {
+            annonce.dessiner(largeur, echelle);
+        }
         self.fond.suivre(
             self.vue_au_pixel(),
             self.taille_vue(),
@@ -148,6 +155,7 @@ impl Kinesis {
             espace: &self.espace,
             fenetres: &self.fenetres,
             fond: &self.fond,
+            annonce: self.annonce.as_ref().and_then(Annonce::dessin),
             vue: self.vue_au_pixel(),
             bord: self.bordure(),
             echelle: self.echelle(),
@@ -197,6 +205,7 @@ impl Kinesis {
             espace: &self.espace,
             fenetres: &self.fenetres,
             fond: &self.fond,
+            annonce: self.annonce.as_ref().and_then(Annonce::dessin),
             vue: self.vue_au_pixel(),
             bord: self.bordure(),
             echelle,
@@ -226,6 +235,7 @@ struct Scene<'a> {
     espace: &'a Space<Window>,
     fenetres: &'a [Suivie],
     fond: &'a Fond,
+    annonce: Option<&'a annonce::Dessin>,
     vue: Point<i32, Physical>,
     bord: i32,
     echelle: f64,
@@ -235,6 +245,19 @@ impl Scene<'_> {
     /// Ce qui compose l'image, du plus proche au plus lointain.
     fn elements(&self, moteur: &mut GlesRenderer) -> Vec<Element> {
         let mut elements = Vec::new();
+        if let Some((dessin, place)) = self.annonce
+            && let Ok(annonce) = MemoryRenderBufferRenderElement::from_buffer(
+                moteur,
+                place.to_f64(),
+                dessin,
+                None,
+                None,
+                None,
+                Kind::Unspecified,
+            )
+        {
+            elements.push(Element::Annonce(annonce));
+        }
         for (suivie, place) in visibles(self.espace, self.fenetres) {
             self.fenetre(moteur, suivie, place, &mut elements);
         }

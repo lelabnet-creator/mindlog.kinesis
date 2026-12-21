@@ -57,27 +57,6 @@ fn rien_n_est_rendu_au_repos() {
 }
 
 #[test]
-fn un_reglage_s_applique_sans_relancer() {
-    let banc = Banc::new();
-    let fichier = banc.dossier.join("kinesis.lua");
-    let reglages = fs::read_to_string(&fichier).unwrap();
-    let rouge = reglages.replace("haut = \"#101214\"", "haut = \"#ff0000\"");
-    assert_ne!(rouge, reglages);
-    fs::write(&fichier, &rouge).unwrap();
-    attendre("le fond est rouge", || {
-        banc.capture().pixel(20, 60)[0] > 200
-    });
-    // Une faute est refusée, et les derniers bons réglages restent.
-    fs::write(
-        &fichier,
-        rouge.replace("raideur = 13.0", "raideur = 'vite'"),
-    )
-    .unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(banc.capture().pixel(20, 60)[0] > 200);
-}
-
-#[test]
 fn un_client_ferme_libere_sa_place() {
     let banc = Banc::new();
     let premiere = banc.fenetre("premiere", (300, 200));

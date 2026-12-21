@@ -15,7 +15,15 @@ kinesis-config.workspace = true
 kinesis-core.workspace = true
 kinesis-ipc.workspace = true
 kinesis-motion.workspace = true
+# Des lettres déjà dessinées, en Rust, sans dépendance.
+noto-sans-mono-bitmap = { version = "0.4", features = [
+    "raster_heights_all",
+    "unicode-latin-1-supplement",
+    "unicode-latin-extended-a",
+    "unicode-specials",
+] }
 png.workspace = true
+rustix = { version = "1", features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
 smithay.workspace = true
