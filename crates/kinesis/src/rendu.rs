@@ -274,17 +274,17 @@ impl Scene<'_> {
         {
             elements.push(Element::Annonce(annonce));
         }
-        // Les couches du bas (fond, écran de veille) passent sous les
-        // fenêtres ; celles du haut (barre, dock, menus) au-dessus, comme
-        // chez Hyprland. Une couche est fixe à l'écran : sans l'écart de la
-        // vue.
-        for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau < 2) {
+        // Les couches du haut (barre, dock, menus) passent au-dessus des
+        // fenêtres ; celles du bas (fond, écran de veille) en dessous, comme
+        // chez Hyprland. La liste va du premier plan au fond : une couche est
+        // fixe à l'écran, sans l'écart de la vue.
+        for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau >= 2) {
             self.couche_en_elements(moteur, couche, place, &mut elements);
         }
         for (suivie, place) in visibles(self.espace, self.fenetres) {
             self.fenetre(moteur, suivie, place, &mut elements);
         }
-        for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau >= 2) {
+        for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau < 2) {
             self.couche_en_elements(moteur, couche, place, &mut elements);
         }
         elements.push(Element::from(self.fond.element.clone()));

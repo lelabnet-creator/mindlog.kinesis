@@ -12,12 +12,13 @@ use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::utils::{CommitCounter, with_renderer_surface_state};
-use smithay::desktop::{Space, Window, WindowSurfaceType};
+use smithay::desktop::{Space, Window, WindowSurfaceType, layer_map_for_output};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
 use crate::etat::Kinesis;
@@ -1014,6 +1015,55 @@ impl Kinesis {
             })
             .unwrap_or(true)
     }
+
+    /// Ce que la souris touche en ce point, couches comprises : celles du
+    /// dessus (barre, assistant) d'abord, puis les fenêtres, puis celles du
+    /// dessous — comme chez Hyprland. Une couche qui ne veut rien sous ce
+    /// point (sa région d'entrée y est vide) laisse passer.
+    pub fn viser(&self, point: Point<f64, Logical>) -> Option<Viser> {
+        let carte = layer_map_for_output(&self.sortie);
+        for niveau in [WlrLayer::Overlay, WlrLayer::Top] {
+            if let Some(couche) = carte.layer_under(niveau, point) {
+                let Some(place) = carte.layer_geometry(couche) else {
+                    continue;
+                };
+                let relatif = point - place.loc.to_f64();
+                let sorte = WindowSurfaceType::POPUP
+                    | WindowSurfaceType::SUBSURFACE
+                    | WindowSurfaceType::TOPLEVEL;
+                if let Some((surface, loc)) = couche.surface_under(relatif, sorte) {
+                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64()));
+                }
+            }
+        }
+        if let Some(dessous) = self.dessous(point) {
+            return Some(Viser::Fenetre(dessous));
+        }
+        for niveau in [WlrLayer::Bottom, WlrLayer::Background] {
+            if let Some(couche) = carte.layer_under(niveau, point) {
+                let Some(place) = carte.layer_geometry(couche) else {
+                    continue;
+                };
+                let relatif = point - place.loc.to_f64();
+                let sorte = WindowSurfaceType::POPUP
+                    | WindowSurfaceType::SUBSURFACE
+                    | WindowSurfaceType::TOPLEVEL;
+                if let Some((surface, loc)) = couche.surface_under(relatif, sorte) {
+                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64()));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Ce que la souris peut toucher sous un point : une couche du bureau, ou une
+/// fenêtre.
+pub enum Viser {
+    /// Une couche : sa surface qui reçoit le geste, et sa position à l'écran.
+    Couche(WlSurface, Point<f64, Logical>),
+    /// Une fenêtre, avec ce qu'elle touche.
+    Fenetre(Dessous),
 }
 
 /// Ce qui se trouve sous un point.

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use crate::banc::{Banc, attendre};
+use crate::banc::{Banc, Image, attendre};
 
 /// Le binaire hyprdesk construit par le projet voisin.
 fn binaire() -> Option<PathBuf> {
@@ -26,14 +26,17 @@ fn binaire() -> Option<PathBuf> {
 /// configuration hypr minimale, ses données.
 struct Seance {
     banc: Banc,
+    hypr: PathBuf,
     hyprdesk: Option<Child>,
 }
 
 impl Seance {
+    /// Le banc et son dossier de session isolé, sans hyprdesk encore :
+    /// l'essai capte d'abord la vue nue, puis lance.
     fn ouvrir() -> Self {
         let banc = Banc::new();
-        // Le dossier de session : hyprdesk y lit sa configuration hypr et y
-        // écrit ses données, hors de la vraie session.
+        // Le dossier de session : hyprdesk y lira sa configuration hypr et y
+        // écrira ses données, hors de la vraie session.
         let hypr = banc.dossier.join("hypr-config");
         std::fs::create_dir_all(hypr.join("hypr")).unwrap();
         std::fs::write(
@@ -44,18 +47,18 @@ impl Seance {
         for dossier in ["hyprdesk", "state/hyprdesk"] {
             std::fs::create_dir_all(banc.dossier.join(dossier)).unwrap();
         }
-        let mut seance = Self {
+        Self {
             banc,
+            hypr,
             hyprdesk: None,
-        };
-        seance.lancer_hyprdesk(&hypr);
-        seance
+        }
     }
 
-    fn lancer_hyprdesk(&mut self, hypr: &Path) {
+    fn lancer_hyprdesk(&mut self) {
         let Some(binaire) = binaire() else {
             return;
         };
+        let hypr = self.hypr.clone();
         let enfant = Command::new(&binaire)
             .arg("daemon")
             .env("XDG_RUNTIME_DIR", &self.banc.dossier)
@@ -113,7 +116,8 @@ impl Drop for Seance {
     }
 }
 
-/// La barre de hyprdesk se dessine en haut de la vue du banc.
+/// La barre de hyprdesk se dessine en haut de la vue du banc, et y reste :
+/// ses tampons arrivent, par-dessus les fenêtres comme chez Hyprland.
 #[test]
 fn la_barre_de_hyprdesk_se_dessine() {
     let Some(_) = binaire() else {
@@ -121,6 +125,22 @@ fn la_barre_de_hyprdesk_se_dessine() {
         return;
     };
     let mut seance = Seance::ouvrir();
+    if binaire().is_none() {
+        return;
+    }
+    // Le haut de la vue avant hyprdesk : le fond seul, sans barre.
+    let bande = |image: &Image| {
+        (0..36)
+            .step_by(4)
+            .flat_map(move |y| {
+                (0..1280)
+                    .step_by(16)
+                    .map(move |x| (x, y, image.pixel(x, y)))
+            })
+            .collect::<Vec<_>>()
+    };
+    let avant = bande(&seance.banc.capture());
+    seance.lancer_hyprdesk();
     let Some(hyprdesk) = seance.hyprdesk.as_mut() else {
         return;
     };
@@ -141,24 +161,37 @@ fn la_barre_de_hyprdesk_se_dessine() {
     attendre("les couches de hyprdesk mappées", || {
         seance.couches_hyprdesk() == 4
     });
-    // ÉCART RESTANT (MLG-780) : les tampons de ces couches n'arrivent pas
-    // encore dans la vue — le haut de l'image reste le fond de Kinesis.
-    // Le rejeu d'une capture avant/après le montrera quand ce sera corrigé.
-    let avant = seance.banc.capture();
-    seance.banc.demander(&kinesis_ipc::Demande::Ecran {
-        colonne: 2,
-        ligne: 1,
-    });
-    attendre("la caméra se pose", || !seance.banc.etat().en_mouvement);
-    let image = seance.banc.capture();
-    let changement = (0..36).step_by(4).any(|y| {
-        (0..1280)
-            .step_by(16)
-            .any(|x| avant.pixel(x, y) != image.pixel(x, y))
-    });
-    eprintln!(
-        "ÉCART MLG-780 : la barre de hyprdesk {}se dessine dans la vue",
-        if changement { "" } else { "ne " }
+    // Le temps que ses widgets prennent leurs données et se dessinent.
+    std::thread::sleep(Duration::from_secs(3));
+    let apres = bande(&seance.banc.capture());
+    let arrivees = avant.iter().zip(&apres).filter(|(a, b)| a.2 != b.2).count();
+    assert!(
+        arrivees * 10 >= avant.len(),
+        "la barre ne se dessine pas : {arrivees} échantillons changés sur {}",
+        avant.len()
+    );
+    // La barre est riche (thème, menus, horloge), pas une bande unie.
+    let teintes = apres
+        .iter()
+        .map(|(_, _, p)| *p)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        teintes.len() >= 8,
+        "la bande du haut est presque unie : {} teintes",
+        teintes.len()
+    );
+    // Et elle y reste : trois secondes plus près, la même bande tient.
+    std::thread::sleep(Duration::from_secs(3));
+    let confirme = bande(&seance.banc.capture());
+    let tenues = apres
+        .iter()
+        .zip(&confirme)
+        .filter(|(a, b)| a.2 == b.2)
+        .count();
+    assert!(
+        tenues * 10 >= apres.len() * 9,
+        "la barre retombe : {tenues} échantillons tenus sur {}",
+        apres.len()
     );
 }
 

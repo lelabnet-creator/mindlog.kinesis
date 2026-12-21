@@ -9,7 +9,8 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::wlr_layer::{
-    Layer, LayerSurface as Couche, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
+    KeyboardInteractivity, Layer, LayerSurface as Couche, LayerSurfaceData, WlrLayerShellHandler,
+    WlrLayerShellState,
 };
 
 use crate::etat::Kinesis;
@@ -50,13 +51,15 @@ impl Kinesis {
         self.redessiner();
     }
 
-    /// Met les couches en accord avec ce que les clients ont demandé.
+    /// Met les couches en accord avec ce que les clients ont demandé. Une
+    /// couche qui arrive ou part peut vouloir, ou rendre, le clavier.
     pub fn arranger_les_couches(&mut self) {
         let changee = {
             let mut carte = layer_map_for_output(&self.sortie);
             carte.cleanup();
             carte.arrange()
         };
+        self.accorder_le_clavier();
         if changee {
             self.redessiner();
         }
@@ -94,14 +97,26 @@ impl Kinesis {
             .collect()
     }
 
-    /// La surface d'une couche qui veut le clavier, s'il y en a une.
+    /// La surface d'une couche qui exige le clavier (interactive exclusive),
+    /// s'il y en a une. Une couche *à la demande* ne l'a qu'après un clic.
     pub fn couche_qui_veut_le_clavier(&self) -> Option<WlSurface> {
         let carte = layer_map_for_output(&self.sortie);
         carte
             .layers()
             .rev()
-            .find(|couche| couche.can_receive_keyboard_focus())
+            .find(|couche| {
+                couche.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
+            })
             .map(|couche| couche.wl_surface().clone())
+    }
+
+    /// Une couche cliquée veut-elle le clavier ? Les interactives (exclusive
+    /// ou à la demande) oui ; un fond qui ne veut rien, non.
+    pub fn couche_veut_le_clavier(&self, surface: &WlSurface) -> bool {
+        layer_map_for_output(&self.sortie).layers().any(|couche| {
+            couche.wl_surface() == surface
+                && couche.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+        })
     }
 }
 

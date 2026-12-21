@@ -294,11 +294,11 @@ impl Kinesis {
             return;
         };
         let position = sur_vue + self.vue();
-        let dessous = self.dessous(position);
+        let vise = self.viser(position);
         if self.configuration.reglages.souris.suivre
             && bougee
             && !pointeur.is_grabbed()
-            && let Some(dessous) = &dessous
+            && let Some(crate::fenetres::Viser::Fenetre(dessous)) = &vise
             && self.monde.active() != Some(dessous.numero)
             && self
                 .par_numero(dessous.numero)
@@ -307,7 +307,11 @@ impl Kinesis {
             self.monde.survoler(dessous.numero);
             self.arranger();
         }
-        let dessous = dessous.and_then(|dessous| dessous.surface);
+        let dessous = match vise {
+            Some(crate::fenetres::Viser::Couche(surface, loc)) => Some((surface, loc)),
+            Some(crate::fenetres::Viser::Fenetre(dessous)) => dessous.surface,
+            None => None,
+        };
         let mouvement = MotionEvent {
             location: position,
             serial: SERIAL_COUNTER.next_serial(),
@@ -326,10 +330,13 @@ impl Kinesis {
             return;
         }
         let position = souris + self.vue();
-        let dessous = self
-            .dessous(position)
-            .and_then(|dessous| dessous.surface)
-            .map(|(surface, _)| surface);
+        let dessous = match self.viser(position) {
+            Some(crate::fenetres::Viser::Couche(surface, _)) => Some(surface),
+            Some(crate::fenetres::Viser::Fenetre(dessous)) => {
+                dessous.surface.map(|(surface, _)| surface)
+            }
+            None => None,
+        };
         if pointeur.current_location() != position || pointeur.current_focus() != dessous {
             self.souris(souris, InputTime::now());
         }
@@ -361,10 +368,24 @@ impl Kinesis {
         }
         if enfonce
             && !pointeur.is_grabbed()
-            && let Some(dessous) = self.dessous(pointeur.current_location())
+            && let Some(vise) = self.viser(pointeur.current_location())
         {
-            self.monde.activer(dessous.numero);
-            self.arranger();
+            match vise {
+                crate::fenetres::Viser::Fenetre(dessous) => {
+                    self.monde.activer(dessous.numero);
+                    self.arranger();
+                }
+                // Une couche interactive (barre ouverte, assistant) prend le
+                // clavier quand on la clique ; un fond muet, non.
+                crate::fenetres::Viser::Couche(surface, _) => {
+                    if self.couche_veut_le_clavier(&surface)
+                        && let Some(clavier) = self.siege.get_keyboard()
+                        && !clavier.is_grabbed()
+                    {
+                        clavier.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
+                    }
+                }
+            }
         }
         let clic = ButtonEvent {
             button: bouton,
