@@ -157,7 +157,6 @@ impl Kinesis {
             fond: &self.fond,
             annonce: self.annonce.as_ref().and_then(Annonce::dessin),
             vue: self.vue_au_pixel(),
-            bord: self.bordure(),
             echelle: self.echelle(),
         };
         let suivi = &mut self.degats;
@@ -207,7 +206,6 @@ impl Kinesis {
             fond: &self.fond,
             annonce: self.annonce.as_ref().and_then(Annonce::dessin),
             vue: self.vue_au_pixel(),
-            bord: self.bordure(),
             echelle,
         };
         let moteur = self.surface.moteur();
@@ -237,7 +235,6 @@ struct Scene<'a> {
     fond: &'a Fond,
     annonce: Option<&'a annonce::Dessin>,
     vue: Point<i32, Physical>,
-    bord: i32,
     echelle: f64,
 }
 
@@ -301,7 +298,7 @@ impl Scene<'_> {
                 menu.wl_surface(),
                 origine + decalage,
                 echelle,
-                1.0,
+                suivie.opacite,
                 Kind::Unspecified,
             ));
         }
@@ -312,7 +309,7 @@ impl Scene<'_> {
                 surface,
                 origine,
                 echelle,
-                1.0,
+                suivie.opacite,
                 Kind::Unspecified,
             );
         elements.extend(
@@ -321,11 +318,11 @@ impl Scene<'_> {
                 .filter_map(|element| CropRenderElement::from_element(element, echelle, boite))
                 .map(Element::from),
         );
-        if self.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
+        if suivie.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
             return;
         }
         // Une bordure ne disparaît pas sous un pixel.
-        let bord = (f64::from(self.bord) * self.echelle).round().max(1.0) as i32;
+        let bord = (f64::from(suivie.bord) * self.echelle).round().max(1.0) as i32;
         elements.extend(suivie.cadre.elements(boite, bord).map(Element::from));
     }
 }

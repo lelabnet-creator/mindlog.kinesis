@@ -143,6 +143,14 @@ impl XdgShellHandler for Kinesis {
         repondre(&surface);
     }
 
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        self.renommer(surface.wl_surface());
+    }
+
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.renommer(surface.wl_surface());
+    }
+
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
         self.contraindre(&surface);
         let _ = self.menus.track_popup(PopupKind::Xdg(surface));

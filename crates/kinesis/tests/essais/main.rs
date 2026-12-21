@@ -10,3 +10,4 @@ mod nettete;
 mod oracle;
 mod raccourcis;
 mod rangement;
+mod regles;

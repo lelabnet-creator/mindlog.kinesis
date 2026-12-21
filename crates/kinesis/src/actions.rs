@@ -3,16 +3,18 @@
 
 use std::time::Duration;
 
+use anyhow::{Context, Result};
 use kinesis_config::{Appel, Valeur};
 use kinesis_core::{Etat, Fenetre as Numero, Plein};
+use rustix::process::{Pid, Signal, getpid, kill_process};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::wayland::compositor::with_states;
-use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
+use smithay::reexports::wayland_server::Resource;
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
-use crate::fenetres::{Place, Suivie};
-use crate::hl::{Action, Cible, Lieu};
+use crate::fenetres::{Place, Suivie, plein};
+use crate::hl::{Action, Bascule, Cible, Lieu};
+use crate::regles;
 
 impl Kinesis {
     /// Fait ce geste. Un geste impossible se dit au journal, sans plus : une
@@ -21,9 +23,9 @@ impl Kinesis {
         match action {
             Action::Rien | Action::Prendre(_) => return,
             Action::Fonction(numero) => return self.rappeler(*numero, &[]),
-            Action::Lancer(commande) => {
+            Action::Lancer(commande, regles) => {
                 let commande = ["/bin/sh", "-c", commande].map(str::to_owned);
-                if let Err(erreur) = self.lancer(&commande) {
+                if let Err(erreur) = self.lancer(&commande, regles.clone()) {
                     warn!("{erreur:#}");
                 }
                 return;
@@ -48,6 +50,87 @@ impl Kinesis {
             }
             Action::Deplacer(sens) => self.monde.deplacer(*sens),
             Action::Echanger(sens) => self.monde.echanger(*sens),
+            Action::EchangerLaSuivante(avant) => {
+                if let Some(active) = self.monde.active() {
+                    let rangees = Some(!self.flotte(active));
+                    if let Some(autre) = self.suivante(*avant, rangees) {
+                        self.monde.echanger_avec(autre);
+                    }
+                }
+            }
+            Action::EchangerAvec(cible) => {
+                if let Some(autre) = self.visee(*cible) {
+                    self.monde.echanger_avec(autre);
+                }
+            }
+            Action::Cycler { avant, rangees } => {
+                if let Some(autre) = self.suivante(*avant, *rangees) {
+                    self.monde.activer(autre);
+                }
+            }
+            Action::Signaler(cible, signal) => {
+                if let Err(erreur) = self.signaler(*cible, *signal) {
+                    warn!("{erreur:#}");
+                }
+                return;
+            }
+            Action::Etiqueter(cible, mot) => {
+                let visee = self.visee(*cible);
+                if let Some(suivie) = visee.and_then(|numero| self.par_numero(numero)) {
+                    match mot {
+                        Some(mot) => regles::etiqueter(&mut suivie.etiquettes, mot),
+                        None => suivie.etiquettes.clear(),
+                    }
+                }
+            }
+            Action::Regler(cible, nom, effet) => {
+                let visee = self.visee(*cible);
+                if let Some(suivie) = visee.and_then(|numero| self.par_numero(numero)) {
+                    suivie.propres.retain(|(autre, _)| autre != nom);
+                    let effet = effet.clone().map(|effet| (nom.clone(), effet));
+                    suivie.propres.extend(effet);
+                }
+            }
+            Action::Pseudo(bascule) => {
+                let active = self.monde.active();
+                if let Some(suivie) = active.and_then(|numero| self.par_numero(numero))
+                    && bascule.change(suivie.pseudo.is_some())
+                {
+                    // La taille se choisit d'après celle de sa tuile.
+                    suivie.pseudo = suivie.pseudo.is_none().then(Default::default);
+                }
+            }
+            Action::EtatPlein(montre, dit, bascule) => {
+                let voulu = match montre {
+                    0 => None,
+                    1 => Some(Plein::Maximise),
+                    _ => Some(Plein::Entier),
+                };
+                let Some((numero, etat)) =
+                    self.active().and_then(|f| Some((f.numero, f.place?.etat)))
+                else {
+                    return;
+                };
+                let deja = plein(etat) == voulu.map_or(0, |v| plein(Etat::Pleine(v)))
+                    && self.active().is_some_and(|f| f.dit(etat) == *dit);
+                let inverser = *bascule == Bascule::Inverser && deja;
+                let voulu = voulu.filter(|_| !inverser);
+                self.monde.couvrir(numero, voulu);
+                let flotte = self.flotte(numero);
+                let etat = match voulu {
+                    Some(voulu) => Etat::Pleine(voulu),
+                    None if flotte => Etat::Flottante,
+                    None => Etat::Rangee,
+                };
+                if let Some(suivie) = self.par_numero(numero) {
+                    suivie.feint = (!inverser).then_some((etat, *dit));
+                }
+            }
+            Action::Lever => {
+                if let Some(active) = self.monde.active() {
+                    self.monde.activer(active);
+                }
+            }
             Action::Envoyer {
                 cible,
                 lieu,
@@ -84,12 +167,25 @@ impl Kinesis {
                 } else {
                     (x - f64::from(taille.w), y - f64::from(taille.h))
                 };
+                if ici.etat == Etat::Rangee
+                    && let Some(suivie) = self.monde.active().and_then(|n| self.par_numero(n))
+                    && let Some((l, h)) = &mut suivie.pseudo
+                {
+                    // C'est elle qui change, pas sa tuile.
+                    (*l, *h) = ((*l + delta.0).max(20.0), (*h + delta.1).max(20.0));
+                    return self.arranger();
+                }
                 self.imposer_la_taille();
                 self.monde.redimensionner(delta, None);
             }
             Action::Fermer(cible) => {
                 let visee = self.visee(*cible);
                 let suivie = self.fenetres.iter().find(|f| Some(f.numero) == visee);
+                // Une règle la protège juste après son ouverture.
+                let suivie = suivie.filter(|f| {
+                    f.ouverte
+                        .is_none_or(|quand| quand.elapsed() >= f.jugement.garde)
+                });
                 if let Some(surface) = suivie.and_then(|f| f.fenetre.toplevel()) {
                     surface.send_close();
                 }
@@ -141,8 +237,48 @@ impl Kinesis {
         }
     }
 
+    /// La fenêtre de l'écran actif qui suit ou précède l'active, dans l'ordre
+    /// d'ouverture, parmi celles qui sont ou ne sont pas rangées.
+    fn suivante(&self, avant: bool, rangees: Option<bool>) -> Option<Numero> {
+        let active = self.monde.active();
+        let ici = self.monde.actif();
+        let numeros: Vec<_> = self
+            .fenetres
+            .iter()
+            .filter(|f| f.place.is_some() && !f.jugement.sans_clavier)
+            // Une épinglée est de tous les écrans.
+            .filter(|f| self.monde.ou(f.numero).is_none_or(|ou| ou == ici))
+            .map(|f| f.numero)
+            .filter(|n| Some(*n) == active || rangees.is_none_or(|r| self.flotte(*n) != r))
+            .collect();
+        let rang = numeros.iter().position(|n| Some(*n) == active);
+        let nombre = numeros.len();
+        let rang = match (rang, avant) {
+            _ if nombre == 0 => return None,
+            (None, _) => 0,
+            (Some(rang), true) => (rang + 1) % nombre,
+            (Some(rang), false) => (rang + nombre - 1) % nombre,
+        };
+        Some(numeros[rang]).filter(|n| Some(*n) != active)
+    }
+
+    /// Envoie un signal au programme d'une fenêtre.
+    fn signaler(&self, cible: Cible, signal: i32) -> Result<()> {
+        let visee = self.visee(cible);
+        let suivie = self.fenetres.iter().find(|f| Some(f.numero) == visee);
+        let Some(client) = suivie.and_then(|f| f.surface()?.client()) else {
+            return Ok(());
+        };
+        let pid = Pid::from_raw(client.get_credentials(&self.affichage)?.pid);
+        let pid = pid
+            .filter(|pid| *pid != getpid())
+            .context("programme inconnu")?;
+        let signal = Signal::from_named_raw(signal).context("signal inconnu")?;
+        kill_process(pid, signal).context("signal refusé")
+    }
+
     /// Le numéro de l'écran désigné. Rien ne passe sous 1.
-    fn numero_de(&self, lieu: Lieu) -> u32 {
+    pub fn numero_de(&self, lieu: Lieu) -> u32 {
         let actif = self.monde.actif();
         match lieu {
             Lieu::Numero(numero) => numero,
@@ -252,24 +388,15 @@ impl Kinesis {
         let Some(place) = suivie.place else {
             return Valeur::Rien;
         };
-        let (application, titre) = suivie
-            .surface()
-            .and_then(|surface| {
-                with_states(surface, |etats| {
-                    let donnees = etats.data_map.get::<XdgToplevelSurfaceData>()?;
-                    let donnees = donnees.lock().ok()?;
-                    Some((donnees.app_id.clone(), donnees.title.clone()))
-                })
-            })
-            .unwrap_or_default();
+        let (application, titre) = suivie.noms();
         // Comme pour Hyprland, une place est relative à l'écran.
         let origine = self.vue_posee();
         let ecran = self.monde.ou(suivie.numero);
         let (x, y) = (place.boite.loc.x - origine.x, place.boite.loc.y - origine.y);
         Valeur::champs([
             ("address", Cible::adresse(suivie.numero.0).into()),
-            ("class", application.unwrap_or_default().into()),
-            ("title", titre.unwrap_or_default().into()),
+            ("class", application.into()),
+            ("title", titre.into()),
             ("at", point(x.into(), y.into())),
             (
                 "size",
@@ -289,6 +416,16 @@ impl Kinesis {
                     _ => 0.into(),
                 },
             ),
+            (
+                "fullscreen_client",
+                i64::from(suivie.dit(place.etat)).into(),
+            ),
+            ("initial_class", suivie.initiale.0.clone().into()),
+            ("initial_title", suivie.initiale.1.clone().into()),
+            ("tags", {
+                let toutes = suivie.etiquettes.union(&suivie.jugement.etiquettes);
+                Valeur::suite(toutes.map(|mot| mot.clone().into()))
+            }),
             ("mapped", true.into()),
             ("hidden", false.into()),
             ("visible", (!place.cachee).into()),

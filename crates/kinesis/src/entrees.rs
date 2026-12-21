@@ -295,6 +295,9 @@ impl Kinesis {
             && !pointeur.is_grabbed()
             && let Some(dessous) = &dessous
             && self.monde.active() != Some(dessous.numero)
+            && self
+                .par_numero(dessous.numero)
+                .is_none_or(|f| !f.jugement.sans_survol && !f.jugement.sans_clavier)
         {
             self.monde.survoler(dessous.numero);
             self.arranger();

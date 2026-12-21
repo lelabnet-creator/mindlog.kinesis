@@ -48,6 +48,9 @@ pub struct Ecran {
     dessus: Vec<Fenetre>,
     /// De la plus ancienne active à celle qui l'est.
     recentes: Vec<Fenetre>,
+    /// Celles qui n'ont pas le clavier : pour toujours, ou tant qu'on ne le
+    /// leur donne pas.
+    muettes: HashMap<Fenetre, bool>,
     /// Ce que mesurait une fenêtre la dernière fois qu'elle flottait.
     mesures: HashMap<Fenetre, (f64, f64)>,
 }
@@ -73,6 +76,23 @@ impl Ecran {
         self.recentes.is_empty()
     }
 
+    /// Combien de fenêtres sont rangées, et combien flottent ; toutes, ou
+    /// celles qu'un plein écran ne cache pas.
+    #[must_use]
+    pub fn nombres(&self, visibles: bool) -> (usize, usize) {
+        let Some((pleine, _)) = self.pleine.filter(|_| visibles) else {
+            return (self.tuiles.tuiles().len(), self.flottantes.len());
+        };
+        let flotte = usize::from(self.flotte(pleine));
+        (1 - flotte, self.dessus.len() + flotte)
+    }
+
+    /// La tuile que partagerait une nouvelle fenêtre : celle de l'active, ou
+    /// toute la place.
+    fn a_partager(&self) -> Option<Rect> {
+        self.tuiles.tuile(self.active()?)
+    }
+
     #[must_use]
     pub fn contient(&self, fenetre: Fenetre) -> bool {
         self.recentes.contains(&fenetre)
@@ -81,7 +101,20 @@ impl Ecran {
     /// La fenêtre qui a le clavier quand l'écran l'a.
     #[must_use]
     pub fn active(&self) -> Option<Fenetre> {
-        self.recentes.last().copied()
+        let parlantes = self.recentes.iter().rev();
+        parlantes.copied().find(|f| !self.muettes.contains_key(f))
+    }
+
+    /// Prive une fenêtre du clavier, à jamais ou jusqu'à ce qu'on l'active.
+    pub(crate) fn taire(&mut self, fenetre: Fenetre, a_jamais: Option<bool>) {
+        match a_jamais {
+            Some(a_jamais) => {
+                self.muettes.insert(fenetre, a_jamais);
+            }
+            None => {
+                self.muettes.remove(&fenetre);
+            }
+        }
     }
 
     #[must_use]
@@ -95,11 +128,39 @@ impl Ecran {
     }
 
     pub fn activer(&mut self, fenetre: Fenetre) {
-        if !self.contient(fenetre) {
+        if !self.contient(fenetre) || self.muettes.get(&fenetre) == Some(&true) {
             return;
         }
+        self.muettes.remove(&fenetre);
         self.recentes.retain(|f| *f != fenetre);
         self.recentes.push(fenetre);
+    }
+
+    #[must_use]
+    pub fn flottante(&self, fenetre: Fenetre) -> Option<Rect> {
+        let trouvee = self.flottantes.iter().find(|(f, _)| *f == fenetre);
+        trouvee.map(|(_, boite)| *boite)
+    }
+
+    pub(crate) fn caler(&mut self, fenetre: Fenetre, boite: Rect) {
+        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
+            self.flottantes[rang].1 = boite;
+        }
+    }
+
+    /// Fait voir une fenêtre qu'un plein écran cache : une flottante passe
+    /// au-dessus, une tuile y met fin.
+    pub(crate) fn montrer(&mut self, fenetre: Fenetre) {
+        let Some((pleine, _)) = self.pleine.filter(|_| self.contient(fenetre)) else {
+            return;
+        };
+        if pleine == fenetre {
+            // Rien ne la cache.
+        } else if !self.flotte(fenetre) {
+            self.pleine = None;
+        } else if !self.dessus.contains(&fenetre) {
+            self.dessus.push(fenetre);
+        }
     }
 
     /// Remonte une flottante au-dessus des autres.
@@ -119,6 +180,17 @@ impl Ecran {
         self.pleine = None;
         self.tuiles.ouvrir(fenetre, sur, souris, &self.zone, regles);
         self.recentes.push(fenetre);
+    }
+
+    /// Ce que partagerait une nouvelle fenêtre, puis la part qu'elle en aurait,
+    /// écarts et bordure compris.
+    pub(crate) fn part(&self, fenetre: Fenetre, souris: Point, regles: &Regles) -> (Rect, Rect) {
+        let Some(avant) = self.a_partager() else {
+            return (self.zone.utile, self.zone.utile);
+        };
+        let mut essai = self.clone();
+        essai.ouvrir(fenetre, souris, regles);
+        (avant, essai.tuiles.tuile(fenetre).unwrap_or(avant))
     }
 
     /// Ouvre une fenêtre flottante, au milieu de l'écran.
@@ -167,6 +239,7 @@ impl Ecran {
         self.recentes.retain(|f| *f != fenetre);
         self.dessus.retain(|f| *f != fenetre);
         self.mesures.remove(&fenetre);
+        self.muettes.remove(&fenetre);
         if self.pleine.is_some_and(|(f, _)| f == fenetre) {
             self.pleine = None;
         }
@@ -290,6 +363,7 @@ impl Ecran {
             .iter()
             .enumerate()
             .filter(|(_, fenetre)| Some(**fenetre) != sauf)
+            .filter(|(_, fenetre)| self.muettes.get(fenetre) != Some(&true))
             .filter_map(|(recence, fenetre)| {
                 Some(Candidate {
                     fenetre: *fenetre,
@@ -345,7 +419,18 @@ impl Ecran {
 
     /// Échange l'active avec sa voisine de ce côté.
     pub fn echanger(&mut self, sens: Sens, regles: &Regles) -> bool {
-        let (Some(active), Some(autre)) = (self.active(), self.voisine(sens)) else {
+        match self.voisine(sens) {
+            Some(autre) => self.echanger_avec(autre, regles),
+            None => false,
+        }
+    }
+
+    /// Échange l'active et cette fenêtre.
+    pub(crate) fn echanger_avec(&mut self, autre: Fenetre, regles: &Regles) -> bool {
+        let Some(active) = self
+            .active()
+            .filter(|a| *a != autre && self.contient(autre))
+        else {
             return false;
         };
         if self.flotte(active) != self.flotte(autre) {

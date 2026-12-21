@@ -29,6 +29,10 @@ pub enum Taille {
     Bornee(i32, i32),
     /// Elle prend celle qu'on lui donne ; celle-ci à défaut.
     Suivie(i32, i32),
+    /// Pareil, mais elle annonce que c'est son maximum.
+    Plafonnee(i32, i32),
+    /// Comme la suivie, mais elle demande le plein écran avant de se montrer.
+    Couvrante(i32, i32),
 }
 
 /// Une fenêtre ouverte, qui se ferme quand on la lâche.
@@ -58,6 +62,12 @@ impl Fenetre {
             toplevel.set_min_size(largeur, hauteur);
             toplevel.set_max_size(largeur, hauteur);
         }
+        if let Taille::Plafonnee(largeur, hauteur) = taille {
+            toplevel.set_max_size(largeur, hauteur);
+        }
+        if let Taille::Couvrante(..) = taille {
+            toplevel.set_fullscreen(None);
+        }
         surface.commit();
 
         let mut client = Client {
@@ -73,10 +83,13 @@ impl Fenetre {
             client.suivre(&mut file)?;
         }
         file.roundtrip(&mut client)?;
+        let fin = flux.try_clone()?;
         let fil = std::thread::spawn(move || {
             // La fin de la connexion met fin au fil.
             while !client.fermee && client.suivre(&mut file).is_ok() {}
             let _ = connexion.flush();
+            // Fermée par le compositeur, elle disparaît vraiment.
+            let _ = fin.shutdown(Shutdown::Both);
         });
         Ok(Self {
             flux,
@@ -117,7 +130,9 @@ impl Client {
     fn voulue(&self) -> (i32, i32) {
         match self.taille {
             Taille::Fixe(largeur, hauteur) | Taille::Bornee(largeur, hauteur) => (largeur, hauteur),
-            Taille::Suivie(largeur, hauteur) => {
+            Taille::Suivie(largeur, hauteur)
+            | Taille::Plafonnee(largeur, hauteur)
+            | Taille::Couvrante(largeur, hauteur) => {
                 let ou = |proposee, defaut| if proposee > 0 { proposee } else { defaut };
                 (ou(self.proposee.0, largeur), ou(self.proposee.1, hauteur))
             }

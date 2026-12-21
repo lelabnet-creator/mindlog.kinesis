@@ -19,6 +19,7 @@ mod pilotage;
 mod protocoles;
 mod raccourcis;
 mod reglages;
+mod regles;
 mod rendu;
 mod session;
 mod sortie;
@@ -154,7 +155,7 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
     configuration::surveiller(&boucle, &mut kinesis)?;
     for programme in &programmes {
-        kinesis.lancer(programme)?;
+        kinesis.lancer(programme, Vec::new())?;
     }
     kinesis.redessiner();
     boucle.run(None, &mut kinesis, |kinesis| {

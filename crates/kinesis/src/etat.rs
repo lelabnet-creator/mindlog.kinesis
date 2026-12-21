@@ -1,6 +1,6 @@
 //! L'état du compositeur, et ce qui le fait vivre.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -43,6 +43,7 @@ use crate::fenetres::Suivie;
 use crate::hl::Prise;
 use crate::raccourcis::{Modificateurs, Touche};
 use crate::reglages::Reglages;
+use crate::regles::Effet;
 use crate::rendu::Fond;
 use crate::session::Acces;
 use crate::surface::Surface;
@@ -89,6 +90,8 @@ pub struct Kinesis {
     pub socket_wayland: OsString,
     pub socket_ipc: PathBuf,
     programmes: Vec<Child>,
+    /// Ce qui s'applique aux fenêtres de ces programmes.
+    lances: Vec<(u32, Vec<(String, Effet)>)>,
 
     // Rendu.
     pub surface: Surface,
@@ -137,6 +140,8 @@ pub struct Kinesis {
     pub molette: Option<Instant>,
     /// L'écran d'où l'on vient, et celui où l'on est.
     pub precedent: u32,
+    /// Les écrans déjà vus : un nouveau, vide, lance ce que veut sa règle.
+    pub connus: BTreeSet<u32>,
     pub dernier: u32,
 
     // Protocoles.
@@ -198,6 +203,8 @@ impl Kinesis {
             socket_wayland,
             socket_ipc,
             programmes: Vec::new(),
+            lances: Vec::new(),
+            connus: BTreeSet::new(),
             surface,
             sortie,
             degats,
@@ -248,9 +255,11 @@ impl Kinesis {
     }
 
     /// Lance un programme comme client de Kinesis, et de lui seul.
-    pub fn lancer(&mut self, commande: &[String]) -> Result<()> {
+    pub fn lancer(&mut self, commande: &[String], regles: Vec<(String, Effet)>) -> Result<()> {
         self.programmes
             .retain_mut(|programme| matches!(programme.try_wait(), Ok(None)));
+        let vivants: Vec<_> = self.programmes.iter().map(Child::id).collect();
+        self.lances.retain(|(pid, _)| vivants.contains(pid));
         let (programme, arguments) = commande.split_first().context("commande vide")?;
         let enfant = Command::new(programme)
             .args(arguments)
@@ -265,8 +274,40 @@ impl Kinesis {
             .spawn()
             .with_context(|| format!("lancement de {programme}"))?;
         info!(programme, pid = enfant.id(), "lancé");
+        if !regles.is_empty() {
+            self.lances.push((enfant.id(), regles));
+        }
         self.programmes.push(enfant);
         Ok(())
+    }
+
+    /// Ce qui s'applique aux fenêtres de ce programme, s'il vient d'un
+    /// lancement, directement ou par un intermédiaire.
+    pub fn regles_du_lancement(&self, mut pid: u32) -> Vec<(String, Effet)> {
+        if self.lances.is_empty() {
+            return Vec::new();
+        }
+        for _ in 0..32 {
+            if let Some((_, regles)) = self.lances.iter().find(|(lance, _)| *lance == pid) {
+                return regles.clone();
+            }
+            // Le nom entre parenthèses peut contenir n'importe quoi.
+            let parent = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| {
+                    stat.rsplit_once(')')?
+                        .1
+                        .split_whitespace()
+                        .nth(1)?
+                        .parse()
+                        .ok()
+                });
+            match parent {
+                Some(parent) if parent > 1 => pid = parent,
+                _ => break,
+            }
+        }
+        Vec::new()
     }
 
     /// La taille de la vue, en pixels logiques.

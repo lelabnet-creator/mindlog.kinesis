@@ -19,6 +19,7 @@ use crate::etat::Kinesis;
 use crate::hl::{self, Action, Refus};
 use crate::raccourcis::{self, Declencheur, Options, Raccourci};
 use crate::reglages::Reglages;
+use crate::regles::{self, Attentes, Regles};
 
 /// Variable d'environnement qui nomme la configuration.
 pub const VARIABLE: &str = "KINESIS_CONFIG";
@@ -41,6 +42,7 @@ pub fn fichier() -> Option<PathBuf> {
 #[derive(Default)]
 pub struct Configuration {
     pub reglages: Reglages,
+    pub regles: Regles,
     pub raccourcis: Vec<Raccourci>,
     /// Les sous-modes, et celui où l'on va après un raccourci.
     pub sous_modes: HashMap<String, Option<String>>,
@@ -103,6 +105,12 @@ impl Configuration {
             .push(lieu);
     }
 
+    fn attendre_tout(&mut self, appel: &Appel, attentes: Attentes) {
+        for (ticket, quoi) in attentes {
+            self.attendre(ticket, appel, format!("{} : {quoi}", appel.nom));
+        }
+    }
+
     fn traduire(&mut self, appel: &Appel) -> hl::Lu<Valeur> {
         let rien = Valeur::Rien;
         let argument = |rang: usize| appel.arguments.get(rang).unwrap_or(&rien);
@@ -161,10 +169,13 @@ impl Configuration {
                 self.environnement.insert(texte(0)?, texte(1)?);
             }
             "hl.exec_cmd" => {
-                self.a_faire.push(Action::Lancer(texte(0)?));
-                if matches!(argument(1), Valeur::Table(regles) if !regles.is_empty()) {
-                    self.attendre("LUA-4", appel, "hl.exec_cmd : ses règles".into());
-                }
+                let mut attentes = Attentes::new();
+                let regles = match argument(1) {
+                    regles @ Valeur::Table(_) => regles::effets(regles, &mut attentes)?,
+                    _ => Vec::new(),
+                };
+                self.attendre_tout(appel, attentes);
+                self.a_faire.push(Action::Lancer(texte(0)?, regles));
             }
             "hl.dispatch" => self.a_faire.push(Action::donnee(appel.arguments.first())?),
             "hl.on" => {
@@ -211,11 +222,25 @@ impl Configuration {
                     jeton: None,
                 });
             }
+            "hl.window_rule" => {
+                let attentes = self.regles.ajouter(appel.numero, argument(0))?;
+                self.attendre_tout(appel, attentes);
+            }
+            "hl.workspace_rule" => {
+                let attentes = self.regles.ajouter_un_ecran(appel.numero, argument(0))?;
+                self.attendre_tout(appel, attentes);
+            }
+            "hl.layer_rule" => {
+                regles::verifier_une_couche(argument(0))?;
+                return Err(Refus::PlusTard("PRO-1"));
+            }
             "hl.version" => return Ok(au_repos("hl.version")),
             "print" => info!("{} : {:?}", appel.fichier.display(), appel.arguments),
             // Une action ne fait rien tant qu'on ne la lance pas.
             nom if nom.contains(".dsp.") => {
-                Action::lire(appel)?;
+                let mut attentes = Attentes::new();
+                Action::lire_et_dire(appel, &mut attentes)?;
+                self.attendre_tout(appel, attentes);
             }
             nom => return Err(Refus::PlusTard(hl::ticket_d_appel(nom))),
         }
@@ -289,6 +314,12 @@ impl Configuration {
         let raccourci = self.raccourcis.iter_mut().find(|r| r.numero == vise);
         let minuterie = self.minuteries.iter_mut().find(|m| m.numero == vise);
         match (objet, methode) {
+            ("hl.window_rule" | "hl.workspace_rule", "set_enabled") => {
+                self.regles.activer(vise, voulu);
+            }
+            ("hl.window_rule" | "hl.workspace_rule", "is_enabled") => {
+                return Ok(self.regles.active(vise).into());
+            }
             ("hl.bind", "set_enabled") => {
                 if let Some(raccourci) = raccourci {
                     raccourci.actif = voulu;
@@ -501,6 +532,8 @@ impl Kinesis {
                 self.annonce = None;
                 let avant = std::mem::replace(&mut self.configuration, configuration).reglages;
                 self.moteur = Some(moteur);
+                // Les règles d'avant ont pu partir.
+                self.configuration.regles.changees = true;
                 self.suivre_la_configuration(&avant);
                 self.redessiner();
                 info!("configuration appliquée en {:?}", depart.elapsed());
@@ -523,6 +556,12 @@ impl Kinesis {
     fn suivre_la_configuration(&mut self, avant: &Reglages) {
         if self.configuration.reglages != *avant {
             self.regler(avant);
+        }
+        if std::mem::take(&mut self.configuration.regles.changees) {
+            for numero in self.configuration.regles.permanents().collect::<Vec<_>>() {
+                self.monde.preparer(numero);
+            }
+            self.arranger();
         }
         self.armer_les_minuteries();
         for action in std::mem::take(&mut self.configuration.a_faire) {

@@ -99,7 +99,7 @@ impl Kinesis {
         };
         match demande {
             Demande::Etat => Reponse::Etat(self.etat()),
-            Demande::Lancer(commande) => fait(self.lancer(&commande)),
+            Demande::Lancer(commande) => fait(self.lancer(&commande, Vec::new())),
             Demande::Ecran { colonne, ligne } => {
                 self.visiter(Case { colonne, ligne });
                 Reponse::Fait

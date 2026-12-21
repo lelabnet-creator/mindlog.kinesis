@@ -22,6 +22,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 - **P1 (MLG-751) :** Ctrl + Alt + F3, se connecter, `cargo xtask session`. L'essai s'arrête seul après 30 secondes ; le journal est dans `target/session.log`.
 - **P5 (MLG-755) :** des mesures sur la vraie session, dont la mise en veille.
+- **hyprdesk, règles du voile :** `src/voile.rs:192` écrit `no_border = true`, un champ que Hyprland 0.57.2 refuse. La règle entière est donc rejetée, avec une simple trace de débogage. `border_size = 0` est accepté. Rien n'a été changé dans hyprdesk.
 - **Turso (MLG-758) :** signaler en amont les trois défauts contournés, décrits dans le journal.
 - **`luna-core` (MLG-757) :** signaler en amont le crochet perdu par une coroutine qui en lance une autre (`resume_coro` ne sauve pas `hook`).
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
@@ -33,7 +34,7 @@ Branche `lot-2`, partie de `lot-1`. Démonstration : hyprdesk complet, non modif
 | Ticket | Attendu | État |
 |---|---|---|
 | MLG-768 | LUA-1 moteur | fait : `kinesis.lua`, `types/kinesis.meta.lua`, `crates/kinesis-config/src/moteur.rs` |
-| MLG-771 | LUA-4 niveau 1 de `hl.*` | en cours : raccourcis, réglages, sous-modes, minuteries, événements et environnement faits ; restent `window_rule`, `workspace_rule`, `layer_rule`, `pseudo` |
+| MLG-771 | LUA-4 niveau 1 de `hl.*` | sa part est faite, critère pas encore atteint : 21 appels de ta configuration attendent AFF-2, ENT-1, FEN-3, REN-1 et SEC-1 ; `layer_rule` attend PRO-1 |
 | MLG-769 | LUA-2 rechargement | fait : 10 à 17 ms, faute affichée dans la vue, `tests/essais/configuration.rs` |
 | MLG-770 | LUA-3 bac à sable | à faire, après LUA-1 |
 | MLG-772 | LUA-5 `kinesis check` | à faire, après LUA-4 |
@@ -120,3 +121,7 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 - **2026-12-21 — `hl.*` prend effet (LUA-4, première étape).** Les raccourcis ne sont plus dans le Rust : `kinesis.lua` les déclare. Ta configuration Hyprland : 157 appels, aucune faute, 61 raccourcis posés, 22 appels sans effet pour l'instant, chacun avec son ticket (`kinesis --verifier`).
 - **Raccourcis comparés à Hyprland 0.57.2 :** 160 duels sur 160, 20 raccourcis et 120 frappes au hasard chacun, en disposition française. Le duel a trouvé des règles non documentées : une touche tenue fait taire ses raccourcis quand une autre s'enfonce, un relâchement se juge sur les modificateurs et le sous-mode de l'appui, `SUPER + SUPER_L` et `SUPER_L` sont la même chose. Elles sont dans `crates/kinesis/src/raccourcis.rs`.
 - **Limites des duels :** ils comparent les raccourcis joués, pas ce que le client reçoit. Souris, molette, répétition et `catchall` n'ont que des essais à nous. Raccourcis à plusieurs touches, `long_press`, `click`, `drag`, `transparent`, `device` : reconnus, sans effet (ENT-1).
+- **2026-12-21 — règles de fenêtres et d'écrans (LUA-4, seconde étape).** `hl.window_rule`, `hl.workspace_rule`, les règles d'un `exec_cmd`, les étiquettes, `set_prop`, `pseudo` et `fullscreen_state` prennent effet : `crates/kinesis/src/regles.rs`. Une règle se juge à nouveau quand le titre, l'étiquette, l'écran ou l'état changent.
+- **Règles comparées à Hyprland 0.57.2 :** 72 duels sur 72, douze gestes chacun, règles, fenêtres et réglages tirés au sort. Place, écran, état et fenêtre active sont comparés après chaque geste. Il a fallu corriger Kinesis, mais aussi écarter du tirage les cas ci-dessous : l'égalité ne vaut que hors d'eux.
+- **Écartés des duels :** `float` et `tile` dans une même règle ou sous un même nom (Hyprland ne choisit pas toujours pareil) ; une étiquette ou un `set_prop` posés sous une maximisée (Hyprland ne refait la place qu'au geste suivant) ; une étiquette dont la règle n'est pas la dernière (chez Hyprland, elle passe devant) ; l'échange avec une flottante ; le choix de l'active parmi des fenêtres ouvertes en silence ou plusieurs épinglées ; l'écran d'une épinglée, qui suit la vue dans Kinesis ; la place d'une tuile cachée ; `pseudo` sans taille.
+- **Sans duel, avec un essai à nous :** opacité, couleur de bordure, `suppress_event`, `no_close_for`, règles d'un lancement, `persistent`, `on_created_empty`, extinction d'une règle.
