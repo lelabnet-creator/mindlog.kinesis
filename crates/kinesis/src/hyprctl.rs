@@ -117,11 +117,15 @@ fn balayer(racine: &Path) {
 
 /// Lit une demande. Rien n'en marque la fin : elle tient dans ce qui est arrivé.
 fn recevoir(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()> {
+    // Qui parle, dit par le système : c'est lui qui signera ce qu'il écrit.
+    let qui = rustix::net::sockopt::socket_peercred(&flux)
+        .map(|cred| i64::from(cred.pid.as_raw_pid()))
+        .unwrap_or_else(|_| i64::from(rustix::process::getpid().as_raw_pid()));
     flux.set_nonblocking(true)?;
     poignee
         .insert_source(
             Generic::new(flux, Interest::READ, Mode::Level),
-            |_, flux, kinesis| {
+            move |_, flux, kinesis| {
                 let mut recu = Vec::new();
                 let mut morceau = [0; 8192];
                 loop {
@@ -139,7 +143,9 @@ fn recevoir(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<
                     && let Ok(flux) = flux.try_clone()
                 {
                     let demande = String::from_utf8_lossy(&recu);
+                    kinesis.qui_ecrit = Some(qui);
                     kinesis.poursuivre(Echange::new(flux, &demande));
+                    kinesis.qui_ecrit = None;
                 }
                 Ok(PostAction::Remove)
             },

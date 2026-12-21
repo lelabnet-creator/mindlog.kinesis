@@ -227,6 +227,10 @@ pub struct Kinesis {
     pub gestion_ecran: crate::etrangers::Germecran,
     /// La base des réglages que les outils écrivent, s'il y en a une.
     pub base: Option<kinesis_base::Base>,
+    /// Le processus qui tient la requête en cours, pour dire qui écrit.
+    pub qui_ecrit: Option<i64>,
+    /// Une annulation est en cours : son rejeu ne se raconte pas.
+    pub annule: bool,
 
     // Gardés en vie pour que leurs objets globaux restent annoncés.
     _inhibes: IdleInhibitManagerState,
@@ -359,6 +363,8 @@ impl Kinesis {
             espaces_wlr: Default::default(),
             gestion_ecran: Default::default(),
             base: None,
+            qui_ecrit: None,
+            annule: false,
             _inhibes: inhibes,
             _claviers_virtuels: claviers_virtuels,
             _pointeurs_virtuels: pointeurs_virtuels,

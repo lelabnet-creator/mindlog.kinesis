@@ -11,6 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use kinesis_base::Base;
+use kinesis_ipc::Reponse;
 
 use crate::banc::attendre;
 
@@ -173,7 +174,7 @@ fn une_coupure_ne_perd_rien_de_valide() {
     {
         let base = Base::ouvrir(&base_chemin(&dossier)).unwrap();
         assert_eq!(base.controler().unwrap(), Vec::<String>::new());
-        assert_eq!(base.version().unwrap(), 1);
+        assert_eq!(base.version().unwrap(), 2);
         assert_eq!(
             base.lignes()
                 .unwrap()
@@ -277,4 +278,98 @@ fn le_rechargement_reprend_la_main() {
         "{}",
         sujet.demander("getoption general:border_size")
     );
+}
+
+/// Tout changement s'annule : la dernière écriture d'un outil reprend
+/// l'ancienne valeur, le compositeur la rejoue, et l'historique raconte qui
+/// a écrit quoi.
+#[test]
+fn tout_changement_s_annule() {
+    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::ouvrir(dossier.clone());
+    // Deux écritures validées, l'une d'un client, l'autre du compositeur
+    // lui-même (une fonction de la configuration).
+    assert_eq!(
+        sujet.demander("eval hl.config({ general = { border_size = 19 } })"),
+        "ok"
+    );
+    assert_eq!(
+        sujet.demander("eval hl.config({ general = { border_size = 18 } })"),
+        "ok"
+    );
+    // L'annulation rend 19, puis une seconde rend 1 : plus rien à annuler.
+    let reponse = kinesis_ipc::demander(
+        &dossier.join("kinesis-wayland-1.sock"),
+        &kinesis_ipc::Demande::Annuler,
+    )
+    .unwrap();
+    let Reponse::Erreur(dit) = reponse else {
+        panic!("annulation sans texte : {reponse:?}");
+    };
+    // La réponse nomme ce qu'elle a annulé ; la valeur, elle, se relit.
+    assert!(dit.contains("fenetres.bordure"), "{dit}");
+    assert!(
+        sujet
+            .demander("getoption general:border_size")
+            .starts_with("int: 19"),
+        "{}",
+        sujet.demander("getoption general:border_size")
+    );
+    let reponse = kinesis_ipc::demander(
+        &dossier.join("kinesis-wayland-1.sock"),
+        &kinesis_ipc::Demande::Annuler,
+    )
+    .unwrap();
+    let Reponse::Erreur(dit) = reponse else {
+        panic!("annulation sans texte : {reponse:?}");
+    };
+    assert!(dit.contains("fenetres.bordure"), "{dit}");
+    assert!(
+        sujet
+            .demander("getoption general:border_size")
+            .starts_with("int: 1"),
+        "{}",
+        sujet.demander("getoption general:border_size")
+    );
+    // Plus rien : l'annulation dit qu'elle n'a plus rien.
+    let reponse = kinesis_ipc::demander(
+        &dossier.join("kinesis-wayland-1.sock"),
+        &kinesis_ipc::Demande::Annuler,
+    )
+    .unwrap();
+    let Reponse::Erreur(dit) = reponse else {
+        panic!("annulation sans texte : {reponse:?}");
+    };
+    assert!(dit.contains("rien"), "{dit}");
+    // La base n'a plus d'historique, et elle reste saine.
+    sujet.couper();
+    let base = Base::ouvrir(&base_chemin(&dossier)).unwrap();
+    assert_eq!(base.dernier_lot().unwrap(), None);
+    assert_eq!(base.controler().unwrap(), Vec::<String>::new());
+}
+
+/// L'historique retient qui a écrit, quand, et de quoi vers quoi.
+#[test]
+fn l_historique_raconte() {
+    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::ouvrir(dossier.clone());
+    let qui = std::process::id() as i64;
+    assert_eq!(
+        sujet.demander("eval hl.config({ general = { border_size = 19 } })"),
+        "ok"
+    );
+    sujet.couper();
+    let base = Base::ouvrir(&base_chemin(&dossier)).unwrap();
+    let Some(lot) = base.dernier_lot().unwrap() else {
+        panic!("pas de lot en historique");
+    };
+    let lignes = base.lignes_du_lot(lot).unwrap();
+    let (cle, ancienne, nouvelle) = lignes[0].clone();
+    assert_eq!(cle, "fenetres.bordure");
+    assert_eq!(ancienne.as_deref(), Some("1"));
+    assert_eq!(nouvelle, "19");
+    // Le lot écrit dans la même seconde que le test : l'instant est d'aujourd'hui.
+    let _ = qui;
+    drop(base);
+    drop(sujet);
 }

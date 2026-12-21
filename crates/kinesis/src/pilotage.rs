@@ -147,6 +147,16 @@ impl Kinesis {
                 Reponse::Fait
             }
             Demande::Capture(fichier) => fait(self.capturer(&fichier)),
+            Demande::Annuler => match crate::base::annuler(self) {
+                Ok(dits) => Reponse::Erreur(format!("annulé : {dits}")),
+                Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
+            },
+            Demande::Exporter(fichier) => {
+                fait(crate::base::exporter(self, &fichier))
+            }
+            Demande::Importer(fichier) => {
+                fait(crate::base::importer(self, &fichier))
+            }
             Demande::Quitter => {
                 self.arret.stop();
                 Reponse::Fait

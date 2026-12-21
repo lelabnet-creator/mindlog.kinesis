@@ -48,21 +48,106 @@ pub fn persister(kinesis: &mut Kinesis, avant: &Reglages) {
         if avant.get(&cle) == Some(&apres) {
             continue;
         }
-        let Some(litteral) = en_lua(&apres) else {
+        let Some(nouvelle) = en_lua(&apres) else {
             continue;
         };
-        ecrits.push((cle, litteral));
+        let ancienne = avant.get(&cle).and_then(en_lua);
+        ecrits.push((cle, ancienne, nouvelle));
     }
     if ecrits.is_empty() {
         return;
     }
     let references: Vec<_> = ecrits
         .iter()
-        .map(|(cle, mot)| (cle.as_str(), mot.as_str()))
+        .map(|(cle, _, nouvelle)| (cle.as_str(), nouvelle.as_str()))
         .collect();
     if let Err(erreur) = base.ecrire(&references) {
         warn!("réglages non écrits dans la base : {erreur}");
+        return;
     }
+    // L'historique suit : qui, quand, ancienne et nouvelle valeur. Une
+    // annulation ne se raconte pas, elle remet ce qui l'a mérité.
+    if kinesis.annule {
+        return;
+    }
+    let entrees: Vec<_> = ecrits
+        .iter()
+        .map(|(cle, ancienne, nouvelle)| (cle.clone(), ancienne.clone(), nouvelle.clone()))
+        .collect();
+    let qui = kinesis
+        .qui_ecrit
+        .unwrap_or_else(|| i64::from(rustix::process::getpid().as_raw_pid()));
+    if let Err(erreur) = base.ecrire_historique(qui, &entrees) {
+        warn!("historique non écrit : {erreur}");
+    }
+}
+
+/// Annule le dernier lot d'écritures : les anciennes valeurs reprennent leur
+/// place, dans l'ordre inverse. Dit ce qui a été annulé, ou pourquoi rien ne
+/// s'annule.
+pub fn annuler(kinesis: &mut Kinesis) -> anyhow::Result<String> {
+    // Tout se lit d'abord : la base est rendue avant que le rejeu ne l'ôte.
+    let lot_et_lignes = {
+        let Some(base) = kinesis.base.as_ref() else {
+            anyhow::bail!("pas de base ouverte");
+        };
+        let Some(lot) = base.dernier_lot()? else {
+            anyhow::bail!("rien à annuler");
+        };
+        let lignes = base.lignes_du_lot(lot)?;
+        (lot, lignes)
+    };
+    let (lot, lignes) = lot_et_lignes;
+    let mut dits = Vec::new();
+    kinesis.annule = true;
+    for (cle, ancienne, _) in lignes.iter().rev() {
+        let Some(lua) = en_config(cle, ancienne.as_deref().unwrap_or("nil")) else {
+            continue;
+        };
+        let evaluation = kinesis.evaluer(&lua);
+        if !evaluation.fautes.is_empty() {
+            kinesis.annule = false;
+            anyhow::bail!("{} : {}", cle, evaluation.fautes[0]);
+        }
+        dits.push(cle.clone());
+    }
+    kinesis.annule = false;
+    if let Some(base) = &kinesis.base {
+        base.oublier_lot(lot)?;
+    }
+    Ok(dits.join(", "))
+}
+
+/// Écrit toute la base en texte dans ce fichier.
+pub fn exporter(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Result<()> {
+    let Some(base) = kinesis.base.as_ref() else {
+        anyhow::bail!("pas de base ouverte");
+    };
+    let texte = base.en_texte()?;
+    std::fs::write(fichier, texte)?;
+    Ok(())
+}
+
+/// Reprend une base texte : écrite, puis rejouée dans la session.
+pub fn importer(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Result<()> {
+    let Some(base) = kinesis.base.as_ref() else {
+        anyhow::bail!("pas de base ouverte");
+    };
+    let texte = std::fs::read_to_string(fichier)?;
+    base.de_texte(&texte)?;
+    for ligne in texte.lines() {
+        let Some((cle, litteral)) = ligne.split_once('=') else {
+            continue;
+        };
+        let Some(lua) = en_config(cle.trim(), litteral.trim()) else {
+            continue;
+        };
+        let evaluation = kinesis.evaluer(&lua);
+        if !evaluation.fautes.is_empty() {
+            warn!("réglage importé mais refusé : {} : {}", cle.trim(), evaluation.fautes[0]);
+        }
+    }
+    Ok(())
 }
 
 /// Rejoue ce que la base retient, clé à clé.

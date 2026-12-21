@@ -8,7 +8,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use turso_core::{Connection, Database, LimboError, OpenOptions, SqliteDialect, Statement, Value};
+use turso_core::{
+    Connection, Database, LimboError, Numeric, OpenOptions, SqliteDialect, Statement, Value,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Erreur {
@@ -18,13 +20,24 @@ pub enum Erreur {
     Chemin,
     #[error("la base vient d'un Kinesis plus récent (schéma {base}, connu {connu})")]
     TropRecente { base: usize, connu: usize },
+    #[error("{0}")]
+    Interne(String),
 }
 
 type Resultat<T> = Result<T, Erreur>;
 
 /// Les étapes du schéma, dans l'ordre. On n'en modifie jamais une : on ajoute.
-const SCHEMA: &[&str] =
-    &["CREATE TABLE reglage (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)"];
+const SCHEMA: &[&str] = &[
+    "CREATE TABLE reglage (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)",
+    "CREATE TABLE historique (\
+         rang INTEGER PRIMARY KEY AUTOINCREMENT, \
+         lot INTEGER NOT NULL, \
+         instant INTEGER NOT NULL, \
+         qui INTEGER NOT NULL, \
+         cle TEXT NOT NULL, \
+         ancienne TEXT, \
+         nouvelle TEXT NOT NULL)",
+];
 
 /// Un accès à la base de réglages.
 pub struct Base {
@@ -144,6 +157,147 @@ impl Base {
             }
             Ok(())
         })
+    }
+
+    /// Écrit un lot de l'historique : qui, quand, ancienne et nouvelle valeur.
+    /// Rend son numéro de lot.
+    pub fn ecrire_historique(
+        &self,
+        qui: i64,
+        entrees: &[(String, Option<String>, String)],
+    ) -> Resultat<i64> {
+        let instant = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0i64, |duree| duree.as_secs() as i64);
+        let mut lot = None;
+        self.ensemble(|| {
+            let deja = self
+                .connexion
+                .prepare("SELECT COALESCE(MAX(lot), 0) FROM historique")?
+                .run_collect_rows()?;
+            let suivant = deja
+                .first()
+                .and_then(|ligne| ligne.first())
+                .and_then(|valeur| valeur.to_string().parse::<i64>().ok())
+                .unwrap_or(0)
+                + 1;
+            for (cle, ancienne, nouvelle) in entrees {
+                let mut requete = self.connexion.prepare(
+                    "INSERT INTO historique (lot, instant, qui, cle, ancienne, nouvelle) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?;
+                requete.bind_at(
+                    NonZero::new(1).unwrap(),
+                    Value::Numeric(Numeric::Integer(suivant)),
+                )?;
+                requete.bind_at(
+                    NonZero::new(2).unwrap(),
+                    Value::Numeric(Numeric::Integer(instant)),
+                )?;
+                requete.bind_at(
+                    NonZero::new(3).unwrap(),
+                    Value::Numeric(Numeric::Integer(qui)),
+                )?;
+                requete.bind_at(NonZero::new(4).unwrap(), Value::build_text(cle.clone()))?;
+                match ancienne {
+                    Some(ancienne) => requete.bind_at(
+                        NonZero::new(5).unwrap(),
+                        Value::build_text(ancienne.clone()),
+                    )?,
+                    None => requete.bind_at(NonZero::new(5).unwrap(), Value::Null)?,
+                }
+                requete.bind_at(
+                    NonZero::new(6).unwrap(),
+                    Value::build_text(nouvelle.clone()),
+                )?;
+                requete.run_ignore_rows()?;
+            }
+            lot = Some(suivant);
+            Ok(())
+        })?;
+        lot.ok_or_else(|| Erreur::Interne("aucun lot écrit".to_owned()))
+    }
+
+    /// Le dernier lot écrit, s'il y en a un.
+    pub fn dernier_lot(&self) -> Resultat<Option<i64>> {
+        let lignes = self
+            .connexion
+            .prepare("SELECT MAX(lot) FROM historique")?
+            .run_collect_rows()?;
+        Ok(lignes
+            .first()
+            .and_then(|ligne| ligne.first())
+            .and_then(|valeur| valeur.to_string().parse::<i64>().ok())
+            .filter(|lot| *lot > 0))
+    }
+
+    /// Les lignes du lot, de la dernière à la première : dans cet ordre, elles
+    /// s'annulent.
+    pub fn lignes_du_lot(&self, lot: i64) -> Resultat<Vec<(String, Option<String>, String)>> {
+        let mut requete = self.connexion.prepare(
+            "SELECT cle, ancienne, nouvelle FROM historique \
+             WHERE lot = ?1 ORDER BY rang DESC",
+        )?;
+        requete.bind_at(
+            NonZero::new(1).unwrap(),
+            Value::Numeric(Numeric::Integer(lot)),
+        )?;
+        let lignes = requete.run_collect_rows()?;
+        Ok(lignes
+            .iter()
+            .filter_map(|ligne| {
+                Some((
+                    ligne.first()?.to_text()?.to_owned(),
+                    ligne.get(1).and_then(Value::to_text).map(str::to_owned),
+                    ligne.get(2)?.to_text()?.to_owned(),
+                ))
+            })
+            .collect())
+    }
+
+    /// Oublie un lot : il vient d'être annulé.
+    pub fn oublier_lot(&self, lot: i64) -> Resultat<()> {
+        self.ensemble(|| {
+            let mut requete = self
+                .connexion
+                .prepare("DELETE FROM historique WHERE lot = ?1")?;
+            requete.bind_at(
+                NonZero::new(1).unwrap(),
+                Value::Numeric(Numeric::Integer(lot)),
+            )?;
+            requete.run_ignore_rows()?;
+            Ok(())
+        })
+    }
+
+    /// Écrit toute la base en texte : une ligne « cle = valeur », dans
+    /// l'ordre de la base. Les lignes vides et les commentaires `#` sont
+    /// sautés à l'import.
+    pub fn en_texte(&self) -> Resultat<String> {
+        let mut texte = String::new();
+        for (cle, valeur) in self.lignes()? {
+            texte.push_str(&format!("{cle} = {valeur}\n"));
+        }
+        Ok(texte)
+    }
+
+    /// Reprend un texte écrit par [`Self::en_texte`] : chaque ligne remplace
+    /// sa clé, tout dans une transaction. Les clés inconnues sont créées.
+    pub fn de_texte(&self, texte: &str) -> Resultat<()> {
+        let mut reglages = Vec::new();
+        for ligne in texte.lines() {
+            let ligne = ligne.trim();
+            if ligne.is_empty() || ligne.starts_with('#') {
+                continue;
+            }
+            let Some((cle, valeur)) = ligne.split_once('=') else {
+                return Err(Erreur::Interne(format!("ligne sans '=' : {ligne}")));
+            };
+            reglages.push((cle.trim().to_owned(), valeur.trim().to_owned()));
+        }
+        let references: Vec<_> =
+            reglages.iter().map(|(cle, valeur)| (cle.as_str(), valeur.as_str())).collect();
+        self.ecrire(&references)
     }
 
     /// Vérifie la base. Rend les défauts trouvés.

@@ -39,6 +39,12 @@ pub enum Demande {
     },
     /// Enfoncer ou relâcher un bouton de la souris (code evdev), sans la bouger.
     Bouton { code: u32, enfonce: bool },
+    /// Annule le dernier changement de réglage écrit par un outil.
+    Annuler,
+    /// Écrit la base des réglages en texte dans ce fichier.
+    Exporter(std::path::PathBuf),
+    /// Reprend une base écrite par [`Demande::Exporter`].
+    Importer(std::path::PathBuf),
     /// Tourner la molette de tant de crans ; vers le bas si c'est positif.
     Molette(i32),
     /// Capture la prochaine image en PNG, à ce chemin absolu.
