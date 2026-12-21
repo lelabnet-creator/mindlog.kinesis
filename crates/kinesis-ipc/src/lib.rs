@@ -1,0 +1,109 @@
+//! Le protocole de pilotage de Kinesis.
+//!
+//! Un message JSON par ligne sur un socket Unix : une demande, une réponse.
+//! Le compositeur donne le chemin du socket à ses clients par la variable
+//! [`VARIABLE`].
+
+#![forbid(unsafe_code)]
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+/// Variable d'environnement qui porte le chemin du socket.
+pub const VARIABLE: &str = "KINESIS_SOCKET";
+
+/// Ce qu'on peut demander au compositeur.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Demande {
+    /// L'état complet : caméra, écran, fenêtres.
+    Etat,
+    /// Lance un programme dans le compositeur.
+    Lancer(Vec<String>),
+    /// Mène la vue à un écran virtuel, en glissant.
+    Ecran { colonne: i32, ligne: i32 },
+    /// Joue un raccourci : touches enfoncées dans l'ordre, puis relâchées.
+    /// Les codes sont ceux d'evdev. Réservé aux essais.
+    Touches(Vec<u32>),
+    /// Capture la prochaine image en PNG, à ce chemin absolu.
+    Capture(PathBuf),
+    /// Arrête le compositeur.
+    Quitter,
+}
+
+/// La réponse à une demande.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reponse {
+    Fait,
+    Etat(Etat),
+    Erreur(String),
+}
+
+/// L'état du compositeur au moment de la demande.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Etat {
+    /// Position de la caméra sur le plan, en pixels logiques.
+    pub camera: (f64, f64),
+    /// L'écran virtuel visé : (colonne, ligne).
+    pub ecran: (i32, i32),
+    /// Vrai pendant un déplacement.
+    pub en_mouvement: bool,
+    /// Nombre d'images rendues depuis le démarrage.
+    pub images: u64,
+    pub fenetres: Vec<Fenetre>,
+}
+
+/// Une fenêtre et sa place sur le plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fenetre {
+    pub application: String,
+    pub titre: String,
+    pub position: (i32, i32),
+    pub taille: (i32, i32),
+    pub active: bool,
+}
+
+/// Envoie une demande et attend sa réponse.
+pub fn demander(socket: &Path, demande: &Demande) -> io::Result<Reponse> {
+    let mut flux = UnixStream::connect(socket)?;
+    flux.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut ligne = serde_json::to_vec(demande)?;
+    ligne.push(b'\n');
+    flux.write_all(&ligne)?;
+    let mut reponse = String::new();
+    BufReader::new(flux).read_line(&mut reponse)?;
+    if reponse.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "Kinesis a fermé la connexion sans répondre",
+        ));
+    }
+    Ok(serde_json::from_str(&reponse)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn une_demande_fait_l_aller_retour() {
+        for demande in [
+            Demande::Etat,
+            Demande::Lancer(vec!["kitty".into(), "--hold".into()]),
+            Demande::Ecran {
+                colonne: -1,
+                ligne: 2,
+            },
+            Demande::Capture("/tmp/a.png".into()),
+        ] {
+            let texte = serde_json::to_string(&demande).unwrap();
+            assert!(!texte.contains('\n'));
+            assert_eq!(serde_json::from_str::<Demande>(&texte).unwrap(), demande);
+        }
+    }
+}

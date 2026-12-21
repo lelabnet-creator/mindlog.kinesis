@@ -1,0 +1,62 @@
+# Rust purity policy: nothing in the build graph may compile or link C, C++ or
+# assembly. Checked by `cargo xtask purity`, run by scripts/verify.sh and CI.
+#
+# The check is evidence-based — presence is not proof. A violation is reported
+# only for actual native linkage:
+#   - `link_directive`: a build script emitted a `cargo:rustc-link…`
+#     directive, read from the outputs cargo recorded in the target directory
+#     (so `pkg-config`-style scripts are caught even though their source
+#     contains no literal directive);
+#   - `binary_linkage`: a built workspace binary needs, in its `DT_NEEDED`
+#     entries, a native library outside the `[platform_runtime]` allow-list
+#     below — the exact, dynamic ground truth of what the executables link;
+#   - `known_native`: a crate known to ship compiled C, C++ or assembly is in
+#     the graph.
+# Everything else is informational only (`info:` lines): a forbidden native
+# build tool present in the graph, a `package.links` key, or native source
+# files that nothing compiles — real linkage always leaves one of the three
+# kinds of evidence above.
+#
+# An exception is never silent: each one names its rule (`link_directive`,
+# `binary_linkage` or `known_native`), its reason and the date it was accepted
+# by the project owner.
+
+[native_build_tools]
+# Crates whose purpose is to compile or link native code. Their presence in
+# the graph is reported as `info:`; real use leaves a link directive behind.
+forbidden = ["cc", "cxx", "cxx-build", "cmake", "bindgen", "nasm-rs", "fortran"]
+
+[known_native_crates]
+# Crates known to ship compiled C, C++ or assembly.
+forbidden = [
+    "ring", "aws-lc-sys", "aws-lc-rs", "openssl", "openssl-sys",
+    "libz-sys", "zlib-sys", "zlib-ng-sys", "libsqlite3-sys", "libgit2-sys",
+    "libudev-sys", "freetype-sys", "fontconfig", "servo-fontconfig",
+    "harfbuzz-sys", "ffmpeg-sys-next", "rav1e", "dav1d-sys",
+    "libssh2-sys", "libssh-sys",
+]
+
+[native_sources]
+# File extensions that mark native code inside a crate's source directory.
+# Shipping files that nothing compiles is reported as `info:` only.
+extensions = ["c", "cc", "cpp", "cxx", "h", "hpp", "hh", "S", "s", "asm", "m", "mm", "o", "a", "so", "dylib"]
+
+[platform_runtime]
+# The C runtime every Rust program needs on this platform: the only native
+# libraries the built binaries may link. Anything else in a binary's DT_NEEDED
+# is a violation. Adding a name here is a decision of the project owner.
+allowed = [
+    "libc.so.6",
+    "libm.so.6",
+    "libgcc_s.so.1",
+    "ld-linux-x86-64.so.2",
+    "ld-linux-aarch64.so.1",
+]
+
+[isolation]
+# Workspace package → crates it must never depend on, even transitively.
+# The plan and its movements know nothing of Wayland, of the GPU or of the
+# screen: they stay testable alone, and usable by another shell.
+kinesis-core = ["smithay", "wayland-server", "wayland-client", "winit", "glow"]
+kinesis-motion = ["smithay", "wayland-server", "wayland-client", "winit", "glow"]
+kinesis-ipc = ["smithay", "wayland-server", "wayland-client", "winit", "glow"]

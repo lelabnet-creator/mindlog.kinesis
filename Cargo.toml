@@ -1,0 +1,66 @@
+# Kinesis — bureau spatial : compositeur Wayland en Rust sur Smithay.
+#
+#   kinesis-core    le plan, ses cases et la caméra ; sans Wayland
+#   kinesis-motion  les ressorts ; testables seuls
+#   kinesis-ipc     le protocole de pilotage (socket Unix, une ligne JSON par message)
+#   kinesis         le compositeur : protocoles, rendu, entrées
+#   xtask           l'outillage : `cargo xtask sandbox | msg | purity`
+#
+# kinesis-config (Lua, Turso) et kinesis-hypr (compatibilité Hyprland) naîtront
+# avec leurs premières preuves (P7, P8, P2) : pas de crate vide.
+
+[workspace]
+resolver = "3"
+members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis", "crates/xtask"]
+default-members = ["crates/kinesis"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+kinesis-core = { path = "crates/kinesis-core", version = "0.1.0" }
+kinesis-motion = { path = "crates/kinesis-motion", version = "0.1.0" }
+kinesis-ipc = { path = "crates/kinesis-ipc", version = "0.1.0" }
+anyhow = "1"
+ctrlc = "3"
+png = "0.18"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Smithay suit `master`, figé sur un commit : la version publiée 0.7.1 n'a ni
+# image-copy-capture ni virtual-pointer. Ce commit sera remplacé par notre
+# fork sans bibliothèque C (P6, MLG-756).
+[workspace.dependencies.smithay]
+git = "https://github.com/Smithay/smithay"
+rev = "0316804243e4a37f200b98dfc0c63cc0418fa28f"
+default-features = false
+features = ["backend_winit", "backend_drm", "renderer_gl", "wayland_frontend", "desktop"]
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+
+[profile.dev]
+# Le bac à sable se relance à chaque enregistrement : compiler vite, garder
+# une exécution fluide. Les dépendances sont optimisées, notre code peu.
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+lto = "thin"
+debug = "line-tables-only"

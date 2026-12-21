@@ -1,0 +1,3 @@
+# `cargo xtask <command>` runs the developer tooling of the workspace.
+[alias]
+xtask = "run -p xtask --"

@@ -1,0 +1,20 @@
+[package]
+name = "xtask"
+description = "Outillage de développement de Kinesis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ctrlc.workspace = true
+kinesis-ipc.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true
