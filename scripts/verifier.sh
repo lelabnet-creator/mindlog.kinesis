@@ -7,7 +7,27 @@ cargo fmt --all -- --check
 bash -n scripts/*.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --workspace
-cargo test --locked --workspace --quiet
+# Les suites ne dépendent pas l'une de l'autre : compilées ensemble, jouées en
+# même temps, chacune dans son journal.
+cargo test --locked --workspace --no-run
+journaux=$(mktemp -d)
+trap 'rm -rf "$journaux"' EXIT
+declare -A suites
+for paquet in crates/*/; do
+    paquet=$(basename "$paquet")
+    cargo test --locked -p "$paquet" >"$journaux/$paquet" 2>&1 &
+    suites[$paquet]=$!
+done
+echec=0
+for paquet in "${!suites[@]}"; do
+    if wait "${suites[$paquet]}"; then
+        grep -h '^test result' "$journaux/$paquet" | sed "s/^/$paquet : /"
+    else
+        cat "$journaux/$paquet"
+        echec=1
+    fi
+done
+[ "$echec" = 0 ]
 if command -v cargo-deny >/dev/null; then
     cargo deny --locked check --hide-inclusion-graph
 else
