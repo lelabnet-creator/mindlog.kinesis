@@ -11,7 +11,8 @@ use crate::{Fenetre, Marges, Point, Rect, Sens};
 pub enum Plein {
     /// Tout l'écran, sans bordure.
     Entier,
-    /// Ce que les barres laissent, avec sa bordure.
+    /// Ce que les barres laissent, avec sa bordure ; et l'écart autour des
+    /// tuiles si elle en est une.
     Maximise,
 }
 
@@ -358,6 +359,9 @@ impl Ecran {
             pose.cachee = false;
             pose.boite = match plein {
                 Plein::Entier => self.zone.ecran,
+                Plein::Maximise if self.flotte(pleine) => {
+                    self.zone.libre.sans(regles.bordure.into())
+                }
                 Plein::Maximise => self.zone.utile.sans(regles.bordure.into()),
             };
             poses.push(pose);

@@ -10,11 +10,13 @@ use kinesis_banc::{Action, Oracle};
 use kinesis_core::tuiles::{
     Cote, Orientation, Rangement, Regles, StatutNouvelle, VoisinageNouvelle,
 };
-use kinesis_core::{Ecran, Fenetre, Marges, Point, Rect, Sens};
+use kinesis_core::{Ecran, Etat, Fenetre, Marges, Plein, Point, Rect, Sens};
 
 use crate::banc::Banc;
 
 const ECRAN: Rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
+/// La taille que demande une fenêtre d'essai.
+const TAILLE: (f64, f64) = (400.0, 300.0);
 const GESTES: usize = 30;
 /// Combien d'Hyprland tournent en même temps, par rangement.
 const ENSEMBLE: usize = 3;
@@ -134,6 +136,8 @@ struct Duel {
     noms: BTreeMap<String, Fenetre>,
     prochain: u64,
     souris: Point,
+    /// Tire aussi au sort les états : flottante, plein écran, maximisée.
+    etats: bool,
     journal: Vec<String>,
 }
 
@@ -164,6 +168,19 @@ impl Duel {
         let regles = self.regles.clone();
         let faire = |texte: String| Action::Faire(texte);
         let tirage = if nombre < 2 { 0 } else { hasard.sous(100) };
+        let tirage = if self.etats && tirage >= 70 {
+            tirage + 100
+        } else {
+            tirage
+        };
+        // Sous un plein écran, Hyprland garde les anciennes tuiles et s'en sert
+        // pour placer la suivante ; Kinesis les tient à jour. On en sort donc
+        // avant de changer les tuiles.
+        let tirage = match self.ecran.pleine() {
+            Some((_, Plein::Entier)) if tirage < 180 => 180,
+            Some((_, Plein::Maximise)) if tirage < 180 => 185,
+            _ => tirage,
+        };
         let action = match tirage {
             0..25 if nombre < 7 => {
                 self.prochain += 1;
@@ -171,7 +188,11 @@ impl Duel {
                 let fenetre = Fenetre(self.prochain);
                 self.ecran.ouvrir(fenetre, souris, &regles);
                 self.noms.insert(nom.clone(), fenetre);
-                Action::Ouvrir(nom)
+                if self.etats {
+                    Action::OuvrirFixe(nom)
+                } else {
+                    Action::Ouvrir(nom)
+                }
             }
             0..33 => {
                 let rang = hasard.sous(nombre as u64) as usize;
@@ -208,6 +229,30 @@ impl Duel {
                     .redimensionner((f64::from(dx), f64::from(dy)), None, &regles);
                 faire(format!(
                     "hl.dsp.window.resize({{ relative = true, x = {dx}, y = {dy} }})"
+                ))
+            }
+            170..180 => {
+                self.ecran.flotter(TAILLE, souris, &regles);
+                faire("hl.dsp.window.float({ action = \"toggle\" })".into())
+            }
+            180..185 => {
+                self.ecran.remplir(Plein::Entier);
+                faire("hl.dsp.window.fullscreen()".into())
+            }
+            185..190 => {
+                self.ecran.remplir(Plein::Maximise);
+                faire("hl.dsp.window.fullscreen({ mode = \"maximized\" })".into())
+            }
+            190..193 => {
+                self.ecran.centrer();
+                faire("hl.dsp.window.center()".into())
+            }
+            193..200 => {
+                let dx = hasard.sous(100) as i32 - 50;
+                self.ecran
+                    .redimensionner((f64::from(dx), 40.0), None, &regles);
+                faire(format!(
+                    "hl.dsp.window.resize({{ relative = true, x = {dx}, y = 40 }})"
                 ))
             }
             _ => {
@@ -275,10 +320,17 @@ impl Duel {
             let poses = self.ecran.poses(&self.regles);
             let pose = poses.iter().find(|pose| pose.fenetre == self.noms[nom]);
             let pose = pose.expect("une fenêtre manque");
+            // Hyprland ne range pas ce que cache un plein écran.
+            if pose.cachee {
+                continue;
+            }
+            // Le milieu d'une tuile, d'où part une flottante, tombe parfois sur
+            // un demi-pixel : le calcul en simple précision l'y pousse.
+            let tolerance = f64::from(u8::from(pose.etat != Etat::Rangee));
             let b = pose.boite;
             let proche = [b.x - vue.x, b.y - vue.y, b.l - vue.l, b.h - vue.h]
                 .iter()
-                .all(|ecart| ecart.abs() <= 0.0);
+                .all(|ecart| ecart.abs() <= tolerance);
             if !proche {
                 ecarts.push(format!("{nom} : Hyprland {vue:?}, Kinesis {b:?}"));
             }
@@ -298,7 +350,7 @@ impl Duel {
     }
 }
 
-fn duel(rangement: Rangement, graine: u64) {
+fn duel(rangement: Rangement, etats: bool, graine: u64) {
     let mut hasard = Hasard(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let (regles, lua) = reglages(rangement, &mut hasard);
     let banc = Banc::new();
@@ -311,6 +363,7 @@ fn duel(rangement: Rangement, graine: u64) {
         noms: BTreeMap::new(),
         prochain: 0,
         souris: Point::default(),
+        etats,
         journal: vec![format!("graine {graine} : {lua}")],
     };
     for _ in 0..GESTES {
@@ -318,14 +371,14 @@ fn duel(rangement: Rangement, graine: u64) {
     }
 }
 
-fn duels(rangement: Rangement) {
+fn duels(rangement: Rangement, etats: bool) {
     if !Oracle::disponible() {
         eprintln!("Hyprland ou bwrap absent : rangement non comparé");
         return;
     }
     let lire = |nom: &str| std::env::var(nom).ok().and_then(|v| v.parse::<u64>().ok());
     if let Some(graine) = lire("KINESIS_GRAINE") {
-        return duel(rangement, graine);
+        return duel(rangement, etats, graine);
     }
     let tirages = lire("KINESIS_TIRAGES").unwrap_or(3);
     // Pas plus de quelques Hyprland à la fois : la machine sert à autre chose.
@@ -335,7 +388,9 @@ fn duels(rangement: Rangement) {
             let prochaine = || graines.fetch_add(1, Ordering::Relaxed);
             std::iter::repeat_with(prochaine)
                 .take_while(|graine| *graine <= tirages)
-                .filter(|graine| std::panic::catch_unwind(|| duel(rangement, *graine)).is_err())
+                .filter(|graine| {
+                    std::panic::catch_unwind(|| duel(rangement, etats, *graine)).is_err()
+                })
                 .count()
         };
         let suites: Vec<_> = (0..ENSEMBLE).map(|_| fils.spawn(suite)).collect();
@@ -346,10 +401,15 @@ fn duels(rangement: Rangement) {
 
 #[test]
 fn dwindle_contre_hyprland() {
-    duels(Rangement::Dwindle);
+    duels(Rangement::Dwindle, false);
 }
 
 #[test]
 fn maitre_contre_hyprland() {
-    duels(Rangement::Maitre);
+    duels(Rangement::Maitre, false);
+}
+
+#[test]
+fn etats_contre_hyprland() {
+    duels(Rangement::Dwindle, true);
 }

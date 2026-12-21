@@ -247,8 +247,12 @@ impl Oracle {
     /// Joue une action, et note son effet.
     pub fn jouer(&mut self, ligne: &str, action: &Action) -> Result<Etape> {
         let reponse = match action {
-            Action::Ouvrir(nom) => {
-                let fenetre = Fenetre::ouvrir(&self.socket(), nom, Taille::Suivie(400, 300))?;
+            Action::Ouvrir(nom) | Action::OuvrirFixe(nom) => {
+                let taille = match action {
+                    Action::OuvrirFixe(_) => Taille::Fixe(400, 300),
+                    _ => Taille::Suivie(400, 300),
+                };
+                let fenetre = Fenetre::ouvrir(&self.socket(), nom, taille)?;
                 self.fenetres.insert(nom.clone(), fenetre);
                 String::new()
             }

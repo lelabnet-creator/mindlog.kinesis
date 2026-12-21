@@ -15,6 +15,8 @@ use anyhow::{Context, Result, bail};
 pub enum Action {
     /// Ouvre une fenêtre d'essai de ce nom.
     Ouvrir(String),
+    /// Ouvre une fenêtre qui garde sa taille, quoi qu'on lui propose.
+    OuvrirFixe(String),
     /// Ferme cette fenêtre d'essai.
     Fermer(String),
     /// Exécute une commande de l'API `hl.dsp`.
@@ -43,6 +45,7 @@ impl Scenario {
             let reste = reste.trim().to_owned();
             let action = match verbe {
                 "ouvrir" => Action::Ouvrir(reste),
+                "ouvrir-fixe" => Action::OuvrirFixe(reste),
                 "fermer" => Action::Fermer(reste),
                 "faire" => Action::Faire(reste),
                 "regler" => Action::Regler(reste),
