@@ -23,6 +23,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **P1 (MLG-751) :** Ctrl + Alt + F3, se connecter, `cargo xtask session`. L'essai s'arrête seul après 30 secondes ; le journal est dans `target/session.log`.
 - **P5 (MLG-755) :** des mesures sur la vraie session, dont la mise en veille.
 - **Turso (MLG-758) :** signaler en amont les trois défauts contournés, décrits dans le journal.
+- **`luna-core` (MLG-757) :** signaler en amont le crochet perdu par une coroutine qui en lance une autre (`resume_coro` ne sauve pas `hook`).
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
 
 ## File du lot 0
@@ -35,8 +36,8 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 | MLG-746 | SBX-3 relance automatique | fait : 3,5 s |
 | MLG-747 | SBX-4 réglage à chaud | fait : `reglages.toml`, relu en 0,2 s au plus |
 | MLG-748 | SBX-5 captures et pilotage | fait : `tests/essais/espace.rs` compare à `tests/references/` |
-| MLG-757 | P7 Lua en Rust pur | en suspens : comparaison des moteurs non exécutée (refusée par le contrôle automatique) |
-| MLG-752 | P2 configuration Hyprland chargée | à faire, après P7 |
+| MLG-757 | P7 Lua en Rust pur | fait : `luna-core`, même résultat que le Lua officiel |
+| MLG-752 | P2 configuration Hyprland chargée | fait : `kinesis --verifier` |
 | MLG-756 | P6 Smithay sans C | fait pour la fenêtre : `cargo xtask purity` passe et bloque. `libinput`, `libseat` et `libudev` seront remplacées avec la session réelle (P1) |
 | MLG-758 | P8 Turso Database | fait : `crates/kinesis-base`. Reste à signaler les défauts à Turso (publication : à toi) |
 | MLG-753 | P3 Hyprland comme oracle | fait : `crates/kinesis-banc`, scénarios et traces dans `essais/` |
@@ -66,3 +67,6 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **Sans `libgbm`, `libinput` ni `libudev`.** Les textures GL vont droit à l'écran ; une carte qui ne le permet pas reçoit une copie. Les deux chemins sont essayés.
 - **2026-12-21 — `logind` et changement de console.** Kinesis tourne en simple utilisateur : `logind` lui prête l'écran et les claviers. Dans la machine virtuelle, sous un vrai systemd, il part deux fois sur une autre console et revient, image exacte et clavier vivant. Défaut trouvé et corrigé : au retour, plus aucune image ne partait.
 - **Reste pour la session réelle :** la carte NVIDIA (P1), le branchement à chaud, plusieurs écrans, la veille.
+- **2026-12-21 — Lua en Rust : `luna-core` 4.0.3.** Il passe les 31 fichiers joués de la suite officielle de Lua 5.5.1 (mode portable) ; `luars` 0.26.3 en rate 11. Sur la vraie configuration, il donne exactement le résultat du Lua officiel, et un essai le revérifie. `piccolo` n'a pas été essayé : la suite le rendait inutile.
+- **2026-12-21 — configuration Hyprland lue.** `kinesis --verifier` la joue en 8 ms, sans rien exécuter, et liste ce qui manque : 157 appels, 20 noms, tous à faire ; c'est le niveau 1 de LUA-4. Les 100 noms acceptés sont comparés à ceux du vrai Hyprland.
+- **Limite de temps (2 s) et de mémoire :** elle tient contre `pcall` et les coroutines imbriquées. Trois écarts de `luna` contournés dans `prelude.lua`. Une seule instruction très longue (un énorme `string.rep`, un motif coûteux) n'est pas coupée : à reprendre pour LUA-3, qui demande 5 ms.

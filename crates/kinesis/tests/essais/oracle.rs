@@ -62,3 +62,36 @@ fn tuiles() {
 fn espaces() {
     verifier("espaces");
 }
+
+/// Les noms que `kinesis-config` accepte sont ceux du `hl` d'Hyprland.
+#[test]
+fn les_noms_de_l_api() {
+    if !Oracle::disponible() {
+        eprintln!("Hyprland ou bwrap absent : noms de l'API non comparés");
+        return;
+    }
+    let banc = Banc::new();
+    let dossier = banc.dossier.join("oracle");
+    let oracle = Oracle::lancer(&banc.dossier.join("wayland-1"), &dossier, "").unwrap();
+    // L'erreur est le seul texte qu'`eval` rende.
+    let reponse = oracle
+        .demander(
+            r#"eval local noms = {}
+            local function voir(espace, chemin)
+                for nom, valeur in pairs(espace) do
+                    if type(valeur) == "function" then noms[#noms + 1] = chemin .. nom
+                    elseif type(valeur) == "table" then voir(valeur, chemin .. nom .. ".") end
+                end
+            end
+            voir(hl, "hl.")
+            table.sort(noms)
+            error("<" .. table.concat(noms, "\n") .. ">", 0)"#,
+        )
+        .unwrap();
+    let noms = reponse
+        .split_once('<')
+        .and_then(|(_, reste)| reste.split_once('>'))
+        .unwrap_or_else(|| panic!("réponse inattendue : {reponse}"))
+        .0;
+    assert_eq!(noms, kinesis_config::NOMS.trim_end());
+}

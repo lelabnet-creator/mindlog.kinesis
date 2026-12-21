@@ -3,15 +3,16 @@
 #   kinesis-core    le plan, ses cases et la caméra ; sans Wayland
 #   kinesis-motion  les ressorts ; testables seuls
 #   kinesis-ipc     le protocole de pilotage (socket Unix, une ligne JSON par message)
+#   kinesis-config  la configuration en Lua
 #   kinesis         le compositeur : protocoles, rendu, entrées
 #   xtask           l'outillage : `cargo xtask sandbox | msg | purity`
 #
-# kinesis-config (Lua, Turso) et kinesis-hypr (compatibilité Hyprland) naîtront
-# avec leurs premières preuves (P7, P8, P2) : pas de crate vide.
+# kinesis-hypr (compatibilité Hyprland) naîtra avec sa première preuve : pas de
+# crate vide.
 
 [workspace]
 resolver = "3"
-members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-amorce", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
+members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-amorce", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis-config", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
 default-members = ["crates/kinesis"]
 
 [workspace.package]
@@ -24,6 +25,7 @@ publish = false
 [workspace.dependencies]
 kinesis-core = { path = "crates/kinesis-core", version = "0.1.0" }
 kinesis-banc = { path = "crates/kinesis-banc", version = "0.1.0" }
+kinesis-config = { path = "crates/kinesis-config", version = "0.1.0" }
 kinesis-motion = { path = "crates/kinesis-motion", version = "0.1.0" }
 kinesis-ipc = { path = "crates/kinesis-ipc", version = "0.1.0" }
 anyhow = "1"

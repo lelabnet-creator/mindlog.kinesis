@@ -64,7 +64,7 @@ Les deux tournent avec un hyprdesk isolé, jamais ton démon en service.
 - **P4 HDR :** état réel du support dans Smithay et chemin possible. *Critère :* une note datée qui décide GLES seul, GLES puis Vulkan, ou écart accepté.
 - **P5 Mesures de référence :** les six chiffres de Hyprland (section 1). *Critère :* méthode écrite et rejouable par un script.
 - **P6 Smithay en Rust pur :** fork compilé sans `libxkbcommon`, `libinput`, `libseat`, `libudev` ni `pixman`. *Critère :* `cargo xtask purity` passe et le bac à sable fonctionne encore.
-- **P7 Lua en Rust :** ta configuration exécutée par `piccolo`. *Critère :* même résultat qu'avec le Lua officiel ; sinon, chiffrage d'une machine virtuelle maison.
+- **P7 Lua en Rust :** ta configuration exécutée par `luna-core` (retenu contre `luars` et `piccolo`). *Critère :* même résultat qu'avec le Lua officiel ; sinon, chiffrage d'une machine virtuelle maison.
 - **P8 Turso :** coupures pendant l'écriture, écritures simultanées de l'interface et de l'IPC, migration de schéma. *Critère :* aucune perte de donnée validée. Un défaut est contourné chez nous et signalé en amont.
 
 ## 6. Lot 1 — Socle et espace, en fenêtre

@@ -4,7 +4,8 @@ Tout code repris d'un autre projet est listé ici, avec sa licence.
 
 | Projet | Licence | Ce que Kinesis en reprend |
 |---|---|---|
-| [Smithay](https://github.com/Smithay/smithay) | MIT | Dépendance. `crates/kinesis/src/{etat,entrees,protocoles}.rs` suivent la structure de son exemple `smallvil`, et `fenetre.rs` la mise en place de `dmabuf` de `anvil`. Copyright (c) 2017 Victor Berger et Victoria Brekenfeld. |
+| [Smithay](https://github.com/Smithay/smithay) | MIT | Dépendance. `crates/kinesis/src/{etat,entrees,protocoles}.rs` suivent la structure de son exemple `smallvil`, et `sortie.rs` la mise en place de `dmabuf` de `anvil`. Copyright (c) 2017 Victor Berger et Victoria Brekenfeld. |
+| [Hyprland](https://github.com/hyprwm/Hyprland) | BSD-3-Clause | `crates/kinesis-config/src/noms.txt` : les noms de l'API `hl.*`, tirés de `hl.meta.lua` (0.57.2). |
 | frost (mindlog) | GPL-3.0-or-later | `crates/xtask/src/purity`, l'outil qui vérifie l'absence de C. |
 
 ## Idées, sans code

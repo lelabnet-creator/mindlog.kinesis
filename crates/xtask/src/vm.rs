@@ -151,17 +151,16 @@ impl Machine {
     }
 
     fn attendre(&mut self) -> Result<()> {
-        let limite = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < limite {
-            if !self.en_marche() {
-                bail!("la machine s'est arrêtée :\n{}", self.journal());
-            }
-            if self.demander(&Demande::Etat).is_ok() {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        const PATIENCE: Duration = Duration::from_secs(20);
+        let limite = Instant::now() + PATIENCE;
+        while !self.socket().exists() && self.en_marche() && Instant::now() < limite {
+            std::thread::sleep(Duration::from_millis(5));
         }
-        bail!("Kinesis ne répond pas :\n{}", self.journal())
+        // Une seule question, posée une fois : le port de la machine les met en
+        // file, et une réponse arrivée après l'abandon décalerait les suivantes.
+        kinesis_ipc::patienter(&self.socket(), &Demande::Etat, PATIENCE)
+            .with_context(|| format!("Kinesis ne répond pas :\n{}", self.journal()))?;
+        Ok(())
     }
 
     pub fn en_marche(&mut self) -> bool {

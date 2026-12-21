@@ -18,6 +18,7 @@ mod session;
 mod sortie;
 mod surface;
 
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -29,6 +30,7 @@ use crate::surface::Surface;
 
 const USAGE: &str = "\
 usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR] [--lancer PROGRAMME]...
+        kinesis --verifier [CONFIGURATION.lua]
         kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...";
 
 fn main() -> Result<()> {
@@ -43,6 +45,7 @@ fn main() -> Result<()> {
                 let (largeur, hauteur) = texte.split_once('x').context(USAGE)?;
                 ou = Ou::Memoire((largeur.parse()?, hauteur.parse()?).into());
             }
+            "--verifier" => return verifier(arguments.next()),
             "--session" => ou = Ou::Session,
             "--lancer" => {
                 let ligne = arguments.next().context(USAGE)?;
@@ -57,6 +60,46 @@ fn main() -> Result<()> {
     }
     composer(programmes, ou)
 }
+
+/// `kinesis --verifier` : lit une configuration Hyprland sans rien afficher ni
+/// exécuter, et liste ce que Kinesis n'en gère pas encore.
+fn verifier(fichier: Option<String>) -> Result<()> {
+    let fichier = match fichier {
+        Some(fichier) => fichier.into(),
+        None => Path::new(&std::env::var_os("HOME").context("HOME absent")?)
+            .join(".config/hypr/hyprland.lua"),
+    };
+    let mut lignes = Vec::new();
+    let configuration = kinesis_config::charger(&fichier)?;
+    for erreur in &configuration.erreurs {
+        lignes.push(format!("rappel en erreur : {erreur}"));
+    }
+    let manques = configuration.non_geres(GERES);
+    lignes.push(format!(
+        "{} : {} appels, {} non gérés",
+        fichier.display(),
+        configuration.appels.len(),
+        manques
+            .iter()
+            .map(|manque| manque.lieux.len())
+            .sum::<usize>()
+    ));
+    for manque in manques {
+        let champs = manque.champs.into_iter().collect::<Vec<_>>().join(", ");
+        lignes.push(format!(
+            "{:4}  {}  {}{champs}",
+            manque.lieux.len(),
+            manque.nom,
+            if champs.is_empty() { "" } else { ": " }
+        ));
+    }
+    // `| head` ferme le tuyau avant la fin : ce n'est pas une erreur.
+    let _ = writeln!(std::io::stdout(), "{}", lignes.join("\n"));
+    Ok(())
+}
+
+/// Les appels `hl.*` que Kinesis applique.
+const GERES: &[&str] = &[];
 
 /// Où Kinesis dessine.
 enum Ou {

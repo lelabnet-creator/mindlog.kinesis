@@ -1,0 +1,16 @@
+[package]
+name = "kinesis-config"
+description = "La configuration en Lua, y compris celle d'Hyprland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Lua 5.5 en Rust, sans dépendance : passe la suite officielle (P7).
+luna-core = "4.0.3"
+thiserror = "2"
+
+[lints]
+workspace = true

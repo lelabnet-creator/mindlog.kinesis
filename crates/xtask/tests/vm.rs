@@ -38,9 +38,16 @@ fn lire_png(fichier: &Path) -> (u32, usize, Vec<u8>) {
 /// du curseur, que la capture ne contient pas.
 fn ecarts(machine: &Machine) -> usize {
     let photo = machine.echange().join("photo.png");
-    machine.photographier(&photo).unwrap();
-    let demande = Demande::Capture("/echange/capture.png".into());
-    assert_eq!(machine.demander(&demande).unwrap(), Reponse::Fait);
+    // Les deux ne se comparent que si rien ne s'est dessiné entre-temps : un
+    // terminal peut encore écrire sa dernière ligne.
+    attendre(machine, "une image qui ne change plus", || {
+        let images = etat(machine).images;
+        std::thread::sleep(Duration::from_millis(100));
+        machine.photographier(&photo).unwrap();
+        let demande = Demande::Capture("/echange/capture.png".into());
+        assert_eq!(machine.demander(&demande).unwrap(), Reponse::Fait);
+        etat(machine).images == images
+    });
     let (largeur, pas, ecran) = lire_png(&photo);
     let (_, pas_capture, capture) = lire_png(&machine.echange().join("capture.png"));
     fs::remove_file(&photo).unwrap();

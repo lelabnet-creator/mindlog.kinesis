@@ -78,8 +78,13 @@ pub struct Fenetre {
 
 /// Envoie une demande et attend sa réponse.
 pub fn demander(socket: &Path, demande: &Demande) -> io::Result<Reponse> {
+    patienter(socket, demande, Duration::from_secs(5))
+}
+
+/// Comme [`demander`], en laissant ce temps à la réponse.
+pub fn patienter(socket: &Path, demande: &Demande, patience: Duration) -> io::Result<Reponse> {
     let mut flux = UnixStream::connect(socket)?;
-    flux.set_read_timeout(Some(Duration::from_secs(5)))?;
+    flux.set_read_timeout(Some(patience))?;
     let mut ligne = serde_json::to_vec(demande)?;
     ligne.push(b'\n');
     flux.write_all(&ligne)?;
