@@ -13,6 +13,7 @@ use smithay::backend::renderer::element::surface::{
 };
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData};
+use smithay::reexports::wayland_server::Resource as _;
 use smithay::utils::{IsAlive, Logical, Physical, Point, Transform};
 use smithay::wayland::compositor::with_states;
 use xcursor::CursorTheme;
@@ -34,6 +35,9 @@ pub struct Curseur {
     theme: CursorTheme,
     taille: u32,
     dessins: HashMap<CursorIcon, (MemoryRenderBuffer, Point<i32, Physical>)>,
+    /// Bumped at every theme or size change: it takes part in the
+    /// signature, since the same icon would then draw other pixels.
+    version: u64,
 }
 
 impl Curseur {
@@ -45,6 +49,7 @@ impl Curseur {
             theme: CursorTheme::load(&theme),
             taille: TAILLE,
             dessins: HashMap::new(),
+            version: 0,
         }
     }
 
@@ -55,6 +60,50 @@ impl Curseur {
         }
         self.taille = taille;
         self.dessins.clear();
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// What identifies what the cursor draws now, and where: None, it is
+    /// hidden. Two frames drawn with the same signature show the same
+    /// pixels, which is what lets a direct scanout keep the screen while
+    /// the cursor stands still (AFF-4).
+    ///
+    /// A client redrawing its own cursor surface in place, without moving
+    /// it and without changing its image through the cursor-shape
+    /// protocol, is not told apart: such a client keeps the cursor of the
+    /// last composed frame on screen until it moves again.
+    pub fn signature(&self, echelle: f64) -> Option<u64> {
+        let place = self.position.to_physical(echelle).to_i32_round::<i32>();
+        let place = (
+            place.x.clamp(i16::MIN as i32, i16::MAX as i32) as u32,
+            place.y.clamp(i16::MIN as i32, i16::MAX as i32) as u32,
+        );
+        let image: u64 = match &self.image {
+            CursorImageStatus::Hidden => return None,
+            CursorImageStatus::Named(icone) => {
+                self.version
+                    .wrapping_mul(u64::from(0x9e37_79b9_u32))
+                    .rotate_left(16)
+                    ^ (u64::from(self.taille) << 32)
+                    ^ fnv(icone.name().as_bytes())
+            }
+            CursorImageStatus::Surface(surface) => {
+                let pointe = with_states(surface, |etats| {
+                    let donnees = etats.data_map.get::<CursorImageSurfaceData>()?;
+                    Some(donnees.lock().ok()?.hotspot)
+                })
+                .unwrap_or_default();
+                let identifiant = u64::from(surface.id().protocol_id());
+                identifiant.rotate_left(8)
+                    ^ ((pointe.x.clamp(i16::MIN as i32, i16::MAX as i32) as u32 as u64) << 16)
+                    ^ (pointe.y.clamp(i16::MIN as i32, i16::MAX as i32) as u32 as u64)
+            }
+        };
+        Some(
+            (u64::from(place.0) << 48)
+                | ((u64::from(place.1) & 0xffff) << 32)
+                | (image & 0xffff_ffff),
+        )
     }
 
     /// What must be drawn, above everything else.
@@ -139,6 +188,16 @@ fn load_icon(
 }
 
 const FLECHE: usize = 16;
+
+/// The FNV-1a digest of these bytes: a stable, dependency-free hash, used
+/// to tell the icons of the theme apart in the signature.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |empreinte, octet| {
+            (empreinte ^ u64::from(*octet)).wrapping_mul(0x100_0000_01b3)
+        })
+}
 
 /// A white triangle outlined in black, if the system has no cursor at all.
 fn fallback_arrow() -> Vec<u8> {

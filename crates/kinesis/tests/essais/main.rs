@@ -1,6 +1,7 @@
 //! The tests of Kinesis, without opening anything on screen.
 
 mod abonnement;
+mod affichage;
 mod applications;
 mod banc;
 mod capture;

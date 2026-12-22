@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use kinesis_core::{Etat, Plan, Plein};
+use kinesis_core::Plan;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Id;
@@ -23,7 +23,7 @@ use smithay::backend::renderer::gles::{
 };
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
-use smithay::desktop::{PopupManager, Space, Window};
+use smithay::desktop::{Space, Window};
 use smithay::utils::{
     Buffer as Tampon, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
 };
@@ -34,6 +34,7 @@ use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::{curseur, reglages};
 use smithay::desktop::LayerSurface as Couche;
 use smithay::wayland::session_lock::LockSurface;
+use tracing::info;
 
 /// What is seen if the background ever fails.
 const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
@@ -159,7 +160,9 @@ impl Kinesis {
     }
 
     /// Renders and shows an image: one per output, each one from its own
-    /// view, into its own buffer.
+    /// view, into its own buffer. An output with one fullscreen window
+    /// covering it whole skips the drawing: the screen reads the window's
+    /// own buffer (AFF-4), and the counters of compositions freeze.
     pub fn render_frame(&mut self) -> Result<()> {
         let en_route = self.advance();
         if self.monde.has_pinned() {
@@ -176,6 +179,42 @@ impl Kinesis {
             let principale = rang == 0;
             let echelle = self.sorties[rang].echelle();
             let vue = self.camera_of(rang);
+            // AFF-4: the one window that could take this output whole.
+            let candidat = self.candidat_direct(rang);
+            self.rendus[rang].candidat = candidat.is_some();
+            // The cursor this output would draw: a flip may only go direct
+            // when the screen already carries this very cursor — the last
+            // composed frame put it there.
+            let signature = if principale {
+                self.curseur.as_ref().and_then(|c| c.signature(echelle))
+            } else {
+                None
+            };
+            // The session first: the screen may read the client's buffer as
+            // is, and Kinesis draws nothing.
+            let mut direct = false;
+            if let Some(candidat) = &candidat
+                && let crate::direct::Lisible::Ecran(partage) = &candidat.lisible
+                && let Some(ecran) = self.surface.screen()
+                && ecran.curseur_montre() == signature
+            {
+                match ecran.flip_direct(&partage.dmabuf, partage.garder.clone()) {
+                    Ok(()) => {
+                        direct = true;
+                        self.rendus[rang].directs += 1;
+                        // The client committed: its whole image is the
+                        // damage a capture waiting on this output waits for.
+                        dommages[rang] =
+                            Some(vec![Rectangle::from_size(self.sorties[rang].tampon())]);
+                    }
+                    // Said once per buffer: the refusal is remembered, and
+                    // the card will refuse it again.
+                    Err(erreur) => info!("affichage direct refusé : {erreur:#} ; composition"),
+                }
+            }
+            if direct {
+                continue;
+            }
             // The whole image every time: the real session (DRM) will hold
             // the age of its buffers.
             let scene = Scene {
@@ -201,21 +240,58 @@ impl Kinesis {
                 vue,
                 echelle,
             };
+            // AFF-4, in memory: the bench has no display engine, and the
+            // honest analogue of the direct path is presenting the window's
+            // own image as the whole output, without composing the scene.
+            let present = candidat.is_some() && self.surface.en_memoire();
+            let numero = candidat.as_ref().map(|c| c.numero);
+            let place_direct = candidat.as_ref().map(|c| c.place);
             let suivi = &mut self.sorties[rang].degats;
             let curseur = &mut self.curseur;
             let change = self.surface.draw(rang, |moteur, tampon| {
-                let mut elements = scene.elements(moteur);
-                if principale && let Some(curseur) = curseur {
-                    let dessus = curseur.elements(moteur, echelle)?;
-                    elements.splice(0..0, dessus.into_iter().map(Element::from));
-                }
+                let elements = match (
+                    present,
+                    numero.and_then(|numero| self.fenetres.iter().find(|f| f.numero == numero)),
+                ) {
+                    (true, Some(suivie)) => {
+                        let Some(place) = place_direct else {
+                            return Ok(None);
+                        };
+                        crate::direct::fenetre_elements(moteur, suivie, place, vue, echelle)
+                    }
+                    _ => {
+                        let mut elements = scene.elements(moteur);
+                        if principale && let Some(curseur) = curseur {
+                            let dessus = curseur.elements(moteur, echelle)?;
+                            elements.splice(0..0, dessus.into_iter().map(Element::from));
+                        }
+                        elements
+                    }
+                };
                 let rendu = suivi
                     .render_output(moteur, tampon, 0, &elements, VIDE)
                     .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
                 dommages[rang] = rendu.damage.cloned();
                 Ok(rendu.damage.is_some().then_some(rendu.sync))
             })?;
-            self.images += u64::from(change);
+            if change {
+                if present {
+                    self.rendus[rang].directs += 1;
+                } else {
+                    self.rendus[rang].composees += 1;
+                    self.images += 1;
+                    // The screen now carries this cursor. A frame composed
+                    // only to bring it there is followed by one that puts
+                    // the direct path back (AFF-4).
+                    if let Some(ecran) = self.surface.screen() {
+                        let avant = ecran.curseur_montre();
+                        ecran.note_curseur(signature);
+                        if candidat.is_some() && signature != avant {
+                            self.redraw();
+                        }
+                    }
+                }
+            }
         }
         // A capture waiting for damage is served by the very image that
         // brought it: the damage is real, the copy is the image of then.
@@ -472,61 +548,13 @@ impl Scene<'_> {
         place: Place,
         elements: &mut Vec<Element>,
     ) {
-        let Some(surface) = suivie.surface() else {
-            return;
-        };
-        let echelle = Scale::from(self.echelle);
-        // The size rounds itself, like the one of the image the client renders:
-        // each of its pixels falls onto a pixel of the screen.
-        let vue = if place.epinglee {
-            let vue: Point<f64, Logical> = self.vue.to_f64().to_logical(echelle);
-            vue.to_i32_round::<i32>().to_physical_precise_round(echelle)
-        } else {
-            self.vue
-        };
-        let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(echelle);
-        let boite = Rectangle::new(
-            coin - vue,
-            place.boite.size.to_physical_precise_round(echelle),
-        );
-        // The shadow a client draws itself overflows its geometry.
-        let marge: Point<i32, Logical> = suivie.fenetre.geometry().loc;
-        let origine = boite.loc - marge.to_physical_precise_round(echelle);
-
-        for (menu, decalage) in PopupManager::popups_for_surface(surface) {
-            let decalage =
-                (marge + decalage - menu.geometry().loc).to_physical_precise_round(echelle);
-            elements.extend(render_elements_from_surface_tree::<_, Element>(
-                moteur,
-                menu.wl_surface(),
-                origine + decalage,
-                echelle,
-                suivie.opacite,
-                Kind::Unspecified,
-            ));
-        }
-        // A client bigger than its tile does not overflow onto its neighbors.
-        let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-            render_elements_from_surface_tree(
-                moteur,
-                surface,
-                origine,
-                echelle,
-                suivie.opacite,
-                Kind::Unspecified,
-            );
-        elements.extend(
-            arbre
-                .into_iter()
-                .filter_map(|element| CropRenderElement::from_element(element, echelle, boite))
-                .map(Element::from),
-        );
-        if suivie.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
-            return;
-        }
-        // A border does not disappear under a pixel.
-        let bord = (f64::from(suivie.bord) * self.echelle).round().max(1.0) as i32;
-        elements.extend(suivie.cadre.elements(boite, bord).map(Element::from));
+        elements.extend(crate::direct::fenetre_elements(
+            moteur,
+            suivie,
+            place,
+            self.vue,
+            self.echelle,
+        ));
     }
 }
 

@@ -10,6 +10,7 @@ mod capture;
 mod configuration;
 mod couches;
 mod curseur;
+mod direct;
 mod doctor;
 mod ecran;
 mod entrees;

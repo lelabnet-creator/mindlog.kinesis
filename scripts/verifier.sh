@@ -17,7 +17,7 @@ declare -A suites
 # Une durée ne se mesure pas pendant que tout le reste tourne, et les verdicts
 # occupent assez la machine pour gêner les gestes : joués après, l'un puis
 # l'autre.
-apart=(verification:: elle_se_relit_en_moins_de_100_ms une_boucle_sans_fin_ne_fige_pas)
+apart=(verification:: it_rereads_itself_in_under_100_ms an_endless_loop_does_not_freeze_the_display)
 cargo xtask purity >"$journaux/purity" 2>&1 &
 purete=$!
 for paquet in crates/*/; do

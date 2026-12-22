@@ -237,6 +237,7 @@ impl Kinesis {
             global,
             degats,
         });
+        self.rendus.push(Default::default());
         self.emit_event("monitoradded", &format!("KINESIS-{rang}"));
         self.redraw();
         info!(rang, numero, "écran branché");
@@ -287,6 +288,7 @@ impl Kinesis {
         let nom = self.sorties[position].nom();
         let sortie = self.sorties.remove(position);
         self.fond.remove(position);
+        self.rendus.remove(position);
         self.affichage.remove_global::<Self>(sortie.global);
         self.surface.remove_memory_texture(position);
         self.emit_event("monitorremoved", &nom);

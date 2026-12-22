@@ -4,6 +4,7 @@
 //! them gets a copy in memory. `libgbm`, the usual path, is written in C: we
 //! do without it.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use smithay::backend::drm::{
 };
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
 use smithay::backend::renderer::sync::SyncPoint;
+use smithay::backend::renderer::utils::Buffer as TamponClient;
 use smithay::backend::renderer::{Bind, ExportMem};
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::drm::buffer::{Handle, PlanarBuffer};
@@ -43,8 +45,19 @@ pub struct Ecran {
     mode: Mode,
     tampons: Vec<Tampon>,
     /// The image on screen, and the one waiting for the next scan.
-    montree: Option<usize>,
-    en_vol: Option<usize>,
+    montree: Option<EnVol>,
+    en_vol: Option<EnVol>,
+    /// The signature of the cursor the image on screen carries: a flip
+    /// that would draw the same one may go direct (AFF-4), since the
+    /// screen then keeps showing this very cursor.
+    montre: Option<u64>,
+    /// The client framebuffers the screen accepted for direct scanout, by
+    /// the handle of their first plane: one import per buffer, not per
+    /// frame. Bounded: a client keeps a handful of buffers.
+    lues: HashMap<Handle, Partagee>,
+    /// The buffers the screen refused to read as is: trying them again at
+    /// every commit would spend the card for nothing.
+    refusees: HashSet<Handle>,
     /// Another console has the screen.
     endormi: bool,
     /// The `output-power` protocol put the screen at rest: no image is
@@ -74,6 +87,34 @@ impl Image {
             Self::Copiee { tampon, .. } => *tampon.as_ref(),
         }
     }
+}
+
+/// What the scan carries: a frame we drew, in one of our own buffers, or a
+/// client's buffer read as is (AFF-4).
+enum EnVol {
+    Composee(usize),
+    #[allow(dead_code)]
+    Directe(Directe),
+}
+
+impl EnVol {
+    /// The own buffer this flight occupies, if it is one of ours.
+    fn composee(&self) -> Option<usize> {
+        match self {
+            Self::Composee(rang) => Some(*rang),
+            Self::Directe(_) => None,
+        }
+    }
+}
+
+/// A client's buffer under the scan: the Wayland buffer is held until the
+/// screen no longer reads it, so its client reuses it only then — Smithay
+/// signals its release point (AFF-3) when the last holder lets go, which
+/// happens here at the scan that replaced it.
+struct Directe {
+    /// Held, never read: keeping the buffer alive is the point.
+    #[allow(dead_code)]
+    garder: TamponClient,
 }
 
 impl Ecran {
@@ -124,6 +165,9 @@ impl Ecran {
             tampons: Vec::new(),
             montree: None,
             en_vol: None,
+            montre: None,
+            lues: HashMap::new(),
+            refusees: HashSet::new(),
             endormi: false,
             veille: false,
         };
@@ -201,6 +245,7 @@ impl Ecran {
         // no scan anymore.
         self.montree = None;
         self.en_vol = None;
+        self.montre = None;
         self.veille = true;
         self.surface.clear().map_err(Into::into)
     }
@@ -218,10 +263,14 @@ impl Ecran {
         // A page flip promised before the pause may never come.
         self.montree = None;
         self.en_vol = None;
+        self.montre = None;
         self.endormi = false;
         // The card may have been reset behind our back while we slept: the
-        // next draw rebuilds the images it scans out.
+        // next draw rebuilds the images it scans out, and the framebuffers
+        // it read directly are not to be trusted either.
         self.tampons.clear();
+        self.lues.clear();
+        self.refusees.clear();
         Ok(())
     }
 
@@ -238,7 +287,10 @@ impl Ecran {
             let copie = matches!(self.tampons[0].image, Image::Copiee { .. });
             info!(copie, "images de l'écran prêtes");
         }
-        let pris = [self.montree, self.en_vol];
+        let pris = [
+            self.montree.as_ref().and_then(EnVol::composee),
+            self.en_vol.as_ref().and_then(EnVol::composee),
+        ];
         let rang = (0..self.tampons.len())
             .find(|&rang| !pris.contains(&Some(rang)))
             .context("aucune image libre")?;
@@ -255,13 +307,90 @@ impl Ecran {
             }
         }
         let plan = plane_state(&self.surface, tampon.image.framebuffer(), taille);
-        if self.surface.commit_pending() {
-            self.surface.commit([plan], true)?;
-        } else {
-            self.surface.page_flip([plan], true)?;
-        }
-        self.en_vol = Some(rang);
+        self.flip([plan])?;
+        self.en_vol = Some(EnVol::Composee(rang));
         Ok(true)
+    }
+
+    /// Puts a client's dmabuf under the scan without drawing anything: the
+    /// display engine reads the client's buffer itself, and Kinesis composes
+    /// nothing (AFF-4). `garder` holds the Wayland buffer until the screen
+    /// stops reading it: its client reuses it then, not before. The caller
+    /// made sure the buffer covers the screen whole, is opaque, and that
+    /// nothing has to be drawn above it.
+    pub fn flip_direct(&mut self, partage: &Dmabuf, garder: TamponClient) -> Result<()> {
+        let acces = self.peripherique.device_fd();
+        let Some(premier) = partage.handles().next() else {
+            bail!("dmabuf sans plan");
+        };
+        let poignee = acces.prime_fd_to_buffer(premier.as_fd())?;
+        if self.refusees.contains(&poignee) {
+            bail!("tampon déjà refusé par l'écran");
+        }
+        let image = match self.lues.get(&poignee) {
+            Some(image) => image.tampon,
+            None => {
+                let image = Partagee::new(acces, partage)?;
+                let essai = plane_state(&self.surface, image.tampon, self.size());
+                if let Err(erreur) = self.surface.test_state([essai], true) {
+                    self.refuser(poignee);
+                    return Err(anyhow::anyhow!(erreur).context("écran : tampon non lisible"));
+                }
+                let tampon = image.tampon;
+                if self.lues.len() >= 32 {
+                    self.lues.clear();
+                }
+                self.lues.insert(poignee, image);
+                tampon
+            }
+        };
+        let plan = plane_state(&self.surface, image, self.size());
+        let parti = self.flip([plan]);
+        if parti.is_err() {
+            // Taken in test and refused in flight: it will refuse it again,
+            // no reason to try at every commit.
+            self.refuser(poignee);
+            self.lues.remove(&poignee);
+        } else {
+            self.en_vol = Some(EnVol::Directe(Directe { garder }));
+        }
+        parti
+    }
+
+    /// True while the screen reads a client's buffer as is: Kinesis composes
+    /// nothing.
+    pub fn en_direct(&self) -> bool {
+        matches!(self.montree, Some(EnVol::Directe(_)))
+    }
+
+    /// The signature of the cursor the image on screen carries.
+    pub fn curseur_montre(&self) -> Option<u64> {
+        self.montre
+    }
+
+    /// Notes the cursor signature of the frame that just left: the screen
+    /// carries this cursor now.
+    pub fn note_curseur(&mut self, signature: Option<u64>) {
+        self.montre = signature;
+    }
+
+    /// The atomic commit that carries these plane states, with the notice
+    /// of its scan.
+    fn flip(&mut self, plans: [PlaneState<'static>; 1]) -> Result<()> {
+        if self.surface.commit_pending() {
+            self.surface.commit(plans, true)
+        } else {
+            self.surface.page_flip(plans, true)
+        }
+        .map_err(Into::into)
+    }
+
+    /// Remembers this buffer as one the screen refuses to read as is.
+    fn refuser(&mut self, poignee: Handle) {
+        if self.refusees.len() >= 128 {
+            self.refusees.clear();
+        }
+        self.refusees.insert(poignee);
     }
 
     /// A texture the screen can show, directly if the card allows it.

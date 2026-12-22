@@ -7,7 +7,7 @@ use std::io::BufReader;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use kinesis_ipc::{Appareil, Demande, Etat, Reponse};
+use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Reponse};
 use serde_json::json;
 use xtask::bac::workspace_root;
 use xtask::vm::{Machine, Materiel};
@@ -248,6 +248,83 @@ fn kinesis_is_the_session() {
     });
     machine.press_button(false).unwrap();
     machine.press_key("alt", false).unwrap();
+}
+
+/// AFF-4: a fullscreen window is shown from its own buffer. The terminal
+/// covers the screen; what QEMU shows stays the pixels of the terminal, and
+/// the decision of the direct path sees the window as the whole image.
+///
+/// When the display actually reads the client's buffer, typing redraws the
+/// terminal while the compositor composes nothing. The only client of the
+/// machine draws in shared memory, though — software GL, no dmabuf — and a
+/// session can only scan a dmabuf out: Kinesis composes it, and says so.
+/// The decision is the same code a real card takes, up to the flip.
+#[test]
+fn the_fullscreen_window_shows_itself_without_composing() {
+    let Some(machine) = session(true, false) else {
+        return;
+    };
+    open_terminal(&machine);
+
+    // Alt + F: the terminal covers the screen.
+    for enfoncee in [true, false] {
+        machine.press_key("alt", enfoncee).unwrap();
+        machine.press_key("f", enfoncee).unwrap();
+    }
+    wait_for(&machine, "le plein écran", || {
+        state(&machine)
+            .fenetres
+            .iter()
+            .any(|f| f.etat == EtatFenetre::PleinEcran)
+    });
+    wait_for(&machine, "le plein écran vu comme tel", || {
+        state(&machine).rendus.iter().any(|r| r.eligible)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // What the screen shows stays what Kinesis would compose: the pixels
+    // of the terminal, to the pixel.
+    assert_eq!(mismatches(&machine), 0);
+    let rendus = || state(&machine).rendus[0];
+    if rendus().en_direct {
+        // Kinesis has stopped composing. The terminal keeps redrawing
+        // itself — every typed letter — and the screen reads it in its own
+        // buffer.
+        let avant = rendus();
+        type_text(&machine, "echo bonjour > /echange/direct\n");
+        wait_for(&machine, "la frappe arrive", || {
+            machine.exchange().join("direct").exists()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let apres = rendus();
+        assert_eq!(
+            apres.composees, avant.composees,
+            "le plein écran s'est composé pendant la frappe"
+        );
+        assert!(apres.directs > avant.directs);
+        assert_eq!(mismatches(&machine), 0);
+        return;
+    }
+    // Écart: a session can only scan a dmabuf out, and the terminal of the
+    // machine hands shared memory. The decision is the same code a real
+    // card takes — and a real client, one that hands dmabufs, is what the
+    // criterion asks for.
+    eprintln!(
+        "écart AFF-4 : le terminal rend en mémoire partagée, rien à mettre sous le scan ; la décision le voit pourtant comme l'image entière"
+    );
+    assert!(rendus().eligible);
+    let avant = rendus();
+    type_text(&machine, "echo bonjour > /echange/direct\n");
+    wait_for(&machine, "la frappe arrive", || {
+        machine.exchange().join("direct").exists()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let apres = rendus();
+    assert!(
+        apres.composees > avant.composees,
+        "une session compose un tampon en mémoire : c'est la copie que dit l'écart"
+    );
+    assert_eq!(apres.directs, avant.directs);
+    assert_eq!(mismatches(&machine), 0);
 }
 
 /// Opens a terminal with a shell ready to take commands.

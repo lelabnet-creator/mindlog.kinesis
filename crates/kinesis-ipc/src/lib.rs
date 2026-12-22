@@ -132,7 +132,29 @@ pub struct Etat {
     pub images: u64,
     /// Why the last configuration was ignored, if it was.
     pub erreur: Option<String>,
+    /// The frames of each output, in order.
+    pub rendus: Vec<Rendus>,
     pub fenetres: Vec<Fenetre>,
+}
+
+/// The frames of one output: those the card composed, and those the
+/// display read in a client's own buffer, without the compositor drawing
+/// — the direct path of the fullscreen (AFF-4).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Rendus {
+    /// The output, the `rang` of its `KINESIS-<rang>` name.
+    pub rang: u32,
+    /// Frames composed by Kinesis.
+    pub composees: u64,
+    /// Frames shown from the client's own buffer.
+    pub directs: u64,
+    /// True while the display reads a client's buffer as is.
+    pub en_direct: bool,
+    /// True when, at the last frame, one fullscreen window stood as the
+    /// whole image of this output: the decision of the direct path, even
+    /// when its execution is out of reach — a client that hands no dmabuf,
+    /// a card that refuses it.
+    pub eligible: bool,
 }
 
 /// A window and its place on the plane.

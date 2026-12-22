@@ -99,6 +99,17 @@ pub struct FenetrePrise {
     pub rangee: bool,
 }
 
+/// The frames of one output: those the card composed, and those the
+/// display read in a client's own buffer, without Kinesis drawing (AFF-4).
+#[derive(Default)]
+pub struct SortieRendus {
+    pub composees: u64,
+    pub directs: u64,
+    /// True when, at the last frame, one fullscreen window stood as the
+    /// whole image of this output: the decision of the direct path.
+    pub candidat: bool,
+}
+
 pub struct Kinesis {
     pub demarrage: Instant,
     pub affichage: DisplayHandle,
@@ -120,6 +131,10 @@ pub struct Kinesis {
     /// One background per output: each one looks elsewhere.
     pub fond: Vec<Fond>,
     pub images: u64,
+    /// The frames of each output, in the order of the outputs: those the
+    /// card composed, and those the display read in a client's own buffer
+    /// (AFF-4).
+    pub rendus: Vec<SortieRendus>,
 
     // The space.
     pub configuration: Configuration,
@@ -382,6 +397,7 @@ impl Kinesis {
             sorties: vec![sortie_principale],
             fond,
             images: 0,
+            rendus: vec![SortieRendus::default()],
             espace,
             monde,
             fenetres: Vec::new(),

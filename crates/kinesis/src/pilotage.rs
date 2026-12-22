@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use kinesis_core::{Case, Plein};
-use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Fenetre, Reponse};
+use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Fenetre, Rendus, Reponse};
 use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::desktop::PopupManager;
 use smithay::input::keyboard::Keycode;
@@ -335,6 +335,18 @@ impl Kinesis {
             en_mouvement: self.is_moving(),
             images: self.images,
             erreur: self.annonce.as_ref().map(|a| a.message().to_owned()),
+            rendus: self
+                .sorties
+                .iter()
+                .zip(&self.rendus)
+                .map(|(sortie, rendus)| Rendus {
+                    rang: sortie.rang,
+                    composees: rendus.composees,
+                    directs: rendus.directs,
+                    en_direct: self.surface.en_direct(sortie.rang),
+                    eligible: rendus.candidat,
+                })
+                .collect(),
             fenetres,
         }
     }

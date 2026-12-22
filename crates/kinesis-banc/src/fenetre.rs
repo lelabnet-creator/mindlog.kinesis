@@ -6,12 +6,13 @@ use std::net::Shutdown;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use anyhow::{Context, Result};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1;
@@ -20,6 +21,15 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 const FOND: u32 = 0xff_20_60_a0;
 const BORD: u32 = 0xff_ff_a0_40;
 const EPAISSEUR: i32 = 4;
+
+/// What the client and its drawing share with the thread that waits for
+/// its events: whether to commit the same image again at every frame the
+/// compositor lets go, and the last image, to commit it without redrawing.
+#[derive(Default)]
+struct Partage {
+    vivante: bool,
+    tampon: Option<(wl_buffer::WlBuffer, i32, i32)>,
+}
 
 /// Who decides the size of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +53,7 @@ pub struct Fenetre {
     surface: wl_surface::WlSurface,
     activation: xdg_activation_v1::XdgActivationV1,
     connexion: Connection,
+    partage: Arc<Mutex<Partage>>,
 }
 
 impl Fenetre {
@@ -76,7 +87,9 @@ impl Fenetre {
 
         let activation: xdg_activation_v1::XdgActivationV1 = objets.bind(&poignee, 1..=1, ())?;
 
+        let partage: Arc<Mutex<Partage>> = Default::default();
         let mut client = Client {
+            compositeur: compositeur.clone(),
             shm,
             surface: surface.clone(),
             taille,
@@ -84,11 +97,18 @@ impl Fenetre {
             dessinee: None,
             fermee: false,
             defaut: None,
+            partage: partage.clone(),
         };
         while client.dessinee.is_none() {
             client.pump_events(&mut file)?;
         }
         file.roundtrip(&mut client)?;
+        // The frame callback keeps the cycle alive: a commit answers it, and
+        // asks for the next one. Idle while no one asks the window to live
+        // again: the callback comes back only when the compositor renders.
+        let poignee = file.handle();
+        surface.frame(&poignee, ());
+        let _ = connexion.flush();
         let fin = flux.try_clone()?;
         let fil = {
             let connexion = connexion.clone();
@@ -106,6 +126,7 @@ impl Fenetre {
             surface,
             activation,
             connexion,
+            partage,
         })
     }
 
@@ -115,6 +136,28 @@ impl Fenetre {
         // The request goes out as early as possible: the window thread only
         // waits for events to empty its buffer.
         let _ = self.connexion.flush();
+    }
+
+    /// Makes the window commit its same image again every time the
+    /// compositor lets a frame go: the way a terminal redrawing its blinking
+    /// cursor behaves, without its pixels changing (AFF-4).
+    pub fn animer(&self) {
+        self.partage.lock().unwrap().vivante = true;
+        self.redessine();
+        // The request goes out as early as possible: the window thread only
+        // waits for events to empty its buffer.
+        let _ = self.connexion.flush();
+    }
+
+    /// Commits the last image again, without drawing it again.
+    fn redessine(&self) {
+        let partage = self.partage.lock().unwrap();
+        let Some((tampon, largeur, hauteur)) = &partage.tampon else {
+            return;
+        };
+        self.surface.attach(Some(tampon), 0, 0);
+        self.surface.damage_buffer(0, 0, *largeur, *hauteur);
+        self.surface.commit();
     }
 }
 
@@ -128,6 +171,7 @@ impl Drop for Fenetre {
 }
 
 struct Client {
+    compositeur: wl_compositor::WlCompositor,
     shm: wl_shm::WlShm,
     surface: wl_surface::WlSurface,
     taille: Taille,
@@ -136,6 +180,9 @@ struct Client {
     dessinee: Option<(i32, i32)>,
     fermee: bool,
     defaut: Option<anyhow::Error>,
+    /// Shared with the window: whether to live again at every frame, and
+    /// the image to commit then.
+    partage: Arc<Mutex<Partage>>,
 }
 
 impl Client {
@@ -190,11 +237,53 @@ impl Client {
             (),
         );
         reserve.destroy();
+        // The fill is opaque from edge to edge: the region says it, which is
+        // what lets a compositor show this buffer without composing it
+        // (AFF-4).
+        let region = self.compositeur.create_region(poignee, ());
+        region.add(0, 0, largeur, hauteur);
+        self.surface.set_opaque_region(Some(&region));
+        region.destroy();
         self.surface.attach(Some(&tampon), 0, 0);
         self.surface.damage_buffer(0, 0, largeur, hauteur);
         self.surface.commit();
+        self.partage.lock().unwrap().tampon = Some((tampon, largeur, hauteur));
         self.dessinee = Some((largeur, hauteur));
         Ok(())
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_callback::WlCallback,
+        evenement: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        poignee: &QueueHandle<Self>,
+    ) {
+        if !matches!(evenement, wl_callback::Event::Done { .. }) {
+            return;
+        }
+        // The callback comes back at every frame the compositor renders.
+        client.surface.frame(poignee, ());
+        if client.partage.lock().unwrap().vivante {
+            // The same image again: the pixels do not change, the commit
+            // does. What a terminal redrawing its blinking cursor does.
+            client.redessine_dernier();
+        }
+    }
+}
+
+impl Client {
+    /// Commits the last image again, without drawing it again.
+    fn redessine_dernier(&mut self) {
+        let Some((tampon, largeur, hauteur)) = self.partage.lock().unwrap().tampon.clone() else {
+            return;
+        };
+        self.surface.attach(Some(&tampon), 0, 0);
+        self.surface.damage_buffer(0, 0, largeur, hauteur);
+        self.surface.commit();
     }
 }
 
@@ -283,4 +372,5 @@ delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
+delegate_noop!(Client: ignore wl_region::WlRegion);
 delegate_noop!(Client: ignore xdg_activation_v1::XdgActivationV1);

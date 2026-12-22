@@ -144,6 +144,13 @@ impl Surface {
         matches!(self.cible, Cible::Memoire { .. })
     }
 
+    /// True while this output's screen reads a client's buffer as is, and
+    /// Kinesis composes nothing (AFF-4). The screen exists only at the
+    /// first rank.
+    pub fn en_direct(&self, rang: u32) -> bool {
+        rang == 0 && matches!(&self.cible, Cible::Ecran(ecran) if ecran.en_direct())
+    }
+
     /// One more empty image, for one more output.
     pub fn add_memory_texture(&mut self, taille: Size<i32, Physical>) -> Result<()> {
         if let Cible::Memoire { textures, .. } = &mut self.cible {
