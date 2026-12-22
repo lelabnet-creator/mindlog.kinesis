@@ -13,7 +13,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Reprise
 
-**Le lot 3 est ouvert** (le 2026-12-22, par zcode, sur feu vert de l'utilisateur) : branche `lot-3` partie de `lot-2`, les douze tickets sont créés dans Plane, la boucle tourne — un ticket par commit, en autonomie complète, l'utilisateur n'étant plus devant l'écran. Avant d'ouvrir : la passe d'anglais du code est terminée et committée sur `lot-2` (`857766a`, ~940 fonctions, porte verte), et `cargo deny` est installé — l'écart de BAS-1 est fermé, la porte vérifie désormais licences, failles, doublons et sources.
+**Le lot 3 est clos et le lot 4 est ouvert** (le 2026-12-22, par zcode, en autonomie complète — l'utilisateur n'est plus devant l'écran, tout se décide et se note au journal). Le lot 3 : douze tickets faits sur `lot-3`, chacun committé avec sa porte verte (OBS-1, AFF-1 à 4, ENT-1/2, IPC-4, PRO-2, SEC-1, SÛR-1, X11-1). Restent écrits pour l'utilisateur : les verdicts NVIDIA réels (console physique), Steam/Java, l'exception purity de Xwayland (QUA-6), les notes amont P6. Le lot 4 : onze tickets dans Plane, file ci-dessous, même boucle.
 
 - **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp` — `cargo install` aussi (il prend un dossier dans `TMPDIR`).
 - **Porte :** `scripts/verifier.sh` — fmt, clippy `-D warnings`, tous les essais, purity, et `cargo deny` (advisories, bans, licenses, sources). Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
@@ -39,6 +39,24 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **`luna-core`, quatre expressions mal traduites (MLG-772) :** à signaler en amont, corrigées dans `crates/luna-core`. Voir le journal.
 - **`Hyprland --verify-config` (MLG-772) :** la version 0.57.2 s'arrête sur une erreur de segmentation pour toute configuration Lua, même vide. À signaler en amont.
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
+
+## File du lot 4
+
+Branche `lot-4`, partie de `lot-3`. Démonstration : la parité complète avec Hyprland, décor compris. `PARITE.md` ferme le lot : plus aucune ligne « à faire » sans décision datée.
+
+| Ticket | Attendu | État |
+|---|---|---|
+| FEN-3 | groupes en onglets et espace spécial | à faire |
+| REN-1 | décor : arrondis, ombres, flou, opacité, bordures, courbes | à faire |
+| RAN-2 | disposition défilante | à faire |
+| PRO-3 | protocoles restants (fifo, commit-timing, alpha-modifier, drm-lease, pointer-warp, pointer-constraints, relative-pointer, presentation-time, security-context) | à faire |
+| SEC-2 | permissions : capture, clavier virtuel, capture d'entrées (dépend de PRO-3) | à faire |
+| AFF-5 | VRR et affichage immédiat (dépend d'AFF-1) | à faire |
+| ENT-3 | raccourcis globaux, capture d'entrées, tablette (dépend de PRO-2) | à faire |
+| REN-2 | barres de titre intégrées (dépend de REN-1) | à faire |
+| AFF-6 | HDR et couleurs selon P4 (dépend d'AFF-1) | à faire |
+| A11Y-1 | accessibilité : zoom, mouvement réduit, focus annoncé | à faire |
+| PAR-1 | `PARITE.md` : plus aucune ligne « à faire » sans décision (ferme le lot) | à faire |
 
 ## File du lot 3
 
