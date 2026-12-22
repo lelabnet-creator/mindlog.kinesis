@@ -213,6 +213,8 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     boucle.run(None, &mut kinesis, |kinesis| {
         kinesis.espace.refresh();
         kinesis.menus.cleanup();
+        // A lock client gone leaves the session locked, black, silent.
+        kinesis.maintain_lock();
         // A menu that closes gives the keyboard back to the window of then.
         kinesis.grant_keyboard();
         // A client gone does not prevent serving the others.

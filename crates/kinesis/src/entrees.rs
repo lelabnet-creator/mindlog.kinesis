@@ -60,10 +60,17 @@ impl Kinesis {
         let symbole = symbole.unwrap_or_default();
         let enfoncee = etat == KeyState::Pressed;
         let avalee = if let Some(numero) = console_number(symbole, modificateurs) {
+            // The console stays reachable: the emergency exit of a frozen
+            // session.
             if enfoncee && let Some(acces) = &self.acces {
                 acces.switch_console(numero);
             }
             true
+        } else if self.verrouille {
+            // While locked, the keys go to the lock client alone (its
+            // surface, when it lives): no shortcut of Kinesis may act,
+            // whatever the state of the lock's client.
+            false
         } else {
             let touche = Touche::Clavier {
                 code: code.raw(),
@@ -270,6 +277,21 @@ impl Kinesis {
         if bougee {
             self.note_activity();
         }
+        if self.verrouille {
+            // While locked, the mouse only moves the cursor over the black:
+            // no window follows it, no client sees it.
+            if let Some(pointeur) = self.siege.get_pointer() {
+                let position = sur_vue + self.view();
+                let mouvement = MotionEvent {
+                    location: position,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time: temps,
+                };
+                pointeur.motion(self, None, &mouvement);
+                pointeur.frame(self);
+            }
+            return;
+        }
         if let Some(glisse) = &mut self.glisse {
             let maintenant = Instant::now();
             let dt = (maintenant - glisse.instant).as_secs_f64().max(0.001);
@@ -324,6 +346,10 @@ impl Kinesis {
 
     /// The scene moved under a still mouse: it touches something else.
     pub fn refresh_pointer_focus(&mut self) {
+        // While locked, the pointer touches no client: nothing to refresh.
+        if self.verrouille {
+            return;
+        }
         let (Some(pointeur), Some(souris)) = (self.siege.get_pointer(), self.souris) else {
             return;
         };
@@ -346,6 +372,11 @@ impl Kinesis {
     /// A button of the mouse moves.
     pub fn button(&mut self, bouton: u32, etat: ButtonState, temps: InputTime) {
         self.note_activity();
+        if self.verrouille {
+            // While locked, a click is swallowed: no shortcut, no
+            // activation, nothing reaches a client.
+            return;
+        }
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
@@ -409,6 +440,10 @@ impl Kinesis {
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
+        if self.verrouille {
+            // While locked, scrolling is swallowed like a click.
+            return;
+        }
         let cran = match trame.axis {
             (_, y) if y < 0.0 => Some(Cran::Haut),
             (_, y) if y > 0.0 => Some(Cran::Bas),

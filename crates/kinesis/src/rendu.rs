@@ -9,6 +9,7 @@ use anyhow::{Context, Result, anyhow};
 use kinesis_core::{Etat, Plan, Plein};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::Id;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
@@ -20,6 +21,7 @@ use smithay::backend::renderer::gles::element::PixelShaderElement;
 use smithay::backend::renderer::gles::{
     GlesRenderer, GlesTexture, Uniform, UniformName, UniformType,
 };
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::desktop::{PopupManager, Space, Window};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
@@ -29,9 +31,15 @@ use crate::etat::Kinesis;
 use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::{curseur, reglages};
 use smithay::desktop::LayerSurface as Couche;
+use smithay::wayland::session_lock::LockSurface;
 
 /// What is seen if the background ever fails.
 const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
+
+/// What is seen while the session is locked: a plain black, which hides the
+/// whole desktop — also the one of a lock whose client died, when no surface
+/// of the lock is left to show.
+const NOIR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 smithay::backend::renderer::element::render_elements! {
     Element<=GlesRenderer>;
@@ -182,6 +190,9 @@ impl Kinesis {
                 } else {
                     Vec::new()
                 },
+                verrouille: self.verrouille,
+                surfaces_verrou: &self.surfaces_verrou,
+                plein: Rectangle::from_size(self.sorties[rang].tampon()),
                 vue,
                 echelle,
             };
@@ -259,6 +270,9 @@ impl Kinesis {
                 })
                 .flatten(),
             couches: if rang == 0 { self.layers() } else { Vec::new() },
+            verrouille: self.verrouille,
+            surfaces_verrou: &self.surfaces_verrou,
+            plein: Rectangle::from_size(taille),
             vue: self.camera_of(rang),
             echelle,
         };
@@ -290,6 +304,12 @@ struct Scene<'a> {
     annonce: Option<&'a annonce::Dessin>,
     /// The desktop layers, fixed in front of the view.
     couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
+    /// True while the session is locked: the lock's surfaces cover
+    /// everything, or the plain black of a lock whose client is gone.
+    verrouille: bool,
+    surfaces_verrou: &'a [LockSurface],
+    /// The whole image, where the black of the lock is laid.
+    plein: Rectangle<i32, Physical>,
     vue: Point<i32, Physical>,
     echelle: f64,
 }
@@ -298,6 +318,34 @@ impl Scene<'_> {
     /// What composes the image, from the closest to the farthest.
     fn elements(&self, moteur: &mut GlesRenderer) -> Vec<Element> {
         let mut elements = Vec::new();
+        if self.verrouille {
+            // The lock hides the whole session: its surfaces on top, and
+            // below them the plain black — so that nothing of the desktop,
+            // not even through a transparent lock surface, may show. A lock
+            // whose client is gone has no living surface left: black only.
+            for surface in self
+                .surfaces_verrou
+                .iter()
+                .filter(|surface| surface.alive())
+            {
+                elements.extend(render_elements_from_surface_tree::<_, Element>(
+                    moteur,
+                    surface.wl_surface(),
+                    Point::<i32, Physical>::from((0, 0)),
+                    Scale::from(self.echelle),
+                    1.0,
+                    Kind::Unspecified,
+                ));
+            }
+            elements.push(Element::from(SolidColorRenderElement::new(
+                Id::new(),
+                self.plein,
+                CommitCounter::default(),
+                NOIR,
+                Kind::Unspecified,
+            )));
+            return elements;
+        }
         if let Some((dessin, place)) = self.annonce
             && let Ok(annonce) = MemoryRenderBufferRenderElement::from_buffer(
                 moteur,

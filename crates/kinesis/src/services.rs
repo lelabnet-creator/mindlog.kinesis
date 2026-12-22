@@ -11,6 +11,7 @@ use smithay::backend::input::{
     PointerButtonEvent,
 };
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
+use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::IsAlive;
@@ -81,14 +82,44 @@ impl Kinesis {
         self.etranges_wlr.remove_window(numero);
     }
 
-    /// The surface that holds the keyboard during a locking, else nothing.
+    /// The surface that holds the keyboard during a locking, else nothing. A
+    /// dead lock surface (its client gone) holds nothing: the keyboard then
+    /// goes to no one.
     pub fn locked_surface(&self) -> Option<WlSurface> {
         if !self.verrouille {
             return None;
         }
         self.surfaces_verrou
-            .first()
+            .iter()
+            .find(|surface| surface.alive())
             .map(|surface| surface.wl_surface().clone())
+    }
+
+    /// Reviews the lock from time to time. When the client that holds the
+    /// session dies, the session stays locked — this is what ext-session-lock
+    /// wants: the dead client's surfaces disappear, the view falls back to
+    /// plain black, the input stays swallowed, and a new client may take the
+    /// lock over. Only an unlock asked by a living holder lifts the session.
+    pub fn maintain_lock(&mut self) {
+        if !self.verrouille {
+            return;
+        }
+        match self.verrou_actif.as_ref() {
+            Some(lock) if lock.is_alive() => {
+                // A living holder: just forget the surfaces a gone racer may
+                // have left behind.
+                self.surfaces_verrou.retain(|surface| surface.alive());
+            }
+            Some(_) => {
+                // The holder's client is gone, noticed just now: from there
+                // the lock is defunct, taken over by nothing yet.
+                self.verrou_actif = None;
+                self.surfaces_verrou.clear();
+                self.grant_keyboard();
+                self.redraw();
+            }
+            None => {}
+        }
     }
 }
 
@@ -116,17 +147,47 @@ impl SessionLockHandler for Kinesis {
     }
 
     fn lock(&mut self, confirmation: SessionLocker) {
+        // A lock held by a living client keeps the session: a second client
+        // racing for it is refused, and must not unlock anything. Once the
+        // holder is gone (its lock defunct), a new client takes the lock
+        // over, and its own unlock will lift the session.
+        if self
+            .verrou_actif
+            .as_ref()
+            .is_some_and(|lock| lock.is_alive())
+        {
+            // Dropping the confirmation without locking tells the client of
+            // the refusal.
+            return;
+        }
+        let lock = confirmation.ext_session_lock().clone();
         confirmation.lock();
+        self.verrou_actif = Some(lock);
         self.verrouille = true;
+        // The interrupted gestures have no meaning under the lock.
+        self.stop_repeat();
+        self.tenues.clear();
+        self.masquees.clear();
+        self.glisse = None;
+        self.prise = None;
+        // The surfaces of a defunct lock are gone with its client.
+        self.surfaces_verrou.retain(|surface| surface.alive());
         self.grant_keyboard();
         self.redraw();
     }
 
     fn unlock(&mut self) {
+        // The only way out of a lock: the living holder asked for it
+        // (`unlock_and_destroy`).
         self.end_lock();
     }
 
     fn new_surface(&mut self, surface: LockSurface, _: WlOutput) {
+        // A lock surface exists only under a lock: an unlocked session
+        // tracks nothing.
+        if !self.verrouille {
+            return;
+        }
         // The lock covers the view, at its size.
         let vue = self.view_size();
         surface.with_pending_state(|etat| {
@@ -142,13 +203,18 @@ impl SessionLockHandler for Kinesis {
     fn ack_configure(&mut self, _: WlSurface, _: LockSurfaceConfigure) {}
 
     fn lock_destroyed(&mut self, _: &ExtSessionLockV1) {
-        self.end_lock();
+        // Not an unlock: per ext-session-lock, a lock object destroyed by
+        // its client never lifts the session (smithay refuses the destroy of
+        // a lock that holds it anyway, so this only tells of a refused or
+        // already-unlocked lock). The session stays locked until the holder
+        // unlocks, or a new client takes the lock over.
     }
 }
 
 impl Kinesis {
     fn end_lock(&mut self) {
         self.verrouille = false;
+        self.verrou_actif = None;
         self.surfaces_verrou.clear();
         self.grant_keyboard();
         self.redraw();
@@ -214,6 +280,10 @@ impl XdgActivationHandler for Kinesis {
         _: XdgActivationTokenData,
         surface: WlSurface,
     ) {
+        // While locked, no activation: the keyboard goes to the lock alone.
+        if self.verrouille {
+            return;
+        }
         // We follow: the aimed window takes the keyboard, like an opening.
         let mut racine = surface.clone();
         while let Some(parent) = get_parent(&racine) {

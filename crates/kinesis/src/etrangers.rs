@@ -406,6 +406,11 @@ impl Dispatch2<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, Kin
         match request {
             zwlr_foreign_toplevel_handle_v1::Request::Activate { seat } => {
                 let _ = seat;
+                // While locked, no activation: the lock alone holds the
+                // keyboard, and no client may choose the window of after.
+                if etat.verrouille {
+                    return;
+                }
                 etat.monde.focus(numero);
                 etat.arrange();
             }

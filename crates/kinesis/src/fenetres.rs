@@ -839,10 +839,17 @@ impl Kinesis {
             }
             self.clavier_de_couche = None;
         }
-        let surface = self.locked_surface().or(exclusive).or_else(|| {
-            self.active_window()
-                .and_then(|suivie| suivie.surface().cloned())
-        });
+        let surface = if self.verrouille {
+            // While locked, only the lock holds the keyboard. When its
+            // client is gone, no one holds it: no window, no layer, may
+            // take it back.
+            self.locked_surface()
+        } else {
+            exclusive.or_else(|| {
+                self.active_window()
+                    .and_then(|suivie| suivie.surface().cloned())
+            })
+        };
         if let Some(clavier) = self.siege.get_keyboard()
             && !clavier.is_grabbed()
             && clavier.current_focus() != surface

@@ -21,6 +21,7 @@ use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
     generic::Generic,
 };
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
@@ -207,6 +208,10 @@ pub struct Kinesis {
     /// The session lock, laid down by its client.
     pub verrou: SessionLockManagerState,
     pub verrouille: bool,
+    /// The lock object of the client that holds the session, while it lives.
+    /// None while locked means its client is gone: the session stays locked
+    /// (black, no input), until a new client takes the lock over.
+    pub verrou_actif: Option<ExtSessionLockV1>,
     pub surfaces_verrou: Vec<LockSurface>,
     /// What the other compositors see of our windows.
     pub etrangers: ForeignToplevelListState,
@@ -381,6 +386,7 @@ impl Kinesis {
             inhibiteurs: HashSet::new(),
             verrou,
             verrouille: false,
+            verrou_actif: None,
             surfaces_verrou: Vec::new(),
             etrangers,
             etrangers_connus: BTreeMap::new(),

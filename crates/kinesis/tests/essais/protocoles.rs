@@ -57,7 +57,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 };
 use xkbcommon::xkb;
 
-use crate::banc::{Banc, wait_for};
+use crate::banc::{Banc, Image, wait_for};
 
 /// The configuration of the tests: two shortcuts that the virtual keyboard
 /// will play.
@@ -284,6 +284,15 @@ impl Sujet {
             verrou.unlock_and_destroy();
         }
         self.roundtrip();
+    }
+
+    /// Asks for the lock, and nothing more: the client a second lock racing
+    /// against a held one is refused this way, told by `finished`.
+    fn lock_bare(&mut self) {
+        let Self { file, etat } = self;
+        let manager: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = etat.bind_global(1..=1);
+        etat.verrou = Some(manager.lock(&etat.poignee, ()));
+        file.roundtrip(etat).unwrap();
     }
 
     /// Listens to the list of Kinesis's windows.
@@ -710,6 +719,153 @@ fn session_lock() {
         banc.active().as_deref() == Some("d")
     });
     drop(d);
+}
+
+/// A lock client that dies leaves the session locked: the view falls back to
+/// a plain black, no input reaches any window, and a new client takes the
+/// lock over, whose own unlock hands the session back.
+#[test]
+fn a_dead_lock_leaves_the_session_locked() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    let b = banc.tile("b");
+    assert_eq!(banc.active().as_deref(), Some("b"));
+    // A locks the session, its surface configured: the keyboard goes to it.
+    let mut sujet_a = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet_a.lock();
+    wait_for("le verrou posé", || {
+        sujet_a.roundtrip();
+        sujet_a.said(&|dit| matches!(dit, Dit::Verrouille))
+    });
+    wait_for("la surface du verrou configurée", || {
+        sujet_a.roundtrip();
+        sujet_a.said(&|dit| {
+            matches!(
+                dit,
+                Dit::VerrouConfigure {
+                    largeur: 1280,
+                    hauteur: 800
+                }
+            )
+        })
+    });
+    wait_for("le clavier au verrou", || {
+        sujet_a.roundtrip();
+        sujet_a.said(&|dit| matches!(dit, Dit::ClavierEntree))
+    });
+    // A second client racing for the held lock is refused, and the lock of A
+    // stands.
+    let mut concurrent = Sujet::open(&banc.dossier.join("wayland-1"));
+    concurrent.lock_bare();
+    wait_for("le concurrent refusé", || {
+        concurrent.roundtrip();
+        concurrent.said(&|dit| matches!(dit, Dit::Deverrouille))
+    });
+    drop(concurrent);
+    // A "crashes": its connection closes, and no unlock ever came. The
+    // session must stay locked: the view is a plain black, without anything
+    // of the desktop showing through.
+    drop(sujet_a);
+    wait_for("l'écran noir", || toute_noire(&banc.capture()));
+    // While the black stands, no window takes the keyboard and no shortcut
+    // acts: a client plays Alt + droite and clicks on a, and nothing moves —
+    // no window holds the keyboard, the screen aimed stays the same.
+    let ecran_avant = banc.state().ecran;
+    let mut spectateur = Sujet::open(&banc.dossier.join("wayland-1"));
+    spectateur.virtual_keyboard();
+    spectateur.virtual_pointer();
+    joue(&mut spectateur, 56, 106);
+    clique(&mut spectateur, 400, 400);
+    std::thread::sleep(Duration::from_millis(300));
+    spectateur.roundtrip();
+    assert_eq!(banc.state().ecran, ecran_avant, "l'écran actif a changé");
+    assert!(
+        banc.active().is_none(),
+        "une fenêtre a le clavier pendant le noir"
+    );
+    assert!(
+        !spectateur.said(&|dit| matches!(dit, Dit::ClavierEntree)),
+        "le clavier a été donné à une fenêtre pendant le noir"
+    );
+    // B takes the lock over: a new client may lock a defunct session, its
+    // surface configured, the keyboard to it.
+    let mut repreneur = Sujet::open(&banc.dossier.join("wayland-1"));
+    repreneur.lock();
+    wait_for("le verrou repris", || {
+        repreneur.roundtrip();
+        repreneur.said(&|dit| matches!(dit, Dit::Verrouille))
+    });
+    wait_for("la surface du repreneur configurée", || {
+        repreneur.roundtrip();
+        repreneur.said(&|dit| {
+            matches!(
+                dit,
+                Dit::VerrouConfigure {
+                    largeur: 1280,
+                    hauteur: 800
+                }
+            )
+        })
+    });
+    wait_for("le clavier au repreneur", || {
+        repreneur.roundtrip();
+        repreneur.said(&|dit| matches!(dit, Dit::ClavierEntree))
+    });
+    // B's lock is a real lock: still no window holds the keyboard, and the
+    // shortcut stays mute.
+    joue(&mut spectateur, 56, 106);
+    std::thread::sleep(Duration::from_millis(300));
+    spectateur.roundtrip();
+    assert_eq!(banc.state().ecran, ecran_avant, "l'écran actif a changé");
+    assert!(
+        banc.active().is_none(),
+        "une fenêtre a le clavier sous le verrou repris"
+    );
+    // B unlocks properly: the keyboard comes back to the window of before,
+    // the shortcut plays again, the click activates, the view leaves the
+    // black.
+    repreneur.unlock();
+    wait_for("le clavier rendu", || banc.active().as_deref() == Some("b"));
+    joue(&mut spectateur, 56, 106);
+    wait_for("le raccourci remis", || {
+        banc.active().as_deref() == Some("a")
+    });
+    clique(&mut spectateur, 900, 400);
+    wait_for("le clic remis", || banc.active().as_deref() == Some("b"));
+    let image = banc.capture();
+    assert!(
+        !toute_noire(&image),
+        "l'écran est resté noir après le déverrouillage"
+    );
+    drop((a, b, spectateur, repreneur));
+}
+
+/// Plays this shortcut on the virtual keyboard: the modifier, then the key,
+/// as the evdev codes that the server shifts by 8.
+fn joue(sujet: &mut Sujet, modificateur: u32, touche: u32) {
+    sujet.key(modificateur, true);
+    sujet.key(touche, true);
+    sujet.key(touche, false);
+    sujet.key(modificateur, false);
+    sujet.roundtrip();
+}
+
+/// Clicks here with the virtual pointer: the left button, pressed, released.
+fn clique(sujet: &mut Sujet, x: u32, y: u32) {
+    sujet.move_pointer(x, y);
+    sujet.click(0x110, true);
+    sujet.click(0x110, false);
+    sujet.roundtrip();
+}
+
+/// True when every pixel of the image is the plain black of the lock.
+fn toute_noire(image: &Image) -> bool {
+    image
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| *pixel == [0, 0, 0, 255])
 }
 
 /// Kinesis's windows are seen in the foreign list, and their end too.
