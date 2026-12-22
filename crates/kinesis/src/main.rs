@@ -6,6 +6,7 @@
 mod actions;
 mod annonce;
 mod base;
+mod capture;
 mod configuration;
 mod couches;
 mod curseur;
@@ -203,6 +204,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     etrangers::create_foreign_toplevel_global(&kinesis.affichage);
     etrangers::create_workspace_global(&kinesis.affichage);
     etrangers::create_output_manager_global(&kinesis.affichage);
+    capture::create_screencopy_global(&kinesis.affichage);
     configuration::watch_config(&boucle, &mut kinesis)?;
     base::open(&mut kinesis);
     base::reapply(&mut kinesis);
@@ -213,6 +215,8 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     boucle.run(None, &mut kinesis, |kinesis| {
         kinesis.espace.refresh();
         kinesis.menus.cleanup();
+        // The capture sessions that died with their client leave.
+        kinesis.captures.cleanup();
         // A lock client gone leaves the session locked, black, silent.
         kinesis.maintain_lock();
         // A menu that closes gives the keyboard back to the window of then.

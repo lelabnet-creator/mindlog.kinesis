@@ -68,6 +68,11 @@ impl Kinesis {
             return;
         }
         let handle = self.etrangers.new_toplevel::<Self>(&titre, &classe);
+        // The capture sources of the windows read their number back from
+        // here: a source born from this handle aims at this window.
+        handle
+            .user_data()
+            .insert_if_missing(|| crate::capture::NumeroFenetre(numero.0));
         self.etrangers_connus.insert(numero.0, handle);
         let affichage = self.affichage.clone();
         self.etranges_wlr

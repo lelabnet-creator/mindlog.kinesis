@@ -23,6 +23,7 @@ use smithay::reexports::calloop::{
 };
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::utils::{Logical, Physical, Point, Size};
@@ -240,6 +241,9 @@ pub struct Kinesis {
     pub espaces_wlr: crate::etrangers::Espaces,
     /// What the clients of the wlr output management see of it.
     pub gestion_ecran: crate::etrangers::Germecran,
+    /// The capture protocols: what their clients copy, screen by screen and
+    /// window by window.
+    pub captures: crate::capture::Captures,
     /// The database of settings written by the tools, if there is one.
     pub base: Option<kinesis_base::Base>,
     /// The process holding the request being served, to tell who writes.
@@ -323,6 +327,9 @@ impl Kinesis {
         let claviers_virtuels = VirtualKeyboardManagerState::new::<Self, _>(&poignee, |_| true);
         let pointeurs_virtuels = VirtualPointerManagerState::new::<Self, _>(&poignee, |_| true);
         let activation = XdgActivationState::new::<Self>(&poignee);
+        // The capture protocols: their globals live with us; the wlr one is
+        // laid down beside the others in `main`.
+        let captures = crate::capture::Captures::new(&poignee);
 
         let mut mut_kinesis = Self {
             demarrage: Instant::now(),
@@ -376,7 +383,10 @@ impl Kinesis {
             dernier: 1,
             compositeur: CompositorState::new_v6::<Self>(&poignee),
             xdg: XdgShellState::new::<Self>(&poignee),
-            shm: ShmState::new::<Self>(&poignee, vec![]),
+            // The order of the pixels the renderer produces, beside the two
+            // the protocol asks for: the capture clients read them as they
+            // are.
+            shm: ShmState::new::<Self>(&poignee, vec![wl_shm::Format::Abgr8888]),
             dmabuf,
             dmabuf_global,
             sieges,
@@ -401,6 +411,7 @@ impl Kinesis {
             etranges_wlr: Default::default(),
             espaces_wlr: Default::default(),
             gestion_ecran: Default::default(),
+            captures,
             base: None,
             qui_ecrit: None,
             annule: false,

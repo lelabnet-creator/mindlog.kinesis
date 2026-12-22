@@ -19,12 +19,14 @@ use smithay::backend::renderer::element::surface::{
 use smithay::backend::renderer::element::utils::CropRenderElement;
 use smithay::backend::renderer::gles::element::PixelShaderElement;
 use smithay::backend::renderer::gles::{
-    GlesRenderer, GlesTexture, Uniform, UniformName, UniformType,
+    GlesRenderer, GlesTarget, GlesTexture, Uniform, UniformName, UniformType,
 };
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::desktop::{PopupManager, Space, Window};
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
+use smithay::utils::{
+    Buffer as Tampon, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
+};
 
 use crate::annonce::{self, Annonce};
 use crate::etat::Kinesis;
@@ -42,7 +44,7 @@ const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
 const NOIR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 smithay::backend::renderer::element::render_elements! {
-    Element<=GlesRenderer>;
+    pub(crate) Element<=GlesRenderer>;
     Menu=WaylandSurfaceRenderElement<GlesRenderer>,
     Fenetre=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Bordure=SolidColorRenderElement,
@@ -165,6 +167,9 @@ impl Kinesis {
         }
         self.frame_main();
         let couches = self.layers();
+        // The damage of each output, for the captures waiting on it.
+        let mut dommages: Vec<Option<Vec<Rectangle<i32, Physical>>>> =
+            vec![None; self.sorties.len()];
 
         for rang in 0..self.sorties.len() {
             self.frame_output(rang);
@@ -207,9 +212,17 @@ impl Kinesis {
                 let rendu = suivi
                     .render_output(moteur, tampon, 0, &elements, VIDE)
                     .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+                dommages[rang] = rendu.damage.cloned();
                 Ok(rendu.damage.is_some().then_some(rendu.sync))
             })?;
             self.images += u64::from(change);
+        }
+        // A capture waiting for damage is served by the very image that
+        // brought it: the damage is real, the copy is the image of then.
+        for (rang, dommage) in dommages.iter().enumerate() {
+            if let Some(dommage) = dommage {
+                self.serve_waiting_captures(rang, dommage);
+            }
         }
 
         let temps = self.demarrage.elapsed();
@@ -245,6 +258,19 @@ impl Kinesis {
     /// Writes what this output shows as a PNG. Turned, the image has the
     /// turned dimensions.
     pub fn capture_of(&mut self, rang: usize, fichier: &Path) -> Result<()> {
+        let (taille, pixels) = self.capture_pixels(rang, false)?;
+        write_png(fichier, taille.w as u32, taille.h as u32, pixels)
+    }
+
+    /// The pixels of what this output shows, rendered apart, outside of the
+    /// host window: the capture works even when the latter is hidden. RGBA,
+    /// in the order of the buffer, at the size of the buffer. The cursor is
+    /// composited onto the image when asked, the way a screencopy does.
+    pub fn capture_pixels(
+        &mut self,
+        rang: usize,
+        curseur: bool,
+    ) -> Result<(Size<i32, Tampon>, Vec<u8>)> {
         if self.advance() {
             self.redraw();
         }
@@ -252,52 +278,61 @@ impl Kinesis {
             self.frame_main();
         }
         self.frame_output(rang);
-        let une = &self.sorties[rang];
-        let (echelle, transform) = (une.echelle(), une.transform());
-        let taille = une.tampon();
-        let tampon_taille = (taille.w, taille.h).into();
-
-        let scene = Scene {
-            espace: &self.espace,
-            fenetres: &self.fenetres,
-            fond: &self.fond[rang],
-            annonce: (rang == 0)
-                .then(|| {
-                    self.annonce
-                        .as_ref()
-                        .or(self.avis.as_ref())
-                        .and_then(Annonce::drawing)
-                })
-                .flatten(),
-            couches: if rang == 0 { self.layers() } else { Vec::new() },
-            verrouille: self.verrouille,
-            surfaces_verrou: &self.surfaces_verrou,
-            plein: Rectangle::from_size(taille),
-            vue: self.camera_of(rang),
-            echelle,
+        // The pieces that a method would borrow `self` for, computed while
+        // nothing else is borrowed: the scene takes the fields apart.
+        let vue = self.camera_of(rang);
+        let couches = if rang == 0 { self.layers() } else { Vec::new() };
+        let annonce = if rang == 0 {
+            self.annonce
+                .as_ref()
+                .or(self.avis.as_ref())
+                .and_then(Annonce::drawing)
+        } else {
+            None
         };
+        let une = &self.sorties[rang];
+        let (taille, echelle, transform) = (une.tampon(), une.echelle(), une.transform());
+        let scene = Scene::de_capture(
+            &self.espace,
+            &self.fenetres,
+            &self.fond[rang],
+            annonce,
+            couches,
+            self.verrouille,
+            &self.surfaces_verrou,
+            taille,
+            vue,
+            echelle,
+        );
         let moteur = self.surface.renderer();
-        let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, tampon_taille)?;
-        let elements = scene.elements(moteur);
-        let mut suivi = OutputDamageTracker::new(taille, echelle, transform);
+        let mut texture: GlesTexture =
+            moteur.create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())?;
         let pixels = {
             let mut tampon = moteur.bind(&mut texture)?;
-            suivi
-                .render_output(moteur, &mut tampon, 0, &elements, VIDE)
-                .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+            let dessine = curseur.then_some(self.curseur.as_mut()).flatten();
+            rendre_capture(
+                &scene,
+                dessine,
+                rang,
+                taille,
+                echelle,
+                transform,
+                moteur,
+                &mut tampon,
+            )?;
             let copie = moteur.copy_framebuffer(
                 &tampon,
-                Rectangle::from_size(tampon_taille),
+                Rectangle::from_size((taille.w, taille.h).into()),
                 Fourcc::Abgr8888,
             )?;
             moteur.map_texture(&copie)?.to_vec()
         };
-        write_png(fichier, taille.w as u32, taille.h as u32, pixels)
+        Ok((Size::<i32, Tampon>::from((taille.w, taille.h)), pixels))
     }
 }
 
 /// What there is to draw, seen from here.
-struct Scene<'a> {
+pub(crate) struct Scene<'a> {
     espace: &'a Space<Window>,
     fenetres: &'a [Suivie],
     fond: &'a Fond,
@@ -312,6 +347,39 @@ struct Scene<'a> {
     plein: Rectangle<i32, Physical>,
     vue: Point<i32, Physical>,
     echelle: f64,
+}
+
+impl<'a> Scene<'a> {
+    /// The scene of what an output shows, as a capture sees it: the whole
+    /// image of its buffer. The fields come apart from the state, the way
+    /// the caller borrows them, so that the renderer and the cursor stay
+    /// free to be borrowed while the scene lives.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn de_capture(
+        espace: &'a Space<Window>,
+        fenetres: &'a [Suivie],
+        fond: &'a Fond,
+        annonce: Option<&'a annonce::Dessin>,
+        couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
+        verrouille: bool,
+        surfaces_verrou: &'a [LockSurface],
+        taille: Size<i32, Physical>,
+        vue: Point<i32, Physical>,
+        echelle: f64,
+    ) -> Self {
+        Self {
+            espace,
+            fenetres,
+            fond,
+            annonce,
+            couches,
+            verrouille,
+            surfaces_verrou,
+            plein: Rectangle::from_size(taille),
+            vue,
+            echelle,
+        }
+    }
 }
 
 impl Scene<'_> {
@@ -460,6 +528,36 @@ impl Scene<'_> {
         let bord = (f64::from(suivie.bord) * self.echelle).round().max(1.0) as i32;
         elements.extend(suivie.cadre.elements(boite, bord).map(Element::from));
     }
+}
+
+/// Renders a capture scene into a target already bound: the whole image of
+/// the buffer, with the cursor composited on top when asked. The target may
+/// be our own texture as well as a buffer handed over by a capture client.
+/// The scene and the renderer come borrowed apart from the state: nothing
+/// of the state may be reached through them here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rendre_capture(
+    scene: &Scene<'_>,
+    curseur: Option<&mut curseur::Curseur>,
+    rang: usize,
+    taille: Size<i32, Physical>,
+    echelle: f64,
+    transform: Transform,
+    moteur: &mut GlesRenderer,
+    tampon: &mut GlesTarget<'_>,
+) -> Result<()> {
+    let mut elements = scene.elements(moteur);
+    if rang == 0
+        && let Some(curseur) = curseur
+    {
+        let dessus = curseur.elements(moteur, echelle)?;
+        elements.splice(0..0, dessus.into_iter().map(Element::from));
+    }
+    let mut suivi = OutputDamageTracker::new(taille, echelle, transform);
+    suivi
+        .render_output(moteur, tampon, 0, &elements, VIDE)
+        .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+    Ok(())
 }
 
 fn write_png(fichier: &Path, largeur: u32, hauteur: u32, mut pixels: Vec<u8>) -> Result<()> {

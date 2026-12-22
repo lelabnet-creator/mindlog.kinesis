@@ -3,6 +3,7 @@
 mod abonnement;
 mod applications;
 mod banc;
+mod capture;
 mod configuration;
 mod dialogues;
 mod doctor;
