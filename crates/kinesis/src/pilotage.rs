@@ -217,6 +217,18 @@ impl Kinesis {
                     Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
                 }
             }
+            Demande::Veille { allumee } => {
+                // Reserved for tests: plays what a client of the
+                // `output-power` protocol asks.
+                self.play_output_power(allumee);
+                Reponse::Fait
+            }
+            Demande::Sommeil { dort } => {
+                // Reserved for tests: plays logind's PrepareForSleep, the
+                // signal of a machine about to sleep or just woken up.
+                self.handle_machine_sleep(dort);
+                Reponse::Fait
+            }
             Demande::Annuler => match crate::base::undo(self) {
                 Ok(dits) => Reponse::Erreur(format!("annulé : {dits}")),
                 Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),

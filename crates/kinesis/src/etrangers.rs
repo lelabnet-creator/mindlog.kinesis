@@ -32,12 +32,13 @@ use smithay::reexports::wayland_server::WEnum;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::{Client, DataInit, DisplayHandle, New};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use tracing::{info, warn};
 
 use crate::etat::Kinesis;
 
-/// The standby asked for, screen by screen. Its real application — turning
-/// the screens off — waits for the DRM session (AFF-1); in the sandbox, it is
-/// not seen, but it is read and answered.
+/// The standby asked for, screen by screen. On the real screen (the DRM
+/// session), `Mode::Off` turns the CRTCs off and the first input event
+/// brings them back; in the sandbox, it is only read and answered.
 #[derive(Default)]
 pub struct Veilles {
     pub modes: BTreeMap<String, zwlr_output_power_v1::Mode>,
@@ -117,10 +118,52 @@ impl Dispatch2<zwlr_output_power_v1::ZwlrOutputPowerV1, Kinesis> for Veille {
                     WEnum::Unknown(_) => return,
                 };
                 etat.veilles.modes.insert(self.sortie.clone(), mode);
+                etat.apply_output_power();
                 veille.mode(mode);
             }
             _ => unreachable!(),
         }
+    }
+}
+
+impl Kinesis {
+    /// Serves on the real screen what the `output-power` clients asked for:
+    /// `Mode::Off` turns the CRTCs off, and any other mode brings an image
+    /// back — like any input event does. Without a real screen (the
+    /// sandbox, the tests in memory), the modes are only remembered.
+    pub fn apply_output_power(&mut self) {
+        let off = self
+            .veilles
+            .modes
+            .get(&self.sortie().name())
+            .is_some_and(|mode| *mode == zwlr_output_power_v1::Mode::Off);
+        if !off {
+            self.wake_screen();
+            return;
+        }
+        let Some(ecran) = self.surface.screen() else {
+            return;
+        };
+        if let Err(erreur) = ecran.standby() {
+            warn!("veille de l'écran : {erreur:#}");
+        } else {
+            info!("écran en veille");
+        }
+    }
+
+    /// Plays what a client of the `output-power` protocol would ask: the
+    /// screens at rest (false) or lit (true). Reserved for tests: the
+    /// protocol path is served just above.
+    pub fn play_output_power(&mut self, allumee: bool) {
+        let mode = if allumee {
+            zwlr_output_power_v1::Mode::On
+        } else {
+            zwlr_output_power_v1::Mode::Off
+        };
+        for sortie in &self.sorties {
+            self.veilles.modes.insert(sortie.poignee.name(), mode);
+        }
+        self.apply_output_power();
     }
 }
 

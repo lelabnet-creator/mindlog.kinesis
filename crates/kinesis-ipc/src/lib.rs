@@ -72,6 +72,13 @@ pub enum Demande {
     /// Captures this output's next frame as a PNG, at this absolute path.
     /// Turned, the image has the turned dimensions.
     CaptureEcran { ecran: u32, fichier: PathBuf },
+    /// Reserved for tests: plays what an `output-power` client asks for the
+    /// screens, lit (true) or at rest (false).
+    Veille { allumee: bool },
+    /// Reserved for tests: plays what logind's `PrepareForSleep` signal
+    /// tells, the machine about to sleep (true) or just woken up (false).
+    /// It runs the very handler the signal drives.
+    Sommeil { dort: bool },
     /// Stops the compositor.
     Quitter,
 }
@@ -183,6 +190,8 @@ mod tests {
                 ecran: 1,
                 fichier: "/tmp/b.png".into(),
             },
+            Demande::Veille { allumee: false },
+            Demande::Sommeil { dort: true },
         ] {
             let texte = serde_json::to_string(&demande).unwrap();
             assert!(!texte.contains('\n'));

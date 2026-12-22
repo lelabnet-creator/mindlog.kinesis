@@ -199,6 +199,23 @@ impl Machine {
         )
     }
 
+    /// How QEMU sees the machine: `running`, `suspended`, …
+    pub fn qmp_status(&self) -> Result<String> {
+        self.qmp_command_value("query-status", &json!({}))
+            .and_then(|reponse| {
+                reponse
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .context("statut absent de la réponse")
+            })
+    }
+
+    /// Wakes the machine up from a suspend-to-RAM it entered itself.
+    pub fn wakeup(&self) -> Result<()> {
+        self.qmp_command("system_wakeup", &json!({}))
+    }
+
     /// Presses or releases a key of the machine's keyboard (QEMU name).
     pub fn press_key(&self, nom: &str, enfoncee: bool) -> Result<()> {
         let touche = json!({ "down": enfoncee, "key": { "type": "qcode", "data": nom } });
@@ -225,12 +242,18 @@ impl Machine {
         self.qmp_command("input-send-event", &json!({ "events": evenements }))
     }
 
-    /// Sends a command to QEMU (QMP protocol).
-    fn qmp_command(&self, commande: &str, arguments: &Value) -> Result<()> {
+    /// Sends a command to QEMU (QMP protocol), answering nothing.
+    pub fn qmp_command(&self, commande: &str, arguments: &Value) -> Result<()> {
+        self.qmp_command_value(commande, arguments).map(|_| ())
+    }
+
+    /// Sends a command to QEMU (QMP protocol), answering its `return` value.
+    fn qmp_command_value(&self, commande: &str, arguments: &Value) -> Result<Value> {
         let mut flux = UnixStream::connect(self.dossier.join("qmp"))?;
         flux.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut lignes = BufReader::new(flux.try_clone()?).lines();
         lignes.next().context("QEMU ne dit rien")??;
+        let mut reponse = Value::Null;
         for demande in [
             json!({ "execute": "qmp_capabilities" }),
             json!({ "execute": commande, "arguments": arguments }),
@@ -238,17 +261,18 @@ impl Machine {
             writeln!(flux, "{demande}")?;
             loop {
                 let ligne = lignes.next().context("QEMU s'est tu")??;
-                let reponse: Value = serde_json::from_str(&ligne)?;
-                if let Some(erreur) = reponse.get("error") {
+                let rendu: Value = serde_json::from_str(&ligne)?;
+                if let Some(erreur) = rendu.get("error") {
                     bail!("{commande} : {erreur}");
                 }
                 // The rest is made of events.
-                if reponse.get("return").is_some() {
+                if let Some(retour) = rendu.get("return") {
+                    reponse = retour.clone();
                     break;
                 }
             }
         }
-        Ok(())
+        Ok(reponse)
     }
 }
 

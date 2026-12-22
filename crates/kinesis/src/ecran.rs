@@ -47,6 +47,9 @@ pub struct Ecran {
     en_vol: Option<usize>,
     /// Another console has the screen.
     endormi: bool,
+    /// The `output-power` protocol put the screen at rest: no image is
+    /// scanned out until the first input event.
+    veille: bool,
 }
 
 struct Tampon {
@@ -122,6 +125,7 @@ impl Ecran {
             montree: None,
             en_vol: None,
             endormi: false,
+            veille: false,
         };
         Ok((ecran, evenements))
     }
@@ -159,13 +163,46 @@ impl Ecran {
 
     /// True if an image can leave now: the screen takes only one per scan.
     pub fn ready(&self) -> bool {
-        !self.endormi && self.en_vol.is_none()
+        !self.endormi && !self.veille && self.en_vol.is_none()
+    }
+
+    /// True while the screen is at rest (`output-power` Mode::Off): the
+    /// CRTCs are off, nothing is scanned out.
+    pub fn in_standby(&self) -> bool {
+        self.veille
+    }
+
+    /// True if the screen is asleep, for a console switch or a suspension.
+    pub fn is_asleep(&self) -> bool {
+        self.endormi
     }
 
     /// Hands the screen over to another console.
     pub fn sleep(&mut self) {
         self.endormi = true;
         self.peripherique.pause();
+    }
+
+    /// The `output-power` protocol asked for rest: the CRTCs go off, and no
+    /// image is drawn until the first input event brings the session back.
+    /// Unlike a console switch, the device stays ours: the next image drawn
+    /// turns the CRTCs on again.
+    pub fn standby(&mut self) -> Result<()> {
+        if self.veille {
+            return Ok(());
+        }
+        // A flip promised now may never come: a CRTC that is off announces
+        // no scan anymore.
+        self.montree = None;
+        self.en_vol = None;
+        self.veille = true;
+        self.surface.clear().map_err(Into::into)
+    }
+
+    /// Takes the screen out of the `output-power` rest: the next image
+    /// drawn turns the CRTCs on again.
+    pub fn end_standby(&mut self) {
+        self.veille = false;
     }
 
     /// Takes the screen back, whatever the other console did to it.
@@ -176,6 +213,9 @@ impl Ecran {
         self.montree = None;
         self.en_vol = None;
         self.endormi = false;
+        // The card may have been reset behind our back while we slept: the
+        // next draw rebuilds the images it scans out.
+        self.tampons.clear();
         Ok(())
     }
 

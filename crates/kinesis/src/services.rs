@@ -35,8 +35,14 @@ use smithay::wayland::xdg_activation::{
 use crate::etat::Kinesis;
 
 impl Kinesis {
-    /// An input just arrived: idleness starts over from there.
+    /// An input just arrived: idleness starts over from there, the screen
+    /// put at rest by `output-power` comes back — the protocol makes the
+    /// first input event its wake-up call — and a session paused by a
+    /// machine sleep takes its screen back, even when logind's notice of
+    /// the wake never arrived.
     pub fn note_activity(&mut self) {
+        self.wake_screen();
+        self.wake_after_suspend();
         self.repos.notify_activity(&self.siege);
     }
 

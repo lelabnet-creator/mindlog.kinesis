@@ -30,6 +30,8 @@ enum Annonce {
     Reprise(u32, u32, bool),
     /// A device is given back.
     Rendu(u32, u32, OwnedFd),
+    /// The machine is about to sleep (`true`), or has just woken up.
+    Sommeil(bool),
 }
 
 /// The access to the devices of the machine.
@@ -43,6 +45,10 @@ pub struct Logind {
     siege: Proxy<'static>,
     /// The path of each lent device, by its number.
     pretes: HashMap<(u32, u32), PathBuf>,
+    /// True while the screen was put to sleep by the machine's suspension
+    /// (and not by another console): on waking up, only then does the
+    /// session take the screen back.
+    pub(crate) suspendu: bool,
 }
 
 impl Acces {
@@ -95,6 +101,7 @@ impl Logind {
 
         // Listen before asking, so as not to miss any notice.
         let (envoi, reception) = channel::channel();
+        let relai = envoi.clone();
         let annonces = session.receive_all_signals()?;
         std::thread::spawn(move || {
             for message in annonces {
@@ -119,6 +126,22 @@ impl Logind {
                 }
             }
         });
+        // The manager, not the session, tells of the machine's sleep: a
+        // suspension goes through its `PrepareForSleep`.
+        let sommeils = gestion.receive_signal("PrepareForSleep")?;
+        std::thread::spawn(move || {
+            for message in sommeils {
+                let annonce = message.body().deserialize::<bool>().map(Annonce::Sommeil);
+                match annonce {
+                    Ok(annonce) => {
+                        if relai.send(annonce).is_err() {
+                            return;
+                        }
+                    }
+                    Err(erreur) => warn!("annonce de sommeil illisible : {erreur}"),
+                }
+            }
+        });
         boucle
             .handle()
             .insert_source(reception, |evenement, (), kinesis| {
@@ -136,6 +159,7 @@ impl Logind {
             session,
             siege,
             pretes: HashMap::new(),
+            suspendu: false,
         })
     }
 
@@ -160,16 +184,24 @@ impl Drop for Logind {
 
 impl Kinesis {
     fn handle_logind_notice(&mut self, annonce: Annonce) {
+        if let Annonce::Sommeil(dort) = annonce {
+            self.handle_machine_sleep(dort);
+            return;
+        }
         let Some(Acces::Logind(logind)) = &self.acces else {
             return;
         };
-        let (Annonce::Reprise(a, b, _) | Annonce::Rendu(a, b, _)) = &annonce;
-        let numero = (*a, *b);
+        let (a, b) = match &annonce {
+            Annonce::Reprise(a, b, _) | Annonce::Rendu(a, b, _) => (*a, *b),
+            Annonce::Sommeil(_) => unreachable!("sommeil traité plus haut"),
+        };
+        let numero = (a, b);
         let Some(chemin) = logind.pretes.get(&numero).cloned() else {
             return;
         };
         let est_ecran = chemin.starts_with("/dev/dri");
         match annonce {
+            Annonce::Sommeil(_) => unreachable!(),
             Annonce::Reprise(_, _, attendu) => {
                 if est_ecran {
                     info!("écran repris : une autre console est affichée");
@@ -204,15 +236,54 @@ impl Kinesis {
                 if let Err(erreur) = resultat {
                     warn!("{} : {erreur:#}", chemin.display());
                 }
-                self.sorties[0].degats =
-                    smithay::backend::renderer::damage::OutputDamageTracker::from_output(
-                        self.sortie(),
-                    );
-                self.redraw();
-                // An image asked during the sleep is still waiting: no scan
-                // will come to wake it anymore.
-                self.render_if_ready();
+                // The keyboard goes back to the window that had it: the
+                // active window may have slipped out of the plan's memory
+                // while the frames stopped.
+                if let Some(&recente) = self.recentes.first() {
+                    self.monde.focus(recente);
+                }
+                self.grant_keyboard();
+                self.restart_image();
             }
         }
+    }
+
+    /// The machine is about to sleep (`true`), or has just woken up. The
+    /// screen goes dark with it, and comes back whole: the kernel resets
+    /// the card while the machine sleeps. If another console already holds
+    /// the screen, both the darkening and the taking back stay its.
+    pub(crate) fn handle_machine_sleep(&mut self, dort: bool) {
+        let Some(Acces::Logind(logind)) = &mut self.acces else {
+            return;
+        };
+        if dort {
+            // A console switch already has the screen: it keeps it, and the
+            // waking up will not take it back from it either.
+            let deja_endormi = self.surface.screen().is_some_and(|ecran| ecran.is_asleep());
+            logind.suspendu = !deja_endormi;
+            if deja_endormi {
+                return;
+            }
+            info!("veille : l'écran s'éteint");
+            if let Some(ecran) = self.surface.screen() {
+                ecran.sleep();
+            }
+            // Held keys will not tell us they are being released.
+            self.release_all();
+            return;
+        }
+        if !logind.suspendu {
+            return;
+        }
+        logind.suspendu = false;
+        info!("réveil : l'écran revient");
+        let resultat = self
+            .surface
+            .screen()
+            .map_or(Ok(()), crate::ecran::Ecran::wake);
+        if let Err(erreur) = resultat {
+            warn!("réveil : {erreur:#}");
+        }
+        self.restart_image();
     }
 }

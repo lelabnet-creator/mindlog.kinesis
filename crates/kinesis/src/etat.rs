@@ -466,6 +466,54 @@ impl Kinesis {
         self.surface.request_redraw();
     }
 
+    /// Restarts whole-image rendering, after a time the screen went dark:
+    /// the image shown then is gone with the CRTCs that turned off, so the
+    /// next one is drawn whole.
+    pub(crate) fn restart_image(&mut self) {
+        self.sorties[0].degats = OutputDamageTracker::from_output(self.sortie());
+        self.redraw();
+        // An image asked during the darkness is still waiting: no scan will
+        // come to wake it anymore.
+        self.render_if_ready();
+    }
+
+    /// Brings the screen back from the `output-power` standby: the first
+    /// input event, or a client asking for the light, lands here, and the
+    /// next image turns the CRTCs on again.
+    pub fn wake_screen(&mut self) {
+        let Some(ecran) = self.surface.screen() else {
+            return;
+        };
+        if !ecran.in_standby() {
+            return;
+        }
+        ecran.end_standby();
+        info!("écran réveillé");
+        self.restart_image();
+    }
+
+    /// Takes the screen back after a machine sleep whose return notice was
+    /// lost: on a real machine, logind tells of the wake, and the first
+    /// input event must find a live session even when the notice drowned
+    /// on the way.
+    pub fn wake_after_suspend(&mut self) {
+        let Some(AccesSession::Logind(logind)) = &mut self.acces else {
+            return;
+        };
+        if !logind.suspendu {
+            return;
+        }
+        logind.suspendu = false;
+        info!("réveil : l'écran revient");
+        let Some(ecran) = self.surface.screen() else {
+            return;
+        };
+        if let Err(erreur) = ecran.wake() {
+            warn!("réveil : {erreur:#}");
+        }
+        self.restart_image();
+    }
+
     /// Launches a program as a client of Kinesis, and of it alone.
     pub fn launch(&mut self, commande: &[String], regles: Vec<(String, Effet)>) -> Result<()> {
         self.programmes

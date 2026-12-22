@@ -67,6 +67,10 @@ fn demarrer() -> Result<()> {
         rustix::system::finit_module(File::open(&module)?, c"", COMPRESSE)
             .with_context(|| format!("module {}", module.display()))?;
     }
+    // Le réveil de l'ACPI S3 (« deep ») reste bloqué dans le noyau de la
+    // machine : la veille passe en s2idle, le chemin noyau — gel des
+    // tâches, suspension des périphériques — reste le vrai.
+    let _ = fs::write("/sys/power/mem_sleep", "s2idle");
     let partage = "trans=virtio,version=9p2000.L,msize=512000";
     let fige = format!("{partage},cache=loose");
     monter("usr", "/usr", "9p", MountFlags::RDONLY, &fige)?;
@@ -174,6 +178,12 @@ fn systemd() -> Result<()> {
     fs::write(
         unites.join("relais.service"),
         "[Service]\nStandardError=append:/dev/ttyS0\nExecStart=/init relais\n",
+    )?;
+    // Le bouton d'allumage ne fait rien : il sert à réveiller la machine de
+    // sa veille, pas à l'éteindre.
+    fs::write(
+        Path::new("/etc/systemd/logind.conf"),
+        "[Login]\nHandlePowerKey=ignore\n",
     )?;
     let erreur = Command::new("/usr/lib/systemd/systemd")
         .arg("--unit=kinesis.service")

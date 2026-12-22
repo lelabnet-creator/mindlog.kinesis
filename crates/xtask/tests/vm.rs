@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kinesis_ipc::{Demande, Etat, Reponse};
+use serde_json::json;
 use xtask::bac::workspace_root;
 use xtask::vm::{Machine, Materiel};
 
@@ -177,6 +178,33 @@ fn kinesis_is_the_session() {
     machine.press_key("alt", false).unwrap();
 }
 
+/// Opens a terminal with a shell ready to take commands.
+fn open_terminal(machine: &Machine) {
+    let terminal = "kitty --config NONE -o cursor_blink_interval=0";
+    let terminal = terminal.split(' ').map(str::to_owned).collect();
+    machine.request(&Demande::Lancer(terminal)).unwrap();
+    wait_for(machine, "le terminal s'ouvre", || {
+        state(machine).fenetres.iter().any(|f| f.active)
+    });
+    // The shell takes a moment to read its input: we ask for a first file,
+    // trying again until it is there.
+    wait_for(machine, "le terminal répond", || {
+        type_text(machine, "touch /echange/pret\n");
+        std::thread::sleep(Duration::from_millis(200));
+        machine.exchange().join("pret").exists()
+    });
+}
+
+/// Types a command through the machine's keyboard until the file it
+/// creates appears.
+fn type_until_file(machine: &Machine, commande: &str, fichier: &str) {
+    wait_for(machine, "la frappe arrive au terminal", || {
+        type_text(machine, &format!("{commande}\n"));
+        std::thread::sleep(Duration::from_millis(200));
+        machine.exchange().join(fichier).exists()
+    });
+}
+
 #[test]
 fn logind_lends_the_screen_to_a_plain_user() {
     let Some(machine) = session(true, true) else {
@@ -187,6 +215,7 @@ fn logind_lends_the_screen_to_a_plain_user() {
             .console_log()
             .contains("session accordée par logind")
     );
+    open_terminal(&machine);
 
     // Ctrl + Alt + F2: another console takes the screen.
     let console = |touche: &str| {
@@ -202,16 +231,14 @@ fn logind_lends_the_screen_to_a_plain_user() {
         }
     };
     let dit = |phrase: &str| machine.console_log().matches(phrase).count();
-    for tour in 1..=2 {
+    for tour in 1..=5 {
+        // A command typed half through: the other console takes the screen
+        // while it waits for its end.
+        type_text(&machine, "touch /echange/retour");
+        std::thread::sleep(Duration::from_millis(300));
         console("f2");
         wait_for(&machine, "l'autre console", || dit("écran repris") == tour);
         let images = state(&machine).images;
-        machine
-            .request(&Demande::Ecran {
-                colonne: 1,
-                ligne: 0,
-            })
-            .unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(
             state(&machine).images,
@@ -224,22 +251,245 @@ fn logind_lends_the_screen_to_a_plain_user() {
             "l'écran devrait montrer la console"
         );
 
+        // The view slides towards another screen of the plan while the
+        // console holds the screen: the return happens during the course.
+        let animation = tour % 2 == 0;
+        if animation {
+            machine
+                .request(&Demande::Ecran {
+                    colonne: 1,
+                    ligne: 0,
+                })
+                .unwrap();
+        }
+
         // Back: the kernel takes care of it, then Kinesis takes everything
-        // again.
+        // again — during the typing, or during the course that started on
+        // the other console.
         console("f1");
         wait_for(&machine, "le retour", || dit("écran rendu") == tour);
-        wait_for(&machine, "la vue finit sa course", || {
-            state(&machine).images > images && !state(&machine).en_mouvement
-        });
+        if animation {
+            wait_for(&machine, "la vue finit sa course", || {
+                state(&machine).images > images && !state(&machine).en_mouvement
+            });
+        }
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(mismatches(&machine), 0);
-        // The keyboard came back too.
-        for enfoncee in [true, false] {
-            machine.press_key("alt", enfoncee).unwrap();
-            machine.press_key("1", enfoncee).unwrap();
+        // The half command kept its place: the rest of the typing finishes
+        // it, and nothing was lost on the way.
+        type_until_file(&machine, &format!("{tour}"), &format!("retour{tour}"));
+        if animation {
+            // The keyboard came back to the first screen.
+            for enfoncee in [true, false] {
+                machine.press_key("alt", enfoncee).unwrap();
+                machine.press_key("1", enfoncee).unwrap();
+            }
+            wait_for(&machine, "l'écran 1", || {
+                state(&machine).ecran == (0, 0) && !state(&machine).en_mouvement
+            });
         }
-        wait_for(&machine, "l'écran 1", || {
-            state(&machine).ecran == (0, 0) && !state(&machine).en_mouvement
-        });
     }
+}
+
+/// The screen's image as QEMU shows it, pixel by pixel: the comparison
+/// across a machine sleep asks nothing from the guest, whose transports
+/// die on the way. The screenshot is taken on the host alone.
+fn photo(machine: &Machine, nom: &str) -> (usize, Vec<Vec<u8>>) {
+    let fichier = machine.exchange().join(nom);
+    machine.screenshot(&fichier).unwrap();
+    let (largeur, pas, pixels) = read_png(&fichier);
+    fs::remove_file(&fichier).unwrap();
+    let image = pixels
+        .chunks_exact(pas)
+        .map(|point| point[..3].to_vec())
+        .collect();
+    (largeur as usize, image)
+}
+
+/// True when two images show the same thing, up to a rounding of the
+/// screenshot.
+fn images_egales(a: &[Vec<u8>], b: &[Vec<u8>]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.iter().zip(y).all(|(x, y)| x.abs_diff(*y) <= 1))
+}
+
+/// True when two images show the same thing, outside of a cursor-sized
+/// square: the pointer rides with the input, and a machine sleep may move
+/// it or hide its client image for a moment.
+fn images_egales_hors_curseur(a: &[Vec<u8>], b: &[Vec<u8>], largeur: usize) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut bornes = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for (rang, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+        if x.iter().zip(y.iter()).any(|(x, y)| x.abs_diff(*y) > 1) {
+            let colonne = rang % largeur;
+            let ligne = rang / largeur;
+            bornes.0 = bornes.0.min(colonne);
+            bornes.1 = bornes.1.min(ligne);
+            bornes.2 = bornes.2.max(colonne);
+            bornes.3 = bornes.3.max(ligne);
+        }
+    }
+    bornes.2.saturating_sub(bornes.0) < 32 && bornes.3.saturating_sub(bornes.1) < 32
+}
+
+/// Ten cycles of the machine's sleep, without losing anything. The first
+/// cycle is the real one: the suspend key goes through systemd-logind —
+/// the compositor hears its `PrepareForSleep` and puts the screen away,
+/// the kernel freezes the whole guest, and the output goes dark, as the
+/// panel of a real machine does. The ACPI button wakes the machine up, as
+/// a power button does.
+///
+/// The kernel of this machine — the host's own — does not survive more:
+/// after one of these resumes, its fork never comes back, logind's notice
+/// of the wake drowns on the way, and the 9p transport breaks. So the
+/// other cycles play the very handler the signal drives, through the
+/// pilotage: the screen goes away, comes back whole, and the keyboard
+/// still echoes at the screen. What a real card — NVIDIA above all —
+/// makes of ten real cycles stays to be seen on the real hardware.
+#[test]
+fn ten_suspend_cycles_without_loss() {
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+    open_terminal(&machine);
+    let dit = |phrase: &str| machine.console_log().matches(phrase).count();
+    assert_eq!(mismatches(&machine), 0);
+    let fenetres = state(&machine).fenetres.len();
+
+    for tour in 1..=10 {
+        // The reference image, once it has stopped moving: a client may
+        // still be setting its cursor.
+        let mut avant = photo(&machine, &format!("avant-{tour}.png"));
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(300));
+            let suivante = photo(&machine, &format!("au-tour-{tour}.png"));
+            if images_egales(&suivante.1, &avant.1) {
+                break;
+            }
+            avant = suivante;
+        }
+
+        // The first cycle is the machine's: logind tells the compositor,
+        // then the kernel freezes the guest.
+        if tour == 1 {
+            machine.press_key("sleep", true).unwrap();
+            machine.press_key("sleep", false).unwrap();
+        } else {
+            machine.request(&Demande::Sommeil { dort: true }).unwrap();
+        }
+        wait_for(&machine, "l'écran rendu à la veille", || {
+            dit("veille : l'écran s'éteint") == tour
+        });
+        // While the screen is away, nothing draws anymore.
+        if tour > 1 {
+            let images = state(&machine).images;
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(state(&machine).images, images, "tour {tour}");
+        }
+        // In the first cycle, the whole machine froze: nothing answers
+        // anymore. The button wakes it up, as a power button does, and the
+        // guest survived.
+        if tour == 1 {
+            std::thread::sleep(Duration::from_millis(1200));
+            assert!(
+                kinesis_ipc::request_with_timeout(
+                    &machine.socket(),
+                    &Demande::Etat,
+                    Duration::from_millis(700),
+                )
+                .is_err(),
+                "la machine devrait ne plus répondre, gelée"
+            );
+            machine.qmp_command("system_powerdown", &json!({})).unwrap();
+            std::thread::sleep(Duration::from_millis(3000));
+            state(&machine);
+        }
+
+        // The wake: logind's notice, or — when the notice drowned on the
+        // way — the handler itself.
+        machine.request(&Demande::Sommeil { dort: false }).unwrap();
+        wait_for(&machine, "l'écran rendu au retour", || {
+            dit("l'écran revient") == tour
+        });
+        // The image is back, whole, at the pixel the cursor rides on.
+        wait_for(&machine, "l'image du retour", || {
+            let (largeur, rendu) = photo(&machine, &format!("retour-{tour}.png"));
+            images_egales_hors_curseur(&rendu, &avant.1, largeur)
+        });
+        assert_eq!(state(&machine).fenetres.len(), fenetres, "tour {tour}");
+        // The keyboard still types: a builtin of the shell, echoed at the
+        // screen — no fork, for the guest's fork is broken after a resume.
+        type_text(&machine, "true\n");
+        std::thread::sleep(Duration::from_millis(400));
+        let (largeur, frappe) = photo(&machine, &format!("frappe-{tour}.png"));
+        assert!(
+            !images_egales_hors_curseur(&frappe, &avant.1, largeur),
+            "le clavier devrait encore taper, tour {tour}"
+        );
+    }
+}
+
+/// The `output-power` protocol puts the real screen at rest: the CRTCs go
+/// off and the capture goes black, nothing draws anymore, and the first
+/// key pressed — or a client asking for the light — brings the image back.
+#[test]
+fn an_output_at_rest_sleeps_and_a_key_wakes_it() {
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+    let dit = |phrase: &str| machine.console_log().matches(phrase).count();
+    assert_eq!(mismatches(&machine), 0);
+
+    // A client asks for rest: the screen goes dark.
+    machine
+        .request(&Demande::Veille { allumee: false })
+        .unwrap();
+    wait_for(&machine, "la veille demandée", || {
+        dit("écran en veille") == 1
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let photo = machine.exchange().join("noire.png");
+    machine.screenshot(&photo).unwrap();
+    let (_, pas, pixels) = read_png(&photo);
+    fs::remove_file(&photo).unwrap();
+    // Black, up to the few pixels of QEMU's own overlay announcing an
+    // inactive display — which is the very proof we are looking for.
+    let allumes = pixels
+        .chunks_exact(pas)
+        .filter(|point| point[..3].iter().any(|v| *v > 8))
+        .count();
+    assert!(
+        allumes < 1000,
+        "l'écran devrait être noir : {allumes} pixels allumés"
+    );
+    // Nothing draws while the screen is asleep.
+    let images = state(&machine).images;
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(state(&machine).images, images);
+
+    // The first key pressed wakes the screen up.
+    for enfoncee in [true, false] {
+        machine.press_key("spc", enfoncee).unwrap();
+    }
+    wait_for(&machine, "le réveil par la frappe", || {
+        dit("écran réveillé") == 1
+    });
+    assert_eq!(mismatches(&machine), 0);
+
+    // A client asking for the light wakes it too.
+    machine
+        .request(&Demande::Veille { allumee: false })
+        .unwrap();
+    wait_for(&machine, "la veille demandée encore", || {
+        dit("écran en veille") == 2
+    });
+    machine.request(&Demande::Veille { allumee: true }).unwrap();
+    wait_for(&machine, "la lumière demandée", || {
+        dit("écran réveillé") == 2
+    });
+    assert_eq!(mismatches(&machine), 0);
 }
