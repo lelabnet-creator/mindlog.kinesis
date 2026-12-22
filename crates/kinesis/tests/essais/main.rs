@@ -22,4 +22,5 @@ mod rangement;
 mod regles;
 mod saisie;
 mod stockage;
+mod synco;
 mod verification;

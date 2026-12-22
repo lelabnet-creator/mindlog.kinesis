@@ -36,6 +36,7 @@ mod services;
 mod session;
 mod sortie;
 mod surface;
+mod synchronisation;
 
 use std::io::Write;
 use std::path::Path;

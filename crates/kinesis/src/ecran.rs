@@ -156,6 +156,12 @@ impl Ecran {
         (i32::from(largeur), i32::from(hauteur)).into()
     }
 
+    /// The DRM device of the screen: the ioctls beside the display go
+    /// through it, the timeline imports of the explicit sync among them.
+    pub fn device_fd(&self) -> &DrmDeviceFd {
+        self.peripherique.device_fd()
+    }
+
     /// The refresh rate, in millihertz.
     pub fn refresh_rate(&self) -> i32 {
         i32::try_from(self.mode.vrefresh()).map_or(60_000, |hertz| hertz.saturating_mul(1000))

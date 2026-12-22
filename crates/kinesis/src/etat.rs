@@ -200,6 +200,9 @@ pub struct Kinesis {
 
     // Protocols.
     pub compositeur: CompositorState,
+    /// The explicit synchronization: the acquire points of the clients'
+    /// dmabufs, held until the card signals them.
+    pub(crate) syncobj: crate::synchronisation::Syncobj,
     pub xdg: XdgShellState,
     pub shm: ShmState,
     pub dmabuf: DmabufState,
@@ -312,6 +315,13 @@ impl Kinesis {
             fond.push(Fond::new(surface.renderer())?);
         }
         let (dmabuf, dmabuf_global) = crate::sortie::dmabuf(&poignee, &mut surface)?;
+        // The explicit sync: its global lives on the card of the screen when
+        // we hold it, on the first render node that can watch the points
+        // otherwise (AFF-3).
+        let syncobj = crate::synchronisation::Syncobj::open(
+            &poignee,
+            surface.screen().map(|ecran| ecran.device_fd().clone()),
+        );
 
         let reglages = Reglages::default();
         let ressort = Ressort::immobile(0.0, reglages.mouvement.raideur);
@@ -407,6 +417,7 @@ impl Kinesis {
             precedent: 1,
             dernier: 1,
             compositeur: CompositorState::new_v6::<Self>(&poignee),
+            syncobj,
             xdg: XdgShellState::new::<Self>(&poignee),
             // The order of the pixels the renderer produces, beside the two
             // the protocol asks for: the capture clients read them as they

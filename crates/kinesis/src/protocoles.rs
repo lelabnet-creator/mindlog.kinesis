@@ -57,6 +57,12 @@ impl CompositorHandler for Kinesis {
             .compositeur
     }
 
+    fn new_surface(&mut self, surface: &WlSurface) {
+        // The explicit sync: the commits with acquire points are held until
+        // the card signals them (AFF-3).
+        crate::synchronisation::surveille(surface);
+    }
+
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         if !is_sync_subsurface(surface) {

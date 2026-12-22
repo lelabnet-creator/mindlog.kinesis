@@ -98,6 +98,25 @@ impl Banc {
         kinesis_ipc::request(&self.socket, demande).unwrap()
     }
 
+    /// The pid of the Kinesis of this bench, for the probes that read its
+    /// memory.
+    pub fn pid(&self) -> u32 {
+        self.kinesis.id()
+    }
+
+    /// The resident memory of the Kinesis of this bench, in bytes.
+    pub fn resident_memory(&self) -> u64 {
+        let statut = std::fs::read_to_string(format!("/proc/{}/status", self.pid()))
+            .expect("Kinesis vivant");
+        statut
+            .lines()
+            .find(|ligne| ligne.starts_with("VmRSS:"))
+            .and_then(|ligne| ligne.split_whitespace().nth(1))
+            .and_then(|ko| ko.parse::<u64>().ok())
+            .map(|ko| ko * 1024)
+            .expect("VmRSS lisible")
+    }
+
     pub fn state(&self) -> Etat {
         match self.request(&Demande::Etat) {
             Reponse::Etat(etat) => etat,
