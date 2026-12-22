@@ -5,15 +5,18 @@ use std::time::{Duration, Instant};
 use kinesis_core::Etat;
 use kinesis_core::tuiles::Coin;
 use smithay::backend::input::{ButtonState, InputTime, KeyState};
-use smithay::input::keyboard::{FilterResult, Keycode, Keysym, Layout, XkbConfig};
+use smithay::input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, Layout, XkbConfig};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+use smithay::wayland::input_method::InputMethodSeat;
+use smithay::wayland::text_input::TextInputSeat;
 
 use crate::etat::{FenetrePrise, Glisse, Kinesis, Tenue};
 use crate::hl::{Action, Cible, Prise};
 use crate::raccourcis::{self, Cran, Frappe, Modificateurs, Touche};
 use crate::reglages::Clavier;
+use crate::saisie::Ecrit;
 
 /// The evdev code of the left button.
 pub const BOUTON_GAUCHE: u32 = 0x110;
@@ -81,19 +84,74 @@ impl Kinesis {
         self.forward_key(code, etat, temps, avalee);
     }
 
-    /// The keyboard follows this key; the client too, if it is not swallowed.
+    /// The keyboard follows this key; the client too, if it is not swallowed
+    /// and if the text entry does not write in its place.
     fn forward_key(&mut self, code: Keycode, etat: KeyState, temps: InputTime, avalee: bool) {
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
         let serie = SERIAL_COUNTER.next_serial();
-        clavier.input::<(), _>(self, code, etat, serie, temps, |_, _, _| {
+        clavier.input::<(), _>(self, code, etat, serie, temps, |kinesis, _, touche| {
             if avalee {
-                FilterResult::Intercept(())
+                return FilterResult::Intercept(());
+            }
+            if etat == KeyState::Pressed {
+                kinesis.entry_press(&touche, code.raw())
             } else {
-                FilterResult::Forward
+                kinesis.entry_release(code.raw())
             }
         });
+    }
+
+    /// A key meets the text entry: while the focused surface holds an enabled
+    /// field and no input method is connected, Kinesis writes the dead keys
+    /// and the accented characters itself, and keeps the key from the client.
+    fn entry_press(&mut self, touche: &KeysymHandle, code: u32) -> FilterResult<()> {
+        // A connected input method is the master: its grab carries the keys,
+        // and it writes through the field itself.
+        if self.siege.input_method().has_instance() {
+            return FilterResult::Forward;
+        }
+        let mut actif = false;
+        self.siege
+            .text_input()
+            .with_active_text_input(|_, _| actif = true);
+        match self.saisie.press(touche.modified_sym(), code, actif) {
+            Ecrit::Passe => FilterResult::Forward,
+            Ecrit::Ecrit { preedit, commit } => {
+                self.write_field(preedit.as_deref(), commit.as_deref());
+                FilterResult::Intercept(())
+            }
+        }
+    }
+
+    /// The release of a key the entry ate: eaten in its turn.
+    fn entry_release(&mut self, code: u32) -> FilterResult<()> {
+        if self.saisie.release(code) {
+            FilterResult::Intercept(())
+        } else {
+            FilterResult::Forward
+        }
+    }
+
+    /// Writes into the enabled field of the focused surface: the preedit and
+    /// the commit, then the `done` that applies them.
+    fn write_field(&self, preedit: Option<&str>, commit: Option<&str>) {
+        let entree = self.siege.text_input();
+        let mut envoye = false;
+        entree.with_active_text_input(|texte, _| {
+            envoye = true;
+            if let Some(preedit) = preedit {
+                let curseur = i32::try_from(preedit.len()).unwrap_or(i32::MAX);
+                texte.preedit_string(Some(preedit.to_owned()), curseur, curseur);
+            }
+            if let Some(commit) = commit {
+                texte.commit_string(Some(commit.to_owned()));
+            }
+        });
+        if envoye {
+            entree.done(false);
+        }
     }
 
     /// Plays the shortcuts of a key or a button, and says whether to hide it

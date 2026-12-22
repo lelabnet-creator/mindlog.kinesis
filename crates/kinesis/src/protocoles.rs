@@ -15,10 +15,11 @@ use smithay::input::dnd::{DnDGrab, DndGrabHandler, GrabType, Source};
 use smithay::input::pointer::{CursorImageStatus, Focus};
 use smithay::input::tablet::TabletSeatHandler;
 use smithay::input::{Seat, SeatHandler, SeatState};
+use smithay::reexports::wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{ContentHint, ContentPurpose};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::{Client as ClientWayland, Resource};
-use smithay::utils::Serial;
+use smithay::utils::{Logical, Rectangle, Serial};
 use std::os::fd::OwnedFd;
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
@@ -26,6 +27,8 @@ use smithay::wayland::compositor::{
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
+use smithay::wayland::input_method::{InputMethodHandler, PopupSurface as PopupSaisie};
+use smithay::wayland::text_input::TextInputActivation;
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::PointerConstraintsHandler;
 use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
@@ -292,6 +295,40 @@ impl SeatHandler for Kinesis {
     fn focus_changed(&mut self, siege: &Seat<Self>, surface: Option<&WlSurface>) {
         let client = surface.and_then(|surface| self.affichage.get_client(surface.id()).ok());
         set_data_device_focus(&self.affichage, siege, client);
+    }
+}
+
+/// The text entry of the seat: what a field opening or closing means.
+impl TextInputActivation for Kinesis {
+    fn activated(&mut self, _: Option<(ContentHint, ContentPurpose)>) {
+        // A field of the focused surface opened: the composition starts over,
+        // nothing of the last one waits anymore.
+        self.saisie.reset();
+    }
+
+    fn deactivated(&mut self) {
+        // The field closed, or the client let it go.
+        self.saisie.reset();
+    }
+}
+
+/// The input methods, like fcitx5: what their candidate windows would do.
+impl InputMethodHandler for Kinesis {
+    fn new_popup(&mut self, surface: PopupSaisie) {
+        // The candidate window is kept, but has no place in the scene of the
+        // view yet: it stays invisible until the rendering learns its kind.
+        self.popups_saisie.push(surface);
+    }
+
+    fn dismiss_popup(&mut self, surface: PopupSaisie) {
+        self.popups_saisie.retain(|posee| *posee != surface);
+    }
+
+    fn popup_repositioned(&mut self, _: PopupSaisie) {}
+
+    fn parent_geometry(&self, _: &WlSurface) -> Rectangle<i32, Logical> {
+        // Where the popup would stand, beside the focused field.
+        Rectangle::default()
     }
 }
 

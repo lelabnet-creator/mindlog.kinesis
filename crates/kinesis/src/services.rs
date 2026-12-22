@@ -14,13 +14,14 @@ use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_se
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::IsAlive;
+use smithay::utils::{IsAlive, SERIAL_COUNTER};
 use smithay::wayland::compositor::get_parent;
 use smithay::wayland::foreign_toplevel_list::{
     ForeignToplevelListHandler, ForeignToplevelListState,
 };
 use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
+use smithay::wayland::input_method::InputMethodSeat;
 use smithay::wayland::selection::wlr_data_control::{DataControlHandler, DataControlState};
 use smithay::wayland::session_lock::{
     LockSurface, LockSurfaceConfigure, SessionLockHandler, SessionLockManagerState, SessionLocker,
@@ -244,7 +245,31 @@ impl VirtualKeyboardHandler for Kinesis {
             InputEvent::Keyboard { event } => {
                 let temps = event.time();
                 self.note_activity();
-                self.press_key(event.key_code(), event.state(), temps);
+                // The keys an input method forwards come back through its own
+                // virtual keyboard: they reach the focused surface directly,
+                // without falling into its grab again, and without playing
+                // the shortcuts a second time.
+                let de_la_prise = self.siege.input_method().keyboard_grab_client();
+                let forwarded = event
+                    .device()
+                    .client()
+                    .zip(de_la_prise)
+                    .is_some_and(|(appareil, prise)| appareil == prise);
+                if forwarded {
+                    let Some(clavier) = self.siege.get_keyboard() else {
+                        return;
+                    };
+                    clavier.input_forward_bypassing_grab(
+                        self,
+                        event.key_code(),
+                        event.state(),
+                        SERIAL_COUNTER.next_serial(),
+                        temps,
+                        true,
+                    );
+                } else {
+                    self.press_key(event.key_code(), event.state(), temps);
+                }
             }
             autre => {
                 eprintln!("DEBUG clavier virtuel : autre événement {autre:?}");

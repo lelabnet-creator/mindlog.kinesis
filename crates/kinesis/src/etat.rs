@@ -34,6 +34,7 @@ use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignTopl
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
+use smithay::wayland::input_method::InputMethodManagerState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::wlr_data_control::DataControlState;
@@ -43,6 +44,7 @@ use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
+use smithay::wayland::text_input::{TextInputManagerState, TextInputSeat};
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::virtual_pointer::VirtualPointerManagerState;
@@ -61,6 +63,7 @@ use crate::raccourcis::{Modificateurs, Touche};
 use crate::reglages::Reglages;
 use crate::regles::Effet;
 use crate::rendu::Fond;
+use crate::saisie::Saisie;
 use crate::session::Acces as AccesSession;
 use crate::surface::Surface;
 
@@ -200,6 +203,11 @@ pub struct Kinesis {
     pub sieges: SeatState<Self>,
     pub siege: Seat<Self>,
     pub presse_papiers: DataDeviceState,
+    /// The text entry: the compose table of the keyboard, and the keys it
+    /// ate while a field of the focused surface was enabled.
+    pub saisie: Saisie,
+    /// The candidate windows of the input methods, kept but not drawn yet.
+    pub popups_saisie: Vec<smithay::wayland::input_method::PopupSurface>,
 
     // The desktop services.
     /// Idleness: when nothing moves anymore, it says so.
@@ -266,6 +274,10 @@ pub struct Kinesis {
     _curseurs: CursorShapeManagerState,
     _vues: ViewporterState,
     _echelles: FractionalScaleManagerState,
+    /// The text fields the clients declare (`zwp_text_input_manager_v3`).
+    _entree_texte: TextInputManagerState,
+    /// The input methods that may connect (`zwp_input_method_manager_v2`).
+    _methodes_saisie: InputMethodManagerState,
 }
 
 impl Kinesis {
@@ -306,6 +318,10 @@ impl Kinesis {
             .add_keyboard(XkbConfig::default(), 400, 30)
             .context("clavier")?;
         siege.add_pointer();
+        // Kinesis is the input method of the seat until a real one connects:
+        // without it, the text-input requests of the clients would be thrown
+        // away before any field could open.
+        siege.text_input().set_compositor_input_method(true);
 
         let mut espace = Space::default();
         espace.map_output(&sortie_principale.poignee, (0, 0));
@@ -330,6 +346,10 @@ impl Kinesis {
         // The capture protocols: their globals live with us; the wlr one is
         // laid down beside the others in `main`.
         let captures = crate::capture::Captures::new(&poignee);
+        // The text entry: the fields of the clients, and the methods that
+        // write into them.
+        let entree_texte = TextInputManagerState::new::<Self>(&poignee);
+        let methodes_saisie = InputMethodManagerState::new::<Self, _>(&poignee, |_| true);
 
         let mut mut_kinesis = Self {
             demarrage: Instant::now(),
@@ -392,6 +412,8 @@ impl Kinesis {
             sieges,
             siege,
             presse_papiers: DataDeviceState::new::<Self>(&poignee),
+            saisie: Saisie::new(),
+            popups_saisie: Vec::new(),
             repos,
             inhibiteurs: HashSet::new(),
             verrou,
@@ -425,6 +447,8 @@ impl Kinesis {
             _curseurs: CursorShapeManagerState::new::<Self>(&poignee),
             _vues: ViewporterState::new::<Self>(&poignee),
             _echelles: FractionalScaleManagerState::new::<Self>(&poignee),
+            _entree_texte: entree_texte,
+            _methodes_saisie: methodes_saisie,
             affichage: poignee,
         };
         // The screens asked for at startup, beside the first one.

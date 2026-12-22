@@ -18,6 +18,7 @@ use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::input_method::InputMethodSeat;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer};
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
@@ -851,9 +852,13 @@ impl Kinesis {
             })
         };
         if let Some(clavier) = self.siege.get_keyboard()
-            && !clavier.is_grabbed()
+            && (!clavier.is_grabbed() || self.siege.input_method().keyboard_grabbed())
             && clavier.current_focus() != surface
         {
+            // Under the grab of an input method, the focus still moves: the
+            // method must know where the keys are meant for, or it would
+            // write into a window that lost the keyboard. Its grab forwards
+            // the change. The grabs of the menus keep theirs.
             clavier.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         }
     }

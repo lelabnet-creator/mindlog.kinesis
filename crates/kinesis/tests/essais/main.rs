@@ -20,5 +20,6 @@ mod protocoles;
 mod raccourcis;
 mod rangement;
 mod regles;
+mod saisie;
 mod stockage;
 mod verification;

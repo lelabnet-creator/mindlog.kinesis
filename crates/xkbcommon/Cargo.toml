@@ -13,7 +13,8 @@ default = ["wayland"]
 wayland = []
 
 [dependencies]
-kbvm = { version = "0.2", default-features = false }
+# `compose` : la table de composition, où les touches mortes composent.
+kbvm = { version = "0.2", default-features = false, features = ["compose"] }
 xkeysym = "0.2"
 
 [dev-dependencies]

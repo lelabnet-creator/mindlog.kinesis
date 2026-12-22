@@ -5,12 +5,14 @@
 //! dispositions, `etat` suit les touches. Les noms publics sont donc ceux de
 //! la crate d'origine.
 
+mod composition;
 mod disposition;
 mod etat;
 
 pub mod xkb {
     pub use xkeysym::{KeyCode as Keycode, Keysym};
 
+    pub use crate::composition::{ComposeFeed, ComposeState, ComposeTable};
     pub use crate::disposition::{Context, Keymap};
     pub use crate::etat::{KeyDirection, State};
 
