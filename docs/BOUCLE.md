@@ -13,6 +13,12 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Reprise
 
+**Reprise pour un autre agent (lue en premier)** — état au 2026-12-22, branche `lot-4`, dernier commit `def2b08` (FEN-3) :
+1. **Un agent travaille EN CE MOMENT sur REN-1** (décor : réglages `decoration`/`animation`, arrondis, opacité, ombres, courbes, flou, comparaison d'images à l'oracle). L'arbre porte son travail NON committé (`git status` : rendu/reglages/hl + shaders + essais) : ne commite pas ces fichiers au hasard — attends son rapport, vérifie la porte, puis commite « ticket = commit » comme les autres. Si l'agent est perdu (session coupée), relance-le : le prompt complet de REN-1 est dans l'historique de la session ; en résumé — réglages `decoration`/`animation` vivants, arrondis/opacité/ombres/courbes au rendu, flou par passe derrière les fenêtres transparentes (déléguable en écart), comparaison d'IMAGES contre l'oracle avec une config de test dédiée.
+2. **La boucle** : ticket suivant dans la file ci-dessous (RAN-2, PRO-3, SEC-2, AFF-5, ENT-3, REN-2, AFF-6, A11Y-1, PAR-1 — PAR-1 ferme le lot). Un ticket = un agent → ma vérification → porte verte → BOUCLE/Plane → commit.
+3. **Un bac de DÉMO tourne** depuis le worktree `$TMPDIR/demo-lot3` (commit `7ba7844`, pour montrer à l'utilisateur le lot 3) avec hyprdesk dedans — le laisser vivre ou le fermer (`pkill -x kinesis ; pkill -x hyprdesk ; git worktree remove $TMPDIR/demo-lot3`). Ne le confonds pas avec les bacs d'essai.
+4. **Fils parallèles flakés sous charge** (connus au journal) : le test de durée Lua, les duels oracle, les VM QEMU en parallèle — verts en isolement et à `--test-threads=2`, la porte les met déjà à part.
+
 **Le lot 3 est clos et le lot 4 est ouvert** (le 2026-12-22, par zcode, en autonomie complète — l'utilisateur n'est plus devant l'écran, tout se décide et se note au journal). Le lot 3 : douze tickets faits sur `lot-3`, chacun committé avec sa porte verte (OBS-1, AFF-1 à 4, ENT-1/2, IPC-4, PRO-2, SEC-1, SÛR-1, X11-1). Restent écrits pour l'utilisateur : les verdicts NVIDIA réels (console physique), Steam/Java, l'exception purity de Xwayland (QUA-6), les notes amont P6. Le lot 4 : onze tickets dans Plane, file ci-dessous, même boucle.
 
 - **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp` — `cargo install` aussi (il prend un dossier dans `TMPDIR`).
