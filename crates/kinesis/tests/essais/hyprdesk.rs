@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use crate::banc::{Banc, Image, wait_for};
+use crate::banc::{Banc, Image, hyprctl_binaire, wait_for};
 
 /// The hyprdesk binary built by the neighboring project.
 fn binary() -> Option<PathBuf> {
@@ -28,6 +28,9 @@ struct Seance {
     banc: Banc,
     hypr: PathBuf,
     hyprdesk: Option<Child>,
+    /// The folder hyprdesk's PATH is made of: our `hyprctl` alone, without
+    /// the one of Hyprland.
+    bin: PathBuf,
 }
 
 impl Seance {
@@ -47,10 +50,14 @@ impl Seance {
         for dossier in ["hyprdesk", "state/hyprdesk"] {
             std::fs::create_dir_all(banc.dossier.join(dossier)).unwrap();
         }
+        let bin = banc.dossier.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::os::unix::fs::symlink(hyprctl_binaire(), bin.join("hyprctl")).unwrap();
         Self {
             banc,
             hypr,
             hyprdesk: None,
+            bin,
         }
     }
 
@@ -59,6 +66,7 @@ impl Seance {
             return;
         };
         let hypr = self.hypr.clone();
+        let bin = self.bin.clone();
         let enfant = Command::new(&binaire)
             .arg("daemon")
             .env("XDG_RUNTIME_DIR", &self.banc.dossier)
@@ -70,12 +78,28 @@ impl Seance {
             .env("XDG_CONFIG_HOME", hypr)
             .env("XDG_DATA_HOME", self.banc.dossier.join("donnees"))
             .env("XDG_STATE_HOME", self.banc.dossier.join("etat"))
+            .env("PATH", bin)
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .env_remove("DISPLAY")
             .stdin(std::process::Stdio::null())
             .spawn()
             .unwrap();
         self.hyprdesk = Some(enfant);
+    }
+
+    /// The criterion of IPC-4: in this PATH, the only `hyprctl` is ours, the
+    /// one of Hyprland is nowhere.
+    fn assert_our_hyprctl_alone_in_the_path(&self) {
+        let trouve = Command::new("/usr/bin/which")
+            .arg("hyprctl")
+            .env("PATH", &self.bin)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&trouve.stdout).trim(),
+            self.bin.join("hyprctl").to_string_lossy(),
+            "hyprctl dans le PATH de hyprdesk"
+        );
     }
 
     /// The number of layers hyprdesk has mapped, read by `hyprctl layers`.
@@ -117,7 +141,9 @@ impl Drop for Seance {
 }
 
 /// hyprdesk's bar draws itself at the top of the bench's view, and stays
-/// there: its buffers arrive, over the windows as at Hyprland's.
+/// there: its buffers arrive, over the windows as at Hyprland's. The
+/// criterion of IPC-4 holds at the same time: in hyprdesk's PATH, the only
+/// `hyprctl` is Kinesis's one, and hyprdesk runs whole with it.
 #[test]
 fn the_hyprdesk_bar_draws() {
     let Some(_) = binary() else {
@@ -141,6 +167,8 @@ fn the_hyprdesk_bar_draws() {
     };
     let avant = bande(&seance.banc.capture());
     seance.start_hyprdesk();
+    // In the PATH hyprdesk received, the only hyprctl is ours.
+    seance.assert_our_hyprctl_alone_in_the_path();
     let Some(hyprdesk) = seance.hyprdesk.as_mut() else {
         return;
     };

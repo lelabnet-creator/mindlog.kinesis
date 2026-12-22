@@ -9,6 +9,7 @@ mod doctor;
 mod espace;
 mod evenements;
 mod hyprctl;
+mod hyprctlbinaire;
 mod hyprdesk;
 mod moniteurs;
 mod navigation;

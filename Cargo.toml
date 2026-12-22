@@ -5,14 +5,15 @@
 #   kinesis-ipc     le protocole de pilotage (socket Unix, une ligne JSON par message)
 #   kinesis-config  la configuration en Lua
 #   kinesis         le compositeur : protocoles, rendu, entrées
+#   hyprctl         le client en ligne de commande, aux sous-commandes de celui d'Hyprland
 #   xtask           l'outillage : `cargo xtask sandbox | msg | purity`
 #
-# kinesis-hypr (compatibilité Hyprland) naîtra avec sa première preuve : pas de
+# hyprctl, la compatibilité Hyprland, est né avec sa première preuve : pas de
 # crate vide.
 
 [workspace]
 resolver = "3"
-members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-amorce", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis-config", "crates/kinesis", "crates/xkbcommon", "crates/xtask"]
+members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-amorce", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis-config", "crates/kinesis", "crates/hyprctl", "crates/xkbcommon", "crates/xtask"]
 # Du code tiers recopié : ni nos règles de style, ni nos essais.
 exclude = ["crates/luna-core"]
 default-members = ["crates/kinesis"]

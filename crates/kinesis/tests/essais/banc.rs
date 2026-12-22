@@ -13,6 +13,20 @@ use kinesis_ipc::{Demande, Etat, Fenetre as EtatDeFenetre, Reponse};
 /// The size of the view during the tests.
 pub const VUE: (i32, i32) = (1280, 800);
 
+/// The `hyprctl` binary of the workspace, built if `cargo test` alone has
+/// not built it: it never comes from Hyprland.
+pub fn hyprctl_binaire() -> PathBuf {
+    let binaire = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/hyprctl");
+    if !binaire.exists() {
+        let statut = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+            .args(["build", "-p", "hyprctl"])
+            .status()
+            .unwrap();
+        assert!(statut.success(), "hyprctl n'a pas pu être construit");
+    }
+    binaire
+}
+
 static RANG: AtomicU32 = AtomicU32::new(0);
 
 /// A Kinesis launched for one test, stopped and wiped out at the end.

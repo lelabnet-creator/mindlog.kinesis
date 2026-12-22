@@ -5,7 +5,7 @@ Tout code repris d'un autre projet est listé ici, avec sa licence.
 | Projet | Licence | Ce que Kinesis en reprend |
 |---|---|---|
 | [Smithay](https://github.com/Smithay/smithay) | MIT | Dépendance. `crates/kinesis/src/{etat,entrees,protocoles}.rs` suivent la structure de son exemple `smallvil`, et `sortie.rs` la mise en place de `dmabuf` de `anvil`. Copyright (c) 2017 Victor Berger et Victoria Brekenfeld. |
-| [Hyprland](https://github.com/hyprwm/Hyprland) | BSD-3-Clause | `crates/kinesis-config/src/noms.txt` : les noms de l'API `hl.*`, tirés de `hl.meta.lua` (0.57.2). `crates/kinesis-core/src/{tuiles/,voisinage.rs,ecran.rs}` : les règles de placement, réécrites en Rust d'après ses rangements `dwindle` et `master`, sa recherche de fenêtre voisine et ses états. Copyright (c) 2022-2025, vaxerski. |
+| [Hyprland](https://github.com/hyprwm/Hyprland) | BSD-3-Clause | `crates/kinesis-config/src/noms.txt` : les noms de l'API `hl.*`, tirés de `hl.meta.lua` (0.57.2). `crates/kinesis-core/src/{tuiles/,voisinage.rs,ecran.rs}` : les règles de placement, réécrites en Rust d'après ses rangements `dwindle` et `master`, sa recherche de fenêtre voisine et ses états. `crates/hyprctl/src/main.rs` : les textes d'aide (`usage`) de son client `hyprctl` (0.57.2), repris tels quels — ils font partie du contrat. Copyright (c) 2022-2025, vaxerski. |
 | frost (mindlog) | GPL-3.0-or-later | `crates/xtask/src/purity`, l'outil qui vérifie l'absence de C. |
 
 ## Idées, sans code

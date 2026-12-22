@@ -1,0 +1,11 @@
+[package]
+name = "hyprctl"
+description = "Le client en ligne de commande de Kinesis, aux sous-commandes de celui d'Hyprland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
