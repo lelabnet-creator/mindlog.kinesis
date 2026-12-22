@@ -249,8 +249,10 @@ impl Kinesis {
     /// The mice then the keyboards. In a window, there are only those the
     /// host lends us.
     pub fn describe_devices(&self) -> (Vec<String>, Vec<FicheClavier>) {
-        let (claviers, souris): (Vec<_>, Vec<_>) =
-            self.peripheriques.iter().partition(|p| p.clavier);
+        let (claviers, souris): (Vec<_>, Vec<_>) = self
+            .peripheriques
+            .iter()
+            .partition(|p| p.espece == crate::peripheriques::Espece::Clavier);
         let noms = |de: Vec<&crate::peripheriques::Branche>, defaut: &str| {
             if de.is_empty() {
                 return vec![defaut.to_owned()];

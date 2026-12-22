@@ -648,6 +648,40 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         Passage::Logique,
     ),
     ("input.follow_mouse", "souris.suivre", Passage::Suivi),
+    (
+        "input.natural_scroll",
+        "souris.molette_naturelle",
+        Passage::Logique,
+    ),
+    ("input.sensitivity", "souris.sensibilite", Passage::Tel),
+    (
+        "input.scroll_factor",
+        "souris.facteur_molette",
+        Passage::Tel,
+    ),
+    ("input.left_handed", "souris.main_gauche", Passage::Logique),
+    ("input.accel_profile", "souris.acceleration", Passage::Tel),
+    (
+        "input.touchpad.natural_scroll",
+        "pave.molette_naturelle",
+        Passage::Logique,
+    ),
+    (
+        "input.touchpad.scroll_factor",
+        "pave.facteur_molette",
+        Passage::Tel,
+    ),
+    ("input.touchpad.tap_to_click", "pave.tap", Passage::Logique),
+    (
+        "input.touchpad.flip_x",
+        "pave.axe_x_inverse",
+        Passage::Logique,
+    ),
+    (
+        "input.touchpad.flip_y",
+        "pave.axe_y_inverse",
+        Passage::Logique,
+    ),
 ];
 
 /// What has no object: Kinesis has neither logo, nor news to announce, nor
@@ -749,6 +783,116 @@ pub fn reverse_setting(cle: &str, valeur: &Valeur) -> Valeur {
 /// The value of a key of `hl.config`, if Kinesis rules it.
 pub fn setting_key(cle: &str) -> Option<&'static str> {
     REGLAGES.iter().find(|(nom, ..)| *nom == cle).map(|r| r.1)
+}
+
+/// What one device of `hl.device` asks, translated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RegleAppareil {
+    /// Without capital nor space, the way Hyprland writes the names, and the
+    /// way the evdev names are normalized for it.
+    pub nom: String,
+    pub disposition: Option<String>,
+    pub variante: Option<String>,
+    pub modele: Option<String>,
+    pub regles: Option<String>,
+    pub options: Option<String>,
+    /// Repetitions per second of a held key, and the time before the first.
+    pub cadence: Option<u16>,
+    pub delai: Option<u16>,
+    pub verr_num: Option<bool>,
+    pub molette_naturelle: Option<bool>,
+    /// The speed of the pointer, from -1 to 1.
+    pub sensibilite: Option<f64>,
+    pub facteur_molette: Option<f64>,
+    pub main_gauche: Option<bool>,
+    pub axe_x_inverse: Option<bool>,
+    pub axe_y_inverse: Option<bool>,
+    /// A brief contact of one to three fingers clicks.
+    pub tap: Option<bool>,
+    pub acceleration: Option<String>,
+    /// False, the device stays unread.
+    pub active: Option<bool>,
+    /// False, its keys play no shortcut of Kinesis.
+    pub raccourcis: Option<bool>,
+    /// What Hyprland accepts here and no raw evdev reading can do, for the
+    /// configuration to tell.
+    pub sans_effet: Vec<String>,
+}
+
+/// The fields of `hl.device` Kinesis applies.
+const CHAMPS_FAITS: &[&str] = &[
+    "name",
+    "kb_layout",
+    "kb_variant",
+    "kb_model",
+    "kb_rules",
+    "kb_options",
+    "repeat_rate",
+    "repeat_delay",
+    "numlock_by_default",
+    "natural_scroll",
+    "sensitivity",
+    "scroll_factor",
+    "left_handed",
+    "flip_x",
+    "flip_y",
+    "tap_to_click",
+    "accel_profile",
+    "enabled",
+    "keybinds",
+];
+
+/// `hl.device`: the settings of one device. The table has already been
+/// checked against what Hyprland accepts, so what is left is what Kinesis
+/// does of each field.
+pub fn device_for(appel: &Appel) -> Lu<RegleAppareil> {
+    let table = appel.arguments.first().unwrap_or(&Valeur::Rien);
+    let nom = table
+        .field("name")
+        .and_then(Valeur::as_text)
+        .unwrap_or_default()
+        .to_lowercase()
+        .replace(' ', "-");
+    let texte = |champ: &str| {
+        table
+            .field(champ)
+            .and_then(Valeur::as_text)
+            .map(str::to_owned)
+    };
+    let entier = |champ: &str| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        number(table.field(champ)).and_then(|n| {
+            (n.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(&n)).then_some(n as u16)
+        })
+    };
+    Ok(RegleAppareil {
+        nom,
+        disposition: texte("kb_layout"),
+        variante: texte("kb_variant"),
+        modele: texte("kb_model"),
+        regles: texte("kb_rules"),
+        options: texte("kb_options"),
+        cadence: entier("repeat_rate"),
+        delai: entier("repeat_delay"),
+        verr_num: is_true(table, "numlock_by_default"),
+        molette_naturelle: is_true(table, "natural_scroll"),
+        sensibilite: number(table.field("sensitivity")),
+        facteur_molette: number(table.field("scroll_factor")),
+        main_gauche: is_true(table, "left_handed"),
+        axe_x_inverse: is_true(table, "flip_x"),
+        axe_y_inverse: is_true(table, "flip_y"),
+        tap: is_true(table, "tap_to_click"),
+        acceleration: texte("accel_profile"),
+        active: is_true(table, "enabled"),
+        raccourcis: is_true(table, "keybinds"),
+        // What Hyprland would do and the raw reading cannot: told as is,
+        // without stopping the fields that do something.
+        sans_effet: kinesis_config::flat_keys(table)
+            .into_iter()
+            .map(|(cle, _)| cle)
+            .filter(|cle| !CHAMPS_FAITS.contains(&cle.as_str()))
+            .collect(),
+    })
 }
 
 /// A gap, the same on each side.
@@ -875,5 +1019,72 @@ mod tests {
             let connue = kinesis_config::settings().any(|(cle, _)| cle.starts_with(prefixe));
             assert!(connue, "{prefixe}");
         }
+    }
+
+    /// An `hl.device` call: its name normalized the way Hyprland writes the
+    /// evdev names, its fields read, and what Kinesis cannot do is told.
+    #[test]
+    fn les_regles_d_appareil_se_lisent() {
+        let appel = |table: Valeur| Appel {
+            numero: 1,
+            nom: "hl.device".into(),
+            sur: None,
+            arguments: vec![table],
+            fichier: "test.lua".into(),
+            ligne: 1,
+        };
+        let regle = device_for(&appel(Valeur::from_fields([
+            ("name", "QEMU Virtio Keyboard".into()),
+            ("kb_layout", "fr".into()),
+            ("kb_variant", "bepo".into()),
+            ("repeat_rate", 25.into()),
+            ("repeat_delay", 300.into()),
+            ("numlock_by_default", true.into()),
+            ("natural_scroll", true.into()),
+            ("sensitivity", 0.5.into()),
+            ("scroll_factor", 2.0.into()),
+            ("left_handed", true.into()),
+            ("flip_x", true.into()),
+            ("flip_y", false.into()),
+            ("tap_to_click", false.into()),
+            ("accel_profile", "flat".into()),
+            ("enabled", true.into()),
+            ("keybinds", false.into()),
+        ])))
+        .unwrap();
+        assert_eq!(regle.nom, "qemu-virtio-keyboard");
+        assert_eq!(regle.disposition.as_deref(), Some("fr"));
+        assert_eq!(regle.variante.as_deref(), Some("bepo"));
+        assert_eq!(regle.cadence, Some(25));
+        assert_eq!(regle.delai, Some(300));
+        assert_eq!(regle.verr_num, Some(true));
+        assert_eq!(regle.molette_naturelle, Some(true));
+        assert_eq!(regle.sensibilite, Some(0.5));
+        assert_eq!(regle.facteur_molette, Some(2.0));
+        assert_eq!(regle.main_gauche, Some(true));
+        assert_eq!(regle.axe_x_inverse, Some(true));
+        assert_eq!(regle.axe_y_inverse, Some(false));
+        assert_eq!(regle.tap, Some(false));
+        assert_eq!(regle.acceleration.as_deref(), Some("flat"));
+        assert_eq!(regle.active, Some(true));
+        assert_eq!(regle.raccourcis, Some(false));
+        assert!(regle.sans_effet.is_empty(), "{:?}", regle.sans_effet);
+
+        // What Hyprland accepts and the raw reading cannot: told, not
+        // swallowed.
+        let regle = device_for(&appel(Valeur::from_fields([
+            ("name", "at-translated-set-2-keyboard".into()),
+            ("tap_and_drag", true.into()),
+            ("scroll_method", "two-finger".into()),
+            ("output", "eDP-1".into()),
+        ])))
+        .unwrap();
+        assert_eq!(regle.nom, "at-translated-set-2-keyboard");
+        assert_eq!(
+            regle.sans_effet,
+            ["tap_and_drag", "scroll_method", "output"]
+        );
+        assert!(regle.disposition.is_none());
+        assert_eq!(regle.active, None);
     }
 }

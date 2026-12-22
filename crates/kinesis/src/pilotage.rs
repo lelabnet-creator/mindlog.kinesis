@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use kinesis_core::{Case, Plein};
-use kinesis_ipc::{Demande, Etat, EtatFenetre, Fenetre, Reponse};
+use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Fenetre, Reponse};
 use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::desktop::PopupManager;
 use smithay::input::keyboard::Keycode;
@@ -162,7 +162,12 @@ impl Kinesis {
                     KeyState::Released
                 };
                 // XKB numbers keys from 8 up.
-                self.press_key(Keycode::new(code.saturating_add(8)), etat, InputTime::now());
+                self.press_key(
+                    Keycode::new(code.saturating_add(8)),
+                    etat,
+                    InputTime::now(),
+                    true,
+                );
                 Reponse::Fait
             }
             Demande::Souris { x, y, bouton } => {
@@ -229,6 +234,32 @@ impl Kinesis {
                 self.handle_machine_sleep(dort);
                 Reponse::Fait
             }
+            Demande::Recharger => {
+                // Reserved for tests: the very reading a save of the file
+                // drives.
+                self.reload_config();
+                Reponse::Fait
+            }
+            Demande::Appareils => Reponse::Appareils(
+                self.peripheriques
+                    .iter()
+                    .map(|branche| {
+                        let reglages = branche.reglages.lock().expect("verrouillé");
+                        Appareil {
+                            nom: branche.nom.clone(),
+                            espece: match branche.espece {
+                                crate::peripheriques::Espece::Clavier => "clavier".into(),
+                                crate::peripheriques::Espece::Souris => "souris".into(),
+                                crate::peripheriques::Espece::Pave => "pave".into(),
+                            },
+                            disposition: reglages
+                                .clavier
+                                .as_ref()
+                                .map(|clavier| clavier.disposition.clone()),
+                        }
+                    })
+                    .collect(),
+            ),
             Demande::Annuler => match crate::base::undo(self) {
                 Ok(dits) => Reponse::Erreur(format!("annulé : {dits}")),
                 Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),

@@ -186,7 +186,16 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     if let Some(mut acces) = acces {
         kinesis.curseur = Some(curseur::Curseur::new(kinesis.mouse_or_center()));
         kinesis.souris = Some(kinesis.mouse_or_center());
-        kinesis.peripheriques = peripheriques::listen_devices(&boucle.handle(), &mut acces)?;
+        // The watch comes first: a device appearing during the enumeration
+        // is not lost. Its events wait for the loop anyway.
+        peripheriques::watch_inputs(&boucle.handle())?;
+        kinesis.peripheriques = peripheriques::listen_devices(
+            &boucle.handle(),
+            &mut acces,
+            &kinesis.configuration.reglages,
+        )?;
+        // The names are final: the rules of the configuration apply.
+        kinesis.apply_device_settings();
         kinesis.acces = Some(acces);
     }
     pilotage::listen_ipc(&boucle, &kinesis.socket_ipc)?;
@@ -251,6 +260,8 @@ fn send_message(arguments: &[String]) -> Result<()> {
     let mots: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let demande = match mots.as_slice() {
         ["etat"] => Demande::Etat,
+        ["appareils"] => Demande::Appareils,
+        ["recharger"] => Demande::Recharger,
         ["quitter"] => Demande::Quitter,
         ["ecran", colonne, ligne] => Demande::Ecran {
             colonne: colonne.parse()?,
@@ -304,6 +315,9 @@ fn send_message(arguments: &[String]) -> Result<()> {
     match kinesis_ipc::request(Path::new(&socket), &demande)? {
         Reponse::Fait => {}
         Reponse::Etat(etat) => println!("{}", serde_json::to_string_pretty(&etat)?),
+        Reponse::Appareils(appareils) => {
+            println!("{}", serde_json::to_string_pretty(&appareils)?)
+        }
         Reponse::Erreur(erreur) => bail!(erreur),
     }
     Ok(())

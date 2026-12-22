@@ -65,6 +65,18 @@ kinesis.config({
   },
   souris = {
     suivre = false, -- la fenêtre survolée devient active
+    molette_naturelle = false, -- la molette suit le contenu
+    sensibilite = 0.0, -- vitesse du pointeur, de -1 à 1
+    facteur_molette = 1.0, -- ce que fait défiler un cran de molette
+    main_gauche = false, -- les deux boutons principaux échangés
+    acceleration = "", -- ou "flat", "adaptive"
+  },
+  pave = {
+    molette_naturelle = false, -- les doigts traînent la vue
+    facteur_molette = 1.0, -- ce que fait défiler un glissement
+    tap = true, -- une brève pose d'un à trois doigts clique
+    axe_x_inverse = false,
+    axe_y_inverse = false,
   },
 })
 

@@ -18,7 +18,7 @@ use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction, Registr
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
-use crate::hl::{self, Action, Refus};
+use crate::hl::{self, Action, Refus, RegleAppareil};
 use crate::raccourcis::{self, Declencheur, Modificateurs, Options, Raccourci};
 use crate::reglages::Reglages;
 use crate::regles::{self, Attentes, Regles};
@@ -48,6 +48,9 @@ pub struct Configuration {
     pub poses: BTreeMap<String, Valeur>,
     pub regles: Regles,
     pub raccourcis: Vec<Raccourci>,
+    /// What `hl.device` laid down, device by device; the others read the
+    /// global settings.
+    pub appareils: Vec<RegleAppareil>,
     /// The sub-modes, and the one we go to after a shortcut.
     pub sous_modes: HashMap<String, Option<String>>,
     /// The variables of the launched programs.
@@ -306,6 +309,19 @@ impl Configuration {
             "hl.window_rule" => {
                 let attentes = self.regles.add(appel.numero, argument(0))?;
                 self.defer_all(appel, attentes);
+            }
+            "hl.device" => {
+                let mut regle = hl::device_for(appel)?;
+                for champ in &regle.sans_effet {
+                    self.record_notice(
+                        appel,
+                        &format!("hl.device {champ} : sans effet sur ce périphérique"),
+                    );
+                }
+                regle.sans_effet.clear();
+                // The rule of this device replaces the one of before.
+                self.appareils.retain(|ancienne| ancienne.nom != regle.nom);
+                self.appareils.push(regle);
             }
             "hl.workspace_rule" => {
                 let attentes = self.regles.add_screen(appel.numero, argument(0))?;
@@ -907,6 +923,9 @@ impl Kinesis {
         if self.configuration.reglages != *avant {
             self.apply_settings(avant);
         }
+        // The rules of the devices may have moved, or their settings: each
+        // one reads with what its rule says now.
+        self.apply_device_settings();
         if std::mem::take(&mut self.configuration.regles.changees) {
             for lieu in self.configuration.regles.persistent().collect::<Vec<_>>() {
                 let numero = self.screen_number(&lieu);
@@ -990,6 +1009,54 @@ impl Kinesis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rule of `hl.device` is stored device by device, and what the raw
+    /// reading cannot do is told.
+    #[test]
+    fn les_regles_d_appareil_se_posent_et_se_disent() {
+        let mut configuration = Configuration::default();
+        let appel = |table: Valeur| Appel {
+            numero: 1,
+            nom: "hl.device".into(),
+            sur: None,
+            arguments: vec![table],
+            fichier: "t.lua".into(),
+            ligne: 1,
+        };
+        configuration
+            .on_call(&appel(Valeur::from_fields([
+                ("name", "clavier-interne".into()),
+                ("kb_layout", "fr".into()),
+                ("tap_and_drag", true.into()),
+            ])))
+            .unwrap();
+        assert_eq!(configuration.appareils.len(), 1);
+        assert_eq!(configuration.appareils[0].nom, "clavier-interne");
+        assert_eq!(
+            configuration.appareils[0].disposition.as_deref(),
+            Some("fr")
+        );
+        assert!(
+            configuration
+                .avis
+                .iter()
+                .any(|avis| avis.contains("tap_and_drag")),
+            "{:?}",
+            configuration.avis
+        );
+        // The rule of a device replaces the one of before.
+        configuration
+            .on_call(&appel(Valeur::from_fields([
+                ("name", "clavier-interne".into()),
+                ("kb_layout", "de".into()),
+            ])))
+            .unwrap();
+        assert_eq!(configuration.appareils.len(), 1);
+        assert_eq!(
+            configuration.appareils[0].disposition.as_deref(),
+            Some("de")
+        );
+    }
 
     impl Hote for Configuration {
         fn on_call(&mut self, appel: &Appel) -> Result<Valeur, String> {

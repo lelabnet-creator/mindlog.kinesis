@@ -18,6 +18,7 @@ pub struct Reglages {
     pub fond: Fond,
     pub clavier: Clavier,
     pub souris: Souris,
+    pub pave: Pave,
 }
 
 /// The keymap. Empty, a field leaves the choice to XKB.
@@ -40,6 +41,31 @@ pub struct Clavier {
 pub struct Souris {
     /// The hovered window becomes active.
     pub suivre: bool,
+    /// The wheel follows the content: a notch down scrolls up.
+    pub molette_naturelle: bool,
+    /// The speed of the pointer, from -1 (slow) to 1 (fast).
+    pub sensibilite: f64,
+    /// How much a notch of the wheel scrolls, 1 being a notch.
+    pub facteur_molette: f64,
+    /// The two main buttons of the mouse are swapped.
+    pub main_gauche: bool,
+    /// "flat" (what Kinesis does) or "adaptive"; empty, the choice of XKB,
+    /// which is flat as well.
+    pub acceleration: String,
+}
+
+/// The touchpads, before a rule of their own says otherwise.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pave {
+    /// The fingers follow the content: a swipe down scrolls up.
+    pub molette_naturelle: bool,
+    /// How much a swipe across the pad scrolls.
+    pub facteur_molette: f64,
+    /// A brief contact of one to three fingers clicks.
+    pub tap: bool,
+    pub axe_x_inverse: bool,
+    pub axe_y_inverse: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -160,7 +186,35 @@ impl Default for Reglages {
             maitre: ReglesMaitre::default(),
             fond: Fond::default(),
             clavier: Clavier::default(),
-            souris: Souris { suivre: false },
+            souris: Souris::default(),
+            pave: Pave::default(),
+        }
+    }
+}
+
+impl Default for Souris {
+    fn default() -> Self {
+        Self {
+            suivre: false,
+            molette_naturelle: false,
+            sensibilite: 0.0,
+            facteur_molette: 1.0,
+            main_gauche: false,
+            acceleration: String::new(),
+        }
+    }
+}
+
+impl Default for Pave {
+    fn default() -> Self {
+        Self {
+            // Like Hyprland: the finger drags the view (a swipe down scrolls
+            // down), and a brief contact of one to three fingers clicks.
+            molette_naturelle: false,
+            facteur_molette: 1.0,
+            tap: true,
+            axe_x_inverse: false,
+            axe_y_inverse: false,
         }
     }
 }

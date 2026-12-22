@@ -1,12 +1,13 @@
 //! Kinesis in the test virtual machine: sole master of the screen, the
 //! keyboard and the mouse. Keys and the mouse there are the hardware's.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use kinesis_ipc::{Demande, Etat, Reponse};
+use kinesis_ipc::{Appareil, Demande, Etat, Reponse};
 use serde_json::json;
 use xtask::bac::workspace_root;
 use xtask::vm::{Machine, Materiel};
@@ -16,6 +17,14 @@ fn state(machine: &Machine) -> Etat {
     match machine.request(&Demande::Etat).unwrap() {
         Reponse::Etat(etat) => etat,
         autre => panic!("état attendu, reçu {autre:?}"),
+    }
+}
+
+/// Asks the machine for the devices it reads.
+fn appareils(machine: &Machine) -> Vec<Appareil> {
+    match machine.request(&Demande::Appareils).unwrap() {
+        Reponse::Appareils(appareils) => appareils,
+        autre => panic!("appareils attendus, reçu {autre:?}"),
     }
 }
 
@@ -79,13 +88,18 @@ fn mismatches(machine: &Machine) -> usize {
 /// Types a word on the machine's keyboard.
 fn type_text(machine: &Machine, texte: &str) {
     for lettre in texte.chars() {
-        let nom = match lettre {
-            ' ' => "spc".into(),
-            '/' => "slash".into(),
-            '\n' => "ret".into(),
-            autre => autre.to_string(),
+        let (nom, maj) = match lettre {
+            ' ' => ("spc".to_owned(), false),
+            '/' => ("slash".to_owned(), false),
+            '\n' => ("ret".to_owned(), false),
+            '>' => ("dot".to_owned(), true),
+            lettre if lettre.is_ascii_alphanumeric() => (lettre.to_string(), false),
+            autre => panic!("caractère non prévu : {autre}"),
         };
         for enfoncee in [true, false] {
+            if maj {
+                machine.press_key("shift", enfoncee).unwrap();
+            }
             machine.press_key(&nom, enfoncee).unwrap();
         }
     }
@@ -492,4 +506,192 @@ fn an_output_at_rest_sleeps_and_a_key_wakes_it() {
         dit("écran réveillé") == 2
     });
     assert_eq!(mismatches(&machine), 0);
+}
+
+/// Ends the line the shell is reading: the file of `cat` is complete.
+fn fin_de_fichier(machine: &Machine) {
+    for enfoncee in [true, false] {
+        machine.press_key("ctrl", enfoncee).unwrap();
+        machine.press_key("d", enfoncee).unwrap();
+    }
+}
+
+/// A device plugged in at hot receives its settings, and one unplugged
+/// leaves nothing behind: no ghost key, no device gone astray.
+///
+/// QEMU plugs a second keyboard and a second tablet in the guest at hot
+/// (`device_add` on a PCIe root port), the way a user does with a USB
+/// device. The hot keyboard has its own layout (`hl.device`): the same key
+/// says `q` on it and `a` on the global one, read back in the file the
+/// shell wrote. The hot tablet drives the cursor, and the hovered window
+/// becomes active, as the settings say. Then everything is unplugged: the
+/// devices come back to what they were, and a key held on the hot keyboard
+/// as it goes does not stay stuck.
+///
+/// QEMU hands the untargeted events of the machine to the input device
+/// plugged in last: once the hot keyboard is in, they type on it, and when
+/// it goes they come back to the first one. The test rides that: each
+/// keyboard is typed on by plugging it, or by unplugging the other. For
+/// the pointer, the same routing says the hot tablet — the cursor follows
+/// it, and the hovered window becomes active.
+#[test]
+fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+    let de = |machine: &Machine| {
+        appareils(machine)
+            .into_iter()
+            .map(|a| a.nom)
+            .collect::<HashSet<_>>()
+    };
+
+    // The terminal first: the shell answers, the typing flows, and the
+    // seat reads the global layout. The line of `cat` opens here: it will
+    // collect what both keyboards type.
+    open_terminal(&machine);
+    type_text(&machine, "cat > /echange/frappe\n");
+    std::thread::sleep(Duration::from_millis(200));
+
+    // The devices the machine holds already: its keyboard and its tablet,
+    // beside the ones the host lends the guest.
+    let au_depart = de(&machine);
+    let souris_au_depart = appareils(&machine)
+        .iter()
+        .filter(|a| a.espece == "souris")
+        .count();
+    assert!(au_depart.len() >= 2, "{:?}", appareils(&machine));
+    assert!(
+        appareils(&machine).iter().any(|a| a.espece == "clavier") && souris_au_depart >= 1,
+        "{:?}",
+        appareils(&machine)
+    );
+
+    // A keyboard appears at hot: it is read at once, without anything to
+    // relaunch.
+    machine
+        .plug_device("virtio-keyboard-pci", "clavier-chaud", "port-clavier")
+        .unwrap();
+    let nouveaux = || {
+        de(&machine)
+            .difference(&au_depart)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    wait_for(&machine, "le clavier branché à chaud", || {
+        !nouveaux().is_empty()
+    });
+    let nom_chaud = nouveaux().first().unwrap().clone();
+    assert!(
+        appareils(&machine)
+            .iter()
+            .any(|a| a.nom == nom_chaud && a.espece == "clavier"),
+        "{:?}",
+        appareils(&machine)
+    );
+
+    // Its rule lands in the configuration, and reaches it without a
+    // relaunch: a French keymap, where the key of `a` says `q`.
+    let mut configuration = fs::read_to_string(machine.exchange().join("kinesis.lua")).unwrap();
+    configuration.push_str(&format!(
+        "\n-- L'essai : le clavier branché à chaud parle français, la souris suit le survol.\n\
+         kinesis.config({{ souris = {{ suivre = true }} }})\n\
+         hl.device({{ name = \"{nom_chaud}\", kb_layout = \"fr\" }})\n"
+    ));
+    fs::write(machine.exchange().join("kinesis.lua"), configuration).unwrap();
+    machine.request(&Demande::Recharger).unwrap();
+    wait_for(&machine, "la disposition du clavier à chaud", || {
+        appareils(&machine)
+            .iter()
+            .any(|a| a.nom == nom_chaud && a.disposition.as_deref() == Some("fr"))
+    });
+
+    // A key on the hot keyboard, whose layout is French: the shell reads
+    // `q`.
+    type_text(&machine, "a");
+    std::thread::sleep(Duration::from_millis(200));
+
+    // A key held on the hot keyboard as it is unplugged must not stay
+    // stuck: the shift it holds dies with it. The typing of the machine
+    // comes back to the first keyboard, whose layout is the global one,
+    // and its `a` says `a` alone: no ghost key rides with it.
+    machine.press_key("shift", true).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    machine.unplug_device("clavier-chaud").unwrap();
+    wait_for(&machine, "le clavier débranché", || {
+        de(&machine) == au_depart
+    });
+    type_text(&machine, "a");
+    std::thread::sleep(Duration::from_millis(200));
+    fin_de_fichier(&machine);
+    wait_for(&machine, "la frappe des deux claviers", || {
+        machine.exchange().join("frappe").exists()
+    });
+    let frappe = fs::read_to_string(machine.exchange().join("frappe")).unwrap();
+    assert_eq!(
+        frappe, "qa",
+        "chaque clavier devrait écrire selon sa disposition, sans touche fantôme"
+    );
+
+    // The keyboard comes back: its rule reaches it at its very plug,
+    // without a reload.
+    machine
+        .plug_device("virtio-keyboard-pci", "clavier-chaud", "port-clavier")
+        .unwrap();
+    wait_for(&machine, "le clavier à chaud de retour", || {
+        appareils(&machine).iter().any(|a| a.nom == nom_chaud)
+    });
+    wait_for(&machine, "sa disposition à sa venue", || {
+        appareils(&machine)
+            .iter()
+            .any(|a| a.nom == nom_chaud && a.disposition.as_deref() == Some("fr"))
+    });
+    machine.unplug_device("clavier-chaud").unwrap();
+    wait_for(&machine, "le clavier débranché encore", || {
+        appareils(&machine).iter().all(|a| a.nom != nom_chaud)
+    });
+
+    // A tablet appears at hot, last: the machine hands its input to the
+    // device it plugged in last, and the pointer of the tablet moves the
+    // cursor — the hovered window becomes active, as the settings say.
+    machine
+        .plug_device("virtio-tablet-pci", "souris-chaude", "port-souris")
+        .unwrap();
+    let second_terminal = "kitty --config NONE -o cursor_blink_interval=0";
+    let second_terminal = second_terminal.split(' ').map(str::to_owned).collect();
+    machine.request(&Demande::Lancer(second_terminal)).unwrap();
+    wait_for(&machine, "le second terminal", || {
+        state(&machine).fenetres.len() == 2
+    });
+    wait_for(&machine, "la souris à chaud", || {
+        appareils(&machine)
+            .iter()
+            .filter(|a| a.espece == "souris")
+            .count()
+            == souris_au_depart + 1
+    });
+    let l_autre = state(&machine)
+        .fenetres
+        .iter()
+        .find(|f| !f.active)
+        .unwrap()
+        .clone();
+    let centre = (
+        f64::from(l_autre.position.0 + l_autre.taille.0 / 2) / 1280.0,
+        f64::from(l_autre.position.1 + l_autre.taille.1 / 2) / 800.0,
+    );
+    machine.move_mouse(centre.0, centre.1).unwrap();
+    wait_for(&machine, "la fenêtre survolée devient active", || {
+        state(&machine)
+            .fenetres
+            .iter()
+            .any(|f| f.active && f.position == l_autre.position)
+    });
+
+    // The tablet goes back out: the machine holds what it held at first.
+    machine.unplug_device("souris-chaude").unwrap();
+    wait_for(&machine, "la souris débranchée", || {
+        de(&machine) == au_depart
+    });
+    assert_eq!(appareils(&machine).len(), au_depart.len());
 }

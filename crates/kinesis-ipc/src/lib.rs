@@ -79,6 +79,12 @@ pub enum Demande {
     /// tells, the machine about to sleep (true) or just woken up (false).
     /// It runs the very handler the signal drives.
     Sommeil { dort: bool },
+    /// Reserved for tests: reads the configuration again, as a save of its
+    /// file does.
+    Recharger,
+    /// Lists the input devices Kinesis reads: their name, their kind, and
+    /// the keymap a keyboard puts on the seat.
+    Appareils,
     /// Stops the compositor.
     Quitter,
 }
@@ -89,7 +95,20 @@ pub enum Demande {
 pub enum Reponse {
     Fait,
     Etat(Etat),
+    /// The input devices, and what each one reads with.
+    Appareils(Vec<Appareil>),
     Erreur(String),
+}
+
+/// An input device Kinesis reads, and what it reads with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Appareil {
+    /// Without capital nor space, the way Hyprland writes it.
+    pub nom: String,
+    /// "clavier", "souris" or "pave".
+    pub espece: String,
+    /// The keymap a keyboard puts on the seat; none, the global one.
+    pub disposition: Option<String>,
 }
 
 /// The state of the compositor at the time of the request.

@@ -274,7 +274,7 @@ impl VirtualKeyboardHandler for Kinesis {
                         true,
                     );
                 } else {
-                    self.press_key(event.key_code(), event.state(), temps);
+                    self.press_key(event.key_code(), event.state(), temps, true);
                 }
             }
             autre => {

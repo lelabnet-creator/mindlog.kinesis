@@ -38,15 +38,16 @@ impl Kinesis {
         // XKB numbers keys from 8 up.
         let code = |touche: &u32| Keycode::new(touche.saturating_add(8));
         for touche in touches {
-            self.press_key(code(touche), KeyState::Pressed, temps);
+            self.press_key(code(touche), KeyState::Pressed, temps, true);
         }
         for touche in touches.iter().rev() {
-            self.press_key(code(touche), KeyState::Released, temps);
+            self.press_key(code(touche), KeyState::Released, temps, true);
         }
     }
 
-    /// A key moves.
-    pub fn press_key(&mut self, code: Keycode, etat: KeyState, temps: InputTime) {
+    /// A key moves. It plays the shortcuts of Kinesis only when its device
+    /// allows it.
+    pub fn press_key(&mut self, code: Keycode, etat: KeyState, temps: InputTime, raccourcis: bool) {
         self.note_activity();
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
@@ -73,6 +74,10 @@ impl Kinesis {
             // While locked, the keys go to the lock client alone (its
             // surface, when it lives): no shortcut of Kinesis may act,
             // whatever the state of the lock's client.
+            false
+        } else if !raccourcis {
+            // This device plays no shortcut: its keys reach the client
+            // alone.
             false
         } else {
             let touche = Touche::Clavier {
@@ -268,13 +273,30 @@ impl Kinesis {
         }
     }
 
+    /// A device with a keymap of its own speaks: the seat follows it, so
+    /// the keys say the same to the clients as to the shortcuts. None, the
+    /// keymap of the settings comes back.
+    pub fn use_keyboard(&mut self, clavier: &Option<Clavier>) {
+        let global = self.configuration.reglages.clavier.clone();
+        let voulu = clavier.clone().unwrap_or(global);
+        if voulu != self.clavier_en_place {
+            self.poser_clavier(&voulu);
+        }
+    }
+
     /// Gives the keyboard the keymap of the settings. If it is wrong, it keeps
     /// its own.
-    pub fn set_keyboard(&mut self, avant: &Clavier) {
+    pub fn set_keyboard(&mut self) {
+        let voulu = self.configuration.reglages.clavier.clone();
+        self.poser_clavier(&voulu);
+    }
+
+    /// Puts this keymap on the seat, if it is not the one in place. A
+    /// wrong one is announced, and the seat keeps the keymap it had.
+    fn poser_clavier(&mut self, voulu: &Clavier) {
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
-        let voulu = self.configuration.reglages.clavier.clone();
         clavier.change_repeat_info(voulu.cadence.into(), voulu.delai.into());
         let disposition = |c: &Clavier| {
             let Clavier {
@@ -287,7 +309,7 @@ impl Kinesis {
             } = c.clone();
             [disposition, variante, modele, options, regles]
         };
-        if disposition(&voulu) != disposition(avant) {
+        if disposition(voulu) != disposition(&self.clavier_en_place) {
             let configuration = XkbConfig {
                 rules: &voulu.regles,
                 model: &voulu.modele,
@@ -296,15 +318,16 @@ impl Kinesis {
                 options: (!voulu.options.is_empty()).then(|| voulu.options.clone()),
             };
             if clavier.set_xkb_config(self, configuration).is_err() {
-                let nom = [voulu.disposition, voulu.variante].join(" ");
+                let nom = [voulu.disposition.clone(), voulu.variante.clone()].join(" ");
                 self.announce_fault(Some(format!("disposition de clavier inconnue : {nom}")));
             }
         }
-        if voulu.verr_num && !avant.verr_num {
+        if voulu.verr_num && !self.clavier_en_place.verr_num {
             let mut etat = clavier.modifier_state();
             etat.num_lock = true;
             clavier.set_modifier_state(etat);
         }
+        self.clavier_en_place = voulu.clone();
     }
 
     fn read_modifiers(&self) -> Modificateurs {

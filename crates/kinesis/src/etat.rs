@@ -60,7 +60,7 @@ use crate::hl::Prise;
 use crate::hyprctl::{Echange, Maison};
 use crate::peripheriques::Branche;
 use crate::raccourcis::{Modificateurs, Touche};
-use crate::reglages::Reglages;
+use crate::reglages::{Clavier, Reglages};
 use crate::regles::Effet;
 use crate::rendu::Fond;
 use crate::saisie::Saisie;
@@ -150,6 +150,10 @@ pub struct Kinesis {
     pub a_tuer: bool,
     /// The keyboards and mice read by Kinesis.
     pub peripheriques: Vec<Branche>,
+    /// The keymap the seat holds right now: a device with a keymap of its
+    /// own puts its own on it at its first key, and the global one comes
+    /// back with the next device.
+    pub clavier_en_place: Clavier,
     /// The virtual screens and their windows: it alone decides the places.
     pub monde: Monde,
     pub fenetres: Vec<Suivie>,
@@ -388,6 +392,7 @@ impl Kinesis {
             en_attente: Vec::new(),
             a_tuer: false,
             peripheriques: Vec::new(),
+            clavier_en_place: Clavier::default(),
             camera: [ressort; 2],
             derniere_image: None,
             glisse: None,
@@ -650,8 +655,10 @@ impl Kinesis {
         for fond in &mut self.fond {
             fond.invalidate();
         }
-        if reglages.clavier != avant.clavier {
-            self.set_keyboard(&avant.clavier);
+        if reglages.clavier != avant.clavier || self.clavier_en_place != reglages.clavier {
+            // A device with a keymap of its own may have left the global one
+            // on the seat: it comes back even if the settings did not move.
+            self.set_keyboard();
         }
         self.remeasure();
     }

@@ -111,6 +111,27 @@
 ---@class kinesis.Souris
 ---La fenêtre survolée devient active.
 ---@field suivre? boolean
+---La molette suit le contenu : un cran vers le bas fait défiler vers le haut.
+---@field molette_naturelle? boolean
+---La vitesse du pointeur, de -1 (lent) à 1 (rapide).
+---@field sensibilite? number
+---Ce que fait défiler un cran de molette ; 1 en est un.
+---@field facteur_molette? number
+---Les deux boutons principaux sont échangés.
+---@field main_gauche? boolean
+---"flat" (ce que fait Kinesis) ou "adaptive" ; vide, sans accélération.
+---@field acceleration? string
+
+---Les pavés tactiles, avant qu'une règle `hl.device` n'en dispose autrement.
+---@class kinesis.Pave
+---Les doigts traînent la vue : un glissement vers le bas fait défiler vers le haut.
+---@field molette_naturelle? boolean
+---Ce que fait défiler un glissement sur le pavé.
+---@field facteur_molette? number
+---Une brève pose d'un à trois doigts clique.
+---@field tap? boolean
+---@field axe_x_inverse? boolean
+---@field axe_y_inverse? boolean
 
 ---@class kinesis.Reglages
 ---@field mouvement? kinesis.Mouvement
@@ -121,6 +142,7 @@
 ---@field fond? kinesis.Fond
 ---@field clavier? kinesis.Clavier
 ---@field souris? kinesis.Souris
+---@field pave? kinesis.Pave
 
 ---@class kinesis.API : HL.API
 kinesis = {}

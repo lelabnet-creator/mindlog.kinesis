@@ -479,7 +479,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Kinesis {
                 };
                 // XKB numbers keys from 8 up.
                 let code = Keycode::new(key.saturating_add(8));
-                kinesis.press_key(code, etat, InputTime::from_millis(time));
+                kinesis.press_key(code, etat, InputTime::from_millis(time), true);
             }
             wl_keyboard::Event::Enter { .. } => {
                 if let Some(hote) = kinesis.surface.host() {

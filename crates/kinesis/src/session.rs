@@ -227,9 +227,17 @@ impl Kinesis {
                     ecran.map_or(Ok(()), crate::ecran::Ecran::wake)
                 } else {
                     // The kernel cut the old access: this one replaces it.
-                    crate::peripheriques::attach_device(&self.boucle, acces).map(|branche| {
+                    let resultat = crate::peripheriques::attach_device(
+                        &self.boucle,
+                        acces,
+                        &chemin,
+                        &self.configuration.reglages,
+                    );
+                    resultat.map(|branche| {
                         if let Some(branche) = branche {
                             crate::peripheriques::add_device(&mut self.peripheriques, branche);
+                            // Its final name is known: its rule applies.
+                            self.apply_device_settings();
                         }
                     })
                 };

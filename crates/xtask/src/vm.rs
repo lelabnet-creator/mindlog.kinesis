@@ -109,6 +109,11 @@ impl Machine {
                 "virtio-gpu-pci,xres=1280,yres=800,blob={}",
                 materiel.partage
             ))
+            // Root ports of PCIe, where the devices plugged in at hot land
+            // (`plug_device`): one each, for a keyboard and a pointer. The
+            // kernel of the machine holds the hotplug driver built in.
+            .args(["-device", "pcie-root-port,id=port-clavier,chassis=1,slot=8"])
+            .args(["-device", "pcie-root-port,id=port-souris,chassis=2,slot=9"])
             .args(["-device", "virtio-keyboard-pci"])
             .args(["-device", "virtio-tablet-pci"])
             .args(["-device", "virtio-serial-pci"])
@@ -217,9 +222,26 @@ impl Machine {
     }
 
     /// Presses or releases a key of the machine's keyboard (QEMU name).
+    /// Without a device of its own, the events land on the input device the
+    /// machine plugged in last.
     pub fn press_key(&self, nom: &str, enfoncee: bool) -> Result<()> {
         let touche = json!({ "down": enfoncee, "key": { "type": "qcode", "data": nom } });
         self.send_events(&[json!({ "type": "key", "data": touche })])
+    }
+
+    /// Plugs a device in the machine while it runs: a keyboard, a tablet.
+    /// The guest sees a new input, as a device plugged at hot does. The
+    /// port is one of the root ports started for it.
+    pub fn plug_device(&self, driver: &str, id: &str, port: &str) -> Result<()> {
+        self.qmp_command(
+            "device_add",
+            &json!({ "driver": driver, "id": id, "bus": port }),
+        )
+    }
+
+    /// Unplugs a device the machine runs with: the guest sees it go.
+    pub fn unplug_device(&self, id: &str) -> Result<()> {
+        self.qmp_command("device_del", &json!({ "id": id }))
     }
 
     /// Moves the machine's mouse to this point of its screen, from 0 to 1.
