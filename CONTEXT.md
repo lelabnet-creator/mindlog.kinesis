@@ -9,4 +9,5 @@
 
 **Next Steps**
 - Feu vert de l'utilisateur pour le lot 3 (session DRM, plusieurs écrans, XWayland, capture) : ouvrir les tickets de son module. Le plein usage de hyprdesk (notifications, lanceur, réglages) y attendra le bus de session et les portails.
+- **S'en passer des dernières dépendances à Hyprland** — inventaire et chemin d'élimination dans `docs/DEPENDANCES-HYPRLAND.md` : le binaire `hyprctl` à fournir (ticket lot 3), les portails sans `xdg-desktop-portal-hyprland` (PRO-2, lot 3), l'entrée de session de Kinesis.
 - Les remontées amont à faire sont listées dans `docs/BOUCLE.md` (« Ce qui attend l'utilisateur »).
