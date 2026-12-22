@@ -1,4 +1,4 @@
-//! Le curseur, quand aucune session hôte ne le dessine pour nous.
+//! The cursor, when no host session draws it for us.
 
 use std::collections::HashMap;
 
@@ -18,7 +18,7 @@ use smithay::wayland::compositor::with_states;
 use xcursor::CursorTheme;
 use xcursor::parser::parse_xcursor;
 
-/// La taille du curseur, en pixels.
+/// The size of the cursor, in pixels.
 const TAILLE: u32 = 24;
 
 smithay::backend::renderer::element::render_elements! {
@@ -28,7 +28,7 @@ smithay::backend::renderer::element::render_elements! {
 }
 
 pub struct Curseur {
-    /// Sa place sur la vue.
+    /// Its place on the view.
     pub position: Point<f64, Logical>,
     pub image: CursorImageStatus,
     theme: CursorTheme,
@@ -48,8 +48,8 @@ impl Curseur {
         }
     }
 
-    /// Prend un autre thème, ou le même à une autre taille.
-    pub fn changer(&mut self, theme: &str, taille: u32) {
+    /// Takes another theme, or the same one at another size.
+    pub fn switch_theme(&mut self, theme: &str, taille: u32) {
         if !theme.is_empty() {
             self.theme = CursorTheme::load(theme);
         }
@@ -57,7 +57,7 @@ impl Curseur {
         self.dessins.clear();
     }
 
-    /// Ce qu'il faut dessiner, au-dessus de tout le reste.
+    /// What must be drawn, above everything else.
     pub fn elements(&mut self, moteur: &mut GlesRenderer, echelle: f64) -> Result<Vec<Element>> {
         if let CursorImageStatus::Surface(surface) = &self.image
             && !surface.alive()
@@ -87,7 +87,7 @@ impl Curseur {
                 let (dessin, pointe) = self
                     .dessins
                     .entry(*icone)
-                    .or_insert_with(|| charger(&self.theme, *icone, self.taille));
+                    .or_insert_with(|| load_icon(&self.theme, *icone, self.taille));
                 let element = MemoryRenderBufferRenderElement::from_buffer(
                     moteur,
                     (place - *pointe).to_f64(),
@@ -103,8 +103,8 @@ impl Curseur {
     }
 }
 
-/// Le dessin de cette icône dans le thème ; à défaut, une flèche à nous.
-fn charger(
+/// The drawing of this icon in the theme; failing that, an arrow of ours.
+fn load_icon(
     theme: &CursorTheme,
     icone: CursorIcon,
     taille: u32,
@@ -119,14 +119,14 @@ fn charger(
         .flatten()
         .min_by_key(|image| image.size.abs_diff(taille));
     let (pixels, taille, pointe) = image.map_or_else(
-        || (fleche(), (FLECHE as i32, FLECHE as i32), (0, 0)),
+        || (fallback_arrow(), (FLECHE as i32, FLECHE as i32), (0, 0)),
         |image| {
             let taille = (image.width as i32, image.height as i32);
             let pointe = (image.xhot as i32, image.yhot as i32);
             (image.pixels_rgba, taille, pointe)
         },
     );
-    // Les fichiers xcursor rangent leurs pixels en ARGB petit-boutiste.
+    // xcursor files store their pixels little-endian ARGB.
     let dessin = MemoryRenderBuffer::from_slice(
         &pixels,
         Fourcc::Argb8888,
@@ -140,8 +140,8 @@ fn charger(
 
 const FLECHE: usize = 16;
 
-/// Un triangle blanc bordé de noir, si le système n'a aucun curseur.
-fn fleche() -> Vec<u8> {
+/// A white triangle outlined in black, if the system has no cursor at all.
+fn fallback_arrow() -> Vec<u8> {
     let mut pixels = Vec::with_capacity(FLECHE * FLECHE * 4);
     for y in 0..FLECHE {
         for x in 0..FLECHE {

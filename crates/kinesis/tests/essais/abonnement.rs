@@ -1,4 +1,5 @@
-//! L'abonnement natif : un client suit la caméra sans jamais redemander.
+//! The native subscription: a client follows the camera without ever asking
+//! again.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -9,20 +10,21 @@ use kinesis_ipc::{Demande, Reponse};
 
 use crate::banc::Banc;
 
-/// Un abonné : sa demande partie, il lit ce qui vient sans rien redemander.
+/// A subscriber: once its request is sent, it reads what comes without ever
+/// asking again.
 struct Abonne {
     lecteur: BufReader<UnixStream>,
 }
 
 impl Abonne {
-    fn ouvrir(socket: &Path) -> Self {
+    fn subscribe(socket: &Path) -> Self {
         let mut flux = UnixStream::connect(socket).unwrap();
         flux.write_all(b"{\"abonner\":null}\n").unwrap();
         flux.flush().unwrap();
         flux.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut lecteur = BufReader::new(flux);
-        // La première réponse dit que l'abonnement est pris ; la seconde est
-        // l'état du moment.
+        // The first reply says the subscription is taken; the second is
+        // the state of the moment.
         let mut ligne = String::new();
         lecteur.read_line(&mut ligne).unwrap();
         assert!(
@@ -32,9 +34,9 @@ impl Abonne {
         Self { lecteur }
     }
 
-    /// Lit l'état suivant qui arrive. Rien pendant la seconde d'attente : la
-    /// caméra s'est posée, plus rien à pousser.
-    fn lire(&mut self) -> Option<kinesis_ipc::Etat> {
+    /// Reads the next state that arrives. Nothing during the second of
+    /// waiting: the camera has settled, nothing left to push.
+    fn next_state(&mut self) -> Option<kinesis_ipc::Etat> {
         let mut ligne = String::new();
         match self.lecteur.read_line(&mut ligne) {
             Ok(0) => panic!("l'abonnement s'est fermé"),
@@ -48,8 +50,8 @@ impl Abonne {
         }
     }
 
-    /// Se met à l'écoute silencieuse : rien ne doit partir dans ce délai.
-    fn se_taire(&mut self, duree: Duration) {
+    /// Goes over to silent listening: nothing must be sent within this delay.
+    fn stay_silent(&mut self, duree: Duration) {
         self.lecteur
             .get_ref()
             .set_read_timeout(Some(duree))
@@ -64,21 +66,21 @@ impl Abonne {
     }
 }
 
-/// Un client abonné suit la caméra pendant qu'elle glisse vers un écran
-/// voisin : il n'interroge jamais, il lit, et la caméra se pose au centre de
-/// l'écran visité.
+/// A subscribed client follows the camera while it glides to a neighboring
+/// screen: it never asks, it reads, and the camera settles at the center of
+/// the visited screen.
 #[test]
-fn un_client_suit_la_camera() {
+fn a_client_follows_the_camera() {
     let banc = Banc::new();
     let socket = banc.dossier.join("kinesis-wayland-1.sock");
-    let mut abonne = Abonne::ouvrir(&socket);
-    // L'état du moment : la caméra à l'origine.
-    let etat = abonne.lire().expect("l'état initial n'est pas parti");
+    let mut abonne = Abonne::subscribe(&socket);
+    // The state of the moment: the camera at the origin.
+    let etat = abonne.next_state().expect("l'état initial n'est pas parti");
     assert_eq!(etat.camera, (0.0, 0.0), "{}", etat.camera.0);
 
-    // On visite un écran d'à côté par une autre connexion : l'abonné lit la
-    // caméra qui glisse, puis qui se pose, sans avoir rien demandé.
-    banc.demander(&Demande::Ecran {
+    // We visit a screen next door through another connection: the subscriber
+    // reads the camera gliding, then settling, without having asked anything.
+    banc.request(&Demande::Ecran {
         colonne: 2,
         ligne: 1,
     });
@@ -87,7 +89,7 @@ fn un_client_suit_la_camera() {
     let fin = (0.0, 0.0);
     let limite = Instant::now() + Duration::from_secs(5);
     let derniere_lue = loop {
-        let Some(etat) = abonne.lire() else {
+        let Some(etat) = abonne.next_state() else {
             break derniere;
         };
         poussee += 1;
@@ -99,60 +101,61 @@ fn un_client_suit_la_camera() {
     };
     assert!(poussee >= 3, "la glisse n'a été suivie que {poussee} fois");
     assert_ne!(derniere_lue, fin, "la caméra n'a pas bougé d'écran");
-    // La pose passée, plus rien ne part pendant un bon quart de seconde.
-    abonne.se_taire(Duration::from_millis(400));
+    // Once settled, nothing is sent anymore for a good quarter of a second.
+    abonne.stay_silent(Duration::from_millis(400));
 }
 
-/// L'état poussé dit l'écran visité, pas seulement la caméra.
+/// The pushed state tells the visited screen, not just the camera.
 #[test]
-fn l_etat_dit_l_ecran_visite() {
+fn the_state_tells_the_visited_screen() {
     let banc = Banc::new();
     let socket = banc.dossier.join("kinesis-wayland-1.sock");
-    banc.demander(&Demande::Etat);
-    let mut abonne = Abonne::ouvrir(&socket);
-    banc.demander(&Demande::Ecran {
+    banc.request(&Demande::Etat);
+    let mut abonne = Abonne::subscribe(&socket);
+    banc.request(&Demande::Ecran {
         colonne: 2,
         ligne: 1,
     });
     let mut vu = false;
     let limite = Instant::now() + Duration::from_secs(5);
     while Instant::now() < limite && !vu {
-        let Some(etat) = abonne.lire() else {
+        let Some(etat) = abonne.next_state() else {
             continue;
         };
         vu = etat.numero == 2 && etat.ecran == (2, 1) && !etat.en_mouvement;
     }
     assert!(vu, "l'écran visité n'est jamais arrivé dans l'état");
-    assert_eq!(banc.etat().numero, 2);
+    assert_eq!(banc.state().numero, 2);
 }
 
-/// Un abonné qui ne lit pas est ôté sans gêner les autres ni le compositeur.
+/// A subscriber that does not read is removed without bothering the others
+/// nor the compositor.
 #[test]
-fn un_abonne_sourd_ne_gene_pas() {
+fn a_deaf_subscriber_bothers_nobody() {
     let banc = Banc::new();
     let socket = banc.dossier.join("kinesis-wayland-1.sock");
-    // Un abonné muet : il ne lira jamais.
+    // A mute subscriber: it will never read.
     let mut muet = UnixStream::connect(&socket).unwrap();
     muet.write_all(b"{\"abonner\":null}\n").unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    // Un abonné lecteur, puis un mouvement jusqu'à l'écran 2.
-    let mut abonne = Abonne::ouvrir(&socket);
-    banc.demander(&Demande::Ecran {
+    // A reading subscriber, then a movement up to screen 2.
+    let mut abonne = Abonne::subscribe(&socket);
+    banc.request(&Demande::Ecran {
         colonne: 2,
         ligne: 1,
     });
     let limite = Instant::now() + Duration::from_secs(5);
     while Instant::now() < limite {
-        let Some(etat) = abonne.lire() else {
+        let Some(etat) = abonne.next_state() else {
             break;
         };
         if etat.numero == 2 {
             break;
         }
     }
-    assert_eq!(banc.etat().numero, 2);
-    // Le lecteur a toujours reçu, le compositeur répond toujours.
-    banc.demander(&Demande::Etat);
+    assert_eq!(banc.state().numero, 2);
+    // The reader still received, the compositor still answers.
+    banc.request(&Demande::Etat);
     drop(muet);
     drop(abonne);
 }

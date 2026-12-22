@@ -1,7 +1,7 @@
-//! La configuration en Lua.
+//! The configuration in Lua.
 //!
-//! [`Moteur`] exécute une configuration et remet chaque appel `hl.*` ou
-//! `kinesis.*` à son hôte. [`Controle`] dit de chacun ce qu'en dirait Hyprland.
+//! [`Moteur`] runs a configuration and hands each `hl.*` or `kinesis.*` call
+//! back to its host. [`Controle`] says what Hyprland would think of each one.
 
 mod controle;
 mod formes;
@@ -12,34 +12,34 @@ mod valeur;
 use std::path::PathBuf;
 
 pub use controle::{
-    Controle, Faute, cle_connue, cles, evenements, lire_un_reglage, normaliser, reglages,
+    Controle, Faute, events, flat_keys, is_known_key, normalize, read_setting, settings,
 };
-pub use formes::mots;
+pub use formes::words;
 pub use moteur::{Hote, Moteur, Pouvoir};
 pub use valeur::{Appel, Valeur};
 
 #[doc(hidden)]
 pub const PRELUDE: &str = include_str!("prelude.lua");
-/// Les fonctions de l'API `hl.*` d'Hyprland 0.57.2, une par ligne.
+/// The functions of Hyprland 0.57.2's `hl.*` API, one per line.
 pub const NOMS: &str = include_str!("noms.txt");
-/// Celles que Kinesis ajoute.
+/// The ones Kinesis adds.
 const PROPRES: &str = "kinesis.config\nkinesis.get_config\nkinesis.dsp.pan";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Erreur {
     #[error("{}", .0.display())]
     Fichier(PathBuf, #[source] std::io::Error),
-    /// Avec le lieu où elle a été coupée, s'il est connu : « fichier:ligne: ».
+    /// With the place where it was cut short, when known: "file:line:".
     #[error("{0}la configuration tourne sans fin ou remplit la mémoire")]
     Interrompue(String),
-    /// Le message de Lua, avec le fichier et la ligne.
+    /// Lua's message, with the file and the line.
     #[error("{0}")]
     Lua(String),
 }
 
-/// Ce que répond l'API au démarrage, quand il n'y a encore ni fenêtre ni écran
-/// à décrire.
-pub fn au_repos(nom: &str) -> Valeur {
+/// What the API answers at startup, when there is not yet a window or a
+/// monitor to describe.
+pub fn at_rest(nom: &str) -> Valeur {
     let liste =
         matches!(
             nom,

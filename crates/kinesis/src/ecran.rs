@@ -1,8 +1,8 @@
-//! Un écran réel : Kinesis est la session, sans compositeur hôte (DRM/KMS).
+//! A real screen: Kinesis is the session, without a host compositor (DRM/KMS).
 //!
-//! Les images sont des textures GL que l'écran lit directement. Une carte qui
-//! ne sait pas les partager reçoit une copie en mémoire. `libgbm`, le chemin
-//! habituel, est écrit en C : on s'en passe.
+//! Images are GL textures the screen reads directly. A card that cannot share
+//! them gets a copy in memory. `libgbm`, the usual path, is written in C: we
+//! do without it.
 
 use std::fs;
 use std::os::fd::AsFd;
@@ -30,11 +30,11 @@ use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 use tracing::{debug, error, info, warn};
 
 use crate::etat::Kinesis;
-use crate::partage::exporter;
+use crate::partage::export;
 use crate::session::Acces;
 use crate::surface::{FORMAT, texture};
 
-/// L'image montrée, celle qui la remplace, celle qu'on dessine.
+/// The image shown, the one replacing it, the one being drawn.
 const TAMPONS: usize = 3;
 
 pub struct Ecran {
@@ -42,10 +42,10 @@ pub struct Ecran {
     peripherique: DrmDevice,
     mode: Mode,
     tampons: Vec<Tampon>,
-    /// L'image à l'écran, et celle qui attend le prochain balayage.
+    /// The image on screen, and the one waiting for the next scan.
     montree: Option<usize>,
     en_vol: Option<usize>,
-    /// Une autre console a l'écran.
+    /// Another console has the screen.
     endormi: bool,
 }
 
@@ -55,9 +55,9 @@ struct Tampon {
 }
 
 enum Image {
-    /// L'écran lit la texture.
+    /// The screen reads the texture.
     Partagee(Partagee),
-    /// L'écran lit une copie.
+    /// The screen reads a copy.
     Copiee {
         memoire: DumbBuffer,
         tampon: DumbFramebuffer,
@@ -65,7 +65,7 @@ enum Image {
 }
 
 impl Image {
-    fn tampon(&self) -> framebuffer::Handle {
+    fn framebuffer(&self) -> framebuffer::Handle {
         match self {
             Self::Partagee(partagee) => partagee.tampon,
             Self::Copiee { tampon, .. } => *tampon.as_ref(),
@@ -74,8 +74,8 @@ impl Image {
 }
 
 impl Ecran {
-    /// Prend le premier écran branché.
-    pub fn ouvrir(
+    /// Takes the first plugged screen.
+    pub fn open(
         boucle: &EventLoop<'static, Kinesis>,
         session: &mut Acces,
     ) -> Result<(Self, PathBuf)> {
@@ -90,9 +90,9 @@ impl Ecran {
             .collect();
         cartes.sort();
         for carte in cartes {
-            match Self::prendre(session, &carte) {
+            match Self::open_device(session, &carte) {
                 Ok((ecran, evenements)) => {
-                    ecran.suivre(boucle, evenements)?;
+                    ecran.watch(boucle, evenements)?;
                     return Ok((ecran, carte));
                 }
                 Err(erreur) => warn!("{} : {erreur:#}", carte.display()),
@@ -101,10 +101,10 @@ impl Ecran {
         bail!("aucun écran utilisable")
     }
 
-    fn prendre(session: &mut Acces, carte: &Path) -> Result<(Self, DrmDeviceNotifier)> {
-        let acces = DrmDeviceFd::new(DeviceFd::from(session.ouvrir(carte)?));
+    fn open_device(session: &mut Acces, carte: &Path) -> Result<(Self, DrmDeviceNotifier)> {
+        let acces = DrmDeviceFd::new(DeviceFd::from(session.open(carte)?));
         let (mut peripherique, evenements) = DrmDevice::new(acces, true)?;
-        let (connecteur, mode, crtc) = choisir(&peripherique)?;
+        let (connecteur, mode, crtc) = pick_connector(&peripherique)?;
         let surface = peripherique.create_surface(crtc, mode, &[connecteur])?;
         let (largeur, hauteur) = mode.size();
         info!(
@@ -126,7 +126,7 @@ impl Ecran {
         Ok((ecran, evenements))
     }
 
-    fn suivre(
+    fn watch(
         &self,
         boucle: &EventLoop<'static, Kinesis>,
         evenements: DrmDeviceNotifier,
@@ -135,10 +135,10 @@ impl Ecran {
             .handle()
             .insert_source(evenements, |evenement, _, kinesis| match evenement {
                 DrmEvent::VBlank(_) => {
-                    if let Some(ecran) = kinesis.surface.ecran() {
+                    if let Some(ecran) = kinesis.surface.screen() {
                         ecran.montree = ecran.en_vol.take();
                     }
-                    kinesis.image_voulue();
+                    kinesis.render_if_ready();
                 }
                 DrmEvent::Error(erreur) => error!("écran : {erreur}"),
             })
@@ -147,47 +147,46 @@ impl Ecran {
         Ok(())
     }
 
-    pub fn taille(&self) -> Size<i32, Physical> {
+    pub fn size(&self) -> Size<i32, Physical> {
         let (largeur, hauteur) = self.mode.size();
         (i32::from(largeur), i32::from(hauteur)).into()
     }
 
-    /// La fréquence, en millihertz.
-    pub fn frequence(&self) -> i32 {
+    /// The refresh rate, in millihertz.
+    pub fn refresh_rate(&self) -> i32 {
         i32::try_from(self.mode.vrefresh()).map_or(60_000, |hertz| hertz.saturating_mul(1000))
     }
 
-    /// Vrai si une image peut partir maintenant : l'écran n'en prend qu'une
-    /// par balayage.
-    pub fn pret(&self) -> bool {
+    /// True if an image can leave now: the screen takes only one per scan.
+    pub fn ready(&self) -> bool {
         !self.endormi && self.en_vol.is_none()
     }
 
-    /// Rend l'écran à une autre console.
-    pub fn endormir(&mut self) {
+    /// Hands the screen over to another console.
+    pub fn sleep(&mut self) {
         self.endormi = true;
         self.peripherique.pause();
     }
 
-    /// Reprend l'écran, quoi que l'autre console en ait fait.
-    pub fn reveiller(&mut self) -> Result<()> {
+    /// Takes the screen back, whatever the other console did to it.
+    pub fn wake(&mut self) -> Result<()> {
         self.peripherique.activate(false)?;
         self.surface.reset_state()?;
-        // Un balayage promis avant la pause peut ne jamais venir.
+        // A page flip promised before the pause may never come.
         self.montree = None;
         self.en_vol = None;
         self.endormi = false;
         Ok(())
     }
 
-    pub fn dessiner(
+    pub fn draw(
         &mut self,
         moteur: &mut GlesRenderer,
         dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         if self.tampons.is_empty() {
             for _ in 0..TAMPONS {
-                let tampon = self.tampon(moteur)?;
+                let tampon = self.create_buffer(moteur)?;
                 self.tampons.push(tampon);
             }
             let copie = matches!(self.tampons[0].image, Image::Copiee { .. });
@@ -197,7 +196,7 @@ impl Ecran {
         let rang = (0..self.tampons.len())
             .find(|&rang| !pris.contains(&Some(rang)))
             .context("aucune image libre")?;
-        let taille = self.taille();
+        let taille = self.size();
         let tampon = &mut self.tampons[rang];
         {
             let mut cible = moteur.bind(&mut tampon.texture)?;
@@ -206,10 +205,10 @@ impl Ecran {
             };
             fini.wait()?;
             if let Image::Copiee { memoire, .. } = &tampon.image {
-                copier(moteur, &cible, memoire, &self.surface, taille)?;
+                copy_to_memory(moteur, &cible, memoire, &self.surface, taille)?;
             }
         }
-        let plan = plan(&self.surface, tampon.image.tampon(), taille);
+        let plan = plane_state(&self.surface, tampon.image.framebuffer(), taille);
         if self.surface.commit_pending() {
             self.surface.commit([plan], true)?;
         } else {
@@ -219,28 +218,28 @@ impl Ecran {
         Ok(true)
     }
 
-    /// Une texture que l'écran peut montrer, directement si la carte le permet.
-    fn tampon(&self, moteur: &mut GlesRenderer) -> Result<Tampon> {
-        let taille = self.taille();
-        // Tous les écrans ne lisent pas les deux ordres de couleurs.
+    /// A texture the screen can show, directly if the card allows it.
+    fn create_buffer(&self, moteur: &mut GlesRenderer) -> Result<Tampon> {
+        let taille = self.size();
+        // Not every screen reads both color orders.
         for format in [FORMAT, Fourcc::Argb8888] {
-            match self.partagee(moteur, format) {
+            match self.shared_buffer(moteur, format) {
                 Ok(tampon) => return Ok(tampon),
                 Err(erreur) => debug!(%format, "texture non montrable : {erreur:#}"),
             }
         }
         Ok(Tampon {
             texture: texture(moteur, FORMAT, taille)?,
-            image: self.copie(taille)?,
+            image: self.copied_buffer(taille)?,
         })
     }
 
-    fn partagee(&self, moteur: &mut GlesRenderer, format: Fourcc) -> Result<Tampon> {
-        let taille = self.taille();
+    fn shared_buffer(&self, moteur: &mut GlesRenderer, format: Fourcc) -> Result<Tampon> {
+        let taille = self.size();
         let texture = texture(moteur, format, taille)?;
-        let partage = exporter(moteur, &texture, taille)?;
+        let partage = export(moteur, &texture, taille)?;
         let partagee = Partagee::new(self.peripherique.device_fd(), &partage)?;
-        let plan = plan(&self.surface, partagee.tampon, taille);
+        let plan = plane_state(&self.surface, partagee.tampon, taille);
         self.surface.test_state([plan], true)?;
         Ok(Tampon {
             texture,
@@ -248,7 +247,7 @@ impl Ecran {
         })
     }
 
-    fn copie(&self, taille: Size<i32, Physical>) -> Result<Image> {
+    fn copied_buffer(&self, taille: Size<i32, Physical>) -> Result<Image> {
         let acces = self.peripherique.device_fd();
         let memoire = DumbAllocator::new(acces.clone()).create_buffer(
             u32::try_from(taille.w)?,
@@ -261,8 +260,8 @@ impl Ecran {
     }
 }
 
-/// Ce que l'écran montre : cette image, en entier.
-fn plan(
+/// What the screen shows: this image, whole.
+fn plane_state(
     surface: &DrmSurface,
     tampon: framebuffer::Handle,
     taille: Size<i32, Physical>,
@@ -281,8 +280,8 @@ fn plan(
     }
 }
 
-/// Recopie l'image dessinée dans la mémoire que lit l'écran.
-fn copier(
+/// Copies the drawn image into the memory the screen reads.
+fn copy_to_memory(
     moteur: &mut GlesRenderer,
     cible: &GlesTarget<'_>,
     memoire: &DumbBuffer,
@@ -302,8 +301,8 @@ fn copier(
     Ok(())
 }
 
-/// Le premier écran branché, son meilleur mode, et de quoi l'alimenter.
-fn choisir(peripherique: &DrmDevice) -> Result<(connector::Handle, Mode, crtc::Handle)> {
+/// The first plugged screen, its best mode, and what feeds it.
+fn pick_connector(peripherique: &DrmDevice) -> Result<(connector::Handle, Mode, crtc::Handle)> {
     let ressources = peripherique.resource_handles()?;
     for &poignee in ressources.connectors() {
         let connecteur = peripherique.get_connector(poignee, true)?;
@@ -327,7 +326,7 @@ fn choisir(peripherique: &DrmDevice) -> Result<(connector::Handle, Mode, crtc::H
     bail!("aucun écran branché")
 }
 
-/// Une texture connue de l'écran.
+/// A texture known of the screen.
 struct Partagee {
     acces: DrmDeviceFd,
     tampon: framebuffer::Handle,
@@ -366,14 +365,14 @@ impl Partagee {
             }
             let essai = acces.add_planar_framebuffer(&plans, FbCmd2Flags::MODIFIERS);
             if essai.is_err() && plans.modificateur == Modifier::Linear {
-                // Une carte sans modificateurs lit quand même les images linéaires.
+                // A card without modifiers still reads linear images.
                 plans.modificateur = Modifier::Invalid;
                 return acces.add_planar_framebuffer(&plans, FbCmd2Flags::empty());
             }
             essai
         });
-        // Le tampon garde la mémoire : les poignées ne servent plus. Deux plans
-        // peuvent partager la même, à ne rendre qu'une fois.
+        // The buffer keeps the memory: the handles are of no use anymore. Two
+        // planes can share the same one, to close only once.
         for rang in 0..4 {
             if let Some(poignee) = plans.poignees[rang]
                 && !plans.poignees[..rang].contains(&Some(poignee))
@@ -396,7 +395,8 @@ impl Drop for Partagee {
 
 struct Plans {
     taille: (u32, u32),
-    /// Le format des textures, sans sa transparence : l'écran n'a rien dessous.
+    /// The format of the textures, without its transparency: the screen has
+    /// nothing underneath.
     format: Fourcc,
     modificateur: Modifier,
     pas: [u32; 4],

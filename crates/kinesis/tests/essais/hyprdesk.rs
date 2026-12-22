@@ -1,29 +1,29 @@
-//! hyprdesk, non modifié, dans Kinesis : sa barre se dessine dans le banc, et
-//! sa liste d'essais passe entière.
+//! hyprdesk, unmodified, inside Kinesis: its bar draws itself in the bench,
+//! and its list of tests passes whole.
 //!
-//! Le binaire vient de la construction du projet hyprdesk voisin
-//! (`HYPDESK_BINAIRE` le nomme ; à défaut, l'essai se rend).
+//! The binary comes from the build of the neighboring hyprdesk project
+//! (`HYPDESK_BINAIRE` names it; failing that, the test gives up).
 //!
-//! hyprdesk attend un environnement de session : le banc lui prête son socket
-//! Wayland, son socket de requêtes et des dossiers isolés (QUA-4). Ce qu'il
-//! lui manque — bus de session, portails — se dégrade, dit dans son journal.
+//! hyprdesk expects a session environment: the bench lends it its Wayland
+//! socket, its request socket and isolated folders (QUA-4). What it is
+//! missing — session bus, portals — degrades, said in its journal.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use crate::banc::{Banc, Image, attendre};
+use crate::banc::{Banc, Image, wait_for};
 
-/// Le binaire hyprdesk construit par le projet voisin.
-fn binaire() -> Option<PathBuf> {
+/// The hyprdesk binary built by the neighboring project.
+fn binary() -> Option<PathBuf> {
     let voisin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../mindlog.hyprland_desktop");
     let cible = voisin.join("target/debug/hyprdesk");
     cible.exists().then_some(cible)
 }
 
-/// Un banc avec, à côté, un dossier de session hyprdesk isolé : sa
-/// configuration hypr minimale, ses données.
+/// A bench with, next to it, an isolated hyprdesk session folder: its
+/// minimal hypr configuration, its data.
 struct Seance {
     banc: Banc,
     hypr: PathBuf,
@@ -31,12 +31,12 @@ struct Seance {
 }
 
 impl Seance {
-    /// Le banc et son dossier de session isolé, sans hyprdesk encore :
-    /// l'essai capte d'abord la vue nue, puis lance.
-    fn ouvrir() -> Self {
+    /// The bench and its isolated session folder, without hyprdesk yet:
+    /// the test first captures the bare view, then launches.
+    fn open() -> Self {
         let banc = Banc::new();
-        // Le dossier de session : hyprdesk y lira sa configuration hypr et y
-        // écrira ses données, hors de la vraie session.
+        // The session folder: hyprdesk will read its hypr configuration
+        // there and write its data there, out of the real session.
         let hypr = banc.dossier.join("hypr-config");
         std::fs::create_dir_all(hypr.join("hypr")).unwrap();
         std::fs::write(
@@ -54,8 +54,8 @@ impl Seance {
         }
     }
 
-    fn lancer_hyprdesk(&mut self) {
-        let Some(binaire) = binaire() else {
+    fn start_hyprdesk(&mut self) {
+        let Some(binaire) = binary() else {
             return;
         };
         let hypr = self.hypr.clone();
@@ -78,14 +78,14 @@ impl Seance {
         self.hyprdesk = Some(enfant);
     }
 
-    /// Le nombre de couches que hyprdesk a mappées, lu par `hyprctl layers`.
-    fn couches_hyprdesk(&self) -> usize {
-        let sortie = self.demander_hyprctl("layers");
+    /// The number of layers hyprdesk has mapped, read by `hyprctl layers`.
+    fn hyprdesk_layers(&self) -> usize {
+        let sortie = self.hyprctl_request("layers");
         sortie.matches("hyprdesk").count()
     }
 
-    /// Une demande au socket de requêtes de l'instance du banc.
-    fn demander_hyprctl(&self, demande: &str) -> String {
+    /// A request to the request socket of the bench's instance.
+    fn hyprctl_request(&self, demande: &str) -> String {
         let mut flux =
             std::os::unix::net::UnixStream::connect(self.instance().join(".socket.sock")).unwrap();
         flux.write_all(demande.as_bytes()).unwrap();
@@ -96,7 +96,7 @@ impl Seance {
         reponse
     }
 
-    /// Le dossier de l'instance de requêtes que le banc fait écouter.
+    /// The folder of the request instance that the bench makes listen.
     fn instance(&self) -> PathBuf {
         let instances = std::fs::read_dir(self.banc.dossier.join("hypr")).unwrap();
         instances
@@ -116,19 +116,19 @@ impl Drop for Seance {
     }
 }
 
-/// La barre de hyprdesk se dessine en haut de la vue du banc, et y reste :
-/// ses tampons arrivent, par-dessus les fenêtres comme chez Hyprland.
+/// hyprdesk's bar draws itself at the top of the bench's view, and stays
+/// there: its buffers arrive, over the windows as at Hyprland's.
 #[test]
-fn la_barre_de_hyprdesk_se_dessine() {
-    let Some(_) = binaire() else {
+fn the_hyprdesk_bar_draws() {
+    let Some(_) = binary() else {
         eprintln!("hyprdesk non construit : démonstration non jouée");
         return;
     };
-    let mut seance = Seance::ouvrir();
-    if binaire().is_none() {
+    let mut seance = Seance::open();
+    if binary().is_none() {
         return;
     }
-    // Le haut de la vue avant hyprdesk : le fond seul, sans barre.
+    // The top of the view before hyprdesk: the background alone, no bar.
     let bande = |image: &Image| {
         (0..36)
             .step_by(4)
@@ -140,11 +140,11 @@ fn la_barre_de_hyprdesk_se_dessine() {
             .collect::<Vec<_>>()
     };
     let avant = bande(&seance.banc.capture());
-    seance.lancer_hyprdesk();
+    seance.start_hyprdesk();
     let Some(hyprdesk) = seance.hyprdesk.as_mut() else {
         return;
     };
-    // hyprdesk vivant après son démarrage.
+    // hyprdesk alive after its startup.
     let limite = Instant::now() + Duration::from_secs(20);
     while Instant::now() < limite {
         if hyprdesk.try_wait().ok().flatten().is_some() {
@@ -156,12 +156,12 @@ fn la_barre_de_hyprdesk_se_dessine() {
         hyprdesk.try_wait().ok().flatten().is_none(),
         "hyprdesk s'est arrêté au démarrage"
     );
-    // Ses quatre couches se mappent sur l'écran de Kinesis, au bon endroit :
-    // fond plein écran, coin, barre de 36 en haut, assistant par-dessus.
-    attendre("les couches de hyprdesk mappées", || {
-        seance.couches_hyprdesk() == 4
+    // Its four layers map on Kinesis's screen, at the right place: full
+    // screen background, corner, bar of 36 on top, assistant above them.
+    wait_for("les couches de hyprdesk mappées", || {
+        seance.hyprdesk_layers() == 4
     });
-    // Le temps que ses widgets prennent leurs données et se dessinent.
+    // Time for its widgets to take their data and draw themselves.
     std::thread::sleep(Duration::from_secs(3));
     let apres = bande(&seance.banc.capture());
     let arrivees = avant.iter().zip(&apres).filter(|(a, b)| a.2 != b.2).count();
@@ -170,7 +170,7 @@ fn la_barre_de_hyprdesk_se_dessine() {
         "la barre ne se dessine pas : {arrivees} échantillons changés sur {}",
         avant.len()
     );
-    // La barre est riche (thème, menus, horloge), pas une bande unie.
+    // The bar is rich (theme, menus, clock), not a plain band.
     let teintes = apres
         .iter()
         .map(|(_, _, p)| *p)
@@ -180,7 +180,7 @@ fn la_barre_de_hyprdesk_se_dessine() {
         "la bande du haut est presque unie : {} teintes",
         teintes.len()
     );
-    // Et elle y reste : trois secondes plus près, la même bande tient.
+    // And it stays there: three seconds closer, the same band holds.
     std::thread::sleep(Duration::from_secs(3));
     let confirme = bande(&seance.banc.capture());
     let tenues = apres
@@ -195,10 +195,10 @@ fn la_barre_de_hyprdesk_se_dessine() {
     );
 }
 
-/// Sa liste d'essais passe entière : le contrôle d'init de hyprdesk, joué
-/// depuis son propre projet.
+/// Its list of tests passes whole: hyprdesk's init control, played from its
+/// own project.
 #[test]
-fn sa_liste_d_essais_passe() {
+fn its_test_suite_passes() {
     let voisin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../mindlog.hyprland_desktop");
     if !voisin.join("tests/init_confine.rs").exists() {
         eprintln!("hyprdesk absent : sa liste d'essais non jouée");

@@ -1,7 +1,8 @@
-//! Le rangement de Kinesis contre celui d'Hyprland : des gestes tirés au sort,
-//! joués par les deux, comparés après chacun.
+//! Kinesis's tiling against Hyprland's: gestures drawn at random, played by
+//! both, compared after each one.
 //!
-//! `KINESIS_TIRAGES=20` en joue davantage ; `KINESIS_GRAINE=7` rejoue celui-là.
+//! `KINESIS_TIRAGES=20` plays more of them; `KINESIS_GRAINE=7` replays that
+//! one.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,13 +16,13 @@ use kinesis_core::{Ecran, Etat, Fenetre, Marges, Plein, Point, Rect, Sens};
 use crate::banc::Banc;
 
 const ECRAN: Rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
-/// La taille que demande une fenêtre d'essai.
+/// The size that a test window asks for.
 const TAILLE: (f64, f64) = (400.0, 300.0);
 const GESTES: usize = 30;
-/// Combien d'Hyprland tournent en même temps, par rangement.
+/// How many Hyprland run at the same time, per layout.
 const ENSEMBLE: usize = 3;
 
-/// Un tirage qu'une graine suffit à rejouer.
+/// A draw that a single seed is enough to replay.
 pub struct Hasard(u64);
 
 impl Hasard {
@@ -29,15 +30,15 @@ impl Hasard {
         Self(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
     }
 
-    pub fn sous(&mut self, borne: u64) -> u64 {
+    pub fn under(&mut self, borne: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0 % borne
     }
 
-    pub fn parmi<T: Copy>(&mut self, choix: &[T]) -> T {
-        choix[self.sous(choix.len() as u64) as usize]
+    pub fn among<T: Copy>(&mut self, choix: &[T]) -> T {
+        choix[self.under(choix.len() as u64) as usize]
     }
 }
 
@@ -48,11 +49,11 @@ const SENS: [(Sens, &str); 4] = [
     (Sens::Bas, "down"),
 ];
 
-/// Des réglages tirés au sort, et le même Lua pour Hyprland.
-fn reglages(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String) {
-    let entre = hasard.parmi(&[0, 5, 8]);
-    let autour = hasard.parmi(&[0, 20, 13]);
-    let bordure = hasard.parmi(&[0, 1, 3]);
+/// Settings drawn at random, and the same Lua for Hyprland.
+fn random_settings(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String) {
+    let entre = hasard.among(&[0, 5, 8]);
+    let autour = hasard.among(&[0, 20, 13]);
+    let bordure = hasard.among(&[0, 1, 3]);
     let mut regles = Regles {
         rangement,
         bordure: f64::from(bordure),
@@ -61,7 +62,7 @@ fn reglages(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String) {
         ..Regles::default()
     };
     let general = format!("gaps_in = {entre}, gaps_out = {autour}, border_size = {bordure}");
-    let mut une_fois_sur = |n: u64| hasard.sous(n) == 0;
+    let mut une_fois_sur = |n: u64| hasard.under(n) == 0;
     let lua = match rangement {
         Rangement::Dwindle => {
             let d = &mut regles.dwindle;
@@ -70,10 +71,10 @@ fn reglages(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String) {
             d.redimension_fine = !une_fois_sur(3);
             d.direction_durable = une_fois_sur(5);
             d.part_a_la_nouvelle = une_fois_sur(3);
-            let cote = hasard.sous(3);
+            let cote = hasard.under(3);
             d.cote = [Cote::Souris, Cote::Avant, Cote::Apres][cote as usize];
-            d.forme = hasard.parmi(&[1.0, 1.5]);
-            d.part = hasard.parmi(&[1.0, 1.25]);
+            d.forme = hasard.among(&[1.0, 1.5]);
+            d.part = hasard.among(&[1.0, 1.25]);
             format!(
                 "layout = \"dwindle\" }}, dwindle = {{ preserve_split = {}, smart_split = {}, \
                  smart_resizing = {}, permanent_direction_override = {}, split_bias = {}, \
@@ -94,24 +95,24 @@ fn reglages(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String) {
             m.petites_parts = une_fois_sur(3);
             m.garder_place = une_fois_sur(3);
             m.activer_maitre = une_fois_sur(4);
-            let nouvelle = hasard.parmi(&["slave", "slave", "master", "inherit"]);
+            let nouvelle = hasard.among(&["slave", "slave", "master", "inherit"]);
             m.nouvelle = match nouvelle {
                 "slave" => StatutNouvelle::Pile,
                 "master" => StatutNouvelle::Maitresse,
                 _ => StatutNouvelle::Heritee,
             };
-            let pres = hasard.parmi(&["none", "before", "after"]);
+            let pres = hasard.among(&["none", "before", "after"]);
             m.pres_de_l_active = match pres {
                 "none" => VoisinageNouvelle::Aucun,
                 "before" => VoisinageNouvelle::Avant,
                 _ => VoisinageNouvelle::Apres,
             };
-            let orientation = hasard.parmi(&["left", "right", "top", "bottom", "center"]);
-            m.orientation = Orientation::lire(orientation).unwrap();
-            let defaut = hasard.parmi(&["left", "right", "top", "bottom"]);
-            m.a_defaut_de_centre = Orientation::lire(defaut).unwrap();
-            m.pile_pour_centrer = hasard.sous(4) as usize;
-            m.part = hasard.parmi(&[0.55, 0.4]);
+            let orientation = hasard.among(&["left", "right", "top", "bottom", "center"]);
+            m.orientation = Orientation::from_name(orientation).unwrap();
+            let defaut = hasard.among(&["left", "right", "top", "bottom"]);
+            m.a_defaut_de_centre = Orientation::from_name(defaut).unwrap();
+            m.pile_pour_centrer = hasard.under(4) as usize;
+            m.part = hasard.among(&[0.55, 0.4]);
             format!(
                 "layout = \"master\" }}, master = {{ smart_resizing = {}, new_on_top = {}, \
                  allow_small_split = {}, always_keep_position = {}, focus_master_on_close = {}, \
@@ -140,15 +141,16 @@ struct Duel {
     noms: BTreeMap<String, Fenetre>,
     prochain: u64,
     souris: Point,
-    /// Tire aussi au sort les états : flottante, plein écran, maximisée.
+    /// Draws the states too: floating, fullscreen, maximized.
     etats: bool,
     journal: Vec<String>,
 }
 
 impl Duel {
-    /// Hyprland ne dit de la souris que des pixels entiers, mais la pose au
-    /// demi-pixel, au milieu de la fenêtre active : c'est lui qu'on retrouve.
-    fn suivre_la_souris(&mut self) {
+    /// Hyprland only tells whole pixels about the mouse, but sets it at a
+    /// half pixel, in the middle of the active window: that is the one we
+    /// find again.
+    fn follow_the_mouse(&mut self) {
         let dite = self.oracle.json("cursorpos").unwrap();
         let (x, y) = (dite["x"].as_f64().unwrap(), dite["y"].as_f64().unwrap());
         let dit = |point: &Point| (point.x.floor(), point.y.floor()) == (x, y);
@@ -156,31 +158,31 @@ impl Duel {
             return;
         }
         let active = self.ecran.active();
-        let poses = self.ecran.poses(&self.regles);
+        let poses = self.ecran.placements(&self.regles);
         let active = poses.iter().find(|pose| Some(pose.fenetre) == active);
         self.souris = active
-            .map(|pose| pose.boite.milieu())
+            .map(|pose| pose.boite.center())
             .filter(dit)
             .unwrap_or(Point { x, y });
     }
 
-    fn jouer(&mut self, hasard: &mut Hasard) {
-        self.suivre_la_souris();
+    fn play(&mut self, hasard: &mut Hasard) {
+        self.follow_the_mouse();
         let souris = self.souris;
-        let (sens, direction) = hasard.parmi(&SENS);
+        let (sens, direction) = hasard.among(&SENS);
         let nombre = self.noms.len();
         let regles = self.regles.clone();
         let faire = |texte: String| Action::Faire(texte);
-        let tirage = if nombre < 2 { 0 } else { hasard.sous(100) };
+        let tirage = if nombre < 2 { 0 } else { hasard.under(100) };
         let tirage = if self.etats && tirage >= 70 {
             tirage + 100
         } else {
             tirage
         };
-        // Sous un plein écran, Hyprland garde les anciennes tuiles et s'en sert
-        // pour placer la suivante ; Kinesis les tient à jour. On en sort donc
-        // avant de changer les tuiles.
-        let tirage = match self.ecran.pleine() {
+        // Under a fullscreen, Hyprland keeps the old tiles and uses them to
+        // place the next one; Kinesis keeps them up to date. We therefore
+        // leave it before changing the tiles.
+        let tirage = match self.ecran.fullscreen() {
             Some((_, Plein::Entier)) if tirage < 180 => 180,
             Some((_, Plein::Maximise)) if tirage < 180 => 185,
             _ => tirage,
@@ -190,7 +192,7 @@ impl Duel {
                 self.prochain += 1;
                 let nom = format!("f{}", self.prochain);
                 let fenetre = Fenetre(self.prochain);
-                self.ecran.ouvrir(fenetre, souris, &regles);
+                self.ecran.open(fenetre, souris, &regles);
                 self.noms.insert(nom.clone(), fenetre);
                 if self.etats {
                     Action::OuvrirFixe(nom)
@@ -199,62 +201,62 @@ impl Duel {
                 }
             }
             0..33 => {
-                let rang = hasard.sous(nombre as u64) as usize;
+                let rang = hasard.under(nombre as u64) as usize;
                 let (nom, fenetre) = self.noms.iter().nth(rang).unwrap();
                 let (nom, fenetre) = (nom.clone(), *fenetre);
                 self.noms.remove(&nom);
-                self.ecran.fermer(fenetre, &regles);
+                self.ecran.close(fenetre, &regles);
                 Action::Fermer(nom)
             }
             33..50 => {
-                let voisine = self.ecran.voisine(sens);
-                // Sans écran voisin, Kinesis fait le tour, comme Hyprland.
-                if let Some(voisine) = voisine.or_else(|| self.ecran.de_l_autre_bord(sens)) {
-                    self.ecran.activer(voisine);
+                let voisine = self.ecran.neighbor(sens);
+                // Without a neighboring screen, Kinesis goes around, like
+                // Hyprland.
+                if let Some(voisine) = voisine.or_else(|| self.ecran.from_opposite_edge(sens)) {
+                    self.ecran.focus(voisine);
                 }
                 faire(format!("hl.dsp.focus({{ direction = \"{direction}\" }})"))
             }
             50..62 => {
-                self.ecran.deplacer(sens, &regles);
+                self.ecran.move_active(sens, &regles);
                 faire(format!(
                     "hl.dsp.window.move({{ direction = \"{direction}\" }})"
                 ))
             }
             62..70 => {
-                self.ecran.echanger(sens, &regles);
+                self.ecran.swap(sens, &regles);
                 faire(format!(
                     "hl.dsp.window.swap({{ direction = \"{direction}\" }})"
                 ))
             }
             70..84 => {
-                let dx = hasard.sous(300) as i32 - 150;
-                let dy = hasard.sous(300) as i32 - 150;
+                let dx = hasard.under(300) as i32 - 150;
+                let dy = hasard.under(300) as i32 - 150;
                 self.ecran
-                    .redimensionner((f64::from(dx), f64::from(dy)), None, &regles);
+                    .resize((f64::from(dx), f64::from(dy)), None, &regles);
                 faire(format!(
                     "hl.dsp.window.resize({{ relative = true, x = {dx}, y = {dy} }})"
                 ))
             }
             170..180 => {
-                self.ecran.flotter(TAILLE, souris, &regles);
+                self.ecran.toggle_float(TAILLE, souris, &regles);
                 faire("hl.dsp.window.float({ action = \"toggle\" })".into())
             }
             180..185 => {
-                self.ecran.remplir(Plein::Entier);
+                self.ecran.toggle_fullscreen(Plein::Entier);
                 faire("hl.dsp.window.fullscreen()".into())
             }
             185..190 => {
-                self.ecran.remplir(Plein::Maximise);
+                self.ecran.toggle_fullscreen(Plein::Maximise);
                 faire("hl.dsp.window.fullscreen({ mode = \"maximized\" })".into())
             }
             190..193 => {
-                self.ecran.centrer();
+                self.ecran.recenter();
                 faire("hl.dsp.window.center()".into())
             }
             193..200 => {
-                let dx = hasard.sous(100) as i32 - 50;
-                self.ecran
-                    .redimensionner((f64::from(dx), 40.0), None, &regles);
+                let dx = hasard.under(100) as i32 - 50;
+                self.ecran.resize((f64::from(dx), 40.0), None, &regles);
                 faire(format!(
                     "hl.dsp.window.resize({{ relative = true, x = {dx}, y = 40 }})"
                 ))
@@ -295,19 +297,19 @@ impl Duel {
                         "rollprev",
                     ],
                 };
-                let message = hasard.parmi(messages);
-                // Un refus ne change rien, ici comme dans Hyprland.
-                let _ = self.ecran.message(message, &regles);
+                let message = hasard.among(messages);
+                // A refusal changes nothing, here as in Hyprland.
+                let _ = self.ecran.handle_message(message, &regles);
                 faire(format!("hl.dsp.layout(\"{message}\")"))
             }
         };
         let ligne = format!("{action:?} (souris {}, {})", souris.x, souris.y);
-        let etape = self.oracle.jouer(&ligne, &action).unwrap();
+        let etape = self.oracle.play(&ligne, &action).unwrap();
         self.journal.push(format!("{ligne} → {}", etape.reponse));
-        self.comparer();
+        self.compare();
     }
 
-    fn comparer(&self) {
+    fn compare(&self) {
         let vues = self.oracle.json("clients").unwrap();
         let active = self.oracle.json("activewindow").unwrap();
         let mut ecarts = Vec::new();
@@ -317,19 +319,20 @@ impl Duel {
             let vue = Rect::new(
                 nombre("at", 0),
                 nombre("at", 1),
-                // Trop à l'étroit, Hyprland rend des tailles négatives.
+                // Too cramped, Hyprland renders negative sizes.
                 nombre("size", 0).max(0.0),
                 nombre("size", 1).max(0.0),
             );
-            let poses = self.ecran.poses(&self.regles);
+            let poses = self.ecran.placements(&self.regles);
             let pose = poses.iter().find(|pose| pose.fenetre == self.noms[nom]);
             let pose = pose.expect("une fenêtre manque");
-            // Hyprland ne range pas ce que cache un plein écran.
+            // Hyprland does not tile what a fullscreen hides.
             if pose.cachee {
                 continue;
             }
-            // Le milieu d'une tuile, d'où part une flottante, tombe parfois sur
-            // un demi-pixel : le calcul en simple précision l'y pousse.
+            // The middle of a tile, from where a floating one starts,
+            // sometimes falls on a half pixel: the single-precision
+            // computation pushes it there.
             let tolerance = f64::from(u8::from(pose.etat != Etat::Rangee));
             let b = pose.boite;
             let proche = [b.x - vue.x, b.y - vue.y, b.l - vue.l, b.h - vue.h]
@@ -356,10 +359,10 @@ impl Duel {
 
 fn duel(rangement: Rangement, etats: bool, graine: u64) {
     let mut hasard = Hasard::new(graine);
-    let (regles, lua) = reglages(rangement, &mut hasard);
+    let (regles, lua) = random_settings(rangement, &mut hasard);
     let banc = Banc::new();
     let hote = banc.dossier.join("wayland-1");
-    let oracle = Oracle::lancer(&hote, &banc.dossier.join("oracle"), &lua).unwrap();
+    let oracle = Oracle::launch(&hote, &banc.dossier.join("oracle"), &lua).unwrap();
     let mut duel = Duel {
         oracle,
         ecran: Ecran::new(ECRAN, Marges::default(), &regles),
@@ -371,13 +374,13 @@ fn duel(rangement: Rangement, etats: bool, graine: u64) {
         journal: vec![format!("graine {graine} : {lua}")],
     };
     for _ in 0..GESTES {
-        duel.jouer(&mut hasard);
+        duel.play(&mut hasard);
     }
 }
 
-/// Joue un duel pour chaque graine, ou celui que l'environnement demande.
-pub fn tirages(nombre: u64, duel: impl Fn(u64) + Sync + std::panic::RefUnwindSafe) {
-    if !Oracle::disponible() {
+/// Plays one duel per seed, or the one the environment asks for.
+pub fn draws(nombre: u64, duel: impl Fn(u64) + Sync + std::panic::RefUnwindSafe) {
+    if !Oracle::available() {
         eprintln!("Hyprland ou bwrap absent : rien à comparer");
         return;
     }
@@ -386,7 +389,8 @@ pub fn tirages(nombre: u64, duel: impl Fn(u64) + Sync + std::panic::RefUnwindSaf
         return duel(graine);
     }
     let nombre = lire("KINESIS_TIRAGES").unwrap_or(nombre);
-    // Pas plus de quelques Hyprland à la fois : la machine sert à autre chose.
+    // No more than a few Hyprland at once: the machine serves something
+    // else.
     let graines = AtomicU64::new(1);
     let echecs: usize = std::thread::scope(|fils| {
         let suite = || {
@@ -403,16 +407,16 @@ pub fn tirages(nombre: u64, duel: impl Fn(u64) + Sync + std::panic::RefUnwindSaf
 }
 
 #[test]
-fn dwindle_contre_hyprland() {
-    tirages(3, |graine| duel(Rangement::Dwindle, false, graine));
+fn dwindle_against_hyprland() {
+    draws(3, |graine| duel(Rangement::Dwindle, false, graine));
 }
 
 #[test]
-fn maitre_contre_hyprland() {
-    tirages(3, |graine| duel(Rangement::Maitre, false, graine));
+fn master_against_hyprland() {
+    draws(3, |graine| duel(Rangement::Maitre, false, graine));
 }
 
 #[test]
-fn etats_contre_hyprland() {
-    tirages(3, |graine| duel(Rangement::Dwindle, true, graine));
+fn states_against_hyprland() {
+    draws(3, |graine| duel(Rangement::Dwindle, true, graine));
 }

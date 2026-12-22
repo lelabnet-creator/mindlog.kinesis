@@ -51,15 +51,13 @@ privés d'Hyprland : toplevel-export, global-shortcuts, input-capture (hyprdesk
 parle du gestionnaire d'input-capture et d'EIS, et appelle
 `dispatch hl.dsp.release_input_capture()`).
 
-**Élimination** — deux voies, dans cet ordre de préférence :
-1. **Basculer la configuration des portails sur des backends sans Hyprland**
-   (`xdg-desktop-portal-wlr`/`gtk`) : Kinesis sert `screencopy` et
-   `image-copy-capture` — c'est **PRO-2, lot 3**. C'est la voie « s'en
-   passer » : aucun protocole privé à imiter.
-2. Si un usage de hyprdesk l'exige encore : implémenter les protocoles privés
-   qu'il emploie — **PRO-3, lot 4** (« ceux de Hyprland employés par
-   hyprdesk »), avec l'action `hl.dsp.release_input_capture` à définir dans
-   notre namespace (ENT-3, SEC-2).
+**Élimination** — **décidé le 2026-12-22 : les backends sans Hyprland**
+(`xdg-desktop-portal-wlr`/`gtk`) : Kinesis sert `screencopy` et
+`image-copy-capture` et la configuration des portails les pointe — c'est
+**PRO-2, lot 3**. Les protocoles privés d'Hyprland ne seront imités que si un
+usage réel de hyprdesk restait bloqué sans eux (PRO-3, lot 4, dernier
+recours — avec l'action `hl.dsp.release_input_capture` à définir dans notre
+namespace, ENT-3/SEC-2).
 
 ### 3. Les greffons Hyprland (`hyprctl plugin list`, hyprpm)
 hyprdesk vérifie leur existence ; ils n'existent pas chez nous et la réponse

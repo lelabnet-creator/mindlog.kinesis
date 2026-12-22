@@ -1,4 +1,4 @@
-//! Le rendu : le fond, les fenêtres, la capture.
+//! Rendering: the background, the windows, the capture.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -26,11 +26,11 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform
 
 use crate::annonce::{self, Annonce};
 use crate::etat::Kinesis;
-use crate::fenetres::{Place, Suivie, visibles};
+use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::{curseur, reglages};
 use smithay::desktop::LayerSurface as Couche;
 
-/// Ce qu'on voit si le fond venait à manquer.
+/// What is seen if the background ever fails.
 const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
 
 smithay::backend::renderer::element::render_elements! {
@@ -43,7 +43,7 @@ smithay::backend::renderer::element::render_elements! {
     Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
-/// Le fond de l'espace, dessiné par un shader attaché au plan.
+/// The background of the space, drawn by a shader tied to the plane.
 pub struct Fond {
     element: PixelShaderElement,
     dessine: Option<(Point<i32, Physical>, Size<i32, Logical>)>,
@@ -83,14 +83,14 @@ impl Fond {
         })
     }
 
-    /// Fait redessiner le fond à la prochaine image.
-    pub fn oublier(&mut self) {
+    /// Has the background redrawn at the next image.
+    pub fn invalidate(&mut self) {
         self.dessine = None;
     }
 
-    /// Suit la vue. L'élément n'est touché que si elle a bougé : sans cela,
-    /// chaque lettre tapée ferait redessiner tout le fond.
-    fn suivre(
+    /// Follows the view. The element is only touched if it moved: without
+    /// this, every typed letter would redraw the whole background.
+    fn follow(
         &mut self,
         vue: Point<i32, Physical>,
         taille: Size<i32, Logical>,
@@ -124,34 +124,34 @@ impl Fond {
 }
 
 impl Kinesis {
-    /// Cale la vue et le fond sur la caméra.
-    fn cadrer(&mut self) {
-        let vue = self.vue().to_i32_round();
+    /// Aligns the view and the background on the camera.
+    fn frame_view(&mut self) {
+        let vue = self.view().to_i32_round();
         self.espace.map_output(&self.sortie, vue);
-        if self.monde.epingle() {
-            self.poser();
+        if self.monde.has_pinned() {
+            self.place();
         }
         let plan = self.monde.plan();
-        let (largeur, echelle) = (self.surface.taille().w, self.echelle());
+        let (largeur, echelle) = (self.surface.size().w, self.scale());
         if let Some(annonce) = self.annonce.as_mut().or(self.avis.as_mut()) {
-            annonce.dessiner(largeur, echelle);
+            annonce.render(largeur, echelle);
         }
-        self.fond.suivre(
-            self.vue_au_pixel(),
-            self.taille_vue(),
-            self.echelle(),
+        self.fond.follow(
+            self.view_at_pixel(),
+            self.view_size(),
+            self.scale(),
             plan,
             &self.configuration.reglages.fond,
         );
     }
 
-    /// Rend et montre une image.
-    pub fn image(&mut self) -> Result<()> {
-        let en_route = self.avancer();
-        self.cadrer();
+    /// Renders and shows an image.
+    pub fn render_frame(&mut self) -> Result<()> {
+        let en_route = self.advance();
+        self.frame_view();
 
-        // L'image entière à chaque fois : la session réelle (DRM) tiendra l'âge de
-        // ses tampons.
+        // The whole image every time: the real session (DRM) will hold the age
+        // of its buffers.
         let scene = Scene {
             espace: &self.espace,
             fenetres: &self.fenetres,
@@ -160,15 +160,15 @@ impl Kinesis {
                 .annonce
                 .as_ref()
                 .or(self.avis.as_ref())
-                .and_then(Annonce::dessin),
-            couches: self.les_couches(),
-            vue: self.vue_au_pixel(),
-            echelle: self.echelle(),
+                .and_then(Annonce::drawing),
+            couches: self.layers(),
+            vue: self.view_at_pixel(),
+            echelle: self.scale(),
         };
         let suivi = &mut self.degats;
         let curseur = &mut self.curseur;
         let echelle = scene.echelle;
-        let change = self.surface.dessiner(|moteur, tampon| {
+        let change = self.surface.draw(|moteur, tampon| {
             let mut elements = scene.elements(moteur);
             if let Some(curseur) = curseur {
                 let dessus = curseur.elements(moteur, echelle)?;
@@ -193,23 +193,23 @@ impl Kinesis {
             });
         }
         if en_route {
-            self.redessiner();
+            self.redraw();
         } else {
-            self.recaler_la_souris();
+            self.refresh_pointer_focus();
         }
-        self.pousser_la_vue();
+        self.publish_view();
         Ok(())
     }
 
-    /// Écrit la vue en PNG. Rendue à part, hors de la fenêtre hôte : la
-    /// capture marche même quand celle-ci est cachée.
-    pub fn capturer(&mut self, fichier: &Path) -> Result<()> {
-        if self.avancer() {
-            self.redessiner();
+    /// Writes the view as a PNG. Rendered apart, outside of the host window:
+    /// the capture works even when the latter is hidden.
+    pub fn capture(&mut self, fichier: &Path) -> Result<()> {
+        if self.advance() {
+            self.redraw();
         }
-        self.cadrer();
-        let taille = self.surface.taille();
-        let echelle = self.echelle();
+        self.frame_view();
+        let taille = self.surface.size();
+        let echelle = self.scale();
         let tampon_taille = (taille.w, taille.h).into();
 
         let scene = Scene {
@@ -220,12 +220,12 @@ impl Kinesis {
                 .annonce
                 .as_ref()
                 .or(self.avis.as_ref())
-                .and_then(Annonce::dessin),
-            couches: self.les_couches(),
-            vue: self.vue_au_pixel(),
+                .and_then(Annonce::drawing),
+            couches: self.layers(),
+            vue: self.view_at_pixel(),
             echelle,
         };
-        let moteur = self.surface.moteur();
+        let moteur = self.surface.renderer();
         let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, tampon_taille)?;
         let elements = scene.elements(moteur);
         let mut suivi = OutputDamageTracker::new(taille, echelle, Transform::Normal);
@@ -241,24 +241,24 @@ impl Kinesis {
             )?;
             moteur.map_texture(&copie)?.to_vec()
         };
-        ecrire_png(fichier, taille.w as u32, taille.h as u32, pixels)
+        write_png(fichier, taille.w as u32, taille.h as u32, pixels)
     }
 }
 
-/// Ce qu'il y a à dessiner, vu d'ici.
+/// What there is to draw, seen from here.
 struct Scene<'a> {
     espace: &'a Space<Window>,
     fenetres: &'a [Suivie],
     fond: &'a Fond,
     annonce: Option<&'a annonce::Dessin>,
-    /// Les couches du bureau, fixes devant la vue.
+    /// The desktop layers, fixed in front of the view.
     couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
     vue: Point<i32, Physical>,
     echelle: f64,
 }
 
 impl Scene<'_> {
-    /// Ce qui compose l'image, du plus proche au plus lointain.
+    /// What composes the image, from the closest to the farthest.
     fn elements(&self, moteur: &mut GlesRenderer) -> Vec<Element> {
         let mut elements = Vec::new();
         if let Some((dessin, place)) = self.annonce
@@ -274,26 +274,26 @@ impl Scene<'_> {
         {
             elements.push(Element::Annonce(annonce));
         }
-        // Les couches du haut (barre, dock, menus) passent au-dessus des
-        // fenêtres ; celles du bas (fond, écran de veille) en dessous, comme
-        // chez Hyprland. La liste va du premier plan au fond : une couche est
-        // fixe à l'écran, sans l'écart de la vue.
+        // The top layers (bar, dock, menus) go above the windows; the bottom
+        // ones (background, screensaver) below, the way Hyprland does. The
+        // list goes from the foreground to the background: a layer is fixed on
+        // the screen, without the offset of the view.
         for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau >= 2) {
-            self.couche_en_elements(moteur, couche, place, &mut elements);
+            self.layer_elements(moteur, couche, place, &mut elements);
         }
-        for (suivie, place) in visibles(self.espace, self.fenetres) {
-            self.fenetre(moteur, suivie, place, &mut elements);
+        for (suivie, place) in visible_windows(self.espace, self.fenetres) {
+            self.window_elements(moteur, suivie, place, &mut elements);
         }
         for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau < 2) {
-            self.couche_en_elements(moteur, couche, place, &mut elements);
+            self.layer_elements(moteur, couche, place, &mut elements);
         }
         elements.push(Element::from(self.fond.element.clone()));
         elements
     }
 
-    /// Une couche en éléments de rendu, fixe à l'écran : sans l'écart de la
-    /// vue.
-    fn couche_en_elements(
+    /// A layer as rendering elements, fixed on the screen: without the offset
+    /// of the view.
+    fn layer_elements(
         &self,
         moteur: &mut GlesRenderer,
         couche: &Couche,
@@ -312,7 +312,7 @@ impl Scene<'_> {
         ));
     }
 
-    fn fenetre(
+    fn window_elements(
         &self,
         moteur: &mut GlesRenderer,
         suivie: &Suivie,
@@ -323,8 +323,8 @@ impl Scene<'_> {
             return;
         };
         let echelle = Scale::from(self.echelle);
-        // La taille s'arrondit seule, comme celle de l'image que rend le client :
-        // chacun de ses pixels tombe sur un pixel de l'écran.
+        // The size rounds itself, like the one of the image the client renders:
+        // each of its pixels falls onto a pixel of the screen.
         let vue = if place.epinglee {
             let vue: Point<f64, Logical> = self.vue.to_f64().to_logical(echelle);
             vue.to_i32_round::<i32>().to_physical_precise_round(echelle)
@@ -336,7 +336,7 @@ impl Scene<'_> {
             coin - vue,
             place.boite.size.to_physical_precise_round(echelle),
         );
-        // L'ombre qu'un client dessine lui-même déborde de sa géométrie.
+        // The shadow a client draws itself overflows its geometry.
         let marge: Point<i32, Logical> = suivie.fenetre.geometry().loc;
         let origine = boite.loc - marge.to_physical_precise_round(echelle);
 
@@ -352,7 +352,7 @@ impl Scene<'_> {
                 Kind::Unspecified,
             ));
         }
-        // Un client plus grand que sa tuile ne déborde pas sur ses voisines.
+        // A client bigger than its tile does not overflow onto its neighbors.
         let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
             render_elements_from_surface_tree(
                 moteur,
@@ -371,14 +371,14 @@ impl Scene<'_> {
         if suivie.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
             return;
         }
-        // Une bordure ne disparaît pas sous un pixel.
+        // A border does not disappear under a pixel.
         let bord = (f64::from(suivie.bord) * self.echelle).round().max(1.0) as i32;
         elements.extend(suivie.cadre.elements(boite, bord).map(Element::from));
     }
 }
 
-fn ecrire_png(fichier: &Path, largeur: u32, hauteur: u32, mut pixels: Vec<u8>) -> Result<()> {
-    // L'écran est opaque : la transparence du tampon n'a pas de sens ici.
+fn write_png(fichier: &Path, largeur: u32, hauteur: u32, mut pixels: Vec<u8>) -> Result<()> {
+    // The screen is opaque: the transparency of the buffer makes no sense here.
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }

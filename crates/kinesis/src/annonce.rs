@@ -1,5 +1,5 @@
-//! Un bandeau en haut de la vue, pour ce que l'utilisateur doit savoir : une
-//! faute dans sa configuration, ou ce qu'un programme lui dit par `hyprctl`.
+//! A banner at the top of the view, for what the user must know: a fault in
+//! their configuration, or what a program tells them through `hyprctl`.
 
 use std::time::Duration;
 
@@ -15,40 +15,40 @@ const FOND: [u8; 3] = [0x1d, 0x12, 0x14];
 const LISERE: [u8; 3] = [0xe5, 0x48, 0x4d];
 const TITRE: [u8; 3] = [0xff, 0xb4, 0xb6];
 const TEXTE: [u8; 3] = [0xec, 0xed, 0xee];
-/// Au-delà, le texte devient pénible à suivre.
+/// Beyond it, the text becomes a pain to follow.
 const COLONNES: usize = 100;
 
-/// Celles du titre et du liseré.
+/// Those of the title and of the border line.
 type Teintes = [[u8; 3]; 2];
 
-/// Une image et sa place sur la vue.
+/// An image and its place on the view.
 pub type Dessin = (MemoryRenderBuffer, Point<i32, Physical>);
 
 pub struct Annonce {
-    /// Une ligne au-dessus, dans la même couleur que le liseré.
+    /// A line above, in the same color as the border line.
     titre: Option<&'static str>,
     texte: String,
     teintes: Teintes,
-    /// L'image et sa place, pour cette largeur de vue et cette échelle.
+    /// The image and its place, for this width of view and this scale.
     dessin: Option<(i32, f64, Dessin)>,
 }
 
 impl Kinesis {
-    /// Montre une faute, ou retire celle qu'on montrait.
-    pub fn annoncer(&mut self, texte: Option<String>) {
+    /// Shows a fault, or removes the one being shown.
+    pub fn announce_fault(&mut self, texte: Option<String>) {
         self.annonce = texte.map(|texte| Annonce {
             titre: Some("Configuration ignorée : les derniers réglages valides restent."),
             texte,
             teintes: [TITRE, LISERE],
             dessin: None,
         });
-        self.redessiner();
+        self.redraw();
     }
 
-    /// Montre ce qu'un programme veut dire, pour un temps ou jusqu'au
-    /// prochain. Une faute de configuration passe devant.
-    pub fn aviser(&mut self, texte: String, teinte: [u8; 3], duree: Option<Duration>) {
-        self.taire_l_avis();
+    /// Shows what a program wants to say, for a while or until the next one. A
+    /// configuration fault takes precedence.
+    pub fn show_notice(&mut self, texte: String, teinte: [u8; 3], duree: Option<Duration>) {
+        self.clear_notice();
         self.avis = Some(Annonce {
             titre: None,
             texte,
@@ -59,35 +59,35 @@ impl Kinesis {
             let source = Timer::from_duration(duree);
             let jeton = self.boucle.insert_source(source, |_, (), kinesis| {
                 kinesis.fin_de_l_avis = None;
-                kinesis.taire_l_avis();
+                kinesis.clear_notice();
                 TimeoutAction::Drop
             });
             self.fin_de_l_avis = jeton.ok();
         }
-        self.redessiner();
+        self.redraw();
     }
 
-    pub fn taire_l_avis(&mut self) {
+    pub fn clear_notice(&mut self) {
         if let Some(jeton) = self.fin_de_l_avis.take() {
             self.boucle.remove(jeton);
         }
         if self.avis.take().is_some() {
-            self.redessiner();
+            self.redraw();
         }
     }
 }
 
 impl Annonce {
-    pub fn texte(&self) -> &str {
+    pub fn message(&self) -> &str {
         &self.texte
     }
 
-    pub fn dessin(&self) -> Option<&Dessin> {
+    pub fn drawing(&self) -> Option<&Dessin> {
         self.dessin.as_ref().map(|(_, _, dessin)| dessin)
     }
 
-    /// Prépare l'image pour cette vue, si elle ne l'est pas déjà.
-    pub fn dessiner(&mut self, vue: i32, echelle: f64) {
+    /// Prepares the image for this view, if it is not ready yet.
+    pub fn render(&mut self, vue: i32, echelle: f64) {
         if matches!(&self.dessin, Some((v, e, _)) if (*v, *e) == (vue, echelle)) {
             return;
         }
@@ -111,7 +111,7 @@ impl Annonce {
         let titre = self.titre.map(|titre| (true, titre));
         for (titre, texte) in titre.into_iter().chain([(false, self.texte.as_str())]) {
             lignes.extend(
-                plier(texte, colonnes)
+                wrap(texte, colonnes)
                     .into_iter()
                     .map(|ligne| (titre, ligne)),
             );
@@ -128,7 +128,7 @@ impl Annonce {
             let y = marge / 2 + rang * interligne + (interligne - hauteur) / 2;
             let teinte = if *titre { self.teintes[0] } else { TEXTE };
             for (colonne, lettre) in ligne.chars().enumerate() {
-                toile.lettre(marge + colonne * chasse, y, lettre, corps, teinte);
+                toile.draw_glyph(marge + colonne * chasse, y, lettre, corps, teinte);
             }
         }
         let taille = (toile.largeur as i32, toile.hauteur as i32);
@@ -169,7 +169,14 @@ impl Toile {
         }
     }
 
-    fn lettre(&mut self, x: usize, y: usize, lettre: char, corps: RasterHeight, teinte: [u8; 3]) {
+    fn draw_glyph(
+        &mut self,
+        x: usize,
+        y: usize,
+        lettre: char,
+        corps: RasterHeight,
+        teinte: [u8; 3],
+    ) {
         let graisse = FontWeight::Regular;
         let Some(dessin) =
             get_raster(lettre, graisse, corps).or_else(|| get_raster('?', graisse, corps))
@@ -193,8 +200,8 @@ impl Toile {
     }
 }
 
-/// Coupe un texte en lignes, aux espaces quand il y en a.
-fn plier(texte: &str, colonnes: usize) -> Vec<String> {
+/// Cuts a text into lines, at spaces when there are any.
+fn wrap(texte: &str, colonnes: usize) -> Vec<String> {
     let mut lignes = Vec::new();
     for paragraphe in texte.lines() {
         let mut ligne: Vec<char> = Vec::new();
@@ -224,9 +231,9 @@ mod tests {
 
     #[test]
     fn un_texte_se_plie_sans_rien_perdre() {
-        assert_eq!(plier("un deux trois", 7), ["un deux", "trois"]);
-        assert_eq!(plier("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-        assert_eq!(plier("a\nbc", 10), ["a", "bc"]);
-        assert_eq!(plier("été à l'ouest", 5), ["été à", "l'oue", "st"]);
+        assert_eq!(wrap("un deux trois", 7), ["un deux", "trois"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("a\nbc", 10), ["a", "bc"]);
+        assert_eq!(wrap("été à l'ouest", 5), ["été à", "l'oue", "st"]);
     }
 }

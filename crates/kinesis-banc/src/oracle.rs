@@ -1,8 +1,8 @@
-//! Hyprland, enfermé et piloté.
+//! Hyprland, confined and driven.
 //!
-//! Il tourne dans `bwrap`, dans la fenêtre d'un autre compositeur. Il n'a ni la
-//! carte d'affichage, ni les bus D-Bus, ni le réseau, ni le dossier personnel :
-//! il ne peut pas toucher à la session de l'utilisateur.
+//! It runs inside `bwrap`, in the window of another compositor. It has neither
+//! the display card, nor the D-Bus buses, nor the network, nor the home
+//! directory: it cannot touch the user's session.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -18,19 +18,19 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use crate::isolement::{SESSION, enfermer};
-use crate::trace::{Adresses, garder};
+use crate::isolement::{SESSION, confine};
+use crate::trace::{Adresses, keep_fields};
 use crate::{Action, Etape, Fenetre, Scenario, Taille, Trace};
 
-/// Sans événement ni changement pendant ce temps, Hyprland a fini.
+/// With neither event nor change for this long, Hyprland is done.
 const CALME: Duration = Duration::from_millis(80);
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// L'écran de l'oracle, quelle que soit la fenêtre qui le contient.
+/// The oracle's screen, whatever window contains it.
 const ECRAN: &str =
     r#"hl.monitor({ output = "", mode = "1280x800@60", position = "0x0", scale = 1 })"#;
 
-/// Ce que tout scénario suppose : pas d'animation, pas d'annonce.
+/// What every scenario assumes: no animation, no announcement.
 const SOCLE: &str = r#"
 hl.config({
   animations = { enabled = false },
@@ -40,11 +40,11 @@ hl.config({
 })
 "#;
 
-/// Un Hyprland lancé pour comparer, arrêté et effacé quand on le lâche.
+/// A Hyprland launched for comparison, stopped and wiped when dropped.
 pub struct Oracle {
     dossier: PathBuf,
-    /// Le dossier des sockets d'Hyprland, gardé ouvert : son chemin est trop
-    /// long pour un socket, on y passe par `/proc/self/fd`.
+    /// The directory of Hyprland's sockets, kept open: its path is too long
+    /// for a socket, so we go through `/proc/self/fd`.
     instance: Option<File>,
     hyprland: Child,
     evenements: Arc<Mutex<Vec<String>>>,
@@ -53,16 +53,16 @@ pub struct Oracle {
 }
 
 impl Oracle {
-    /// Vrai si Hyprland et `bwrap` sont installés.
-    pub fn disponible() -> bool {
+    /// True if Hyprland and `bwrap` are installed.
+    pub fn available() -> bool {
         ["Hyprland", "bwrap"]
             .iter()
             .all(|nom| Path::new("/usr/bin").join(nom).exists())
     }
 
-    /// Lance Hyprland dans le compositeur qui écoute sur `hote`. Tout ce qu'il
-    /// écrit va dans `dossier`, créé ici et effacé à la fin.
-    pub fn lancer(hote: &Path, dossier: &Path, configuration: &str) -> Result<Self> {
+    /// Starts Hyprland inside the compositor listening on `hote`. Everything
+    /// it writes goes into `dossier`, created here and deleted at the end.
+    pub fn launch(hote: &Path, dossier: &Path, configuration: &str) -> Result<Self> {
         fs::create_dir(dossier).with_context(|| format!("création de {}", dossier.display()))?;
         fs::set_permissions(dossier, fs::Permissions::from_mode(0o700))?;
         fs::write(
@@ -70,7 +70,7 @@ impl Oracle {
             format!("{ECRAN}{SOCLE}{configuration}"),
         )?;
         let journal = File::create(dossier.join("journal"))?;
-        let hyprland = enfermer(hote, dossier)
+        let hyprland = confine(hote, dossier)
             .args(["Hyprland", "--config", &format!("{SESSION}/hyprland.lua")])
             .stdin(Stdio::null())
             .stdout(journal.try_clone()?)
@@ -85,15 +85,15 @@ impl Oracle {
             fenetres: BTreeMap::new(),
             adresses: Adresses::default(),
         };
-        oracle.attendre_reponse()?;
-        oracle.ecouter()?;
-        oracle.attendre_calme()?;
-        // Hyprland a d'abord pris la taille de sa fenêtre : on redit la nôtre,
-        // et encore si la fenêtre lui redonne la sienne entre-temps.
+        oracle.wait_for_response()?;
+        oracle.listen()?;
+        oracle.wait_for_quiet()?;
+        // Hyprland first took the size of its own window: we state ours again,
+        // and again if the window gives it its own size back in the meantime.
         let limite = Instant::now() + PATIENCE;
         loop {
-            oracle.demander(&format!("eval {ECRAN}"))?;
-            let etat = oracle.attendre_calme()?;
+            oracle.request(&format!("eval {ECRAN}"))?;
+            let etat = oracle.wait_for_quiet()?;
             let ecran = &etat["ecrans"][0];
             if (&ecran["width"], &ecran["height"]) == (&json!(1280), &json!(800)) {
                 break;
@@ -102,11 +102,11 @@ impl Oracle {
                 bail!("l'écran d'Hyprland n'a pas la taille voulue : {ecran}");
             }
         }
-        oracle.recolter();
+        oracle.drain_events();
         Ok(oracle)
     }
 
-    fn attendre_reponse(&mut self) -> Result<()> {
+    fn wait_for_response(&mut self) -> Result<()> {
         let limite = Instant::now() + PATIENCE;
         while Instant::now() < limite {
             if let Some(statut) = self.hyprland.try_wait()? {
@@ -119,7 +119,7 @@ impl Oracle {
                 && let Some(Ok(instance)) = instances.next()
             {
                 self.instance = Some(File::open(instance.path())?);
-                let pret = self.demander("j/monitors");
+                let pret = self.request("j/monitors");
                 if pret.is_ok_and(|ecrans| ecrans.contains("WAYLAND-1")) {
                     return Ok(());
                 }
@@ -129,16 +129,16 @@ impl Oracle {
         bail!("Hyprland ne répond pas")
     }
 
-    /// Se relie à l'un de ses sockets, même si son chemin est trop long.
-    pub fn relier(&self, socket: &str) -> Result<UnixStream> {
+    /// Connects to one of its sockets, even though its path is too long.
+    pub fn connect(&self, socket: &str) -> Result<UnixStream> {
         let instance = self.instance.as_ref().context("Hyprland n'est pas prêt")?;
         let chemin = format!("/proc/self/fd/{}/{socket}", instance.as_raw_fd());
         Ok(UnixStream::connect(chemin)?)
     }
 
-    /// Envoie une requête, comme `hyprctl`.
-    pub fn demander(&self, requete: &str) -> Result<String> {
-        let mut flux = self.relier(".socket.sock")?;
+    /// Sends a request, like `hyprctl`.
+    pub fn request(&self, requete: &str) -> Result<String> {
+        let mut flux = self.connect(".socket.sock")?;
         flux.set_read_timeout(Some(PATIENCE))?;
         flux.write_all(requete.as_bytes())?;
         let mut reponse = String::new();
@@ -146,32 +146,32 @@ impl Oracle {
         Ok(reponse)
     }
 
-    /// Envoie une requête, et lit sa réponse en JSON.
+    /// Sends a request, and reads its reply as JSON.
     pub fn json(&self, requete: &str) -> Result<Value> {
-        let reponse = self.demander(&format!("j/{requete}"))?;
+        let reponse = self.request(&format!("j/{requete}"))?;
         serde_json::from_str(&reponse).with_context(|| format!("réponse à {requete} : {reponse}"))
     }
 
-    /// La version d'Hyprland, par exemple `0.57.2`.
+    /// The version of Hyprland, for example `0.57.2`.
     pub fn version(&self) -> Result<String> {
         let version = self.json("version")?;
         Ok(version["version"].as_str().unwrap_or("?").to_owned())
     }
 
-    /// Le socket Wayland qu'Hyprland offre à ses fenêtres.
+    /// The Wayland socket Hyprland offers to its windows.
     pub fn socket(&self) -> PathBuf {
         self.dossier.join("wayland-1")
     }
 
-    /// Faux dès qu'Hyprland s'est arrêté.
-    pub fn vivant(&mut self) -> bool {
+    /// False as soon as Hyprland has exited.
+    pub fn is_alive(&mut self) -> bool {
         matches!(self.hyprland.try_wait(), Ok(None))
     }
 
-    fn ecouter(&self) -> Result<()> {
-        let flux = BufReader::new(self.relier(".socket2.sock")?);
+    fn listen(&self) -> Result<()> {
+        let flux = BufReader::new(self.connect(".socket2.sock")?);
         let evenements = self.evenements.clone();
-        // Le fil s'arrête quand Hyprland ferme le socket.
+        // The thread stops when Hyprland closes the socket.
         std::thread::spawn(move || {
             for ligne in flux.lines().map_while(Result::ok) {
                 let mut evenements = evenements.lock().unwrap_or_else(PoisonError::into_inner);
@@ -181,8 +181,8 @@ impl Oracle {
         Ok(())
     }
 
-    /// Tout ce qu'il a dit depuis la dernière fois.
-    pub fn recolter(&self) -> Vec<String> {
+    /// Everything it has said since last time.
+    pub fn drain_events(&self) -> Vec<String> {
         let mut evenements = self
             .evenements
             .lock()
@@ -190,14 +190,14 @@ impl Oracle {
         std::mem::take(&mut *evenements)
     }
 
-    fn etat(&self) -> Result<Value> {
+    fn state(&self) -> Result<Value> {
         let ecrans = self.json("monitors")?;
         let ecrans: Vec<_> = ecrans
             .as_array()
             .into_iter()
             .flatten()
             .map(|ecran| {
-                garder(
+                keep_fields(
                     ecran,
                     &[
                         "id",
@@ -223,8 +223,8 @@ impl Oracle {
         }))
     }
 
-    /// Attend que plus rien ne bouge, et rend l'état.
-    fn attendre_calme(&self) -> Result<Value> {
+    /// Waits until nothing moves anymore, and returns the state.
+    fn wait_for_quiet(&self) -> Result<Value> {
         let limite = Instant::now() + PATIENCE;
         let releve = || {
             let evenements = self
@@ -232,7 +232,7 @@ impl Oracle {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .len();
-            Ok::<_, anyhow::Error>((self.etat()?, evenements))
+            Ok::<_, anyhow::Error>((self.state()?, evenements))
         };
         let mut avant = releve()?;
         while Instant::now() < limite {
@@ -246,15 +246,15 @@ impl Oracle {
         bail!("Hyprland ne se calme pas")
     }
 
-    /// Joue une action, et note son effet.
-    pub fn jouer(&mut self, ligne: &str, action: &Action) -> Result<Etape> {
+    /// Plays one action, and records its effect.
+    pub fn play(&mut self, ligne: &str, action: &Action) -> Result<Etape> {
         let reponse = match action {
             Action::Ouvrir(nom) | Action::OuvrirFixe(nom) => {
                 let taille = match action {
                     Action::OuvrirFixe(_) => Taille::Fixe(400, 300),
                     _ => Taille::Suivie(400, 300),
                 };
-                let fenetre = Fenetre::ouvrir(&self.socket(), nom, taille)?;
+                let fenetre = Fenetre::open(&self.socket(), nom, taille)?;
                 self.fenetres.insert(nom.clone(), fenetre);
                 String::new()
             }
@@ -263,17 +263,17 @@ impl Oracle {
                 drop(fenetre.with_context(|| format!("aucune fenêtre « {nom} »"))?);
                 String::new()
             }
-            Action::Faire(commande) => self.demander(&format!("dispatch {commande}"))?,
-            Action::Regler(lua) => self.demander(&format!("eval {lua}"))?,
+            Action::Faire(commande) => self.request(&format!("dispatch {commande}"))?,
+            Action::Regler(lua) => self.request(&format!("eval {lua}"))?,
         };
-        let mut etat = self.attendre_calme()?;
-        let evenements = self.recolter();
-        // Les événements d'abord : ils disent l'ordre d'ouverture.
+        let mut etat = self.wait_for_quiet()?;
+        let evenements = self.drain_events();
+        // The events first: they tell the opening order.
         let evenements = evenements
             .iter()
-            .map(|ligne| self.adresses.evenement(ligne))
+            .map(|ligne| self.adresses.event(ligne))
             .collect();
-        self.adresses.etat(&mut etat);
+        self.adresses.state(&mut etat);
         Ok(Etape {
             action: ligne.to_owned(),
             reponse,
@@ -282,13 +282,13 @@ impl Oracle {
         })
     }
 
-    /// Joue tout un scénario.
-    pub fn derouler(&mut self, scenario: &Scenario) -> Result<Trace> {
+    /// Plays a whole scenario.
+    pub fn run(&mut self, scenario: &Scenario) -> Result<Trace> {
         let version = self.version()?;
         let etapes = scenario
             .actions
             .iter()
-            .map(|(ligne, action)| self.jouer(ligne, action).with_context(|| ligne.clone()))
+            .map(|(ligne, action)| self.play(ligne, action).with_context(|| ligne.clone()))
             .collect::<Result<_>>()?;
         Ok(Trace { version, etapes })
     }
@@ -297,12 +297,12 @@ impl Oracle {
 impl Drop for Oracle {
     fn drop(&mut self) {
         self.fenetres.clear();
-        let _ = self.demander("dispatch hl.dsp.exit()");
+        let _ = self.request("dispatch hl.dsp.exit()");
         let limite = Instant::now() + Duration::from_secs(1);
         while Instant::now() < limite && matches!(self.hyprland.try_wait(), Ok(None)) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        // bwrap emporte Hyprland avec lui.
+        // bwrap takes Hyprland down with it.
         let _ = self.hyprland.kill();
         let _ = self.hyprland.wait();
         let _ = fs::remove_dir_all(&self.dossier);

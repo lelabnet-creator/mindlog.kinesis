@@ -1,4 +1,4 @@
-//! Une fenêtre d'essai : un aplat bordé, dessiné par un vrai client Wayland.
+//! A test window: a bordered solid fill, drawn by a real Wayland client.
 
 use std::fs::File;
 use std::io::Write;
@@ -21,22 +21,22 @@ const FOND: u32 = 0xff_20_60_a0;
 const BORD: u32 = 0xff_ff_a0_40;
 const EPAISSEUR: i32 = 4;
 
-/// Qui décide de la taille de la fenêtre.
+/// Who decides the size of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taille {
-    /// La fenêtre garde la sienne, sans prévenir.
+    /// The window keeps its own, without warning.
     Fixe(i32, i32),
-    /// Elle annonce n'en avoir qu'une : elle flotte, comme un dialogue.
+    /// It announces it only accepts one: it floats, like a dialog.
     Bornee(i32, i32),
-    /// Elle prend celle qu'on lui donne ; celle-ci à défaut.
+    /// It takes the one it is given; this one as a fallback.
     Suivie(i32, i32),
-    /// Pareil, mais elle annonce que c'est son maximum.
+    /// The same, but it announces it as its maximum.
     Plafonnee(i32, i32),
-    /// Comme la suivie, mais elle demande le plein écran avant de se montrer.
+    /// Like the followed one, but it asks for fullscreen before showing itself.
     Couvrante(i32, i32),
 }
 
-/// Une fenêtre ouverte, qui se ferme quand on la lâche.
+/// An open window, which closes when dropped.
 pub struct Fenetre {
     flux: UnixStream,
     fil: Option<JoinHandle<()>>,
@@ -46,8 +46,8 @@ pub struct Fenetre {
 }
 
 impl Fenetre {
-    /// Ouvre une fenêtre sur ce socket Wayland. Au retour, elle est dessinée.
-    pub fn ouvrir(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
+    /// Opens a window on this Wayland socket. When it returns, it is drawn.
+    pub fn open(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
         let flux = UnixStream::connect(socket)
             .with_context(|| format!("connexion à {}", socket.display()))?;
         let connexion = Connection::from_socket(flux.try_clone()?)?;
@@ -86,17 +86,17 @@ impl Fenetre {
             defaut: None,
         };
         while client.dessinee.is_none() {
-            client.suivre(&mut file)?;
+            client.pump_events(&mut file)?;
         }
         file.roundtrip(&mut client)?;
         let fin = flux.try_clone()?;
         let fil = {
             let connexion = connexion.clone();
             std::thread::spawn(move || {
-                // La fin de la connexion met fin au fil.
-                while !client.fermee && client.suivre(&mut file).is_ok() {}
+                // Shutting the connection down puts an end to the thread.
+                while !client.fermee && client.pump_events(&mut file).is_ok() {}
                 let _ = connexion.flush();
-                // Fermée par le compositeur, elle disparaît vraiment.
+                // Closed by the compositor, it really disappears.
                 let _ = fin.shutdown(Shutdown::Both);
             })
         };
@@ -109,11 +109,11 @@ impl Fenetre {
         })
     }
 
-    /// Demande le clavier pour cette fenêtre, avec ce jeton d'activation.
-    pub fn activer(&self, jeton: &str) {
+    /// Requests the keyboard for this window, with this activation token.
+    pub fn activate(&self, jeton: &str) {
         self.activation.activate(jeton.into(), &self.surface);
-        // La demande part au plus tôt : le fil de la fenêtre n'attend que des
-        // événements pour vider son tampon.
+        // The request goes out as early as possible: the window thread only
+        // waits for events to empty its buffer.
         let _ = self.connexion.flush();
     }
 }
@@ -131,7 +131,7 @@ struct Client {
     shm: wl_shm::WlShm,
     surface: wl_surface::WlSurface,
     taille: Taille,
-    /// La dernière taille proposée ; zéro veut dire « à toi de choisir ».
+    /// The last proposed size; zero means “up to you”.
     proposee: (i32, i32),
     dessinee: Option<(i32, i32)>,
     fermee: bool,
@@ -139,7 +139,7 @@ struct Client {
 }
 
 impl Client {
-    fn suivre(&mut self, file: &mut EventQueue<Self>) -> Result<()> {
+    fn pump_events(&mut self, file: &mut EventQueue<Self>) -> Result<()> {
         file.blocking_dispatch(self)?;
         match self.defaut.take() {
             Some(defaut) => Err(defaut),
@@ -147,7 +147,7 @@ impl Client {
         }
     }
 
-    fn voulue(&self) -> (i32, i32) {
+    fn desired_size(&self) -> (i32, i32) {
         match self.taille {
             Taille::Fixe(largeur, hauteur) | Taille::Bornee(largeur, hauteur) => (largeur, hauteur),
             Taille::Suivie(largeur, hauteur)
@@ -159,8 +159,8 @@ impl Client {
         }
     }
 
-    fn dessiner(&mut self, poignee: &QueueHandle<Self>) -> Result<()> {
-        let (largeur, hauteur) = self.voulue();
+    fn draw(&mut self, poignee: &QueueHandle<Self>) -> Result<()> {
+        let (largeur, hauteur) = self.desired_size();
         if self.dessinee == Some((largeur, hauteur)) {
             self.surface.commit();
             return Ok(());
@@ -175,7 +175,7 @@ impl Client {
                 pixels.extend_from_slice(&if bord { BORD } else { FOND }.to_le_bytes());
             }
         }
-        let mut fichier = anonyme()?;
+        let mut fichier = anonymous_file()?;
         fichier.write_all(&pixels)?;
         let reserve = self
             .shm
@@ -198,13 +198,13 @@ impl Client {
     }
 }
 
-/// Un fichier sans nom, à partager avec le compositeur.
-fn anonyme() -> Result<File> {
+/// An unnamed file, to share with the compositor.
+fn anonymous_file() -> Result<File> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static RANG: AtomicU32 = AtomicU32::new(0);
     let rang = RANG.fetch_add(1, Ordering::Relaxed);
     let chemin = std::env::temp_dir().join(format!("kinesis-pixels-{}-{rang}", std::process::id()));
-    // Wayland veut le fichier ouvert en lecture aussi.
+    // Wayland also wants the file opened for reading.
     let fichier = File::options()
         .read(true)
         .write(true)
@@ -237,7 +237,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
     ) {
         if let xdg_surface::Event::Configure { serial } = evenement {
             surface.ack_configure(serial);
-            if let Err(erreur) = client.dessiner(poignee) {
+            if let Err(erreur) = client.draw(poignee) {
                 client.defaut = Some(erreur);
             }
         }

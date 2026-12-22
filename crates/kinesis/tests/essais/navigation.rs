@@ -1,10 +1,10 @@
-//! Le scénario du lot 1 : trois écrans virtuels, tout au clavier.
+//! The scenario of lot 1: three virtual screens, all from the keyboard.
 
 use kinesis_ipc::EtatFenetre;
 
-use crate::banc::{Banc, VUE, attendre};
+use crate::banc::{Banc, VUE, wait_for};
 
-// Les codes evdev des touches.
+// The evdev codes of the keys.
 const MAJ: u32 = 42;
 const CTRL: u32 = 29;
 const GAUCHE: u32 = 105;
@@ -16,35 +16,35 @@ const M: u32 = 50;
 const P: u32 = 25;
 const V: u32 = 47;
 
-/// La touche d'un chiffre.
-const fn chiffre(numero: u32) -> u32 {
+/// The key of a digit.
+const fn digit(numero: u32) -> u32 {
     numero + 1
 }
 
-/// L'écart entre les tuiles et le bord, puis la bordure : ceux de
+/// The gap between the tiles and the edge, then the border: those of
 /// `kinesis.lua`.
 const BORD: i32 = 20 + 2;
 
 #[test]
-fn les_tuiles_se_partagent_l_ecran() {
+fn the_tiles_share_the_screen() {
     let banc = Banc::new();
-    let _a = banc.tuile("a");
+    let _a = banc.tile("a");
     let (l, h) = (VUE.0 - 2 * BORD, VUE.1 - 2 * BORD);
     assert_eq!(banc.place("a"), [BORD, BORD, l, h]);
-    let _b = banc.tuile("b");
-    // Cinq pixels de chaque côté du partage, et deux bordures.
+    let _b = banc.tile("b");
+    // Five pixels on each side of the split, and two borders.
     let moitie = VUE.0 / 2 - BORD - 5 - 2;
     assert_eq!(banc.place("a"), [BORD, BORD, moitie, h]);
     assert_eq!(banc.place("b"), [VUE.0 / 2 + 7, BORD, moitie, h]);
-    // Le client dessine bien la taille qu'on lui a donnée.
+    // The client does draw the size it was given.
     let bleu = [0x20, 0x60, 0xa0];
-    attendre("la tuile est pleine", || {
+    wait_for("la tuile est pleine", || {
         let image = banc.capture();
         image.pixel(BORD as u32 + 10, 400) == bleu
             && image.pixel((BORD + moitie) as u32 - 10, 400) == bleu
             && image.pixel(1250, 770) == bleu
     });
-    // Alt + J empile, Alt + Ctrl + bas agrandit.
+    // Alt + J stacks, Alt + Ctrl + down enlarges.
     banc.alt(&[J]);
     assert_eq!(banc.place("a"), [BORD, BORD, l, VUE.1 / 2 - BORD - 7]);
     banc.alt(&[CTRL, BAS]);
@@ -52,52 +52,52 @@ fn les_tuiles_se_partagent_l_ecran() {
 }
 
 #[test]
-fn trois_ecrans_sans_souris() {
+fn three_screens_without_the_mouse() {
     let banc = Banc::new();
     let _tuiles: Vec<_> = [("a", 1), ("b", 1), ("c", 2), ("d", 3)]
         .into_iter()
         .map(|(nom, ecran)| {
-            banc.alt(&[chiffre(ecran)]);
-            banc.tuile(nom)
+            banc.alt(&[digit(ecran)]);
+            banc.tile(nom)
         })
         .collect();
-    assert_eq!(banc.etat().numero, 3);
+    assert_eq!(banc.state().numero, 3);
 
-    // Vers la gauche : d, c, b, a, d'écran en écran.
+    // To the left: d, c, b, a, from screen to screen.
     let mut suite = vec![banc.active().unwrap()];
     for _ in 0..3 {
         banc.alt(&[GAUCHE]);
         suite.push(banc.active().unwrap());
     }
     assert_eq!(suite, ["d", "c", "b", "a"]);
-    assert_eq!(banc.etat().ecran, (0, 0));
-    attendre("la vue est arrivée", || !banc.etat().en_mouvement);
-    assert_eq!(banc.etat().camera, (0.0, 0.0));
+    assert_eq!(banc.state().ecran, (0, 0));
+    wait_for("la vue est arrivée", || !banc.state().en_mouvement);
+    assert_eq!(banc.state().camera, (0.0, 0.0));
 
-    // Emporter une fenêtre : d'abord à côté, puis chez le voisin.
+    // Carry a window away: first next door, then to the neighbor's.
     banc.alt(&[DROITE]);
     assert_eq!(banc.active().as_deref(), Some("b"));
     banc.alt(&[MAJ, DROITE]);
     let ecran = |nom: &str| {
-        let etat = banc.etat();
+        let etat = banc.state();
         let fenetre = etat.fenetres.iter().find(|f| f.application == nom);
         fenetre.unwrap().ecran
     };
-    assert_eq!((ecran("b"), banc.etat().numero), (Some(2), 2));
-    // Elle est entrée par la gauche.
+    assert_eq!((ecran("b"), banc.state().numero), (Some(2), 2));
+    // It came in through the left.
     assert!(banc.place("b")[0] < banc.place("c")[0]);
-    banc.alt(&[MAJ, chiffre(3)]);
-    assert_eq!((ecran("b"), banc.etat().numero), (Some(3), 3));
+    banc.alt(&[MAJ, digit(3)]);
+    assert_eq!((ecran("b"), banc.state().numero), (Some(3), 3));
     assert_eq!(banc.active().as_deref(), Some("b"));
 }
 
 #[test]
-fn quitter_un_etat_rend_la_place_d_avant() {
+fn leaving_a_state_gives_the_place_back() {
     let banc = Banc::new();
-    let _tuiles = [banc.tuile("a"), banc.tuile("b")];
+    let _tuiles = [banc.tile("a"), banc.tile("b")];
     let avant = banc.place("b");
     let etat = |nom: &str| {
-        let etat = banc.etat();
+        let etat = banc.state();
         etat.fenetres
             .iter()
             .find(|f| f.application == nom)
@@ -107,7 +107,7 @@ fn quitter_un_etat_rend_la_place_d_avant() {
     banc.alt(&[F]);
     assert_eq!(banc.place("b"), [0, 0, VUE.0, VUE.1]);
     assert_eq!(etat("b"), EtatFenetre::PleinEcran);
-    attendre("le plein écran couvre tout", || {
+    wait_for("le plein écran couvre tout", || {
         let image = banc.capture();
         let orange = [0xff, 0xa0, 0x40];
         image.pixel(0, 0) == orange && image.pixel(1279, 799) == orange
@@ -126,13 +126,13 @@ fn quitter_un_etat_rend_la_place_d_avant() {
 }
 
 #[test]
-fn une_epinglee_reste_a_l_ecran() {
+fn a_pinned_one_stays_on_screen() {
     let banc = Banc::new();
-    let _epinglee = banc.fenetre("epinglee", (300, 200));
+    let _epinglee = banc.window("epinglee", (300, 200));
     let avant = banc.place("epinglee");
     banc.alt(&[P]);
-    banc.alt(&[chiffre(2)]);
-    attendre("la vue est arrivée", || !banc.etat().en_mouvement);
+    banc.alt(&[digit(2)]);
+    wait_for("la vue est arrivée", || !banc.state().en_mouvement);
     let milieu = banc.capture().pixel(640, 400);
     assert_eq!(milieu, [0x20, 0x60, 0xa0]);
     assert_eq!(banc.place("epinglee")[0], avant[0] + 1400);

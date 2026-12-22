@@ -1,9 +1,9 @@
-//! `luna-core` 4.0.3 traduit mal quatre expressions, sans rien dire : une clé
-//! ou une valeur en écrase une autre. `crates/luna-core` les corrige ; cet
-//! essai échoue si l'on revient à une version qui ne l'est pas.
+//! `luna-core` 4.0.3 mistranslates four expressions, without saying anything:
+//! a key or a value erases another one. `crates/luna-core` fixes them; this
+//! test fails if one goes back to a version that is not.
 //!
-//! Trouvées en comparant luna au Lua officiel sur des programmes tirés au
-//! hasard. Après correction : 1,2 million d'expressions, aucun écart.
+//! Found by comparing luna to the official Lua on programs drawn at random.
+//! After the fix: 1.2 million expressions, no difference.
 
 use luna_core::version::LuaVersion;
 use luna_core::vm::Vm;
@@ -24,7 +24,7 @@ assert(t[1] == 1 and t[2] == 2, "un appel en dernier")
 "#;
 
 #[test]
-fn luna_traduit_bien_les_tables() {
+fn luna_translates_tables_correctly() {
     let mut vm = Vm::new(LuaVersion::Lua55);
     vm.set_jit_enabled(false);
     vm.open_all_libs();

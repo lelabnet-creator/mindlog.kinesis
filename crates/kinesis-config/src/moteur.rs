@@ -1,5 +1,5 @@
-//! Le moteur Lua : il exécute une configuration, garde ses fonctions, et remet
-//! chaque appel à son hôte au moment où il a lieu.
+//! The Lua engine: it runs a configuration, keeps its functions, and hands
+//! each call back to its host at the moment it happens.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -14,52 +14,53 @@ use rustix::time::{ClockId, clock_gettime};
 use crate::valeur::{Appel, Valeur};
 use crate::{Erreur, NOMS, PRELUDE, PROPRES};
 
-/// Au-delà, la configuration tourne en rond : une vraie prend quelques
-/// millisecondes. Ces durées sont du temps de processeur : une machine chargée
-/// ne fait pas échouer une configuration saine.
+/// Beyond it, the configuration spins in circles: a real one takes a few
+/// milliseconds. These durations are processor time: a loaded machine does not
+/// make a sound configuration fail.
 const LECTURE: Duration = Duration::from_secs(2);
-/// Pour une fonction rejouée : l'affichage l'attend.
+/// For a replayed function: the display is waiting.
 const RAPPEL: Duration = Duration::from_millis(5);
-/// Pour ce que demande `hyprctl eval` : trois images, au pire, et c'est
-/// l'utilisateur qui l'a voulu.
+/// For what `hyprctl eval` asks: three frames, at worst, and it is the user
+/// who wanted it.
 const EVALUATION: Duration = Duration::from_millis(50);
-/// Au-delà, elle remplit la mémoire.
+/// Beyond it, it fills the memory.
 const MEMOIRE: usize = 256 << 20;
-/// Ce qu'une fonction rejouée peut ajouter à ce qui est déjà pris.
+/// What a replayed function may add to what is already taken.
 const MEMOIRE_RAPPEL: usize = 8 << 20;
 
-/// Celui pour qui la configuration parle.
+/// The one the configuration talks to.
 pub trait Hote {
-    /// Répond à un appel. Une erreur arrête la configuration là où elle
-    /// appelle, comme une erreur de Lua.
-    fn appel(&mut self, appel: &Appel) -> Result<Valeur, String>;
+    /// Answers a call. An error stops the configuration right where it calls,
+    /// like a Lua error.
+    fn on_call(&mut self, appel: &Appel) -> Result<Valeur, String>;
 }
 
-/// Ce qu'une configuration a le droit de faire à la machine.
+/// What a configuration is allowed to do to the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pouvoir {
-    /// Tout ce que permet Lua, sauf arrêter le compositeur.
+    /// Everything Lua allows, except stopping the compositor.
     Entier,
-    /// Rien : ses actes sont remis à l'hôte et échouent.
+    /// Nothing: its acts are handed to the host and fail.
     Aucun,
 }
 
 pub struct Moteur {
     vm: Vm,
-    /// Ce que rend le prélude pour rejouer une fonction gardée.
+    /// What the prelude returns to replay a kept function.
     rejouer: Value,
-    /// Et pour l'oublier.
+    /// And to forget it.
     oublier: Value,
-    /// Et pour lister les fichiers lus.
+    /// And to list the files read.
     lus: Value,
-    /// Et pour évaluer un texte.
+    /// And to evaluate a text.
     evaluer: Value,
 }
 
-// SAFETY: `Vm` n'est pas `Send` à cause de ses pointeurs, qui mènent tous dans
-// son propre tas ; rien n'en sort, car toute valeur est traduite en `Valeur`.
-// Le moteur change donc de fil avec tout ce qu'il désigne. Sans JIT, `luna` ne
-// garde rien par fil : c'est l'argument de son propre `SendVm`.
+// SAFETY: `Vm` is not `Send` because of its pointers, all of which lead into
+// its own heap; nothing comes out of it, since every value is translated into
+// a `Valeur`. The engine therefore changes threads with everything it
+// designates. Without a JIT, `luna` keeps nothing per thread: it is the
+// argument of its own `SendVm`.
 #[allow(unsafe_code)]
 unsafe impl Send for Moteur {}
 
@@ -69,7 +70,7 @@ impl Moteur {
         vm.set_jit_enabled(false);
         vm.set_bytecode_loading(false);
         vm.open_all_libs();
-        let rendu = preparer(&mut vm, pouvoir).map_err(|erreur| dire(&vm, &erreur))?;
+        let rendu = run_prelude(&mut vm, pouvoir).map_err(|erreur| to_error(&vm, &erreur))?;
         let piece = |rang: usize| rendu.get(rang).copied().unwrap_or(Value::Nil);
         let moteur = Self {
             rejouer: piece(0),
@@ -81,19 +82,19 @@ impl Moteur {
         Ok(moteur)
     }
 
-    /// Exécute une configuration. Chaque appel va à `hote`, dans l'ordre.
-    pub fn charger(&mut self, fichier: &Path, hote: &mut dyn Hote) -> Result<(), Erreur> {
+    /// Runs a configuration. Each call goes to `hote`, in order.
+    pub fn run_file(&mut self, fichier: &Path, hote: &mut dyn Hote) -> Result<(), Erreur> {
         let fichier = std::path::absolute(fichier)
             .and_then(|fichier| fichier.metadata().map(|_| fichier))
             .map_err(|erreur| Erreur::Fichier(fichier.to_owned(), erreur))?;
         let dossier = fichier.parent().unwrap_or(Path::new("/")).to_string_lossy();
-        self.avec(LECTURE, hote, |vm| {
+        self.with_limits(LECTURE, hote, |vm| {
             let chemin = format!("{dossier}/?.lua;{dossier}/?/init.lua");
             let chemin = Value::Str(vm.intern_str(&chemin));
             let cle = vm.intern_str("package");
             let mut package = Value::Table(vm.globals());
-            package = table(package).map_or(Value::Nil, |g| g.get_str(cle));
-            poser(vm, package, "path", chemin)?;
+            package = as_table(package).map_or(Value::Nil, |g| g.get_str(cle));
+            set_field(vm, package, "path", chemin)?;
             let nom = fichier.to_string_lossy();
             let configuration = vm.load_file(Some(nom.as_bytes()), Some(b"t"))?;
             vm.call_value(configuration, &[])
@@ -101,14 +102,9 @@ impl Moteur {
         Ok(())
     }
 
-    /// Exécute une configuration qui n'est pas dans un fichier.
-    pub fn charger_texte(
-        &mut self,
-        nom: &str,
-        texte: &str,
-        hote: &mut dyn Hote,
-    ) -> Result<(), Erreur> {
-        self.avec(LECTURE, hote, |vm| {
+    /// Runs a configuration that is not in a file.
+    pub fn run_text(&mut self, nom: &str, texte: &str, hote: &mut dyn Hote) -> Result<(), Erreur> {
+        self.with_limits(LECTURE, hote, |vm| {
             let nom = format!("@{nom}");
             let configuration = vm.load_buffer(texte.as_bytes(), nom.as_bytes(), None)?;
             vm.call_value(configuration, &[])
@@ -116,72 +112,72 @@ impl Moteur {
         Ok(())
     }
 
-    /// Rejoue une fonction que la configuration a donnée.
-    pub fn rappeler(
+    /// Replays a function the configuration gave.
+    pub fn replay(
         &mut self,
         fonction: u64,
         arguments: &[Valeur],
         hote: &mut dyn Hote,
     ) -> Result<Valeur, Erreur> {
         let rejouer = self.rejouer;
-        let rendu = self.avec(RAPPEL, hote, |vm| {
-            // Rien n'est ramassé hors d'une exécution : ces valeurs tiennent
-            // jusqu'à l'appel, qui les prend sur sa pile.
-            let mut recus = vec![numero(fonction)];
-            recus.extend(arguments.iter().map(|argument| verser(vm, argument)));
+        let rendu = self.with_limits(RAPPEL, hote, |vm| {
+            // Nothing is collected outside a run: these values hold until the
+            // call, which takes them onto its stack.
+            let mut recus = vec![as_int(fonction)];
+            recus.extend(arguments.iter().map(|argument| to_lua(vm, argument)));
             vm.call_value(rejouer, &recus)
         })?;
-        Ok(lire(&mut self.vm, premier(&rendu)))
+        Ok(from_lua(&mut self.vm, first(&rendu)))
     }
 
-    /// Exécute ce texte, et rend ce qu'il vaut, écrit par `tostring`. Rien : il
-    /// ne vaut rien.
-    pub fn evaluer(&mut self, texte: &str, hote: &mut dyn Hote) -> Result<Option<String>, Erreur> {
+    /// Runs this text, and returns what it is worth, written by `tostring`.
+    /// None: it is worth nothing.
+    pub fn eval(&mut self, texte: &str, hote: &mut dyn Hote) -> Result<Option<String>, Erreur> {
         let evaluer = self.evaluer;
-        let rendu = self.avec(EVALUATION, hote, |vm| {
+        let rendu = self.with_limits(EVALUATION, hote, |vm| {
             let texte = Value::Str(vm.intern_str(texte));
             vm.call_value(evaluer, &[texte])
         })?;
-        Ok(lire(&mut self.vm, premier(&rendu))
-            .texte()
+        Ok(from_lua(&mut self.vm, first(&rendu))
+            .as_text()
             .map(str::to_owned))
     }
 
-    /// Libère une fonction que plus rien ne rappellera.
-    pub fn oublier(&mut self, fonction: u64) {
-        self.borner(RAPPEL);
-        let _ = self.vm.call_value(self.oublier, &[numero(fonction)]);
+    /// Releases a function that nothing will call again.
+    pub fn forget(&mut self, fonction: u64) {
+        self.set_limits(RAPPEL);
+        let _ = self.vm.call_value(self.oublier, &[as_int(fonction)]);
     }
 
-    /// Les fichiers que la configuration a lus elle-même, y compris celui où une
-    /// faute l'a arrêté.
-    pub fn fichiers(&mut self) -> Vec<PathBuf> {
-        self.borner(LECTURE);
+    /// The files the configuration read itself, including the one where a
+    /// fault stopped it.
+    pub fn loaded_files(&mut self) -> Vec<PathBuf> {
+        self.set_limits(LECTURE);
         let lus = self.vm.call_value(self.lus, &[]).unwrap_or_default();
-        let lus = suite(premier(&lus));
-        lus.into_iter().map(|lu| texte(lu).into()).collect()
+        let lus = items(first(&lus));
+        lus.into_iter().map(|lu| as_string(lu).into()).collect()
     }
 
-    /// Exécute du Lua, borné en temps et en mémoire, avec cet hôte.
-    fn avec(
+    /// Runs Lua, bounded in time and memory, with this host.
+    fn with_limits(
         &mut self,
         duree: Duration,
         hote: &mut dyn Hote,
         jouer: impl FnOnce(&mut Vm) -> Result<Vec<Value>, LuaError>,
     ) -> Result<Vec<Value>, Erreur> {
         let _present = Present::new(hote);
-        self.borner(duree);
-        let rendu = jouer(&mut self.vm).map_err(|erreur| dire(&self.vm, &erreur));
+        self.set_limits(duree);
+        let rendu = jouer(&mut self.vm).map_err(|erreur| to_error(&self.vm, &erreur));
         if let Err(Erreur::Interrompue(_)) = rendu {
-            // Ce qu'elle laisse ne doit pas agrandir la borne de la suivante.
+            // What it leaves behind must not widen the next run's bound.
             self.vm.collect_garbage();
         }
         rendu
     }
 
-    /// Ce que l'exécution qui vient a le droit de prendre.
-    fn borner(&mut self, duree: Duration) {
-        LIMITE.set(processeur() + duree);
+    /// What the coming run is allowed to take.
+    fn set_limits(&mut self, duree: Duration) {
+        LIMITE.set(cpu_time() + duree);
         let memoire = if duree != LECTURE {
             MEMOIRE.min(self.vm.memory_used() + MEMOIRE_RAPPEL)
         } else {
@@ -191,20 +187,20 @@ impl Moteur {
     }
 }
 
-/// Le temps de processeur déjà pris par ce fil.
-fn processeur() -> Duration {
+/// The processor time already taken by this thread.
+fn cpu_time() -> Duration {
     let temps = clock_gettime(ClockId::ThreadCPUTime);
     Duration::try_from(temps).unwrap_or_default()
 }
 
-/// Exécute le prélude : il pose `hl` et `kinesis`.
-fn preparer(vm: &mut Vm, pouvoir: Pouvoir) -> Result<Vec<Value>, LuaError> {
+/// Runs the prelude: it sets up `hl` and `kinesis`.
+fn run_prelude(vm: &mut Vm, pouvoir: Pouvoir) -> Result<Vec<Value>, LuaError> {
     let prelude = vm.load_buffer(PRELUDE.as_bytes(), b"=prelude", None)?;
     vm.pin_host(prelude);
     let noms = Value::Str(vm.intern_str(&format!("{NOMS}\n{PROPRES}")));
-    let agir = vm.native(agir);
-    let depassee = vm.native_typed(|| processeur() >= LIMITE.get());
-    LIMITE.set(processeur() + LECTURE);
+    let agir = vm.native(call_host);
+    let depassee = vm.native_typed(|| cpu_time() >= LIMITE.get());
+    LIMITE.set(cpu_time() + LECTURE);
     let vivant = Value::Bool(pouvoir == Pouvoir::Entier);
     let rendu = vm.call_value(prelude, &[noms, agir, depassee, vivant])?;
     for &piece in &rendu {
@@ -213,7 +209,7 @@ fn preparer(vm: &mut Vm, pouvoir: Pouvoir) -> Result<Vec<Value>, LuaError> {
     Ok(rendu)
 }
 
-fn dire(vm: &Vm, erreur: &LuaError) -> Erreur {
+fn to_error(vm: &Vm, erreur: &LuaError) -> Erreur {
     let message = vm.error_text(erreur);
     let borne = ["configuration trop longue", "memory cap exceeded"];
     match borne.iter().find_map(|fin| message.strip_suffix(fin)) {
@@ -223,14 +219,15 @@ fn dire(vm: &Vm, erreur: &LuaError) -> Erreur {
 }
 
 thread_local! {
-    /// Le temps de processeur où le Lua en cours sur ce fil doit avoir fini.
+    /// The processor time by which the Lua currently running on this thread
+    /// must be done.
     static LIMITE: Cell<Duration> = const { Cell::new(Duration::ZERO) };
-    /// L'hôte du Lua en cours sur ce fil. Une fonction native ne reçoit que la
-    /// machine virtuelle : c'est ici qu'elle le trouve.
+    /// The host of the Lua currently running on this thread. A native function
+    /// only receives the virtual machine: this is where it finds the host.
     static HOTE: Cell<Option<NonNull<dyn Hote>>> = const { Cell::new(None) };
 }
 
-/// Rend l'hôte joignable tant que ceci existe.
+/// Keeps the host reachable as long as this exists.
 struct Present<'a> {
     avant: Option<NonNull<dyn Hote>>,
     _emprunt: std::marker::PhantomData<&'a mut dyn Hote>,
@@ -239,8 +236,8 @@ struct Present<'a> {
 impl<'a> Present<'a> {
     fn new(hote: &'a mut dyn Hote) -> Self {
         let hote: NonNull<dyn Hote + 'a> = NonNull::from(hote);
-        // SAFETY: seule la durée de vie change. `Present` garde l'emprunt et
-        // retire le pointeur avant qu'il ne finisse.
+        // SAFETY: only the lifetime changes. `Present` keeps the borrow and
+        // removes the pointer before it ends.
         #[allow(unsafe_code)]
         let hote = unsafe {
             std::mem::transmute::<NonNull<dyn Hote + 'a>, NonNull<dyn Hote + 'static>>(hote)
@@ -258,17 +255,19 @@ impl Drop for Present<'_> {
     }
 }
 
-/// `agir(appel)`, côté Lua : remet l'appel à l'hôte et rend sa réponse.
-fn agir(vm: &mut Vm, place: u32, nombre: u32) -> Result<u32, LuaError> {
+/// `agir(appel)`, on Lua's side: hands the call to the host and returns its
+/// answer.
+fn call_host(vm: &mut Vm, place: u32, nombre: u32) -> Result<u32, LuaError> {
     let fige = vm.nat_arg(place, nombre, 0);
-    let appel = lire_appel(vm, fige);
-    // Pris le temps de l'appel : un second accès au même hôte est impossible.
+    let appel = read_call(vm, fige);
+    // Taken at the moment of the call: a second access to the same host is
+    // impossible.
     let reponse = match HOTE.take() {
         Some(mut hote) => {
-            // SAFETY: `Present` garantit que l'hôte existe et n'est emprunté que
-            // par lui ; il vient d'être retiré, donc ceci est le seul accès.
+            // SAFETY: `Present` guarantees the host exists and is borrowed only
+            // by itself; it was just removed, so this is the only access.
             #[allow(unsafe_code)]
-            let reponse = unsafe { hote.as_mut() }.appel(&appel);
+            let reponse = unsafe { hote.as_mut() }.on_call(&appel);
             HOTE.set(Some(hote));
             reponse
         }
@@ -276,7 +275,7 @@ fn agir(vm: &mut Vm, place: u32, nombre: u32) -> Result<u32, LuaError> {
     };
     match reponse {
         Ok(valeur) => {
-            let valeur = verser(vm, &valeur);
+            let valeur = to_lua(vm, &valeur);
             Ok(vm.nat_return(place, &[valeur]))
         }
         Err(message) => {
@@ -286,80 +285,80 @@ fn agir(vm: &mut Vm, place: u32, nombre: u32) -> Result<u32, LuaError> {
     }
 }
 
-fn numero(valeur: u64) -> Value {
+fn as_int(valeur: u64) -> Value {
     Value::Int(i64::try_from(valeur).unwrap_or(i64::MAX))
 }
 
-fn premier(valeurs: &[Value]) -> Value {
+fn first(valeurs: &[Value]) -> Value {
     valeurs.first().copied().unwrap_or(Value::Nil)
 }
 
-fn table(valeur: Value) -> Option<Gc<Table>> {
+fn as_table(valeur: Value) -> Option<Gc<Table>> {
     match valeur {
         Value::Table(table) => Some(table),
         _ => None,
     }
 }
 
-fn champ(vm: &mut Vm, valeur: Value, nom: &str) -> Value {
+fn field(vm: &mut Vm, valeur: Value, nom: &str) -> Value {
     let cle = vm.intern_str(nom);
-    table(valeur).map_or(Value::Nil, |table| table.get_str(cle))
+    as_table(valeur).map_or(Value::Nil, |table| table.get_str(cle))
 }
 
-fn case(valeur: Value, rang: i64) -> Value {
-    table(valeur).map_or(Value::Nil, |table| table.get_int(rang))
+fn at(valeur: Value, rang: i64) -> Value {
+    as_table(valeur).map_or(Value::Nil, |table| table.get_int(rang))
 }
 
-fn suite(valeur: Value) -> Vec<Value> {
-    let longueur = table(valeur).map_or(0, |table| table.len());
-    (1..=longueur).map(|rang| case(valeur, rang)).collect()
+fn items(valeur: Value) -> Vec<Value> {
+    let longueur = as_table(valeur).map_or(0, |table| table.len());
+    (1..=longueur).map(|rang| at(valeur, rang)).collect()
 }
 
-fn entier(valeur: Value) -> u64 {
+fn as_u64(valeur: Value) -> u64 {
     match valeur {
         Value::Int(entier) => u64::try_from(entier).unwrap_or(0),
         _ => 0,
     }
 }
 
-fn texte(valeur: Value) -> String {
+fn as_string(valeur: Value) -> String {
     let octets = valeur.as_bytes().unwrap_or_default();
     String::from_utf8_lossy(octets).into_owned()
 }
 
-fn lire_appel(vm: &mut Vm, fige: Value) -> Appel {
-    let arguments = champ(vm, fige, "arguments");
-    let nombre = i64::try_from(entier(champ(vm, arguments, "n"))).unwrap_or(0);
-    let sur = entier(champ(vm, fige, "sur"));
+fn read_call(vm: &mut Vm, fige: Value) -> Appel {
+    let arguments = field(vm, fige, "arguments");
+    let nombre = i64::try_from(as_u64(field(vm, arguments, "n"))).unwrap_or(0);
+    let sur = as_u64(field(vm, fige, "sur"));
     Appel {
-        numero: entier(champ(vm, fige, "numero")),
-        nom: texte(champ(vm, fige, "nom")),
+        numero: as_u64(field(vm, fige, "numero")),
+        nom: as_string(field(vm, fige, "nom")),
         sur: (sur != 0).then_some(sur),
         arguments: (1..=nombre)
-            .map(|rang| lire(vm, case(arguments, rang)))
+            .map(|rang| from_lua(vm, at(arguments, rang)))
             .collect(),
-        fichier: texte(champ(vm, fige, "fichier")).into(),
-        ligne: u32::try_from(entier(champ(vm, fige, "ligne"))).unwrap_or(0),
+        fichier: as_string(field(vm, fige, "fichier")).into(),
+        ligne: u32::try_from(as_u64(field(vm, fige, "ligne"))).unwrap_or(0),
     }
 }
 
-/// Traduit une valeur figée par le prélude.
-fn lire(vm: &mut Vm, figee: Value) -> Valeur {
+/// Translates a value frozen by the prelude.
+fn from_lua(vm: &mut Vm, figee: Value) -> Valeur {
     match figee {
         Value::Bool(logique) => Valeur::Logique(logique),
         Value::Int(entier) => Valeur::Entier(entier),
         Value::Float(nombre) => Valeur::Nombre(nombre),
-        Value::Str(_) => Valeur::Texte(texte(figee)),
-        Value::Table(_) => match texte(champ(vm, figee, "genre")).as_str() {
-            "fonction" => Valeur::Fonction(entier(champ(vm, figee, "numero"))),
+        Value::Str(_) => Valeur::Texte(as_string(figee)),
+        Value::Table(_) => match as_string(field(vm, figee, "genre")).as_str() {
+            "fonction" => Valeur::Fonction(as_u64(field(vm, figee, "numero"))),
             "appel" => {
-                let appel = champ(vm, figee, "appel");
-                Valeur::Appel(Box::new(lire_appel(vm, appel)))
+                let appel = field(vm, figee, "appel");
+                Valeur::Appel(Box::new(read_call(vm, appel)))
             }
             _ => Valeur::Table(
-                suite(figee)
+                items(figee)
                     .into_iter()
-                    .map(|paire| (lire(vm, case(paire, 1)), lire(vm, case(paire, 2))))
+                    .map(|paire| (from_lua(vm, at(paire, 1)), from_lua(vm, at(paire, 2))))
                     .collect(),
             ),
         },
@@ -367,8 +366,8 @@ fn lire(vm: &mut Vm, figee: Value) -> Valeur {
     }
 }
 
-/// Traduit une valeur pour Lua. Une fonction ou un appel n'en revient pas.
-fn verser(vm: &mut Vm, valeur: &Valeur) -> Value {
+/// Translates a value for Lua. A function or a call does not come back.
+fn to_lua(vm: &mut Vm, valeur: &Valeur) -> Value {
     match valeur {
         Valeur::Rien | Valeur::Fonction(_) | Valeur::Appel(_) => Value::Nil,
         Valeur::Logique(logique) => Value::Bool(*logique),
@@ -379,7 +378,7 @@ fn verser(vm: &mut Vm, valeur: &Valeur) -> Value {
             let paires: Vec<_> = paires
                 .iter()
                 .filter(|(cle, _)| *cle != Valeur::Rien)
-                .map(|(cle, contenu)| (verser(vm, cle), verser(vm, contenu)))
+                .map(|(cle, contenu)| (to_lua(vm, cle), to_lua(vm, contenu)))
                 .collect();
             let mut table = vm.new_table();
             for (cle, contenu) in paires {
@@ -390,8 +389,8 @@ fn verser(vm: &mut Vm, valeur: &Valeur) -> Value {
     }
 }
 
-/// Pose un champ d'une table globale.
-fn poser(vm: &mut Vm, dans: Value, nom: &str, valeur: Value) -> Result<(), LuaError> {
+/// Sets a field of a global table.
+fn set_field(vm: &mut Vm, dans: Value, nom: &str, valeur: Value) -> Result<(), LuaError> {
     let poser = vm.load_buffer(b"local t, k, v = ... t[k] = v", b"=poser", None)?;
     let nom = Value::Str(vm.intern_str(nom));
     vm.call_value(poser, &[dans, nom, valeur]).map(|_| ())

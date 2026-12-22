@@ -1,4 +1,4 @@
-//! L'outillage de Kinesis. `main.rs` ne fait que lire les arguments.
+//! The Kinesis tooling. `main.rs` only reads the command-line arguments.
 
 pub mod bac;
 pub mod comparaison;

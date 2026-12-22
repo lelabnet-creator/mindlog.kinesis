@@ -1,6 +1,6 @@
-//! De vraies applications, enfermées, s'affichent et reçoivent la frappe.
+//! Real, confined applications show up and receive typing.
 //!
-//! Chacune recopie dans son titre ce qu'on y tape.
+//! Each one copies into its title what is typed there.
 
 use std::fs;
 use std::path::Path;
@@ -11,18 +11,18 @@ use kinesis_ipc::{Demande, Fenetre};
 
 use crate::banc::{Application, Banc, VUE};
 
-/// Les codes evdev de « bonjour » : les lettres sont au même endroit en
-/// QWERTY et en AZERTY.
+/// The evdev codes of "bonjour": the letters are in the same place in
+/// QWERTY and in AZERTY.
 const BONJOUR: [u32; 7] = [48, 24, 49, 36, 24, 22, 19];
 
-fn essayer(nom: &str, programme: &[&str]) {
+fn try_app(nom: &str, programme: &[&str]) {
     let banc = Banc::new();
     let depart = Instant::now();
-    let Some(application) = Application::lancer(&banc, nom, programme) else {
+    let Some(application) = Application::launch(&banc, nom, programme) else {
         return;
     };
     let fenetre =
-        |quoi: &str, condition: &dyn Fn(&Fenetre) -> bool| application.fenetre(quoi, condition);
+        |quoi: &str, condition: &dyn Fn(&Fenetre) -> bool| application.window(quoi, condition);
 
     let ouverte = fenetre("rien ne s'ouvre", &|f| {
         f.active && f.taille.0 > 1 && f.titre.contains(nom)
@@ -35,26 +35,26 @@ fn essayer(nom: &str, programme: &[&str]) {
         "{nom} dépasse : {ouverte:?}"
     );
 
-    // Elle peut n'être prête à lire qu'un peu après sa première image : une
-    // lettre perdue se retape.
+    // It may only be ready to read a bit after its first frame: a lost
+    // letter is typed again.
     let limite = Instant::now() + Duration::from_secs(10);
     let mut titre = ouverte.titre;
     for lettre in BONJOUR {
         let avant = titre.clone();
         while titre == avant {
             assert!(Instant::now() < limite, "{nom} n'a reçu que « {titre} »");
-            banc.demander(&Demande::Touches(vec![lettre]));
+            banc.request(&Demande::Touches(vec![lettre]));
             let essai = Instant::now() + Duration::from_millis(500);
             while titre == avant && Instant::now() < essai {
                 std::thread::sleep(Duration::from_millis(5));
-                titre = banc.etat().fenetres[0].titre.clone();
+                titre = banc.state().fenetres[0].titre.clone();
             }
         }
     }
     assert!(titre.contains("bonjour"), "{nom} : « {titre} »");
 
     if let Some(ou) = std::env::var_os("KINESIS_CAPTURES") {
-        // Le temps que l'application dessine ce qu'elle a reçu.
+        // Time for the application to draw what it received.
         std::thread::sleep(Duration::from_millis(300));
         banc.capture();
         let image = Path::new(&ou).join(format!("{nom}.png"));
@@ -68,7 +68,7 @@ fn kitty() {
         while l=$(dd bs=1 count=1 2>/dev/null); do
             t="$t$l"; printf '\033]2;kitty %s\007%s' "$t" "$l"
         done"#;
-    essayer(
+    try_app(
         "kitty",
         &["kitty", "--config", "NONE", "sh", "-c", recopier],
     );
@@ -76,17 +76,17 @@ fn kitty() {
 
 #[test]
 fn gtk4() {
-    essayer("gtk4", &["python3", &format!("{SESSION}/gtk4.py")]);
+    try_app("gtk4", &["python3", &format!("{SESSION}/gtk4.py")]);
 }
 
 #[test]
 fn qt6() {
-    essayer("qt6", &["qml6", &format!("{SESSION}/qt6.qml")]);
+    try_app("qt6", &["qml6", &format!("{SESSION}/qt6.qml")]);
 }
 
 #[test]
 fn firefox() {
-    essayer(
+    try_app(
         "firefox",
         &[
             "sh",

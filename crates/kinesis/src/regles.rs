@@ -1,7 +1,7 @@
-//! Les règles de fenêtres et d'écrans : `hl.window_rule`, `hl.workspace_rule`.
+//! The window and screen rules: `hl.window_rule`, `hl.workspace_rule`.
 //!
-//! Elles se lisent et se jugent comme dans Hyprland : la dernière qui convient
-//! l'emporte, effet par effet, et une règle nommée deux fois se complète.
+//! They are read and judged like in Hyprland: the last one that fits wins,
+//! effect by effect, and a rule named twice completes itself.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -14,19 +14,19 @@ use regex::Regex;
 use serde_json::Value as Json;
 use tracing::warn;
 
-use crate::hl::{self, Lieu, Lu, Refus, faute};
+use crate::hl::{self, Lieu, Lu, Refus, fault};
 use crate::reglages::Couleur;
 
-/// Deux nombres à calculer, comme `monitor_w*0.5 200`.
+/// Two numbers to compute, like `monitor_w*0.5 200`.
 pub type Paire = [String; 2];
 
-/// Ce qu'une règle fait à une fenêtre.
+/// What a rule does to a window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effet {
     Flotter(bool),
     Couvrir(bool),
     Maximiser(bool),
-    /// Ce que Kinesis montre, et ce qu'il dit au client.
+    /// What Kinesis shows, and what it tells the client.
     EtatPlein(u8, u8),
     Epingler(bool),
     Centrer(bool),
@@ -35,13 +35,13 @@ pub enum Effet {
     Position(Paire),
     Mini(Paire),
     Maxi(Paire),
-    /// L'écran où s'ouvrir, et s'il faut rester où l'on est. Rien : ici.
+    /// The screen to open on, and whether to stay where we are. Nothing: here.
     Ecran(Option<(Lieu, bool)>),
     SansActivation(bool),
     SansClavier(bool),
     SansSurvol(bool),
     Bordure(f64),
-    /// Active, puis inactive.
+    /// Active, then inactive.
     Teintes(Vec<Couleur>),
     Opacite([f32; 3]),
     Decorer(bool),
@@ -50,7 +50,7 @@ pub enum Effet {
     Etiqueter(String),
 }
 
-/// Ce que toutes les règles réunies font d'une fenêtre.
+/// What all the rules together make of a window.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Jugement {
     pub flotte: Option<bool>,
@@ -70,17 +70,17 @@ pub struct Jugement {
     pub sans_survol: bool,
     bordure: Option<f64>,
     pub teintes: Vec<Couleur>,
-    /// Active, inactive, en plein écran.
+    /// Active, inactive, in full screen.
     pub opacite: Option<[f32; 3]>,
     nue: bool,
-    /// Les demandes du client qu'on n'écoute pas.
+    /// The demands of the client we do not listen to.
     tus: Vec<String>,
     pub garde: Duration,
     pub etiquettes: BTreeSet<String>,
 }
 
 impl Jugement {
-    pub fn appliquer(&mut self, effet: &Effet) {
+    pub fn apply(&mut self, effet: &Effet) {
         match effet.clone() {
             Effet::Flotter(oui) => self.flotte = Some(oui),
             Effet::Couvrir(oui) => self.couvre = oui,
@@ -103,12 +103,12 @@ impl Jugement {
             Effet::Decorer(oui) => self.nue = !oui,
             Effet::Taire(demandes) => self.tus = demandes,
             Effet::Garder(delai) => self.garde = delai,
-            Effet::Etiqueter(mot) => etiqueter(&mut self.etiquettes, &mot),
+            Effet::Etiqueter(mot) => apply_tag(&mut self.etiquettes, &mot),
         }
     }
 
-    /// Comment elle couvre son écran en s'ouvrant.
-    pub fn plein(&self) -> Option<Plein> {
+    /// How it covers its screen while opening.
+    pub fn fullscreen(&self) -> Option<Plein> {
         match self.etat_plein {
             Some((1, _)) => Some(Plein::Maximise),
             Some((2.., _)) => Some(Plein::Entier),
@@ -117,8 +117,8 @@ impl Jugement {
         }
     }
 
-    /// Vrai si l'on n'écoute pas le client qui demande à couvrir l'écran.
-    pub fn refuse(&self, plein: Plein) -> bool {
+    /// True if we do not listen to the client asking to cover the screen.
+    pub fn rejects(&self, plein: Plein) -> bool {
         let demande = match plein {
             Plein::Entier => "fullscreen",
             Plein::Maximise => "maximize",
@@ -126,19 +126,20 @@ impl Jugement {
         self.tus.iter().any(|tu| tu == demande)
     }
 
-    /// L'état annoncé au client, s'il diffère de ce qu'on montre.
-    pub fn dit(&self) -> Option<u8> {
+    /// The state announced to the client, if it differs from what is shown.
+    pub fn reported(&self) -> Option<u8> {
         self.etat_plein.map(|(_, dit)| dit)
     }
 
-    /// L'épaisseur de sa bordure, si elle n'a pas celle des autres.
-    pub fn bordure(&self) -> Option<f64> {
+    /// The thickness of its border, if it does not have the one of the
+    /// others.
+    pub fn border(&self) -> Option<f64> {
         if self.nue { Some(0.0) } else { self.bordure }
     }
 }
 
-/// `+mot` met une étiquette, `-mot` l'ôte, `mot` fait l'un ou l'autre.
-pub fn etiqueter(etiquettes: &mut BTreeSet<String>, ordre: &str) {
+/// `+word` puts a tag, `-word` takes it away, `word` does one or the other.
+pub fn apply_tag(etiquettes: &mut BTreeSet<String>, ordre: &str) {
     if let Some(mot) = ordre.strip_prefix('-') {
         etiquettes.remove(mot);
     } else if let Some(mot) = ordre.strip_prefix('+') {
@@ -148,7 +149,7 @@ pub fn etiqueter(etiquettes: &mut BTreeSet<String>, ordre: &str) {
     }
 }
 
-/// Une fenêtre, vue par les règles.
+/// A window, seen by the rules.
 #[derive(Debug, Clone, Default)]
 pub struct Profil {
     pub classe: String,
@@ -158,32 +159,32 @@ pub struct Profil {
     pub flotte: bool,
     pub epinglee: bool,
     pub active: bool,
-    /// 0, 1 maximisée, 2 en plein écran ; puis ce qui est dit au client.
+    /// 0, 1 maximized, 2 full screen; then what is told to the client.
     pub plein: u8,
     pub dit: u8,
     pub etiquettes: BTreeSet<String>,
     pub ecran: EcranVu,
 }
 
-/// Un écran virtuel, vu par les règles.
+/// A virtual screen, seen by the rules.
 #[derive(Debug, Clone, Default)]
 pub struct EcranVu {
     pub numero: u32,
-    /// Le nom qu'on lui a donné, s'il en a un.
+    /// The name given to it, if it has one.
     pub nom: Option<String>,
     pub rangees: usize,
     pub flottantes: usize,
-    /// Rangées, puis flottantes, qu'un plein écran ne cache pas.
+    /// Tiled, then floating, that a full screen does not hide.
     pub visibles: (usize, usize),
     pub plein: Option<Plein>,
     pub moniteur: String,
 }
 
-/// Les écrans qui ont un nom et pas de numéro en reçoivent un à partir d'ici.
+/// The screens that have a name and no number get one from here on.
 pub const NOMMES: u32 = 1 << 31;
 
 impl EcranVu {
-    fn nom(&self) -> Cow<'_, str> {
+    fn display_name(&self) -> Cow<'_, str> {
         match &self.nom {
             Some(nom) => nom.into(),
             None => self.numero.to_string().into(),
@@ -191,7 +192,7 @@ impl EcranVu {
     }
 }
 
-/// Les écrans que désigne une règle : `3`, `r[1-3]`, `w[tv1]f[-1]`…
+/// The screens a rule designates: `3`, `r[1-3]`, `w[tv1]f[-1]`…
 #[derive(Debug, Clone, PartialEq)]
 struct Selecteur(Vec<Condition>);
 
@@ -199,28 +200,28 @@ struct Selecteur(Vec<Condition>);
 enum Condition {
     Jamais,
     Entre(u32, u32),
-    /// Nommé ou non ; puis un nom entier, son début ou sa fin.
+    /// Named or not; then a whole name, its beginning or its end.
     Nomme(bool),
     Nom(String),
     Debut(String),
     Fin(String),
-    /// Tant de fenêtres : les rangées, les flottantes ou les deux, et si seules
-    /// comptent les visibles.
+    /// So many windows: the tiled, the floating or both, and whether only the
+    /// visible ones count.
     Fenetres(Option<bool>, bool, usize, usize),
-    /// -1 aucune, 0 en plein écran, 1 maximisée.
+    /// -1 none, 0 in full screen, 1 maximized.
     Plein(i8),
     Moniteur(String),
 }
 
-/// `4` ou `2-4`.
-fn plage<T: std::str::FromStr + Copy>(texte: &str) -> Option<(T, T)> {
+/// `4` or `2-4`.
+fn range<T: std::str::FromStr + Copy>(texte: &str) -> Option<(T, T)> {
     let (de, a) = texte.split_once('-').unwrap_or((texte, texte));
     Some((de.parse().ok()?, a.parse().ok()?))
 }
 
 impl Selecteur {
-    /// `web` ou `name:web`.
-    fn nom(texte: &str) -> Option<&str> {
+    /// `web` or `name:web`.
+    fn plain_name(texte: &str) -> Option<&str> {
         let nom = texte.strip_prefix("name:");
         nom.or_else(|| {
             let simple = !texte.contains(['[', ']']) && !texte.starts_with("special");
@@ -229,11 +230,11 @@ impl Selecteur {
         .filter(|nom| !nom.is_empty())
     }
 
-    fn lire(texte: &str) -> Self {
+    fn parse(texte: &str) -> Self {
         if let Ok(numero) = texte.parse() {
             return Self(vec![Condition::Entre(numero, numero)]);
         }
-        if let Some(nom) = Self::nom(texte) {
+        if let Some(nom) = Self::plain_name(texte) {
             return Self(vec![Condition::Nom(nom.to_owned())]);
         }
         let mut conditions = Vec::new();
@@ -247,7 +248,7 @@ impl Selecteur {
             };
             reste = suite.trim_start();
             let condition = match sorte {
-                "r" => plage(contenu).map(|(de, a)| Condition::Entre(de, a)),
+                "r" => range(contenu).map(|(de, a)| Condition::Entre(de, a)),
                 "f" => contenu.parse().ok().map(Condition::Plein),
                 "m" => Some(Condition::Moniteur(contenu.to_owned())),
                 "w" => {
@@ -258,8 +259,8 @@ impl Selecteur {
                         (false, true) => Some(false),
                         _ => None,
                     };
-                    // Ni groupe, ni comptage des épinglées, pour l'instant.
-                    plage(chiffres)
+                    // Neither group, nor counting of the pinned, for now.
+                    range(chiffres)
                         .filter(|_| !genres.contains(['g', 'p']))
                         .map(|(de, a)| Condition::Fenetres(genre, genres.contains('v'), de, a))
                 }
@@ -269,7 +270,7 @@ impl Selecteur {
                     (_, Some(("e", fin))) => Some(Condition::Fin(fin.to_owned())),
                     _ => None,
                 },
-                // Aucun écran n'est spécial, pour l'instant.
+                // No screen is special, for now.
                 "s" if contenu == "false" => continue,
                 _ => None,
             };
@@ -278,14 +279,14 @@ impl Selecteur {
         Self(conditions)
     }
 
-    fn designe(&self, ecran: &EcranVu) -> bool {
+    fn matches(&self, ecran: &EcranVu) -> bool {
         self.0.iter().all(|condition| match condition {
             Condition::Jamais => false,
             Condition::Entre(de, a) => (*de..=*a).contains(&ecran.numero),
             Condition::Nomme(voulu) => (ecran.numero >= NOMMES) == *voulu,
-            Condition::Nom(nom) => ecran.nom() == *nom,
-            Condition::Debut(debut) => ecran.nom().starts_with(debut),
-            Condition::Fin(fin) => ecran.nom().ends_with(fin),
+            Condition::Nom(nom) => ecran.display_name() == *nom,
+            Condition::Debut(debut) => ecran.display_name().starts_with(debut),
+            Condition::Fin(fin) => ecran.display_name().ends_with(fin),
             Condition::Fenetres(genre, visibles, de, a) => {
                 let (rangees, flottantes) = if *visibles {
                     ecran.visibles
@@ -308,8 +309,8 @@ impl Selecteur {
         })
     }
 
-    /// L'unique écran désigné par son numéro ou son nom.
-    fn seul(&self) -> Option<Lieu> {
+    /// The only screen designated by its number or its name.
+    fn single(&self) -> Option<Lieu> {
         match &self.0[..] {
             [Condition::Entre(de, a)] if de == a && *de > 0 => Some(Lieu::Numero(*de)),
             [Condition::Nom(nom)] => Some(Lieu::Nomme(nom.clone())),
@@ -318,16 +319,16 @@ impl Selecteur {
     }
 }
 
-/// Un texte attendu : la classe entière doit convenir, pas un morceau.
+/// An expected text: the whole class must fit, not a piece of it.
 #[derive(Debug, Clone)]
 pub struct Motif {
-    /// Aucune, elle est mal écrite : rien ne lui convient.
+    /// None, it is badly written: nothing fits it.
     expression: Option<Regex>,
     contraire: bool,
 }
 
 impl Motif {
-    pub fn lire(texte: &str) -> Self {
+    pub fn parse(texte: &str) -> Self {
         let (contraire, texte) = match texte.strip_prefix("negative:") {
             Some(texte) => (true, texte),
             None => (false, texte),
@@ -342,14 +343,14 @@ impl Motif {
         }
     }
 
-    pub fn convient(&self, texte: &str) -> bool {
+    pub fn matches(&self, texte: &str) -> bool {
         self.expression
             .as_ref()
             .is_some_and(|e| e.is_match(texte) != self.contraire)
     }
 }
 
-/// Ce que doit être une fenêtre pour qu'une règle la concerne.
+/// What a window must be for a rule to bear on it.
 #[derive(Debug, Clone)]
 enum Critere {
     Texte(fn(&Profil) -> &str, Motif),
@@ -360,7 +361,7 @@ enum Critere {
     Jamais,
 }
 
-fn logique(valeur: &Valeur) -> Option<bool> {
+fn as_bool(valeur: &Valeur) -> Option<bool> {
     match valeur {
         Valeur::Logique(logique) => Some(*logique),
         Valeur::Entier(entier) => Some(*entier != 0),
@@ -369,7 +370,7 @@ fn logique(valeur: &Valeur) -> Option<bool> {
     }
 }
 
-fn ecrit(valeur: &Valeur) -> Option<String> {
+fn as_string(valeur: &Valeur) -> Option<String> {
     match valeur {
         Valeur::Texte(texte) => Some(texte.clone()),
         Valeur::Entier(entier) => Some(entier.to_string()),
@@ -380,54 +381,54 @@ fn ecrit(valeur: &Valeur) -> Option<String> {
 }
 
 impl Critere {
-    fn lire(nom: &str, valeur: &Valeur) -> Lu<Self> {
-        let Some(texte) = ecrit(valeur) else {
-            return faute(format!("match.{nom} : une valeur simple est attendue"));
+    fn parse(nom: &str, valeur: &Valeur) -> Lu<Self> {
+        let Some(texte) = as_string(valeur) else {
+            return fault(format!("match.{nom} : une valeur simple est attendue"));
         };
-        let motif = |quoi| Self::Texte(quoi, Motif::lire(&texte));
-        let est = |quoi| Self::Logique(quoi, logique(valeur).unwrap_or(false));
+        let motif = |quoi| Self::Texte(quoi, Motif::parse(&texte));
+        let est = |quoi| Self::Logique(quoi, as_bool(valeur).unwrap_or(false));
         let entier = |quoi| texte.parse().map_or(Self::Jamais, |n| Self::Plein(quoi, n));
         Ok(match nom {
             "class" => motif(|p| &p.classe),
             "title" => motif(|p| &p.titre),
             "initial_class" => motif(|p| &p.classe_initiale),
             "initial_title" => motif(|p| &p.titre_initial),
-            "tag" => Self::Etiquette(Motif::lire(&texte)),
+            "tag" => Self::Etiquette(Motif::parse(&texte)),
             "float" => est(|p| p.flotte),
             "pin" => est(|p| p.epinglee),
             "focus" => est(|p| p.active),
             "fullscreen" => est(|p| p.plein != 0),
-            // Kinesis n'a encore ni X11, ni groupe, ni dialogue modal.
+            // Kinesis has neither X11, nor group, nor modal dialog yet.
             "xwayland" | "group" | "modal" => est(|_| false),
             "fullscreen_state_internal" => entier(|p| p.plein),
             "fullscreen_state_client" => entier(|p| p.dit),
-            "workspace" => Self::Ecran(Selecteur::lire(&texte)),
+            "workspace" => Self::Ecran(Selecteur::parse(&texte)),
             "content" | "xdg_tag" => motif(|_| ""),
             "namespace" => Self::Jamais,
-            _ => return faute(format!("match : critère inconnu « {nom} »")),
+            _ => return fault(format!("match : critère inconnu « {nom} »")),
         })
     }
 
-    fn convient(&self, profil: &Profil, etiquettes: &BTreeSet<String>) -> bool {
+    fn matches(&self, profil: &Profil, etiquettes: &BTreeSet<String>) -> bool {
         match self {
-            Self::Texte(quoi, motif) => motif.convient(quoi(profil)),
+            Self::Texte(quoi, motif) => motif.matches(quoi(profil)),
             Self::Etiquette(motif) if motif.contraire => {
                 let mut toutes = profil.etiquettes.union(etiquettes);
-                toutes.all(|mot| motif.convient(mot))
+                toutes.all(|mot| motif.matches(mot))
             }
             Self::Etiquette(motif) => {
                 let mut toutes = profil.etiquettes.union(etiquettes);
-                toutes.any(|mot| motif.convient(mot))
+                toutes.any(|mot| motif.matches(mot))
             }
             Self::Logique(quoi, voulu) => quoi(profil) == *voulu,
             Self::Plein(quoi, voulu) => i64::from(quoi(profil)) == *voulu,
-            Self::Ecran(selecteur) => selecteur.designe(&profil.ecran),
+            Self::Ecran(selecteur) => selecteur.matches(&profil.ecran),
             Self::Jamais => false,
         }
     }
 }
 
-/// Une règle de fenêtres.
+/// A rule of windows.
 #[derive(Debug, Clone)]
 pub struct Regle {
     numero: u64,
@@ -437,7 +438,7 @@ pub struct Regle {
     effets: Vec<(String, Effet)>,
 }
 
-/// Ce qu'une règle change à un écran.
+/// What a rule changes on a screen.
 #[derive(Debug, Clone, PartialEq)]
 enum EffetEcran {
     Entre(Marges),
@@ -447,7 +448,7 @@ enum EffetEcran {
     Ranger(Rangement),
     Orienter(Orientation),
     Garder(bool),
-    /// Quand on le crée et qu'il est vide.
+    /// When it is created and empty.
     Lancer(String),
     Nommer(String),
 }
@@ -455,12 +456,12 @@ enum EffetEcran {
 #[derive(Debug, Clone)]
 pub struct RegleEcran {
     numero: u64,
-    /// Les écrans, tels que la configuration les a écrits.
+    /// The screens, the way the configuration wrote them.
     pub ecrit: String,
     pub actif: bool,
     selecteur: Selecteur,
     effets: Vec<(String, EffetEcran)>,
-    /// Ce que dit la règle, même ce qui n'a pas encore d'effet.
+    /// What the rule says, even what has no effect yet.
     pub dits: Vec<(String, Valeur)>,
 }
 
@@ -468,38 +469,38 @@ pub struct RegleEcran {
 pub struct Regles {
     fenetres: Vec<Regle>,
     pub ecrans: Vec<RegleEcran>,
-    /// Vrai tant que les fenêtres ouvertes ne les ont pas suivies.
+    /// True as long as the open windows have not followed them.
     pub changees: bool,
 }
 
-/// Remplace l'effet de ce nom, ou l'ajoute à la fin.
-fn completer<T>(effets: &mut Vec<(String, T)>, nouveaux: Vec<(String, T)>) {
+/// Replaces the effect of this name, or adds it at the end.
+fn merge_effects<T>(effets: &mut Vec<(String, T)>, nouveaux: Vec<(String, T)>) {
     for (nom, effet) in nouveaux {
         effets.retain(|(autre, _)| *autre != nom);
         effets.push((nom, effet));
     }
-    // Dans une même règle, `float` l'emporte sur `tile`.
+    // In a same rule, `float` wins over `tile`.
     effets.sort_by_key(|(nom, _)| nom != "tile");
 }
 
-/// Les champs d'une table, dans un ordre qui ne dépend pas de Lua.
-fn champs(table: &Valeur) -> Lu<Vec<(&str, &Valeur)>> {
+/// The fields of a table, in an order that does not depend on Lua.
+fn fields(table: &Valeur) -> Lu<Vec<(&str, &Valeur)>> {
     let Valeur::Table(paires) = table else {
-        return faute("une table est attendue");
+        return fault("une table est attendue");
     };
     let mut champs: Vec<_> = paires
         .iter()
-        .map(|(nom, valeur)| (nom.texte().unwrap_or("?"), valeur))
+        .map(|(nom, valeur)| (nom.as_text().unwrap_or("?"), valeur))
         .collect();
     champs.sort_by_key(|(nom, _)| *nom);
     Ok(champs)
 }
 
-/// Ce qui est compris mais n'a pas encore d'effet : le ticket, et quoi.
+/// What is understood but has no effect yet: the ticket, and what.
 pub type Attentes = Vec<(&'static str, String)>;
 
-/// Lit des effets, et met de côté ceux que Kinesis ne sait pas encore faire.
-fn trier<'a, T>(
+/// Reads effects, and puts aside those Kinesis cannot do yet.
+fn parse_effects<'a, T>(
     champs: impl IntoIterator<Item = (&'a str, &'a Valeur)>,
     lire: impl Fn(&str, &Valeur) -> Lu<Option<T>>,
     attentes: &mut Attentes,
@@ -510,25 +511,25 @@ fn trier<'a, T>(
             Ok(Some(effet)) => effets.push((nom.to_owned(), effet)),
             Ok(None) => {}
             Err(Refus::PlusTard(ticket)) => attentes.push((ticket, nom.to_owned())),
-            Err(Refus::Faute(message)) => return faute(format!("{nom} : {message}")),
+            Err(Refus::Faute(message)) => return fault(format!("{nom} : {message}")),
         }
     }
     Ok(effets)
 }
 
-/// Les effets d'une table sans critère, comme celle de `hl.exec_cmd`.
-pub fn effets(table: &Valeur, attentes: &mut Attentes) -> Lu<Vec<(String, Effet)>> {
-    trier(champs(table)?, effet, attentes)
+/// The effects of a table without criterion, like the one of `hl.exec_cmd`.
+pub fn effects_from(table: &Valeur, attentes: &mut Attentes) -> Lu<Vec<(String, Effet)>> {
+    parse_effects(fields(table)?, parse_effect, attentes)
 }
 
-/// L'effet que donne `hl.dsp.window.set_prop`. Rien : `unset`, ou ce que
-/// Kinesis fait déjà.
-pub fn propriete(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
-    match (effet(nom, valeur), valeur) {
+/// The effect `hl.dsp.window.set_prop` gives. Nothing: `unset`, or what
+/// Kinesis already does.
+pub fn property_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
+    match (parse_effect(nom, valeur), valeur) {
         (_, Valeur::Texte(texte)) if texte == "unset" => Ok(None),
-        // Tout y est écrit en texte, même vrai et faux.
+        // Everything is written there as text, even true and false.
         (Err(Refus::Faute(_)), Valeur::Texte(_)) => {
-            effet(nom, &(logique(valeur) == Some(true)).into())
+            parse_effect(nom, &(as_bool(valeur) == Some(true)).into())
         }
         (lu, _) => lu,
     }
@@ -536,33 +537,37 @@ pub fn propriete(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
 
 impl Regles {
     /// `hl.window_rule`.
-    pub fn ajouter(&mut self, numero: u64, table: &Valeur) -> Lu<Attentes> {
+    pub fn add(&mut self, numero: u64, table: &Valeur) -> Lu<Attentes> {
         let mut attentes = Attentes::new();
-        let nom = table.champ("name").and_then(ecrit);
-        let actif = table.champ("enabled").and_then(logique).unwrap_or(true);
-        let criteres = match table.champ("match") {
+        let nom = table.field("name").and_then(as_string);
+        let actif = table.field("enabled").and_then(as_bool).unwrap_or(true);
+        let criteres = match table.field("match") {
             None => Vec::new(),
-            Some(criteres) => champs(criteres)?
+            Some(criteres) => fields(criteres)?
                 .into_iter()
-                .map(|(nom, valeur)| Critere::lire(nom, valeur))
+                .map(|(nom, valeur)| Critere::parse(nom, valeur))
                 .collect::<Lu<_>>()?,
         };
-        let autres = champs(table)?.into_iter();
+        let autres = fields(table)?.into_iter();
         let autres = autres.filter(|(nom, _)| !matches!(*nom, "name" | "enabled" | "match"));
         let mut effets = Vec::new();
-        completer(&mut effets, trier(autres, effet, &mut attentes)?);
+        merge_effects(
+            &mut effets,
+            parse_effects(autres, parse_effect, &mut attentes)?,
+        );
         self.changees = true;
         let deja = nom.as_ref().and_then(|nom| {
             let mut regles = self.fenetres.iter_mut();
             regles.find(|regle| regle.nom.as_ref() == Some(nom))
         });
         if let Some(regle) = deja {
-            // La place reste, et l'objet rendu désigne désormais celle-ci.
+            // The place stays, and the returned object now designates this
+            // one.
             (regle.numero, regle.actif) = (numero, actif);
             if !criteres.is_empty() {
                 regle.criteres = criteres;
             }
-            completer(&mut regle.effets, effets);
+            merge_effects(&mut regle.effets, effets);
         } else {
             self.fenetres.push(Regle {
                 numero,
@@ -576,31 +581,31 @@ impl Regles {
     }
 
     /// `hl.workspace_rule`.
-    pub fn ajouter_un_ecran(&mut self, numero: u64, table: &Valeur) -> Lu<Attentes> {
+    pub fn add_screen(&mut self, numero: u64, table: &Valeur) -> Lu<Attentes> {
         let mut attentes = Attentes::new();
-        let Some(ecrit) = table.champ("workspace").and_then(ecrit) else {
-            return faute("workspace est attendu");
+        let Some(ecrit) = table.field("workspace").and_then(as_string) else {
+            return fault("workspace est attendu");
         };
         if ecrit.starts_with("special") {
             attentes.push(("FEN-3", format!("workspace = {ecrit}")));
         }
-        let actif = table.champ("enabled").and_then(logique).unwrap_or(true);
-        let autres = champs(table)?.into_iter();
+        let actif = table.field("enabled").and_then(as_bool).unwrap_or(true);
+        let autres = fields(table)?.into_iter();
         let autres = autres.filter(|(nom, _)| !matches!(*nom, "workspace" | "enabled"));
         let autres: Vec<_> = autres.collect();
         let dits = autres.iter();
         let dits = dits.map(|(nom, v)| ((*nom).to_owned(), (*v).clone()));
         let dits = dits.collect();
-        let effets = trier(autres, effet_d_ecran, &mut attentes)?;
+        let effets = parse_effects(autres, parse_screen_effect, &mut attentes)?;
         self.changees = true;
         if let Some(regle) = self.ecrans.iter_mut().find(|r| r.ecrit == ecrit) {
             (regle.numero, regle.actif) = (numero, actif);
-            completer(&mut regle.effets, effets);
-            completer(&mut regle.dits, dits);
+            merge_effects(&mut regle.effets, effets);
+            merge_effects(&mut regle.dits, dits);
         } else {
             self.ecrans.push(RegleEcran {
                 numero,
-                selecteur: Selecteur::lire(&ecrit),
+                selecteur: Selecteur::parse(&ecrit),
                 ecrit,
                 actif,
                 effets,
@@ -610,35 +615,35 @@ impl Regles {
         Ok(attentes)
     }
 
-    pub fn est_vide(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.fenetres.is_empty() && self.ecrans.is_empty()
     }
 
-    fn interrupteur(&mut self, numero: u64) -> Option<&mut bool> {
+    fn enabled_mut(&mut self, numero: u64) -> Option<&mut bool> {
         let fenetres = self.fenetres.iter_mut().map(|r| (r.numero, &mut r.actif));
         let ecrans = self.ecrans.iter_mut().map(|r| (r.numero, &mut r.actif));
         let mut toutes = fenetres.chain(ecrans);
         Some(toutes.find(|(n, _)| *n == numero)?.1)
     }
 
-    /// `set_enabled`, sur ce qu'a rendu l'une des deux.
-    pub fn activer(&mut self, numero: u64, voulu: bool) {
-        if let Some(actif) = self.interrupteur(numero) {
+    /// `set_enabled`, on what one of the two returned.
+    pub fn set_enabled(&mut self, numero: u64, voulu: bool) {
+        if let Some(actif) = self.enabled_mut(numero) {
             *actif = voulu;
             self.changees = true;
         }
     }
 
-    pub fn active(&mut self, numero: u64) -> bool {
-        self.interrupteur(numero).is_some_and(|actif| *actif)
+    pub fn enabled(&mut self, numero: u64) -> bool {
+        self.enabled_mut(numero).is_some_and(|actif| *actif)
     }
 
-    /// Ce que les règles font de cette fenêtre. `propres` sont celles du
-    /// lancement qui l'a ouverte.
-    pub fn juger(&self, profil: &Profil, propres: &[(String, Effet)]) -> Jugement {
+    /// What the rules make of this window. `propres` are those of the launch
+    /// that opened it.
+    pub fn judge(&self, profil: &Profil, propres: &[(String, Effet)]) -> Jugement {
         let mut jugement = Jugement::default();
-        // Une étiquette mise par une règle peut en appeler une autre ; deux
-        // qui se contredisent s'arrêtent là.
+        // A tag put by a rule may call for another; two that contradict each
+        // other stop there.
         for _ in 0..8 {
             let etiquettes = std::mem::take(&mut jugement).etiquettes;
             for regle in &self.fenetres {
@@ -647,15 +652,15 @@ impl Regles {
                     && regle
                         .criteres
                         .iter()
-                        .all(|c| c.convient(profil, &etiquettes))
+                        .all(|c| c.matches(profil, &etiquettes))
                 {
                     for (_, effet) in &regle.effets {
-                        jugement.appliquer(effet);
+                        jugement.apply(effet);
                     }
                 }
             }
             for (_, effet) in propres {
-                jugement.appliquer(effet);
+                jugement.apply(effet);
             }
             if jugement.etiquettes == etiquettes {
                 break;
@@ -664,18 +669,18 @@ impl Regles {
         jugement
     }
 
-    fn effets_d_ecran<'a>(&'a self, ecran: &'a EcranVu) -> impl Iterator<Item = &'a EffetEcran> {
+    fn screen_effects<'a>(&'a self, ecran: &'a EcranVu) -> impl Iterator<Item = &'a EffetEcran> {
         let siennes = self.ecrans.iter();
         siennes
-            .filter(|regle| regle.actif && regle.selecteur.designe(ecran))
+            .filter(|regle| regle.actif && regle.selecteur.matches(ecran))
             .flat_map(|regle| regle.effets.iter().map(|(_, effet)| effet))
     }
 
-    /// Les réglages de cet écran, à partir de ceux de tous.
-    pub fn regler(&self, ecran: &EcranVu, communs: &Reglage) -> Reglage {
+    /// The settings of this screen, from those of everyone.
+    pub fn resolve(&self, ecran: &EcranVu, communs: &Reglage) -> Reglage {
         let mut reglage = communs.clone();
         let mut nu = false;
-        for effet in self.effets_d_ecran(ecran) {
+        for effet in self.screen_effects(ecran) {
             match effet {
                 EffetEcran::Entre(marges) => reglage.entre = *marges,
                 EffetEcran::Autour(marges) => reglage.autour = *marges,
@@ -692,9 +697,9 @@ impl Regles {
         reglage
     }
 
-    /// Ce qu'il faut lancer dans cet écran qu'on vient de créer.
-    pub fn a_lancer(&self, ecran: &EcranVu) -> Option<String> {
-        let effets = self.effets_d_ecran(ecran);
+    /// What must be launched in this screen we just created.
+    pub fn launch_command(&self, ecran: &EcranVu) -> Option<String> {
+        let effets = self.screen_effects(ecran);
         effets
             .filter_map(|effet| match effet {
                 EffetEcran::Lancer(commande) => Some(commande.clone()),
@@ -703,11 +708,11 @@ impl Regles {
             .last()
     }
 
-    /// Le nom que les règles donnent à l'écran de ce numéro.
-    pub fn nom(&self, numero: u32) -> Option<&str> {
+    /// The name the rules give to the screen of this number.
+    pub fn screen_name(&self, numero: u32) -> Option<&str> {
         let siennes = self.ecrans.iter().filter(|regle| regle.actif);
         siennes
-            .filter(|regle| regle.selecteur.seul() == Some(Lieu::Numero(numero)))
+            .filter(|regle| regle.selecteur.single() == Some(Lieu::Numero(numero)))
             .flat_map(|regle| &regle.effets)
             .filter_map(|(_, effet)| match effet {
                 EffetEcran::Nommer(nom) => Some(nom.as_str()),
@@ -716,30 +721,30 @@ impl Regles {
             .next_back()
     }
 
-    /// Le numéro de l'écran que les règles appellent ainsi.
-    pub fn nomme(&self, nom: &str) -> Option<u32> {
-        let numeros = self.ecrans.iter().filter_map(|r| r.selecteur.seul());
+    /// The number of the screen the rules call this way.
+    pub fn number_of(&self, nom: &str) -> Option<u32> {
+        let numeros = self.ecrans.iter().filter_map(|r| r.selecteur.single());
         let mut numeros = numeros.filter_map(|lieu| match lieu {
             Lieu::Numero(numero) => Some(numero),
             _ => None,
         });
-        numeros.find(|numero| self.nom(*numero) == Some(nom))
+        numeros.find(|numero| self.screen_name(*numero) == Some(nom))
     }
 
-    /// Les écrans qui existent même vides.
-    pub fn permanents(&self) -> impl Iterator<Item = Lieu> {
+    /// The screens that exist even empty.
+    pub fn persistent(&self) -> impl Iterator<Item = Lieu> {
         let actives = self.ecrans.iter().filter(|regle| regle.actif);
         actives
             .filter(|regle| {
                 let mut effets = regle.effets.iter();
                 effets.any(|(_, effet)| *effet == EffetEcran::Garder(true))
             })
-            .filter_map(|regle| regle.selecteur.seul())
+            .filter_map(|regle| regle.selecteur.single())
     }
 }
 
-/// Les effets vrais ou faux que Kinesis n'a pas encore. Sans ticket, il fait
-/// déjà ce qu'ils demandent.
+/// The true-or-false effects Kinesis does not have yet. Without a ticket, it
+/// already does what they ask.
 const LOGIQUES: &[(&str, &str)] = &[
     ("persistent_size", "STO-1"),
     ("allows_input", "X11-1"),
@@ -769,7 +774,7 @@ const LOGIQUES: &[(&str, &str)] = &[
     ("no_wobble", ""),
 ];
 
-/// Les autres effets que Kinesis n'a pas encore.
+/// The other effects Kinesis does not have yet.
 const A_VENIR: &[(&str, &str)] = &[
     ("rounding", "REN-1"),
     ("rounding_power", "REN-1"),
@@ -783,19 +788,19 @@ const A_VENIR: &[(&str, &str)] = &[
     ("idle_inhibit", "PRO-1"),
 ];
 
-/// Un effet de `hl.window_rule`.
-fn effet(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
+/// An effect of `hl.window_rule`.
+fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
     let oui = || match valeur {
-        Valeur::Logique(_) | Valeur::Entier(_) => Ok(logique(valeur) == Some(true)),
-        _ => faute("vrai ou faux est attendu"),
+        Valeur::Logique(_) | Valeur::Entier(_) => Ok(as_bool(valeur) == Some(true)),
+        _ => fault("vrai ou faux est attendu"),
     };
-    let nombre = || match hl::nombre(Some(valeur)) {
+    let nombre = || match hl::number(Some(valeur)) {
         Some(nombre) if nombre >= 0.0 => Ok(nombre),
-        _ => faute("un nombre positif est attendu"),
+        _ => fault("un nombre positif est attendu"),
     };
     let texte = || match valeur {
         Valeur::Texte(texte) => Ok(texte.as_str()),
-        _ => faute("un texte est attendu"),
+        _ => fault("un texte est attendu"),
     };
     Ok(Some(match nom {
         "float" => Effet::Flotter(oui()?),
@@ -811,12 +816,12 @@ fn effet(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
         "decorate" => Effet::Decorer(oui()?),
         "border_size" => Effet::Bordure(nombre()?.round()),
         "no_close_for" => Effet::Garder(Duration::from_secs_f64(nombre()?.min(1e9) / 1000.0)),
-        "size" => return Ok(paire(nom, valeur)?.map(Effet::Taille)),
-        "move" => return Ok(paire(nom, valeur)?.map(Effet::Position)),
-        "min_size" => return Ok(paire(nom, valeur)?.map(Effet::Mini)),
-        "max_size" => return Ok(paire(nom, valeur)?.map(Effet::Maxi)),
+        "size" => return Ok(parse_pair(nom, valeur)?.map(Effet::Taille)),
+        "move" => return Ok(parse_pair(nom, valeur)?.map(Effet::Position)),
+        "min_size" => return Ok(parse_pair(nom, valeur)?.map(Effet::Mini)),
+        "max_size" => return Ok(parse_pair(nom, valeur)?.map(Effet::Maxi)),
         "tag" => Effet::Etiqueter(match texte()? {
-            // Une règle met une étiquette : elle ne la fait pas aller et venir.
+            // A rule puts a tag: it does not make it come and go.
             mot if mot.starts_with(['+', '-']) => mot.to_owned(),
             mot => format!("+{mot}"),
         }),
@@ -829,37 +834,37 @@ fn effet(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
             match nombres[..] {
                 [montre] => Effet::EtatPlein(montre, montre),
                 [montre, dit] => Effet::EtatPlein(montre, dit),
-                _ => return faute("deux nombres de 0 à 3 sont attendus"),
+                _ => return fault("deux nombres de 0 à 3 sont attendus"),
             }
         }
         "workspace" => {
-            let entier = ecrit(valeur).unwrap_or_default();
+            let entier = as_string(valeur).unwrap_or_default();
             let (silencieux, lieu) = match entier.strip_suffix("silent") {
                 Some(lieu) => (true, lieu.trim()),
                 None => (false, entier.trim()),
             };
             match lieu {
-                "" => return faute("un écran est attendu"),
+                "" => return fault("un écran est attendu"),
                 "unset" => Effet::Ecran(None),
-                lieu => Effet::Ecran(Some((Lieu::lire(&lieu.into())?, silencieux))),
+                lieu => Effet::Ecran(Some((Lieu::parse(&lieu.into())?, silencieux))),
             }
         }
         "opacity" => {
-            let entier = ecrit(valeur).unwrap_or_default();
+            let entier = as_string(valeur).unwrap_or_default();
             let mots = entier.split_whitespace().filter(|mot| *mot != "override");
             let forces: Option<Vec<f32>> = mots.map(|mot| mot.parse().ok()).collect();
             let forces = forces.unwrap_or_default();
             if !forces.iter().all(|force| (0.0..=1.0).contains(force)) {
-                return faute("des nombres de 0 à 1 sont attendus");
+                return fault("des nombres de 0 à 1 sont attendus");
             }
             Effet::Opacite(match forces[..] {
                 [une] => [une; 3],
                 [active, inactive] => [active, inactive, active],
                 [active, inactive, pleine] => [active, inactive, pleine],
-                _ => return faute("un à trois nombres sont attendus"),
+                _ => return fault("un à trois nombres sont attendus"),
             })
         }
-        "border_color" => Effet::Teintes(teintes(valeur)?),
+        "border_color" => Effet::Teintes(parse_colors(valeur)?),
         _ => {
             if let Some((_, ticket)) = LOGIQUES.iter().find(|(connu, _)| *connu == nom) {
                 return if oui()? && !ticket.is_empty() {
@@ -871,19 +876,19 @@ fn effet(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
             return match A_VENIR.iter().find(|(connu, _)| *connu == nom) {
                 Some(_) if nom == "rounding" && nombre()? == 0.0 => Ok(None),
                 Some((_, ticket)) => Err(Refus::PlusTard(ticket)),
-                None => faute("effet inconnu"),
+                None => fault("effet inconnu"),
             };
         }
     }))
 }
 
-/// Une couleur, puis celle des inactives ; ou un dégradé, dont on garde la
-/// première.
-fn teintes(valeur: &Valeur) -> Lu<Vec<Couleur>> {
-    // Un angle, comme `45deg`, ne sert qu'à un dégradé.
+/// A color, then the one of the inactives; or a gradient, of which we keep
+/// the first.
+fn parse_colors(valeur: &Valeur) -> Lu<Vec<Couleur>> {
+    // An angle, like `45deg`, only serves a gradient.
     let mots: Vec<Valeur> = match valeur {
         Valeur::Texte(texte) => {
-            let mots = kinesis_config::mots(texte).into_iter();
+            let mots = kinesis_config::words(texte).into_iter();
             let couleurs = mots.filter(|mot| mot.contains(['(', '#', 'x']));
             couleurs.map(Valeur::from).collect()
         }
@@ -892,32 +897,32 @@ fn teintes(valeur: &Valeur) -> Lu<Vec<Couleur>> {
     let teintes: Vec<Couleur> = mots
         .iter()
         .take(2)
-        .map(|mot| match hl::couleur("couleur", mot)? {
+        .map(|mot| match hl::color("couleur", mot)? {
             Json::String(texte) => texte.try_into().map_err(Refus::Faute),
-            _ => faute("une couleur est attendue"),
+            _ => fault("une couleur est attendue"),
         })
         .collect::<Lu<_>>()?;
     if teintes.is_empty() {
-        return faute("une couleur est attendue");
+        return fault("une couleur est attendue");
     }
     Ok(teintes)
 }
 
-fn paire(nom: &str, valeur: &Valeur) -> Lu<Option<Paire>> {
+fn parse_pair(nom: &str, valeur: &Valeur) -> Lu<Option<Paire>> {
     let mots: Vec<String> = match valeur {
-        Valeur::Texte(texte) => kinesis_config::mots(texte),
-        Valeur::Table(paires) if valeur.champ("x").is_none() => {
-            paires.iter().filter_map(|(_, v)| ecrit(v)).collect()
+        Valeur::Texte(texte) => kinesis_config::words(texte),
+        Valeur::Table(paires) if valeur.field("x").is_none() => {
+            paires.iter().filter_map(|(_, v)| as_string(v)).collect()
         }
         _ => Vec::new(),
     };
     let Ok(paire) = Paire::try_from(mots) else {
-        return faute("deux valeurs sont attendues, comme \"800 600\" ou {800, 600}");
+        return fault("deux valeurs sont attendues, comme \"800 600\" ou {800, 600}");
     };
-    // Comme Hyprland : elle est acceptée, mais ne sert pas.
+    // Like Hyprland: it is accepted, but does not serve.
     if paire
         .iter()
-        .any(|mot| calculer(mot, &|_| Some(997.3)).is_none())
+        .any(|mot| evaluate(mot, &|_| Some(997.3)).is_none())
     {
         warn!("{nom} : « {} {} » ne se calcule pas", paire[0], paire[1]);
         return Ok(None);
@@ -925,36 +930,36 @@ fn paire(nom: &str, valeur: &Valeur) -> Lu<Option<Paire>> {
     Ok(Some(paire))
 }
 
-/// `hl.layer_rule` : on dit ses fautes, son effet viendra avec les couches.
-pub fn verifier_une_couche(table: &Valeur) -> Lu<()> {
-    for (nom, valeur) in champs(table)? {
+/// `hl.layer_rule`: we tell its faults, its effect will come with the layers.
+pub fn check_layer_rule(table: &Valeur) -> Lu<()> {
+    for (nom, valeur) in fields(table)? {
         match nom {
             "match" => {
-                for (nom, valeur) in champs(valeur)? {
-                    Critere::lire(nom, valeur)?;
+                for (nom, valeur) in fields(valeur)? {
+                    Critere::parse(nom, valeur)?;
                 }
             }
             "above_lock" | "animation" | "blur" | "blur_popups" | "dim_around" | "enabled"
             | "ignore_alpha" | "name" | "no_anim" | "no_screen_share" | "order" | "xray" => {}
-            _ => return faute(format!("{nom} : effet inconnu")),
+            _ => return fault(format!("{nom} : effet inconnu")),
         }
     }
     Ok(())
 }
 
-/// Un effet de `hl.workspace_rule`.
-fn effet_d_ecran(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
+/// An effect of `hl.workspace_rule`.
+fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
     let oui = || match valeur {
-        Valeur::Logique(_) | Valeur::Entier(_) => Ok(logique(valeur) == Some(true)),
-        _ => faute("vrai ou faux est attendu"),
+        Valeur::Logique(_) | Valeur::Entier(_) => Ok(as_bool(valeur) == Some(true)),
+        _ => fault("vrai ou faux est attendu"),
     };
     let nombre = |valeur: &Valeur| match valeur {
-        Valeur::Entier(_) | Valeur::Nombre(_) => hl::nombre(Some(valeur)),
+        Valeur::Entier(_) | Valeur::Nombre(_) => hl::number(Some(valeur)),
         _ => None,
     };
     let marges = || match valeur {
         Valeur::Table(_) => {
-            let cote = |nom| valeur.champ(nom).and_then(nombre).unwrap_or(0.0);
+            let cote = |nom| valeur.field(nom).and_then(nombre).unwrap_or(0.0);
             Ok(Marges {
                 haut: cote("top"),
                 droite: cote("right"),
@@ -964,7 +969,7 @@ fn effet_d_ecran(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
         }
         _ => match nombre(valeur) {
             Some(ecart) => Ok(ecart.into()),
-            None => faute("un nombre, ou une table top, right, bottom, left, est attendu"),
+            None => fault("un nombre, ou une table top, right, bottom, left, est attendu"),
         },
     };
     Ok(Some(match nom {
@@ -972,35 +977,35 @@ fn effet_d_ecran(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
         "gaps_out" => EffetEcran::Autour(marges()?),
         "border_size" => match nombre(valeur) {
             Some(epaisseur) if epaisseur >= 0.0 => EffetEcran::Bordure(epaisseur.round()),
-            _ => return faute("un nombre positif est attendu"),
+            _ => return fault("un nombre positif est attendu"),
         },
         "no_border" => EffetEcran::Decorer(!oui()?),
         "decorate" => EffetEcran::Decorer(oui()?),
-        "layout" => EffetEcran::Ranger(match valeur.texte() {
+        "layout" => EffetEcran::Ranger(match valeur.as_text() {
             Some("dwindle") => Rangement::Dwindle,
             Some("master") => Rangement::Maitre,
             Some(_) => return Err(Refus::PlusTard("RAN-2")),
-            None => return faute("un texte est attendu"),
+            None => return fault("un texte est attendu"),
         }),
         "layout_opts" => {
             let mut trouvee = None;
-            for (option, choix) in champs(valeur)? {
+            for (option, choix) in fields(valeur)? {
                 if option != "orientation" {
                     return Err(Refus::PlusTard("RAN-2"));
                 }
-                trouvee = choix.texte().and_then(Orientation::lire);
+                trouvee = choix.as_text().and_then(Orientation::from_name);
                 if trouvee.is_none() {
-                    return faute("orientation : left, right, top, bottom ou center est attendu");
+                    return fault("orientation : left, right, top, bottom ou center est attendu");
                 }
             }
             return Ok(trouvee.map(EffetEcran::Orienter));
         }
         "persistent" => EffetEcran::Garder(oui()?),
-        "on_created_empty" => match valeur.texte() {
+        "on_created_empty" => match valeur.as_text() {
             Some(commande) => EffetEcran::Lancer(commande.to_owned()),
-            None => return faute("un texte est attendu"),
+            None => return fault("un texte est attendu"),
         },
-        // Il n'y a qu'un moniteur, et pas d'ombre ni d'arrondi.
+        // There is only one monitor, and no shadow nor rounding.
         "no_rounding" | "no_shadow" => {
             oui()?;
             return Ok(None);
@@ -1013,42 +1018,42 @@ fn effet_d_ecran(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             };
         }
         "monitor" => return Err(Refus::PlusTard("AFF-2")),
-        "default_name" => match valeur.texte() {
+        "default_name" => match valeur.as_text() {
             Some(nom) if !nom.is_empty() => EffetEcran::Nommer(nom.to_owned()),
-            _ => return faute("un nom est attendu"),
+            _ => return fault("un nom est attendu"),
         },
         "animation" | "float_gaps" => return Err(Refus::PlusTard("REN-1")),
-        _ => return faute("effet inconnu"),
+        _ => return fault("effet inconnu"),
     }))
 }
 
-/// Calcule `(monitor_w - window_w) / 2`. Rien si c'est mal écrit, ou si une
-/// valeur manque.
-pub fn calculer(texte: &str, valeur: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
+/// Computes `(monitor_w - window_w) / 2`. Nothing if it is badly written, or
+/// if a value is missing.
+pub fn evaluate(texte: &str, valeur: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
     struct Lecture<'a> {
         reste: &'a str,
         profondeur: usize,
         valeur: &'a dyn Fn(&str) -> Option<f64>,
     }
     impl Lecture<'_> {
-        fn suivant(&mut self, signes: [char; 2]) -> Option<char> {
+        fn next_char(&mut self, signes: [char; 2]) -> Option<char> {
             self.reste = self.reste.trim_start();
             let signe = self.reste.chars().next().filter(|c| signes.contains(c))?;
             self.reste = &self.reste[1..];
             Some(signe)
         }
-        fn somme(&mut self) -> Option<f64> {
-            let mut total = self.produit()?;
-            while let Some(signe) = self.suivant(['+', '-']) {
-                let terme = self.produit()?;
+        fn sum(&mut self) -> Option<f64> {
+            let mut total = self.product()?;
+            while let Some(signe) = self.next_char(['+', '-']) {
+                let terme = self.product()?;
                 total += if signe == '+' { terme } else { -terme };
             }
             Some(total)
         }
-        fn produit(&mut self) -> Option<f64> {
-            let mut total = self.terme()?;
-            while let Some(signe) = self.suivant(['*', '/']) {
-                let terme = self.terme()?;
+        fn product(&mut self) -> Option<f64> {
+            let mut total = self.term()?;
+            while let Some(signe) = self.next_char(['*', '/']) {
+                let terme = self.term()?;
                 total = if signe == '*' {
                     total * terme
                 } else {
@@ -1057,18 +1062,18 @@ pub fn calculer(texte: &str, valeur: &dyn Fn(&str) -> Option<f64>) -> Option<f64
             }
             Some(total)
         }
-        fn terme(&mut self) -> Option<f64> {
-            // Une ligne de mille parenthèses ne doit pas épuiser la pile.
+        fn term(&mut self) -> Option<f64> {
+            // A line of a thousand parentheses must not exhaust the stack.
             self.profondeur += 1;
             if self.profondeur > 64 {
                 return None;
             }
-            let resultat = if let Some(signe) = self.suivant(['+', '-']) {
-                let terme = self.terme()?;
+            let resultat = if let Some(signe) = self.next_char(['+', '-']) {
+                let terme = self.term()?;
                 if signe == '-' { -terme } else { terme }
-            } else if self.suivant(['(', '(']).is_some() {
-                let total = self.somme()?;
-                self.suivant([')', ')'])?;
+            } else if self.next_char(['(', '(']).is_some() {
+                let total = self.sum()?;
+                self.next_char([')', ')'])?;
                 total
             } else {
                 let du_mot = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_');
@@ -1103,7 +1108,7 @@ pub fn calculer(texte: &str, valeur: &dyn Fn(&str) -> Option<f64>) -> Option<f64
         profondeur: 0,
         valeur: &|nom| connu(nom).then(|| valeur(nom)).flatten(),
     };
-    let total = lecture.somme()?;
+    let total = lecture.sum()?;
     (lecture.reste.trim().is_empty() && total.is_finite()).then_some(total)
 }
 
@@ -1136,9 +1141,9 @@ mod tests {
             ("", None),
             ("é", None),
         ] {
-            assert_eq!(calculer(ecrit, &ecran), attendu, "{ecrit}");
+            assert_eq!(evaluate(ecrit, &ecran), attendu, "{ecrit}");
         }
-        assert_eq!(calculer(&"(".repeat(100_000), &ecran), None);
+        assert_eq!(evaluate(&"(".repeat(100_000), &ecran), None);
     }
 
     #[test]
@@ -1180,17 +1185,17 @@ mod tests {
             ("w[", false),
             ("z[1]", false),
         ] {
-            assert_eq!(Selecteur::lire(ecrit).designe(&ecran), designe, "{ecrit}");
+            assert_eq!(Selecteur::parse(ecrit).matches(&ecran), designe, "{ecrit}");
         }
     }
 
-    fn table(champs: &[(&str, Valeur)]) -> Valeur {
+    fn table_from(champs: &[(&str, Valeur)]) -> Valeur {
         let champs = champs.iter();
         Valeur::Table(champs.map(|(n, v)| ((*n).into(), v.clone())).collect())
     }
 
-    fn classe(motif: &str) -> (&'static str, Valeur) {
-        ("match", table(&[("class", motif.into())]))
+    fn class_field(motif: &str) -> (&'static str, Valeur) {
+        ("match", table_from(&[("class", motif.into())]))
     }
 
     #[test]
@@ -1199,32 +1204,38 @@ mod tests {
             classe: "a".into(),
             ..Profil::default()
         };
-        let bordure = |regles: &Regles| regles.juger(&profil, &[]).bordure();
+        let bordure = |regles: &Regles| regles.judge(&profil, &[]).border();
         let mut regles = Regles::default();
         regles
-            .ajouter(
+            .add(
                 1,
-                &table(&[
+                &table_from(&[
                     ("name", "n".into()),
-                    classe("a"),
+                    class_field("a"),
                     ("border_size", 10.into()),
                 ]),
             )
             .unwrap();
         assert_eq!(bordure(&regles), Some(10.0));
         regles
-            .ajouter(2, &table(&[classe("x|a"), ("border_size", 30.into())]))
+            .add(
+                2,
+                &table_from(&[class_field("x|a"), ("border_size", 30.into())]),
+            )
             .unwrap();
         assert_eq!(bordure(&regles), Some(30.0));
-        // La première garde sa place, donc la seconde l'emporte encore.
+        // The first one keeps its place, so the second one wins again.
         regles
-            .ajouter(3, &table(&[("name", "n".into()), ("float", true.into())]))
+            .add(
+                3,
+                &table_from(&[("name", "n".into()), ("float", true.into())]),
+            )
             .unwrap();
         assert_eq!(bordure(&regles), Some(30.0));
-        assert_eq!(regles.juger(&profil, &[]).flotte, Some(true));
-        regles.activer(2, false);
+        assert_eq!(regles.judge(&profil, &[]).flotte, Some(true));
+        regles.set_enabled(2, false);
         assert_eq!(bordure(&regles), Some(10.0));
-        assert!(!regles.active(2) && regles.active(3));
+        assert!(!regles.enabled(2) && regles.enabled(3));
     }
 
     #[test]
@@ -1250,19 +1261,22 @@ mod tests {
         ] {
             let mut regles = Regles::default();
             regles
-                .ajouter(1, &table(&[classe("firefox"), ("tag", "+jeu".into())]))
+                .add(
+                    1,
+                    &table_from(&[class_field("firefox"), ("tag", "+jeu".into())]),
+                )
                 .unwrap();
-            let vise = ("match", table(&[(critere, valeur.clone())]));
+            let vise = ("match", table_from(&[(critere, valeur.clone())]));
             regles
-                .ajouter(2, &table(&[vise, ("pin", true.into())]))
+                .add(2, &table_from(&[vise, ("pin", true.into())]))
                 .unwrap();
-            let epingle = regles.juger(&profil, &[]).epingle;
+            let epingle = regles.judge(&profil, &[]).epingle;
             assert_eq!(epingle, convient, "{critere} = {valeur:?}");
         }
-        // Sans critère, une règle ne vise personne.
+        // Without a criterion, a rule aims at nobody.
         let mut regles = Regles::default();
-        regles.ajouter(1, &table(&[("pin", true.into())])).unwrap();
-        assert!(!regles.juger(&profil, &[]).epingle);
+        regles.add(1, &table_from(&[("pin", true.into())])).unwrap();
+        assert!(!regles.judge(&profil, &[]).epingle);
     }
 
     #[test]
@@ -1270,39 +1284,45 @@ mod tests {
         for champ in [
             ("no_border", Valeur::from(true)),
             ("float", "yes".into()),
-            ("size", table(&[("x", 1.into()), ("y", 2.into())])),
+            ("size", table_from(&[("x", 1.into()), ("y", 2.into())])),
             ("size", "800".into()),
             ("opacity", "beaucoup".into()),
             ("border_color", "rouge".into()),
             ("fullscreen_state", "9".into()),
-            ("match", table(&[("couleur", "x".into())])),
+            ("match", table_from(&[("couleur", "x".into())])),
         ] {
-            let lue = Regles::default().ajouter(1, &table(std::slice::from_ref(&champ)));
+            let lue = Regles::default().add(1, &table_from(std::slice::from_ref(&champ)));
             assert!(matches!(lue, Err(Refus::Faute(_))), "{champ:?}");
         }
         for champ in [
             ("gaps_out", Valeur::from("5")),
             ("inconnu", true.into()),
-            ("layout_opts", table(&[("orientation", "travers".into())])),
+            (
+                "layout_opts",
+                table_from(&[("orientation", "travers".into())]),
+            ),
         ] {
-            let table = table(&[("workspace", 1.into()), champ.clone()]);
-            let lue = Regles::default().ajouter_un_ecran(1, &table);
+            let table = table_from(&[("workspace", 1.into()), champ.clone()]);
+            let lue = Regles::default().add_screen(1, &table);
             assert!(matches!(lue, Err(Refus::Faute(_))), "{champ:?}");
         }
-        assert!(Regles::default().ajouter_un_ecran(1, &table(&[])).is_err());
+        assert!(Regles::default().add_screen(1, &table_from(&[])).is_err());
     }
 
     #[test]
     fn un_ecran_reprend_ce_qu_on_ne_lui_change_pas() {
         let mut regles = Regles::default();
-        let haut = table(&[("top", 100.into())]);
+        let haut = table_from(&[("top", 100.into())]);
         regles
-            .ajouter_un_ecran(1, &table(&[("workspace", 1.into()), ("gaps_out", haut)]))
+            .add_screen(
+                1,
+                &table_from(&[("workspace", 1.into()), ("gaps_out", haut)]),
+            )
             .unwrap();
         regles
-            .ajouter_un_ecran(
+            .add_screen(
                 2,
-                &table(&[("workspace", 1.into()), ("no_border", true.into())]),
+                &table_from(&[("workspace", 1.into()), ("no_border", true.into())]),
             )
             .unwrap();
         let communs = Reglage::default();
@@ -1310,13 +1330,13 @@ mod tests {
             numero: 1,
             ..EcranVu::default()
         };
-        let regle = regles.regler(&un, &communs);
+        let regle = regles.resolve(&un, &communs);
         let haut = Marges {
             haut: 100.0,
             ..Marges::default()
         };
         assert_eq!((regle.autour, regle.bordure), (haut, 0.0));
         assert_eq!(regle.entre, communs.entre);
-        assert_eq!(regles.regler(&EcranVu::default(), &communs), communs);
+        assert_eq!(regles.resolve(&EcranVu::default(), &communs), communs);
     }
 }

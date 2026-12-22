@@ -1,7 +1,7 @@
-//! `kinesis check` donne les verdicts d'Hyprland, sans l'ouvrir.
+//! `kinesis check` gives Hyprland's verdicts, without opening it.
 //!
-//! Des milliers d'appels, justes ou non, sont joués par un vrai Hyprland et par
-//! Kinesis : chacun doit être refusé par les deux, ou par aucun.
+//! Thousands of calls, right or wrong, are played by a real Hyprland and by
+//! Kinesis: each one must be refused by both, or by neither.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use kinesis_banc::Oracle;
-use kinesis_config::{NOMS, reglages};
+use kinesis_config::{NOMS, settings};
 
 use crate::banc::Banc;
 
-/// Ce que chaque fonction reçoit, bon ou mauvais.
+/// What each function receives, good or bad.
 const ARGUMENTS: &[&str] = &[
     "",
     "nil",
@@ -29,8 +29,8 @@ const ARGUMENTS: &[&str] = &[
     "1,2",
 ];
 
-/// Joue chaque cas à part. Le nom d'un réglage inconnu dit où l'on en est, et
-/// une erreur de Lua devient une faute de plus.
+/// Plays each case apart. The name of an unknown setting tells where we
+/// are, and a Lua error becomes one more fault.
 const JOUER: &str = r#"
 local rang = 0
 -- Des doigts et des modificateurs qui n'ont pas encore servi.
@@ -61,19 +61,20 @@ end
 hl.config({ FINI = 1 })
 "#;
 
-/// `⟨a¦b⟩` donne un cas par choix ; `⟨NOM⟩` prend ceux d'une ligne `NOM = …`.
-fn deplier(ligne: &str, noms: &HashMap<&str, &str>, cas: &mut Vec<String>) {
+/// `⟨a¦b⟩` gives one case per choice; `⟨NOM⟩` takes those of a line
+/// `NOM = …`.
+fn unfold(ligne: &str, noms: &HashMap<&str, &str>, cas: &mut Vec<String>) {
     let Some((avant, reste)) = ligne.split_once('⟨') else {
         cas.push(ligne.to_owned());
         return;
     };
     let (choix, apres) = reste.split_once('⟩').unwrap();
     for choix in noms.get(choix).unwrap_or(&choix).split('¦') {
-        deplier(&format!("{avant}{choix}{apres}"), noms, cas);
+        unfold(&format!("{avant}{choix}{apres}"), noms, cas);
     }
 }
 
-fn cas() -> Vec<String> {
+fn cases() -> Vec<String> {
     let mut cas = Vec::new();
     for nom in NOMS.lines().filter(|nom| !nom.is_empty()) {
         cas.extend(ARGUMENTS.iter().map(|recus| format!("{nom}({recus})")));
@@ -86,18 +87,18 @@ fn cas() -> Vec<String> {
             Some((nom, choix)) if nom.chars().all(char::is_uppercase) => {
                 noms.insert(nom, choix);
             }
-            _ => deplier(ligne, &noms, &mut cas),
+            _ => unfold(ligne, &noms, &mut cas),
         }
     }
     let valeurs = format!(
         "{}¦\"true\"¦\"rgb(ff0000)\"¦\"5 6 7 8\"¦\"1 2\"¦{{top=1}}¦{{colors={{\"rgb(ff0000)\"}}}}",
         noms["V"]
     );
-    for (cle, forme) in reglages() {
+    for (cle, forme) in settings() {
         for valeur in valeurs.split('¦') {
             cas.push(format!("hl.config({{[\"{cle}\"]={valeur}}})"));
         }
-        // Au bord de ce qui est permis, puis chaque nom.
+        // At the edge of what is allowed, then each name.
         let mut suite = forme.split(' ').skip(1);
         for borne in suite.by_ref().take(2).filter_map(|b| b.parse::<f64>().ok()) {
             let pres = if forme.contains("entier") { 1.0 } else { 0.01 };
@@ -115,17 +116,17 @@ fn cas() -> Vec<String> {
     cas
 }
 
-fn controler(fichier: &Path) -> Output {
+fn run_check(fichier: &Path) -> Output {
     let mut commande = Command::new(env!("CARGO_BIN_EXE_kinesis"));
     commande.arg("check").arg(fichier).output().unwrap()
 }
 
-/// Les cas refusés, avec la première faute de chacun.
-fn refuses<'a>(fautes: impl Iterator<Item = &'a str>) -> BTreeMap<usize, String> {
+/// The refused cases, with the first fault of each.
+fn refused<'a>(fautes: impl Iterator<Item = &'a str>) -> BTreeMap<usize, String> {
     let mut refuses = BTreeMap::new();
     let (mut numero, mut fini) = (0, false);
     for faute in fautes {
-        // « unknown config key 'CAS12' » ou « réglage inconnu : CAS12 ».
+        // "unknown config key 'CAS12'" ou "réglage inconnu : CAS12".
         let mut mots = faute.split([' ', '\'']).filter(|mot| !mot.is_empty());
         let dernier = mots.next_back().unwrap_or("");
         let rang = dernier.strip_prefix("CAS").and_then(|r| r.parse().ok());
@@ -142,7 +143,7 @@ fn refuses<'a>(fautes: impl Iterator<Item = &'a str>) -> BTreeMap<usize, String>
     refuses
 }
 
-/// Un Hyprland, et de quoi lui faire lire une configuration.
+/// A Hyprland, and what it takes to have it read a configuration.
 struct Juge {
     oracle: Oracle,
     dossier: PathBuf,
@@ -151,13 +152,13 @@ struct Juge {
 
 impl Juge {
     fn new() -> Option<Self> {
-        if !Oracle::disponible() {
+        if !Oracle::available() {
             eprintln!("Hyprland ou bwrap absent : verdicts non comparés");
             return None;
         }
         let banc = Banc::new();
         let dossier = banc.dossier.join("oracle");
-        let oracle = Oracle::lancer(&banc.dossier.join("wayland-1"), &dossier, "").unwrap();
+        let oracle = Oracle::launch(&banc.dossier.join("wayland-1"), &dossier, "").unwrap();
         Some(Self {
             oracle,
             dossier,
@@ -165,10 +166,10 @@ impl Juge {
         })
     }
 
-    /// Ses fautes, après avoir lu ce `hyprland.lua`.
-    fn fautes(&self) -> Vec<String> {
-        self.oracle.demander("reload config-only").unwrap();
-        let fautes = self.oracle.demander("j/configerrors").unwrap();
+    /// Its faults, after having read this `hyprland.lua`.
+    fn faults(&self) -> Vec<String> {
+        self.oracle.request("reload config-only").unwrap();
+        let fautes = self.oracle.request("j/configerrors").unwrap();
         let fautes: Vec<String> = serde_json::from_str(&fautes).unwrap();
         let trace = |faute: &str| {
             faute.is_empty()
@@ -180,11 +181,11 @@ impl Juge {
 }
 
 #[test]
-fn chaque_verdict_est_celui_d_hyprland() {
+fn every_verdict_is_hyprland_s() {
     let Some(juge) = Juge::new() else { return };
-    let cas = cas();
+    let cas = cases();
     let ecrits: String = cas.iter().map(|c| format!("[==[{c}]==],\n")).collect();
-    // À part : chaque appel coûte la longueur du fichier d'où il part.
+    // Apart: each call costs the length of the file it starts from.
     let fichier = juge.dossier.join("hyprland.lua");
     fs::write(
         juge.dossier.join("cas.lua"),
@@ -192,12 +193,12 @@ fn chaque_verdict_est_celui_d_hyprland() {
     )
     .unwrap();
     fs::write(&fichier, JOUER).unwrap();
-    let siens = juge.fautes();
-    let siens = refuses(siens.iter().map(String::as_str));
-    let sortie = controler(&fichier);
+    let siens = juge.faults();
+    let siens = refused(siens.iter().map(String::as_str));
+    let sortie = run_check(&fichier);
     assert_eq!(sortie.status.code(), Some(1));
     let sortie = String::from_utf8(sortie.stdout).unwrap();
-    let notres = refuses(sortie.lines().filter_map(|l| l.strip_prefix("faute : ")));
+    let notres = refused(sortie.lines().filter_map(|l| l.strip_prefix("faute : ")));
     let mut ecarts = Vec::new();
     for (rang, cas) in (1..).zip(&cas) {
         match (siens.get(&rang), notres.get(&rang)) {
@@ -216,23 +217,23 @@ fn chaque_verdict_est_celui_d_hyprland() {
     );
 }
 
-/// Copie les fichiers Lua d'un dossier, et de ses sous-dossiers.
-fn copier(de: &Path, vers: &Path) {
+/// Copies the Lua files of a folder, and of its sub-folders.
+fn copy_lua(de: &Path, vers: &Path) {
     fs::create_dir_all(vers).unwrap();
     for entree in fs::read_dir(de).unwrap().flatten() {
         let (chemin, vers) = (entree.path(), vers.join(entree.file_name()));
         if chemin.is_dir() {
-            copier(&chemin, &vers);
+            copy_lua(&chemin, &vers);
         } else if chemin.extension().is_some_and(|e| e == "lua") {
             fs::copy(&chemin, &vers).unwrap();
         }
     }
 }
 
-/// Les vraies configurations de cette machine : la livrée, et celle de
-/// l'utilisateur, recopiée. Hyprland et Kinesis y voient les mêmes fautes.
+/// The real configurations of this machine: the distribution's, and the
+/// user's, copied. Hyprland and Kinesis see the same faults in them.
 #[test]
-fn les_vraies_configurations() {
+fn the_real_configurations() {
     let Some(juge) = Juge::new() else { return };
     let mut dossiers = vec![PathBuf::from("/usr/share/hypr")];
     if let Some(maison) = std::env::var_os("HOME") {
@@ -243,15 +244,15 @@ fn les_vraies_configurations() {
         if !dossier.join("hyprland.lua").exists() {
             continue;
         }
-        copier(&dossier, &juge.dossier);
-        // Une faute ajoutée à la fin prouve qu'on lit jusque-là.
+        copy_lua(&dossier, &juge.dossier);
+        // A fault added at the end proves we read that far.
         let mut comptes = Vec::new();
         for ajout in ["", "\nhl.config({ general = { bordure = 1 } })\n"] {
             let mut texte = fs::read_to_string(dossier.join("hyprland.lua")).unwrap();
             texte.push_str(ajout);
             fs::write(&fichier, texte).unwrap();
-            let siennes = juge.fautes();
-            let sortie = controler(&fichier);
+            let siennes = juge.faults();
+            let sortie = run_check(&fichier);
             let texte = String::from_utf8(sortie.stdout).unwrap();
             let notres = texte.lines().filter(|l| l.starts_with("faute : "));
             assert_eq!(siennes.len(), notres.count(), "{siennes:?}\n{texte}");

@@ -1,16 +1,16 @@
-//! Ce que vaut une clé de `hl.config`, dit comme Hyprland le dit : une valeur
-//! pour `hl.get_config`, un texte pour `hyprctl getoption`.
+//! What a `hl.config` key is worth, said the way Hyprland says it: a value for
+//! `hl.get_config`, a text for `hyprctl getoption`.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::Valeur;
-use crate::controle::forme_du_reglage;
+use crate::controle::setting_shape;
 use crate::formes::{self, Forme};
 
 pub use crate::formes::argb;
 
-/// Les valeurs d'origine d'Hyprland 0.57.2, écrites comme par `getoption`.
+/// Hyprland 0.57.2's original values, written as by `getoption`.
 static ORIGINES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
     let lignes = include_str!("origines.txt").lines();
     lignes
@@ -18,29 +18,32 @@ static ORIGINES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
         .collect()
 });
 
-/// Un texte vide, quand personne ne l'a réglé.
+/// An empty text, when nobody set it.
 const VIDE: &str = "[[EMPTY]]";
 
-fn genre(cle: &str) -> &'static str {
-    forme_du_reglage(cle).map_or("", |forme| Forme::lire(forme).genre())
+fn kind(cle: &str) -> &'static str {
+    setting_shape(cle).map_or("", |forme| Forme::parse(forme).kind())
 }
 
-/// En simple précision, comme Hyprland la garde.
+/// In single precision, the way Hyprland keeps it.
 #[allow(clippy::cast_possible_truncation)]
-fn simple(nombre: f64) -> f64 {
+fn single_precision(nombre: f64) -> f64 {
     f64::from(nombre as f32)
 }
 
-fn degrade(couleurs: impl IntoIterator<Item = u32>, angle: f64) -> Valeur {
+fn gradient(couleurs: impl IntoIterator<Item = u32>, angle: f64) -> Valeur {
     let couleurs = couleurs.into_iter().map(|c| format!("0x{c:08X}").into());
-    Valeur::champs([
-        ("angle", simple(angle).into()),
-        ("colors", Valeur::suite(couleurs)),
+    Valeur::from_fields([
+        ("angle", single_precision(angle).into()),
+        ("colors", Valeur::list(couleurs)),
     ])
 }
 
-fn paire(x: f64, y: f64) -> Valeur {
-    let (x, y) = (Valeur::from(simple(x)), Valeur::from(simple(y)));
+fn pair(x: f64, y: f64) -> Valeur {
+    let (x, y) = (
+        Valeur::from(single_precision(x)),
+        Valeur::from(single_precision(y)),
+    );
     Valeur::Table(vec![
         (1.into(), x.clone()),
         (2.into(), y.clone()),
@@ -49,9 +52,9 @@ fn paire(x: f64, y: f64) -> Valeur {
     ])
 }
 
-fn marges(cotes: [i64; 4]) -> Valeur {
+fn margins(cotes: [i64; 4]) -> Valeur {
     let [haut, droite, bas, gauche] = cotes.map(Valeur::from);
-    Valeur::champs([
+    Valeur::from_fields([
         ("top", haut),
         ("right", droite),
         ("bottom", bas),
@@ -59,98 +62,98 @@ fn marges(cotes: [i64; 4]) -> Valeur {
     ])
 }
 
-/// La valeur d'origine d'une clé connue.
-pub fn origine(cle: &str) -> Option<Valeur> {
+/// The original value of a known key.
+pub fn default_value(cle: &str) -> Option<Valeur> {
     let ecrite = *ORIGINES.get(cle)?;
     let nombres = || ecrite.split(' ').filter_map(|n| n.parse::<f64>().ok());
     let entier = || Valeur::Entier(ecrite.parse().unwrap_or(0));
-    Some(match genre(cle) {
+    Some(match kind(cle) {
         "logique" => (ecrite == "true").into(),
         "entier" | "graisse" => entier(),
-        "nombre" => simple(ecrite.parse().unwrap_or(0.0)).into(),
-        // Aucune : la couleur vient d'un autre réglage.
+        "nombre" => single_precision(ecrite.parse().unwrap_or(0.0)).into(),
+        // None: the color comes from another setting.
         "couleur" if ecrite == "-1" => entier(),
         "couleur" => format!("0x{:08X}", ecrite.parse().unwrap_or(0_u32)).into(),
         "degrade" => {
             let couleurs = ecrite.split(' ').filter(|mot| !mot.ends_with("deg"));
-            degrade(
+            gradient(
                 couleurs.filter_map(|c| u32::from_str_radix(c, 16).ok()),
                 0.0,
             )
         }
         "marges" => {
             let mut cotes = nombres().map(|n| n as i64);
-            marges([(); 4].map(|()| cotes.next().unwrap_or(0)))
+            margins([(); 4].map(|()| cotes.next().unwrap_or(0)))
         }
         "paire" => {
             let mut deux = nombres();
-            paire(deux.next().unwrap_or(0.0), deux.next().unwrap_or(0.0))
+            pair(deux.next().unwrap_or(0.0), deux.next().unwrap_or(0.0))
         }
         _ if ecrite == VIDE => "".into(),
         _ => ecrite.into(),
     })
 }
 
-/// La valeur que `hl.get_config` rend de celle qu'`hl.config` a reçue.
-pub fn rendue(cle: &str, valeur: &Valeur) -> Valeur {
-    let nombre = |valeur: &Valeur| formes::nombre(valeur).unwrap_or(0.0);
-    let argb = |valeur: &Valeur| formes::texte(valeur).and_then(|texte| formes::argb(&texte));
-    match genre(cle) {
-        "nombre" => simple(nombre(valeur)).into(),
+/// The value `hl.get_config` returns for the one `hl.config` received.
+pub fn returned_value(cle: &str, valeur: &Valeur) -> Valeur {
+    let nombre = |valeur: &Valeur| formes::number(valeur).unwrap_or(0.0);
+    let argb = |valeur: &Valeur| formes::text(valeur).and_then(|texte| formes::argb(&texte));
+    match kind(cle) {
+        "nombre" => single_precision(nombre(valeur)).into(),
         "couleur" => argb(valeur).map_or(Valeur::Rien, |c| format!("0x{c:08X}").into()),
-        "degrade" => match valeur.champ("colors") {
-            Some(couleurs) => degrade(
-                formes::rangs(couleurs).into_iter().filter_map(argb),
-                valeur.champ("angle").map_or(0.0, nombre),
+        "degrade" => match valeur.field("colors") {
+            Some(couleurs) => gradient(
+                formes::items(couleurs).into_iter().filter_map(argb),
+                valeur.field("angle").map_or(0.0, nombre),
             ),
-            None => degrade(argb(valeur), 0.0),
+            None => gradient(argb(valeur), 0.0),
         },
         "marges" => match valeur {
-            Valeur::Table(_) => marges(
+            Valeur::Table(_) => margins(
                 ["top", "right", "bottom", "left"]
-                    .map(|cote| valeur.champ(cote).map_or(0, |v| nombre(v) as i64)),
+                    .map(|cote| valeur.field(cote).map_or(0, |v| nombre(v) as i64)),
             ),
-            _ => marges([nombre(valeur) as i64; 4]),
+            _ => margins([nombre(valeur) as i64; 4]),
         },
         "paire" => {
             let deux = match valeur {
-                Valeur::Table(_) => formes::rangs(valeur).into_iter().map(nombre).collect(),
-                _ => formes::texte(valeur).map_or(Vec::new(), |texte| {
+                Valeur::Table(_) => formes::items(valeur).into_iter().map(nombre).collect(),
+                _ => formes::text(valeur).map_or(Vec::new(), |texte| {
                     let mots = texte.split([' ', ',']);
                     mots.filter_map(|mot| mot.parse().ok()).collect()
                 }),
             };
             match deux[..] {
-                [x, y] => paire(x, y),
+                [x, y] => pair(x, y),
                 _ => Valeur::Rien,
             }
         }
         "graisse" => {
-            let nom = valeur.texte().map(str::to_lowercase);
-            let connue = nom.and_then(|nom| formes::graisse(&nom));
+            let nom = valeur.as_text().map(str::to_lowercase);
+            let connue = nom.and_then(|nom| formes::font_weight(&nom));
             connue.unwrap_or(nombre(valeur) as i64).into()
         }
         _ => valeur.clone(),
     }
 }
 
-/// Comment `hyprctl getoption` dit une valeur.
+/// How `hyprctl getoption` says a value.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Dite {
     pub texte: String,
-    /// La clé et la valeur, en JSON.
+    /// The key and the value, in JSON.
     pub json: String,
 }
 
-/// Dit une valeur que rendent [`origine`] ou [`rendue`].
-pub fn dire(cle: &str, valeur: &Valeur) -> Dite {
-    let nombre = |valeur: Option<&Valeur>| valeur.and_then(formes::nombre).unwrap_or(0.0);
+/// Says a value that [`default_value`] or [`returned_value`] return.
+pub fn as_getoption(cle: &str, valeur: &Valeur) -> Dite {
+    let nombre = |valeur: Option<&Valeur>| valeur.and_then(formes::number).unwrap_or(0.0);
     let guillemets = |texte: &str| serde_json::Value::from(texte).to_string();
     let hexa = |valeur: &Valeur| {
-        let texte = valeur.texte().unwrap_or_default();
+        let texte = valeur.as_text().unwrap_or_default();
         u32::from_str_radix(texte.trim_start_matches("0x"), 16).unwrap_or(0)
     };
-    let (titre, json, texte) = match genre(cle) {
+    let (titre, json, texte) = match kind(cle) {
         "logique" => {
             let vrai = *valeur == Valeur::Logique(true);
             ("bool", "bool", vrai.to_string())
@@ -162,7 +165,7 @@ pub fn dire(cle: &str, valeur: &Valeur) -> Dite {
         },
         "nombre" => ("float", "float", format!("{:.6}", nombre(Some(valeur)))),
         "paire" => {
-            let (x, y) = (nombre(valeur.champ("x")), nombre(valeur.champ("y")));
+            let (x, y) = (nombre(valeur.field("x")), nombre(valeur.field("y")));
             return Dite {
                 texte: format!("vec2: [{x}, {y}]"),
                 json: format!("\"vec2\": [{x},{y}]"),
@@ -170,17 +173,17 @@ pub fn dire(cle: &str, valeur: &Valeur) -> Dite {
         }
         "marges" => {
             let cotes = ["top", "right", "bottom", "left"];
-            let cotes = cotes.map(|cote| nombre(valeur.champ(cote)).to_string());
+            let cotes = cotes.map(|cote| nombre(valeur.field(cote)).to_string());
             ("css gap data", "css", cotes.join(" "))
         }
         "degrade" => {
-            let couleurs = valeur.champ("colors").map_or(Vec::new(), formes::rangs);
+            let couleurs = valeur.field("colors").map_or(Vec::new(), formes::items);
             let mut mots: Vec<_> = couleurs.iter().map(|c| format!("{:x}", hexa(c))).collect();
-            mots.push(format!("{:.0}deg", nombre(valeur.champ("angle")).trunc()));
+            mots.push(format!("{:.0}deg", nombre(valeur.field("angle")).trunc()));
             ("gradient data", "gradient", mots.join(" "))
         }
         _ => {
-            let texte = formes::texte(valeur).unwrap_or_default();
+            let texte = formes::text(valeur).unwrap_or_default();
             let vide = texte.is_empty() && ORIGINES.get(cle) == Some(&VIDE);
             ("str", "str", if vide { VIDE.into() } else { texte })
         }
@@ -204,21 +207,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chaque_cle_a_sa_valeur_d_origine() {
-        for (cle, _) in crate::reglages() {
-            let valeur = origine(cle).unwrap_or_else(|| panic!("{cle}"));
+    fn every_key_has_a_default_value() {
+        for (cle, _) in crate::settings() {
+            let valeur = default_value(cle).unwrap_or_else(|| panic!("{cle}"));
             assert_ne!(valeur, Valeur::Rien, "{cle}");
         }
-        assert_eq!(ORIGINES.len(), crate::reglages().count());
+        assert_eq!(ORIGINES.len(), crate::settings().count());
     }
 
-    /// Relevé sur un vrai Hyprland.
+    /// Collected on a real Hyprland.
     #[test]
-    fn les_valeurs_se_disent_comme_hyprland() {
-        let table = Valeur::champs([
+    fn values_are_worded_like_hyprland() {
+        let table = Valeur::from_fields([
             (
                 "colors",
-                Valeur::suite(
+                Valeur::list(
                     [
                         "rgba(1,2,3,0.5)",
                         "#abc",
@@ -240,7 +243,7 @@ mod tests {
             ),
             (
                 "general.gaps_out",
-                Valeur::champs([("top", 1.into()), ("left", 2.into())]),
+                Valeur::from_fields([("top", 1.into()), ("left", 2.into())]),
                 "css gap data: 1 0 0 2",
             ),
             ("general.gaps_in", 4.7.into(), "css gap data: 4 4 4 4"),
@@ -252,11 +255,14 @@ mod tests {
                 "int: 1141973555",
             ),
         ] {
-            assert_eq!(dire(cle, &rendue(cle, &valeur)).texte, attendue);
+            assert_eq!(
+                as_getoption(cle, &returned_value(cle, &valeur)).texte,
+                attendue
+            );
         }
-        let vide = origine("cursor.default_monitor").unwrap();
+        let vide = default_value("cursor.default_monitor").unwrap();
         assert_eq!(vide, "".into());
-        let dite = dire("cursor.default_monitor", &vide);
+        let dite = as_getoption("cursor.default_monitor", &vide);
         assert_eq!(dite.json, "\"str\": \"[[EMPTY]]\"");
     }
 }

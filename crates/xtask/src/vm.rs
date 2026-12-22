@@ -1,8 +1,8 @@
-//! La machine virtuelle d'essai : Kinesis y est la session, seul maître de
-//! l'écran et du clavier.
+//! The test virtual machine: Kinesis is the session there, sole master of
+//! the screen and the keyboard.
 //!
-//! Rien à installer ni à télécharger : elle démarre sur le noyau de l'hôte,
-//! et lit ses programmes en lecture seule. Son disque est en mémoire.
+//! Nothing to install or download: it boots on the host's kernel, and reads
+//! its programs read-only. Its disk lives in memory.
 
 mod archive;
 
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use archive::Archive;
 
-/// Les modules du noyau pour lire les dossiers de l'hôte, dans l'ordre.
+/// The kernel modules used to read the host's directories, in order.
 const MODULES: [&str; 4] = [
     "fs/netfs/netfs",
     "net/9p/9pnet",
@@ -28,29 +28,30 @@ const MODULES: [&str; 4] = [
     "fs/9p/9p",
 ];
 
-/// Ce qu'il faut au premier programme avant que `/usr` soit monté.
+/// What the first program needs before `/usr` is mounted.
 const BIBLIOTHEQUES: [&str; 3] = ["ld-linux-x86-64.so.2", "libc.so.6", "libgcc_s.so.1"];
 
-/// Comment montrer la machine, et ce que sait faire sa carte d'affichage.
+/// How the machine is shown, and what its graphics card can do.
 #[derive(Clone, Copy, Debug)]
 pub struct Materiel {
-    /// La machine a une fenêtre dans la session en cours.
+    /// The machine has a window in the current session.
     pub fenetre: bool,
-    /// L'écran lit les textures là où elles sont ; sinon il faut les copier.
+    /// The screen reads the textures where they are; otherwise they must be
+    /// copied.
     pub partage: bool,
-    /// La machine démarre systemd, et Kinesis y est un simple utilisateur.
+    /// The machine boots systemd, and Kinesis is a plain user there.
     pub logind: bool,
 }
 
-/// Une machine en marche, arrêtée et effacée quand on la lâche.
+/// A running machine, stopped and deleted when it is dropped.
 pub struct Machine {
     qemu: Child,
     dossier: PathBuf,
 }
 
 impl Machine {
-    /// Vrai si l'hôte sait faire tourner la machine.
-    pub fn possible() -> bool {
+    /// True when the host can run the machine.
+    pub fn available() -> bool {
         Path::new("/usr/bin/qemu-system-x86_64").exists()
             && fs::File::options()
                 .read(true)
@@ -59,8 +60,8 @@ impl Machine {
                 .is_ok()
     }
 
-    /// Démarre la machine et lance Kinesis avec ces arguments.
-    pub fn demarrer(racine: &Path, arguments: &[&str], materiel: Materiel) -> Result<Self> {
+    /// Starts the machine and runs Kinesis with these arguments.
+    pub fn start(racine: &Path, arguments: &[&str], materiel: Materiel) -> Result<Self> {
         let statut = Command::new(env!("CARGO"))
             .args(["build", "--quiet", "-p", "kinesis", "-p", "kinesis-amorce"])
             .current_dir(racine)
@@ -77,14 +78,14 @@ impl Machine {
         fs::create_dir(&echange)?;
         fs::copy(racine.join("kinesis.lua"), echange.join("kinesis.lua"))?;
         fs::write(echange.join("arguments"), arguments.join("\n"))?;
-        let noyau = noyau()?;
-        amorce(&noyau, &programmes.join("kinesis-amorce"), &dossier)?;
+        let noyau = kernel_dir()?;
+        write_initrd(&noyau, &programmes.join("kinesis-amorce"), &dossier)?;
 
         let mut qemu = Command::new("qemu-system-x86_64");
         qemu.args(["-nodefaults", "-no-user-config", "-no-reboot"])
             .args(["-machine", "q35,accel=kvm", "-cpu", "host"])
             .args(["-smp", "4", "-m", "2G", "-nic", "none"])
-            // Une mémoire que l'écran de la machine peut lire directement.
+            // Memory the machine's screen can read directly.
             .args([
                 "-object",
                 "memory-backend-memfd,id=memoire,size=2G,share=on",
@@ -146,82 +147,86 @@ impl Machine {
             .spawn()
             .context("lancement de QEMU")?;
         let mut machine = Self { qemu, dossier };
-        machine.attendre()?;
+        machine.wait_until_ready()?;
         Ok(machine)
     }
 
-    fn attendre(&mut self) -> Result<()> {
+    /// Waits for the machine's control socket, then checks Kinesis answers.
+    fn wait_until_ready(&mut self) -> Result<()> {
         const PATIENCE: Duration = Duration::from_secs(20);
         let limite = Instant::now() + PATIENCE;
-        while !self.socket().exists() && self.en_marche() && Instant::now() < limite {
+        while !self.socket().exists() && self.is_running() && Instant::now() < limite {
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Une seule question, posée une fois : le port de la machine les met en
-        // file, et une réponse arrivée après l'abandon décalerait les suivantes.
-        kinesis_ipc::patienter(&self.socket(), &Demande::Etat, PATIENCE)
-            .with_context(|| format!("Kinesis ne répond pas :\n{}", self.journal()))?;
+        // A single question, asked once: the machine's port queues them, and
+        // an answer arriving after we gave up would shift the following ones.
+        kinesis_ipc::request_with_timeout(&self.socket(), &Demande::Etat, PATIENCE)
+            .with_context(|| format!("Kinesis ne répond pas :\n{}", self.console_log()))?;
         Ok(())
     }
 
-    pub fn en_marche(&mut self) -> bool {
+    /// True while QEMU is still running.
+    pub fn is_running(&mut self) -> bool {
         matches!(self.qemu.try_wait(), Ok(None))
     }
 
-    /// Où parler à Kinesis, comme s'il tournait ici.
+    /// Where to talk to Kinesis, as if it ran here.
     pub fn socket(&self) -> PathBuf {
         self.dossier.join("pilotage")
     }
 
-    pub fn demander(&self, demande: &Demande) -> std::io::Result<Reponse> {
-        kinesis_ipc::demander(&self.socket(), demande)
+    /// Sends a request to Kinesis in the machine.
+    pub fn request(&self, demande: &Demande) -> std::io::Result<Reponse> {
+        kinesis_ipc::request(&self.socket(), demande)
     }
 
-    /// Le dossier partagé, vu dans la machine comme `/echange`.
-    pub fn echange(&self) -> PathBuf {
+    /// The shared directory, seen as `/echange` inside the machine.
+    pub fn exchange(&self) -> PathBuf {
         self.dossier.join("echange")
     }
 
-    /// Ce que la machine a écrit sur sa console.
-    pub fn journal(&self) -> String {
+    /// What the machine wrote on its console.
+    pub fn console_log(&self) -> String {
         let journal = fs::read(self.dossier.join("journal")).unwrap_or_default();
         String::from_utf8_lossy(&journal).into_owned()
     }
 
-    /// Photographie l'écran de la machine, tel que sa carte l'affiche.
-    pub fn photographier(&self, fichier: &Path) -> Result<()> {
-        self.commander(
+    /// Takes a picture of the machine's screen, as its card displays it.
+    pub fn screenshot(&self, fichier: &Path) -> Result<()> {
+        self.qmp_command(
             "screendump",
             &json!({ "filename": fichier, "format": "png" }),
         )
     }
 
-    /// Enfonce ou relâche une touche du clavier de la machine (nom QEMU).
-    pub fn touche(&self, nom: &str, enfoncee: bool) -> Result<()> {
+    /// Presses or releases a key of the machine's keyboard (QEMU name).
+    pub fn press_key(&self, nom: &str, enfoncee: bool) -> Result<()> {
         let touche = json!({ "down": enfoncee, "key": { "type": "qcode", "data": nom } });
-        self.evenements(&[json!({ "type": "key", "data": touche })])
+        self.send_events(&[json!({ "type": "key", "data": touche })])
     }
 
-    /// Mène la souris de la machine à ce point de son écran, de 0 à 1.
-    pub fn souris(&self, x: f64, y: f64) -> Result<()> {
+    /// Moves the machine's mouse to this point of its screen, from 0 to 1.
+    pub fn move_mouse(&self, x: f64, y: f64) -> Result<()> {
         let axe = |axe: &str, valeur: f64| {
             let valeur = (valeur * 32767.0).round() as i64;
             json!({ "type": "abs", "data": { "axis": axe, "value": valeur } })
         };
-        self.evenements(&[axe("x", x), axe("y", y)])
+        self.send_events(&[axe("x", x), axe("y", y)])
     }
 
-    /// Enfonce ou relâche le bouton gauche.
-    pub fn bouton(&self, enfonce: bool) -> Result<()> {
+    /// Presses or releases the left button.
+    pub fn press_button(&self, enfonce: bool) -> Result<()> {
         let bouton = json!({ "down": enfonce, "button": "left" });
-        self.evenements(&[json!({ "type": "btn", "data": bouton })])
+        self.send_events(&[json!({ "type": "btn", "data": bouton })])
     }
 
-    fn evenements(&self, evenements: &[Value]) -> Result<()> {
-        self.commander("input-send-event", &json!({ "events": evenements }))
+    /// Sends a batch of QEMU input events.
+    fn send_events(&self, evenements: &[Value]) -> Result<()> {
+        self.qmp_command("input-send-event", &json!({ "events": evenements }))
     }
 
-    /// Envoie une commande à QEMU (protocole QMP).
-    fn commander(&self, commande: &str, arguments: &Value) -> Result<()> {
+    /// Sends a command to QEMU (QMP protocol).
+    fn qmp_command(&self, commande: &str, arguments: &Value) -> Result<()> {
         let mut flux = UnixStream::connect(self.dossier.join("qmp"))?;
         flux.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut lignes = BufReader::new(flux.try_clone()?).lines();
@@ -237,7 +242,7 @@ impl Machine {
                 if let Some(erreur) = reponse.get("error") {
                     bail!("{commande} : {erreur}");
                 }
-                // Le reste, ce sont des événements.
+                // The rest is made of events.
                 if reponse.get("return").is_some() {
                     break;
                 }
@@ -255,8 +260,8 @@ impl Drop for Machine {
     }
 }
 
-/// Le dossier des modules du noyau en marche, qui contient aussi son image.
-fn noyau() -> Result<PathBuf> {
+/// The directory of the running kernel's modules, which also holds its image.
+fn kernel_dir() -> Result<PathBuf> {
     let version = fs::read_to_string("/proc/sys/kernel/osrelease")?;
     let dossier = Path::new("/usr/lib/modules").join(version.trim());
     ensure!(
@@ -267,17 +272,18 @@ fn noyau() -> Result<PathBuf> {
     Ok(dossier)
 }
 
-/// Écrit l'archive de démarrage : le premier programme et de quoi lire `/usr`.
-fn amorce(noyau: &Path, programme: &Path, dossier: &Path) -> Result<()> {
+/// Writes the boot archive: the first program and what it takes to read
+/// `/usr`.
+fn write_initrd(noyau: &Path, programme: &Path, dossier: &Path) -> Result<()> {
     let mut archive = Archive::default();
     for dossier in ["usr", "usr/lib", "modules", "etc", "dev"] {
-        archive.dossier(dossier);
+        archive.add_directory(dossier);
     }
-    archive.lien("lib64", "usr/lib");
-    archive.lien("lib", "usr/lib");
-    archive.fichier("init", &fs::read(programme)?);
+    archive.add_symlink("lib64", "usr/lib");
+    archive.add_symlink("lib", "usr/lib");
+    archive.add_file("init", &fs::read(programme)?);
     for nom in BIBLIOTHEQUES {
-        archive.fichier(
+        archive.add_file(
             &format!("usr/lib/{nom}"),
             &fs::read(format!("/usr/lib/{nom}"))?,
         );
@@ -285,15 +291,15 @@ fn amorce(noyau: &Path, programme: &Path, dossier: &Path) -> Result<()> {
     for (rang, module) in MODULES.iter().enumerate() {
         let chemin = noyau.join(format!("kernel/{module}.ko.zst"));
         let contenu = fs::read(&chemin).with_context(|| chemin.display().to_string())?;
-        archive.fichier(&format!("modules/{rang}.ko.zst"), &contenu);
+        archive.add_file(&format!("modules/{rang}.ko.zst"), &contenu);
     }
-    fs::write(dossier.join("amorce.cpio"), archive.finir())?;
+    fs::write(dossier.join("amorce.cpio"), archive.finish())?;
     Ok(())
 }
 
-/// `cargo xtask vm` : ouvre la machine dans une fenêtre jusqu'à son arrêt.
-pub fn ouvrir(racine: &Path, programmes: &[String]) -> Result<()> {
-    if !Machine::possible() {
+/// `cargo xtask vm`: opens the machine in a window until it stops.
+pub fn open(racine: &Path, programmes: &[String]) -> Result<()> {
+    if !Machine::available() {
         bail!("il faut QEMU et l'accès à /dev/kvm");
     }
     let mut arguments = vec!["--session"];
@@ -313,11 +319,11 @@ pub fn ouvrir(racine: &Path, programmes: &[String]) -> Result<()> {
         logind: true,
     };
     let depart = Instant::now();
-    let mut machine = Machine::demarrer(racine, &arguments, materiel)?;
+    let mut machine = Machine::start(racine, &arguments, materiel)?;
     eprintln!("machine ouverte en {} ms", depart.elapsed().as_millis());
-    let repere = crate::bac::repere(racine);
+    let repere = crate::bac::pointer_file(racine);
     fs::write(&repere, machine.socket().as_os_str().as_encoded_bytes())?;
-    while machine.en_marche() {
+    while machine.is_running() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let _ = fs::remove_file(repere);

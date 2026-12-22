@@ -1,4 +1,4 @@
-//! Les claviers et les souris, lus directement au noyau (evdev).
+//! The keyboards and the mice, read straight from the kernel (evdev).
 
 use std::fs;
 use std::io;
@@ -20,26 +20,26 @@ use tracing::{info, warn};
 use crate::etat::Kinesis;
 use crate::session::Acces;
 
-/// Un cran de molette, en unités haute définition du noyau, et en pixels.
+/// A wheel notch, in high-definition kernel units, and in pixels.
 const CRAN: f64 = 120.0;
 const PIXELS_PAR_CRAN: f64 = 15.0;
 
-/// Ce qu'on sait d'un clavier ou d'une souris branchés.
+/// What we know of a plugged keyboard or mouse.
 pub struct Branche {
     pub numero: u64,
-    /// Sans majuscule ni espace, comme Hyprland l'écrit.
+    /// Without capital nor space, the way Hyprland writes it.
     pub nom: String,
     pub clavier: bool,
 }
 
-/// Un clavier ou une souris.
+/// A keyboard or a mouse.
 struct Peripherique {
     appareil: Device,
-    /// Les bornes des axes absolus, pour une tablette ou une machine virtuelle.
+    /// The bounds of the absolute axes, for a tablet or a virtual machine.
     bornes: [Option<(i32, i32)>; 2],
-    /// La molette du noyau parle deux fois : on n'écoute que la plus fine.
+    /// The wheel of the kernel speaks twice: we only listen to the finer one.
     molette_fine: bool,
-    /// Ce que le lot en cours a accumulé.
+    /// What the current batch has accumulated.
     deplacement: (f64, f64),
     absolu: [Option<f64>; 2],
     defilement: (f64, f64),
@@ -51,8 +51,11 @@ impl AsFd for Peripherique {
     }
 }
 
-/// Écoute tous les claviers et souris branchés.
-pub fn ecouter(boucle: &LoopHandle<'static, Kinesis>, session: &mut Acces) -> Result<Vec<Branche>> {
+/// Listens to every plugged keyboard and mouse.
+pub fn listen_devices(
+    boucle: &LoopHandle<'static, Kinesis>,
+    session: &mut Acces,
+) -> Result<Vec<Branche>> {
     let mut chemins: Vec<_> = fs::read_dir("/dev/input")
         .context("aucun périphérique d'entrée")?
         .filter_map(Result::ok)
@@ -66,19 +69,19 @@ pub fn ecouter(boucle: &LoopHandle<'static, Kinesis>, session: &mut Acces) -> Re
     let mut branches: Vec<Branche> = Vec::new();
     for chemin in chemins {
         let resultat = session
-            .ouvrir(&chemin)
-            .and_then(|acces| brancher(boucle, acces));
+            .open(&chemin)
+            .and_then(|acces| attach_device(boucle, acces));
         match resultat {
             Ok(None) => {}
-            Ok(Some(branche)) => ajouter(&mut branches, branche),
+            Ok(Some(branche)) => add_device(&mut branches, branche),
             Err(erreur) => warn!("{} : {erreur:#}", chemin.display()),
         }
     }
     Ok(branches)
 }
 
-/// Deux appareils semblables n'ont pas le même nom.
-pub fn ajouter(branches: &mut Vec<Branche>, mut branche: Branche) {
+/// Two alike devices do not have the same name.
+pub fn add_device(branches: &mut Vec<Branche>, mut branche: Branche) {
     let porte = |nom: &str| branches.iter().any(|b| b.nom == nom);
     if porte(&branche.nom) {
         let numerotes = (1..).map(|rang| format!("{}-{rang}", branche.nom));
@@ -87,12 +90,15 @@ pub fn ajouter(branches: &mut Vec<Branche>, mut branche: Branche) {
     branches.push(branche);
 }
 
-/// Écoute un périphérique, s'il est de ceux qu'on comprend.
-pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result<Option<Branche>> {
+/// Listens to a device, if it is one of those we understand.
+pub fn attach_device(
+    boucle: &LoopHandle<'static, Kinesis>,
+    acces: OwnedFd,
+) -> Result<Option<Branche>> {
     let appareil = Device::from_fd(acces)?;
     let touches = appareil.supported_keys();
     let a = |touche| touches.is_some_and(|touches| touches.contains(touche));
-    // Un écran tactile n'est pas une souris : il aura ses propres gestes.
+    // A touchscreen is not a mouse: it will have gestures of its own.
     let direct = appareil.properties().contains(PropType::DIRECT);
     if direct || !(a(KeyCode::KEY_A) || a(KeyCode::BTN_LEFT) || a(KeyCode::KEY_POWER)) {
         return Ok(None);
@@ -133,8 +139,8 @@ pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result
     let source = Generic::new(peripherique, Interest::READ, Mode::Level);
     boucle
         .insert_source(source, move |_, peripherique, kinesis| {
-            // SAFETY: le descripteur appartient au périphérique, qui n'est ni
-            // remplacé ni fermé tant que la source existe.
+            // SAFETY: the descriptor belongs to the device, which is neither
+            // replaced nor closed as long as the source exists.
             #[allow(unsafe_code)]
             let peripherique = unsafe { peripherique.get_mut() };
             let evenements: Vec<_> = match peripherique.appareil.fetch_events() {
@@ -145,12 +151,12 @@ pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result
                 Err(erreur) => {
                     info!("périphérique débranché : {erreur}");
                     kinesis.peripheriques.retain(|b| b.numero != numero);
-                    kinesis.lacher();
+                    kinesis.release_all();
                     return Ok(PostAction::Remove);
                 }
             };
             for evenement in evenements {
-                peripherique.traiter(evenement, kinesis);
+                peripherique.handle_event(evenement, kinesis);
             }
             Ok(PostAction::Continue)
         })
@@ -159,22 +165,22 @@ pub fn brancher(boucle: &LoopHandle<'static, Kinesis>, acces: OwnedFd) -> Result
 }
 
 impl Peripherique {
-    fn traiter(&mut self, evenement: InputEvent, kinesis: &mut Kinesis) {
+    fn handle_event(&mut self, evenement: InputEvent, kinesis: &mut Kinesis) {
         let temps = InputTime::now();
         match evenement.destructure() {
-            // 2 est une répétition : les clients et XKB s'en chargent.
+            // 2 is a repetition: the clients and XKB take care of it.
             EventSummary::Key(_, _, 2) => {}
             EventSummary::Key(_, touche, valeur) => {
-                self.vider(kinesis);
+                self.flush(kinesis);
                 let code = u32::from(touche.code());
-                // De BTN_LEFT à BTN_TASK : les boutons d'une souris.
+                // From BTN_LEFT to BTN_TASK: the buttons of a mouse.
                 if (0x110..0x118).contains(&code) {
                     let etat = [ButtonState::Released, ButtonState::Pressed];
-                    kinesis.bouton(code, etat[usize::from(valeur != 0)], temps);
+                    kinesis.button(code, etat[usize::from(valeur != 0)], temps);
                 } else if !(0x100..0x160).contains(&code) {
                     let etat = [KeyState::Released, KeyState::Pressed];
-                    // XKB numérote les touches à partir de 8.
-                    kinesis.frapper(
+                    // XKB numbers keys from 8 up.
+                    kinesis.press_key(
                         Keycode::new(code + 8),
                         etat[usize::from(valeur != 0)],
                         temps,
@@ -209,18 +215,18 @@ impl Peripherique {
                     self.absolu[rang] = Some(place);
                 }
             }
-            EventSummary::Synchronization(..) => self.vider(kinesis),
+            EventSummary::Synchronization(..) => self.flush(kinesis),
             _ => {}
         }
     }
 
-    /// Transmet ce que le lot a accumulé.
-    fn vider(&mut self, kinesis: &mut Kinesis) {
+    /// Forwards what the batch has accumulated.
+    fn flush(&mut self, kinesis: &mut Kinesis) {
         let temps = InputTime::now();
         let Some(depart) = kinesis.curseur.as_ref().map(|curseur| curseur.position) else {
             return;
         };
-        let taille = kinesis.taille_vue().to_f64();
+        let taille = kinesis.view_size().to_f64();
         let (dx, dy) = std::mem::take(&mut self.deplacement);
         let [x, y] = std::mem::take(&mut self.absolu);
         let but: Point<f64, Logical> = (
@@ -234,8 +240,8 @@ impl Peripherique {
             if let Some(curseur) = &mut kinesis.curseur {
                 curseur.position = but;
             }
-            kinesis.redessiner();
-            kinesis.souris(but, temps);
+            kinesis.redraw();
+            kinesis.move_pointer(but, temps);
         }
         let (horizontal, vertical) = std::mem::take(&mut self.defilement);
         if (horizontal, vertical) != (0.0, 0.0) {
@@ -247,7 +253,7 @@ impl Peripherique {
                         .v120(axe, valeur as i32);
                 }
             }
-            kinesis.molette(trame);
+            kinesis.wheel(trame);
         }
     }
 }

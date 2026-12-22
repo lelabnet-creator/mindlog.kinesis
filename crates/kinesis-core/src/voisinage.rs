@@ -1,74 +1,76 @@
-//! Quelle fenêtre est de ce côté-ci : les règles d'Hyprland, en une fonction.
+//! Which window lies in this direction: the rules of Hyprland, in one
+//! function.
 
 use std::f64::consts::PI;
 
-use crate::geometrie::colle;
+use crate::geometrie::touching;
 use crate::{Fenetre, Rect, Sens};
 
-/// Une fenêtre vers laquelle on peut aller.
+/// A window one can move to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Candidate {
     pub fenetre: Fenetre,
-    /// Sa boîte, étendue jusqu'au bord de l'écran si elle touche la zone utile.
+    /// Its box, extended to the edge of the screen if it touches the usable
+    /// area.
     pub boite: Rect,
     pub flottante: bool,
-    /// Son rang dans l'ordre des dernières actives : le plus grand est le plus
-    /// récent.
+    /// Its rank in the order of the most recently active: the larger, the
+    /// more recent.
     pub recence: usize,
 }
 
-/// La fenêtre atteinte en quittant `depart` dans ce sens. Entre plusieurs
-/// voisines, la dernière active l'emporte : revenir sur ses pas ramène là d'où
-/// l'on vient. `candidates` ne contient pas la fenêtre de départ.
+/// The window reached when leaving `depart` in this direction. Among several
+/// neighbors, the most recently active wins: backtracking returns to where
+/// one came from. `candidates` does not contain the starting window.
 #[must_use]
-pub fn voisine(
+pub fn neighbor(
     depart: &Rect,
     flottante: bool,
     sens: Sens,
     candidates: &[Candidate],
 ) -> Option<Fenetre> {
     if flottante {
-        return par_angle(depart, sens, candidates);
+        return by_angle(depart, sens, candidates);
     }
     let parmi = |flottantes: bool| {
         candidates
             .iter()
-            .filter(|c| c.flottante == flottantes && partage_un_bord(depart, &c.boite, sens))
+            .filter(|c| c.flottante == flottantes && shares_an_edge(depart, &c.boite, sens))
             .max_by_key(|c| c.recence)
             .map(|c| c.fenetre)
     };
     parmi(false).or_else(|| parmi(true))
 }
 
-/// Vrai si `b` est contre `a`, de ce côté, sur plus d'un pixel.
-fn partage_un_bord(a: &Rect, b: &Rect, sens: Sens) -> bool {
+/// True if `b` is against `a`, on this side, over more than one pixel.
+fn shares_an_edge(a: &Rect, b: &Rect, sens: Sens) -> bool {
     let ((a1, a2), (b1, b2), (c1, c2), (d1, d2)) = if sens.vertical() {
         (
-            (a.y, a.bas()),
-            (b.y, b.bas()),
-            (a.x, a.droite()),
-            (b.x, b.droite()),
+            (a.y, a.bottom()),
+            (b.y, b.bottom()),
+            (a.x, a.right()),
+            (b.x, b.right()),
         )
     } else {
         (
-            (a.x, a.droite()),
-            (b.x, b.droite()),
-            (a.y, a.bas()),
-            (b.y, b.bas()),
+            (a.x, a.right()),
+            (b.x, b.right()),
+            (a.y, a.bottom()),
+            (b.y, b.bottom()),
         )
     };
-    let contre = if sens.recule() {
-        suit((a1, a2), (b1, b2))
+    let contre = if sens.backward() {
+        follows((a1, a2), (b1, b2))
     } else {
-        suit((b1, b2), (a1, a2))
+        follows((b1, b2), (a1, a2))
     };
     contre && c2.min(d2) - c1.max(d1) > 1.0
 }
 
-/// Vrai si l'intervalle `a` commence là où `b` finit, ou le recouvre d'au plus
-/// la moitié du plus petit des deux.
-fn suit((a1, a2): (f64, f64), (b1, b2): (f64, f64)) -> bool {
-    if colle(a1, b2) {
+/// True if interval `a` starts where `b` ends, or overlaps it by at most half
+/// of the smaller of the two.
+fn follows((a1, a2): (f64, f64), (b1, b2): (f64, f64)) -> bool {
+    if touching(a1, b2) {
         return true;
     }
     let recouvrement = b2 - a1;
@@ -76,14 +78,14 @@ fn suit((a1, a2): (f64, f64), (b1, b2): (f64, f64)) -> bool {
     recouvrement > 0.0 && !inclus && recouvrement <= (a2 - a1).min(b2 - b1) * 0.5
 }
 
-/// Entre flottantes, rien n'est contre rien : on va vers la plus proche dans
-/// un cône, ou à défaut vers la moins de travers.
-fn par_angle(depart: &Rect, sens: Sens, candidates: &[Candidate]) -> Option<Fenetre> {
+/// Between floating windows, nothing is against anything: one goes toward the
+/// closest within a cone, or failing that toward the least off-course.
+fn by_angle(depart: &Rect, sens: Sens, candidates: &[Candidate]) -> Option<Fenetre> {
     const CONE: f64 = 0.3 * PI;
-    let ici = depart.milieu();
+    let ici = depart.center();
     let mut choix: Option<(Fenetre, f64, f64)> = None;
     for candidate in candidates.iter().filter(|c| c.flottante) {
-        let la = candidate.boite.milieu();
+        let la = candidate.boite.center();
         let (dx, dy) = (la.x - ici.x, la.y - ici.y);
         let distance = dx.hypot(dy);
         let avance = match sens {
@@ -93,7 +95,7 @@ fn par_angle(depart: &Rect, sens: Sens, candidates: &[Candidate]) -> Option<Fene
             Sens::Bas => dy,
         };
         let angle = (avance / distance).acos();
-        // Deux milieux confondus n'ont pas d'angle.
+        // Two coinciding centers have no angle.
         if angle.is_nan() || angle > PI / 2.0 {
             continue;
         }

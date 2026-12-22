@@ -1,4 +1,4 @@
-//! La sortie : ce que les clients savent de l'écran.
+//! The output: what clients know of the screen.
 
 use anyhow::{Context, Result};
 use smithay::backend::egl::EGLDevice;
@@ -12,8 +12,8 @@ use tracing::warn;
 use crate::etat::Kinesis;
 use crate::surface::Surface;
 
-/// La sortie Wayland que voient les clients : la fenêtre hôte.
-pub fn sortie(affichage: &DisplayHandle, surface: &Surface) -> Output {
+/// The Wayland output clients see: the host window.
+pub fn create_output(affichage: &DisplayHandle, surface: &Surface) -> Output {
     let sortie = Output::new(
         "KINESIS-1".into(),
         PhysicalProperties {
@@ -25,24 +25,24 @@ pub fn sortie(affichage: &DisplayHandle, surface: &Surface) -> Output {
         },
     );
     let _ = sortie.create_global::<Kinesis>(affichage);
-    let mode = mode(surface);
+    let mode = output_mode(surface);
     sortie.change_current_state(
         Some(mode),
         Some(Transform::Normal),
-        Some(Scale::Fractional(surface.echelle())),
+        Some(Scale::Fractional(surface.scale())),
         Some((0, 0).into()),
     );
     sortie.set_preferred(mode);
     sortie
 }
 
-/// Le partage de textures entre clients et compositeur, sans copie.
+/// The sharing of textures between clients and compositor, without a copy.
 pub fn dmabuf(
     affichage: &DisplayHandle,
     surface: &mut Surface,
 ) -> Result<(DmabufState, DmabufGlobal)> {
-    let formats = surface.moteur().dmabuf_formats();
-    let noeud = EGLDevice::device_for_display(surface.moteur().egl_context().display())
+    let formats = surface.renderer().dmabuf_formats();
+    let noeud = EGLDevice::device_for_display(surface.renderer().egl_context().display())
         .and_then(|carte| carte.try_get_render_node());
     let mut etat = DmabufState::new();
     let global = if let Ok(Some(noeud)) = noeud {
@@ -58,25 +58,25 @@ pub fn dmabuf(
 }
 
 impl Kinesis {
-    /// Suit une nouvelle taille de la surface.
-    pub fn redimensionner(&mut self) {
-        let mode = mode(&self.surface);
-        let echelle = Scale::Fractional(self.surface.echelle());
+    /// Follows a new size of the surface.
+    pub fn resize_output(&mut self) {
+        let mode = output_mode(&self.surface);
+        let echelle = Scale::Fractional(self.surface.scale());
         self.sortie
             .change_current_state(Some(mode), None, Some(echelle), None);
         self.sortie.set_preferred(mode);
-        // Les cases suivent la taille de la vue : on reste sur la sienne.
-        self.mesurer();
-        let but = self.but();
+        // The cells follow the size of the view: we stay on its own.
+        self.remeasure();
+        let but = self.view_target();
         self.camera[0].poser(but.x, 0.0);
         self.camera[1].poser(but.y, 0.0);
-        self.redessiner();
+        self.redraw();
     }
 }
 
-fn mode(surface: &Surface) -> Mode {
+fn output_mode(surface: &Surface) -> Mode {
     Mode {
-        size: surface.taille(),
-        refresh: surface.frequence(),
+        size: surface.size(),
+        refresh: surface.refresh_rate(),
     }
 }

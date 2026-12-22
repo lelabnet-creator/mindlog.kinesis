@@ -1,8 +1,8 @@
-//! Qui donne l'écran et les claviers à Kinesis.
+//! Who gives the screen and the keyboards to Kinesis.
 //!
-//! D'ordinaire c'est `logind` : il les prête à l'utilisateur assis devant la
-//! machine, et les reprend quand on change de console. À défaut, root les
-//! ouvre lui-même.
+//! Usually it is `logind`: it lends them to the user sitting at the machine,
+//! and takes them back when the console changes. Failing that, root opens
+//! them itself.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -23,16 +23,16 @@ use crate::etat::Kinesis;
 
 const LOGIND: &str = "org.freedesktop.login1";
 
-/// Ce que `logind` annonce.
+/// What `logind` announces.
 #[derive(Debug)]
 enum Annonce {
-    /// Un périphérique est repris : `true` s'il attend qu'on l'ait lâché.
+    /// A device is taken back: `true` if it waits to have been released.
     Reprise(u32, u32, bool),
-    /// Un périphérique est rendu.
+    /// A device is given back.
     Rendu(u32, u32, OwnedFd),
 }
 
-/// L'accès aux périphériques de la machine.
+/// The access to the devices of the machine.
 pub enum Acces {
     Direct,
     Logind(Logind),
@@ -41,13 +41,13 @@ pub enum Acces {
 pub struct Logind {
     session: Proxy<'static>,
     siege: Proxy<'static>,
-    /// Le chemin de chaque périphérique prêté, par son numéro.
+    /// The path of each lent device, by its number.
     pretes: HashMap<(u32, u32), PathBuf>,
 }
 
 impl Acces {
-    pub fn ouvrir_session(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
-        match Logind::prendre(boucle) {
+    pub fn open_session(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
+        match Logind::connect(boucle) {
             Ok(logind) => Ok(Self::Logind(logind)),
             Err(erreur) if geteuid().is_root() => {
                 info!("sans logind ({erreur:#}) : périphériques ouverts directement");
@@ -57,16 +57,16 @@ impl Acces {
         }
     }
 
-    /// Ouvre un périphérique.
-    pub fn ouvrir(&mut self, chemin: &Path) -> Result<OwnedFd> {
+    /// Opens a device.
+    pub fn open(&mut self, chemin: &Path) -> Result<OwnedFd> {
         match self {
             Self::Direct => Ok(File::options().read(true).write(true).open(chemin)?.into()),
-            Self::Logind(logind) => logind.ouvrir(chemin),
+            Self::Logind(logind) => logind.open(chemin),
         }
     }
 
-    /// Passe à la console virtuelle `numero`.
-    pub fn changer_de_console(&self, numero: u32) {
+    /// Switches to the virtual console `numero`.
+    pub fn switch_console(&self, numero: u32) {
         if let Self::Logind(logind) = self
             && let Err(erreur) = logind.siege.call::<_, _, ()>("SwitchTo", &(numero,))
         {
@@ -76,7 +76,7 @@ impl Acces {
 }
 
 impl Logind {
-    fn prendre(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
+    fn connect(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
         let bus = Connection::system().context("bus système")?;
         let gestion = Proxy::new(
             &bus,
@@ -93,7 +93,7 @@ impl Logind {
         }
         let siege = Proxy::new(&bus, LOGIND, chemin, "org.freedesktop.login1.Seat")?;
 
-        // Écouter avant de demander, pour ne manquer aucune annonce.
+        // Listen before asking, so as not to miss any notice.
         let (envoi, reception) = channel::channel();
         let annonces = session.receive_all_signals()?;
         std::thread::spawn(move || {
@@ -123,7 +123,7 @@ impl Logind {
             .handle()
             .insert_source(reception, |evenement, (), kinesis| {
                 if let Event::Msg(annonce) = evenement {
-                    kinesis.annonce(annonce);
+                    kinesis.handle_logind_notice(annonce);
                 }
             })
             .map_err(|erreur| erreur.error)?;
@@ -139,7 +139,7 @@ impl Logind {
         })
     }
 
-    fn ouvrir(&mut self, chemin: &Path) -> Result<OwnedFd> {
+    fn open(&mut self, chemin: &Path) -> Result<OwnedFd> {
         let numero = chemin.metadata()?.rdev();
         let numero = (major(numero), minor(numero));
         let (acces, inactif): (FdRecu, bool) = self.session.call("TakeDevice", &numero)?;
@@ -153,13 +153,13 @@ impl Logind {
 
 impl Drop for Logind {
     fn drop(&mut self) {
-        // logind remet la console en état.
+        // logind puts the console back in order.
         let _ = self.session.call::<_, _, ()>("ReleaseControl", &());
     }
 }
 
 impl Kinesis {
-    fn annonce(&mut self, annonce: Annonce) {
+    fn handle_logind_notice(&mut self, annonce: Annonce) {
         let Some(Acces::Logind(logind)) = &self.acces else {
             return;
         };
@@ -173,12 +173,12 @@ impl Kinesis {
             Annonce::Reprise(_, _, attendu) => {
                 if est_ecran {
                     info!("écran repris : une autre console est affichée");
-                    if let Some(ecran) = self.surface.ecran() {
-                        ecran.endormir();
+                    if let Some(ecran) = self.surface.screen() {
+                        ecran.sleep();
                     }
                 }
-                // Les touches tenues ne nous diront pas qu'on les relâche.
-                self.lacher();
+                // Held keys will not tell us they are being released.
+                self.release_all();
                 if attendu
                     && let Some(Acces::Logind(logind)) = &self.acces
                     && let Err(erreur) = logind
@@ -191,13 +191,13 @@ impl Kinesis {
             Annonce::Rendu(_, _, acces) => {
                 let resultat = if est_ecran {
                     info!("écran rendu");
-                    let ecran = self.surface.ecran();
-                    ecran.map_or(Ok(()), crate::ecran::Ecran::reveiller)
+                    let ecran = self.surface.screen();
+                    ecran.map_or(Ok(()), crate::ecran::Ecran::wake)
                 } else {
-                    // Le noyau a coupé l'ancien accès : celui-ci le remplace.
-                    crate::peripheriques::brancher(&self.boucle, acces).map(|branche| {
+                    // The kernel cut the old access: this one replaces it.
+                    crate::peripheriques::attach_device(&self.boucle, acces).map(|branche| {
                         if let Some(branche) = branche {
-                            crate::peripheriques::ajouter(&mut self.peripheriques, branche);
+                            crate::peripheriques::add_device(&mut self.peripheriques, branche);
                         }
                     })
                 };
@@ -207,10 +207,10 @@ impl Kinesis {
                 self.degats = smithay::backend::renderer::damage::OutputDamageTracker::from_output(
                     &self.sortie,
                 );
-                self.redessiner();
-                // Une image demandée pendant le sommeil attend toujours : plus
-                // aucun balayage ne viendra la réveiller.
-                self.image_voulue();
+                self.redraw();
+                // An image asked during the sleep is still waiting: no scan
+                // will come to wake it anymore.
+                self.render_if_ready();
             }
         }
     }

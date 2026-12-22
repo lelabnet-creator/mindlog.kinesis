@@ -1,16 +1,16 @@
-//! De quoi lancer un vrai programme sans qu'il touche à cette machine : ni
-//! D-Bus, ni réseau, ni dossier personnel, ni écran.
+//! A way to launch a real program without letting it touch this machine: no
+//! D-Bus, no network, no home directory, no screen.
 
 use std::path::Path;
 use std::process::Command;
 
-/// Où le programme voit son dossier de session et le compositeur hôte.
+/// Where the program sees its session directory and the host compositor.
 pub const SESSION: &str = "/run/oracle";
 const HOTE: &str = "/run/hote";
 
-/// Un programme à ajouter en argument, client du compositeur qui écoute sur
-/// `hote`. Il voit `dossier` à la place de son `XDG_RUNTIME_DIR`.
-pub fn enfermer(hote: &Path, dossier: &Path) -> Command {
+/// A program to add arguments to, client of the compositor listening on
+/// `hote`. It sees `dossier` in place of its `XDG_RUNTIME_DIR`.
+pub fn confine(hote: &Path, dossier: &Path) -> Command {
     let mut commande = Command::new("bwrap");
     commande
         .args(["--die-with-parent", "--new-session", "--clearenv"])
@@ -22,7 +22,7 @@ pub fn enfermer(hote: &Path, dossier: &Path) -> Command {
         .args(["--proc", "/proc", "--dev", "/dev"])
         .args(["--ro-bind", "/sys", "/sys"])
         .args(["--tmpfs", "/tmp", "--dir", "/tmp/maison"]);
-    // De quoi dessiner, jamais de quoi prendre l'écran (`/dev/dri/card*`).
+    // Enough to draw, never enough to grab the screen (`/dev/dri/card*`).
     let rendu = (128..136).map(|n| format!("/dev/dri/renderD{n}"));
     let nvidia = ["nvidia0", "nvidiactl", "nvidia-modeset", "nvidia-uvm"];
     for noeud in rendu.chain(nvidia.map(|nom| format!("/dev/{nom}"))) {

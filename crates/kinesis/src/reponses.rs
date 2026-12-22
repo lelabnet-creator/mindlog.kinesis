@@ -1,34 +1,35 @@
-//! Les réponses de `hyprctl`, en texte et en JSON, écrites comme par Hyprland.
+//! The answers of `hyprctl`, as text and as JSON, written the way Hyprland
+//! writes them.
 
 use std::fmt::Write;
 
 use kinesis_config::{Valeur, options};
 
 use crate::configuration::{Configuration, Evaluation};
-use crate::fenetres::{Suivie, plein};
+use crate::fenetres::{Suivie, fullscreen_level};
 use crate::fiches::{FicheClavier, FicheDisposition, FicheEcran, FicheFenetre, FicheMoniteur};
 use crate::raccourcis::{Declencheur, Raccourci};
 use crate::regles::RegleEcran;
 
-/// L'Hyprland dont Kinesis parle la langue.
+/// The Hyprland whose language Kinesis speaks.
 const VERSION: &str = "0.57.2";
 
-/// Un texte entre guillemets, prêt pour du JSON.
-pub fn en_json(texte: &str) -> String {
+/// A text between quotes, ready for JSON.
+pub fn json_string(texte: &str) -> String {
     serde_json::Value::from(texte).to_string()
 }
 
-fn liste(objets: impl IntoIterator<Item = String>) -> String {
+fn json_list(objets: impl IntoIterator<Item = String>) -> String {
     format!("[{}]", objets.into_iter().collect::<Vec<_>>().join(","))
 }
 
-/// Ce qu'on demande à Kinesis et qu'il ne sait pas faire.
-pub fn pas_encore(quoi: &str, ou: &str) -> String {
+/// What is asked of Kinesis and it cannot do yet.
+pub fn not_yet(quoi: &str, ou: &str) -> String {
     format!("Kinesis ne sait pas encore {quoi} ({ou})")
 }
 
-/// Un écran, là où une fenêtre ou un moniteur en parle.
-fn renvoi(ecran: &FicheEcran) -> String {
+/// A screen, where a window or a monitor talks about one.
+fn workspace_ref(ecran: &FicheEcran) -> String {
     let numero = ecran
         .numero
         .map_or(String::new(), |n| format!("\n        \"id\": {n},"));
@@ -38,16 +39,16 @@ fn renvoi(ecran: &FicheEcran) -> String {
         "type": "normal",
         "name": {}
     }}"#,
-        en_json(&ecran.adresse()),
-        en_json(&ecran.nom),
+        json_string(&ecran.address()),
+        json_string(&ecran.nom),
     )
 }
 
-fn fenetre(f: &FicheFenetre, json: bool) -> String {
+fn window_text(f: &FicheFenetre, json: bool) -> String {
     let (x, y) = f.place;
     let (l, h) = f.taille;
     if json {
-        let etiquettes = f.etiquettes.iter().map(|mot| en_json(mot));
+        let etiquettes = f.etiquettes.iter().map(|mot| json_string(mot));
         let etiquettes = etiquettes.collect::<Vec<_>>().join(", ");
         return format!(
             r#"{{
@@ -87,12 +88,12 @@ fn fenetre(f: &FicheFenetre, json: bool) -> String {
             f.adresse,
             f.visible,
             f.accepte,
-            renvoi(&f.ecran),
+            workspace_ref(&f.ecran),
             f.flotte,
-            en_json(&f.classe),
-            en_json(&f.titre),
-            en_json(&f.initiale.0),
-            en_json(&f.initiale.1),
+            json_string(&f.classe),
+            json_string(&f.titre),
+            json_string(&f.initiale.0),
+            json_string(&f.initiale.1),
             f.pid,
             f.epinglee,
             f.plein,
@@ -115,7 +116,7 @@ fn fenetre(f: &FicheFenetre, json: bool) -> String {
         f.titre,
         un(f.visible),
         un(f.accepte),
-        f.ecran.adresse(),
+        f.ecran.address(),
         f.ecran.nom,
         un(f.flotte),
         f.classe,
@@ -133,24 +134,24 @@ fn fenetre(f: &FicheFenetre, json: bool) -> String {
     )
 }
 
-pub fn fenetres(fiches: &[FicheFenetre], json: bool) -> String {
-    let dites = fiches.iter().map(|f| fenetre(f, json));
+pub fn windows_text(fiches: &[FicheFenetre], json: bool) -> String {
+    let dites = fiches.iter().map(|f| window_text(f, json));
     match (json, fiches) {
-        (true, _) => liste(dites),
+        (true, _) => json_list(dites),
         (false, []) => "no open windows".into(),
         (false, _) => dites.collect(),
     }
 }
 
-pub fn active(fiche: Option<&FicheFenetre>, json: bool) -> String {
+pub fn active_text(fiche: Option<&FicheFenetre>, json: bool) -> String {
     match (fiche, json) {
-        (Some(fiche), _) => fenetre(fiche, json),
+        (Some(fiche), _) => window_text(fiche, json),
         (None, true) => "{}".into(),
         (None, false) => "Invalid".into(),
     }
 }
 
-pub fn ecran(e: &FicheEcran, moniteur: &str, json: bool) -> String {
+pub fn screen_text(e: &FicheEcran, moniteur: &str, json: bool) -> String {
     let (adresse, titre) = e.derniere.clone().unwrap_or(("0x0".into(), String::new()));
     if json {
         let numero = e
@@ -170,12 +171,12 @@ pub fn ecran(e: &FicheEcran, moniteur: &str, json: bool) -> String {
     "ispersistent": {},
     "tiledLayout": "{}"
 }}"#,
-            en_json(&e.adresse()),
-            en_json(&e.nom),
-            en_json(moniteur),
+            json_string(&e.address()),
+            json_string(&e.nom),
+            json_string(moniteur),
             e.fenetres,
             e.plein != 0,
-            en_json(&titre),
+            json_string(&titre),
             e.permanent,
             e.rangement,
         );
@@ -184,7 +185,7 @@ pub fn ecran(e: &FicheEcran, moniteur: &str, json: bool) -> String {
         "workspace {} ({}) on monitor {moniteur}:\n\tmonitorID: 0\n\twindows: {}\n\t\
          hasfullscreen: {}\n\tlastwindow: {adresse}\n\tlastwindowtitle: {titre}\n\t\
          ispersistent: {}\n\ttiledLayout: {}\n\n",
-        e.adresse(),
+        e.address(),
         e.nom,
         e.fenetres,
         i32::from(e.plein != 0),
@@ -193,13 +194,17 @@ pub fn ecran(e: &FicheEcran, moniteur: &str, json: bool) -> String {
     )
 }
 
-pub fn ecrans(fiches: &[FicheEcran], moniteur: &str, json: bool) -> String {
-    let dits = fiches.iter().map(|e| ecran(e, moniteur, json));
-    if json { liste(dits) } else { dits.collect() }
+pub fn screens_text(fiches: &[FicheEcran], moniteur: &str, json: bool) -> String {
+    let dits = fiches.iter().map(|e| screen_text(e, moniteur, json));
+    if json {
+        json_list(dits)
+    } else {
+        dits.collect()
+    }
 }
 
-/// Les règles d'écrans : le titre en texte, la clé en JSON, et la valeur.
-pub fn regles(regles: &[RegleEcran], json: bool) -> String {
+/// The screen rules: the title as text, the key in JSON, and the value.
+pub fn screen_rules_text(regles: &[RegleEcran], json: bool) -> String {
     let une = |regle: &RegleEcran| {
         let dit = |nom: &str| {
             let mut dits = regle.dits.iter();
@@ -215,10 +220,10 @@ pub fn regles(regles: &[RegleEcran], json: bool) -> String {
         let vrai = |nom: &str| logique(nom).map(|vrai| vrai.to_string());
         let contraire = |nom: &str| logique(nom).map(|vrai| (!vrai).to_string());
         let texte = |nom: &str| {
-            let texte = dit(nom).and_then(Valeur::texte);
+            let texte = dit(nom).and_then(Valeur::as_text);
             texte.map(|texte| {
                 if json {
-                    en_json(texte)
+                    json_string(texte)
                 } else {
                     texte.to_owned()
                 }
@@ -226,10 +231,10 @@ pub fn regles(regles: &[RegleEcran], json: bool) -> String {
         };
         let marges = |nom: &str| {
             dit(nom).map(|valeur| {
-                // Les écarts d'une règle s'écrivent comme ceux de `hl.config`.
-                let rendue = options::rendue("general.gaps_in", valeur);
+                // The gaps of a rule are written like those of `hl.config`.
+                let rendue = options::returned_value("general.gaps_in", valeur);
                 let cotes = ["top", "right", "bottom", "left"].map(|cote| {
-                    let cote = rendue.champ(cote);
+                    let cote = rendue.field(cote);
                     match cote {
                         Some(Valeur::Entier(ecart)) => ecart.to_string(),
                         _ => "0".into(),
@@ -269,7 +274,7 @@ pub fn regles(regles: &[RegleEcran], json: bool) -> String {
                 .collect();
             champs.insert(
                 0,
-                format!("    \"workspaceString\": {}", en_json(&regle.ecrit)),
+                format!("    \"workspaceString\": {}", json_string(&regle.ecrit)),
             );
             return format!("{{\n{}\n}}", champs.join(",\n"));
         }
@@ -281,17 +286,17 @@ pub fn regles(regles: &[RegleEcran], json: bool) -> String {
         dite + "\n"
     };
     match (json, regles) {
-        (true, _) => liste(regles.iter().map(une)),
+        (true, _) => json_list(regles.iter().map(une)),
         (false, []) => "no workspace rules".into(),
         (false, _) => regles.iter().map(une).collect(),
     }
 }
 
-pub fn moniteur(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String {
+pub fn monitor_text(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String {
     let (l, h) = m.taille;
     let (large, haut) = m.physique;
     if json {
-        let modes = m.modes.iter().map(|mode| en_json(mode));
+        let modes = m.modes.iter().map(|mode| json_string(mode));
         return format!(
             r#"[{{
     "id": 0,
@@ -343,15 +348,15 @@ pub fn moniteur(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String {
         "vrrCapable": false
     }}
 }}]"#,
-            en_json(&m.nom),
-            en_json(&m.description),
-            en_json(&m.fabricant),
-            en_json(&m.modele),
-            en_json(&m.serie),
+            json_string(&m.nom),
+            json_string(&m.description),
+            json_string(&m.fabricant),
+            json_string(&m.modele),
+            json_string(&m.serie),
             m.cadence,
-            renvoi(actif),
+            workspace_ref(actif),
             m.echelle,
-            liste(modes),
+            json_list(modes),
             m.nature,
         );
     }
@@ -376,7 +381,7 @@ pub fn moniteur(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String {
         m.fabricant,
         m.modele,
         m.serie,
-        actif.adresse(),
+        actif.address(),
         actif.nom,
         m.echelle,
         modes.collect::<String>(),
@@ -384,9 +389,9 @@ pub fn moniteur(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String {
     )
 }
 
-/// Les barres et les fonds : aucun, jusqu'à PRO-1.
-pub fn couches(moniteur: &str, json: bool, couches: &[crate::couches::FicheCouche]) -> String {
-    // Par niveau, du plus bas au plus haut : namespace, place et taille.
+/// The bars and the backgrounds: none, until PRO-1.
+pub fn layers_text(moniteur: &str, json: bool, couches: &[crate::couches::FicheCouche]) -> String {
+    // By level, from the lowest to the highest: namespace, place and size.
     let mut dites = format!("Monitor {moniteur}:\n");
     let mut json_niveaux = Vec::new();
     for (niveau, nom) in ["background", "bottom", "top", "overlay"]
@@ -421,7 +426,7 @@ pub fn couches(moniteur: &str, json: bool, couches: &[crate::couches::FicheCouch
                     "height": {}
                 }}
             }}"#,
-                en_json(&couche.namespace),
+                json_string(&couche.namespace),
                 couche.place.loc.x,
                 couche.place.loc.y,
                 couche.place.size.w,
@@ -436,21 +441,21 @@ pub fn couches(moniteur: &str, json: bool, couches: &[crate::couches::FicheCouch
     if json {
         return format!(
             "{{\n{}: {{\n    \"levels\": {{\n\n{}\n    }}\n}}\n}}\n",
-            en_json(moniteur),
+            json_string(moniteur),
             json_niveaux.join(",\n")
         );
     }
     dites + "\n\n"
 }
 
-pub fn peripheriques(
+pub fn devices_text(
     souris: &[String],
     claviers: &[FicheClavier],
     [regles, modele, disposition, variante, choix]: &[String; 5],
     etat: &FicheDisposition,
     json: bool,
 ) -> String {
-    let adresse = |rang: usize| crate::hl::Cible::adresse(0x1000 + rang as u64);
+    let adresse = |rang: usize| crate::hl::Cible::address(0x1000 + rang as u64);
     if json {
         let souris = souris.iter().enumerate().map(|(rang, nom)| {
             format!(
@@ -461,7 +466,7 @@ pub fn peripheriques(
         "scrollFactor": -1.00
     }}"#,
                 adresse(rang),
-                en_json(nom)
+                json_string(nom)
             )
         });
         let claviers = claviers.iter().enumerate().map(|(rang, clavier)| {
@@ -481,14 +486,14 @@ pub fn peripheriques(
         "main": {}
     }}"#,
                 adresse(0x100 + rang),
-                en_json(&clavier.nom),
-                en_json(regles),
-                en_json(modele),
-                en_json(disposition),
-                en_json(variante),
-                en_json(choix),
+                json_string(&clavier.nom),
+                json_string(regles),
+                json_string(modele),
+                json_string(disposition),
+                json_string(variante),
+                json_string(choix),
                 etat.rang,
-                en_json(&etat.nom),
+                json_string(&etat.nom),
                 etat.majuscules,
                 etat.chiffres,
                 clavier.principal,
@@ -531,19 +536,23 @@ pub fn peripheriques(
     dits + "\n\nTablets:\n\n\nTouch:\n\n\nSwitches:\n"
 }
 
-pub fn raccourcis(raccourcis: &[Raccourci], json: bool) -> String {
+pub fn shortcuts_text(raccourcis: &[Raccourci], json: bool) -> String {
     let un = |r: &Raccourci| {
         let (toutes, code) = match r.declencheur {
             Declencheur::Toutes => (true, 0),
             Declencheur::Code(code) => (false, code),
             _ => (false, 0),
         };
-        let modificateurs = r.modificateurs.valeur();
+        let modificateurs = r.modificateurs.value();
         let description = r.description.as_deref().unwrap_or_default();
         if json {
             let mise = |marque: &str| r.marques.contains(&marque);
-            // Un code n'a pas de nom, ni « toutes ».
-            let touche = if toutes || code != 0 { "" } else { r.touche() };
+            // A code has no name, nor "all".
+            let touche = if toutes || code != 0 {
+                ""
+            } else {
+                r.last_key()
+            };
             return format!(
                 r#"
 {{
@@ -574,12 +583,12 @@ pub fn raccourcis(raccourcis: &[Raccourci], json: bool) -> String {
                 mise("non_consuming"),
                 mise("auto_consuming"),
                 r.description.is_some(),
-                en_json(&r.sous_mode),
+                json_string(&r.sous_mode),
                 mise("submap_universal"),
-                en_json(touche),
-                en_json(description),
+                json_string(touche),
+                json_string(description),
                 mise("allow_input_capture"),
-                en_json(&r.geste),
+                json_string(&r.geste),
                 r.numero,
             );
         }
@@ -589,16 +598,20 @@ pub fn raccourcis(raccourcis: &[Raccourci], json: bool) -> String {
              dispatcher: {}\n\targ: {}\n\n",
             r.marques.join(", "),
             r.sous_mode,
-            r.touche(),
+            r.last_key(),
             r.geste,
             r.numero,
         )
     };
     let dits = raccourcis.iter().map(un);
-    if json { liste(dits) } else { dits.collect() }
+    if json {
+        json_list(dits)
+    } else {
+        dits.collect()
+    }
 }
 
-pub fn souris(x: i32, y: i32, json: bool) -> String {
+pub fn mouse_text(x: i32, y: i32, json: bool) -> String {
     if json {
         format!("\n{{\n    \"x\": {x},\n    \"y\": {y}\n}}\n")
     } else {
@@ -606,9 +619,9 @@ pub fn souris(x: i32, y: i32, json: bool) -> String {
     }
 }
 
-/// Qui demande sa version à Hyprland décide de la langue qu'il lui parle : on
-/// donne celle qu'on comprend, et l'on dit qui l'on est à côté.
-pub fn version(json: bool) -> String {
+/// Whoever asks Hyprland its version decides the language it speaks to it: we
+/// give the one we understand, and we say who we are next to it.
+pub fn version_text(json: bool) -> String {
     let nous = concat!("Kinesis ", env!("CARGO_PKG_VERSION"));
     if !json {
         return format!(
@@ -627,7 +640,7 @@ pub fn version(json: bool) -> String {
     "tag": "v{VERSION}",
     "commits": "0","#
     );
-    // Kinesis n'emploie aucune de ces bibliothèques.
+    // Kinesis uses none of these libraries.
     for sorte in ["build", "system"] {
         for nom in [
             "Aquamarine",
@@ -642,18 +655,18 @@ pub fn version(json: bool) -> String {
     dite + "\n    \"abiHash\": \"\",\n    \"flags\": []\n}"
 }
 
-pub fn machine() -> String {
+pub fn machine_text() -> String {
     let lire = |fichier: &str| std::fs::read_to_string(fichier).unwrap_or_default();
     format!(
         "{}\n\nSystem Information:\nSystem name: Linux\nRelease: {}Version: {}\n\nos-release: {}",
-        version(false),
+        version_text(false),
         lire("/proc/sys/kernel/osrelease"),
         lire("/proc/sys/kernel/version"),
         lire("/etc/os-release"),
     )
 }
 
-pub fn statut(nature: &str, json: bool) -> String {
+pub fn status_text(nature: &str, json: bool) -> String {
     if json {
         format!("\n{{\n    \"configProvider\": \"lua\",\n    \"backend\": \"{nature}\"\n}}\n")
     } else {
@@ -661,45 +674,45 @@ pub fn statut(nature: &str, json: bool) -> String {
     }
 }
 
-pub fn sous_mode(nom: &str, json: bool) -> String {
+pub fn submode_text(nom: &str, json: bool) -> String {
     let nom = if nom.is_empty() { "default" } else { nom };
     if json {
-        en_json(nom) + "\n"
+        json_string(nom) + "\n"
     } else {
         format!("{nom}\n")
     }
 }
 
-pub fn fautes(fautes: &[String], json: bool) -> String {
+pub fn faults_text(fautes: &[String], json: bool) -> String {
     if !json {
         return fautes.join("\n") + "\n";
     }
     let fautes: Vec<_> = match fautes {
-        [] => vec![en_json("")],
-        _ => fautes.iter().map(|faute| en_json(faute)).collect(),
+        [] => vec![json_string("")],
+        _ => fautes.iter().map(|faute| json_string(faute)).collect(),
     };
     format!("[\n\t{}\n]\n", fautes.join(",\n\t"))
 }
 
-/// Ce que la configuration emploie et qu'Hyprland abandonne.
-pub fn perimes(regles: &[RegleEcran], json: bool) -> String {
+/// What the configuration uses and Hyprland abandons.
+pub fn deprecated_text(regles: &[RegleEcran], json: bool) -> String {
     let ecrit = |regle: &RegleEcran| regle.dits.iter().any(|(nom, _)| nom == "on_created_empty");
     let avis = "on_created_empty workspace rule: Rather than on_created_empty, use a Lua handler \
                 for the \"workspace.created\" event that checks the workspace's .is_empty field";
     match (regles.iter().any(ecrit), json) {
-        (true, true) => liste([en_json(avis)]),
+        (true, true) => json_list([json_string(avis)]),
         (true, false) => format!("{avis}\n"),
         (false, true) => "[]".into(),
         (false, false) => "all good!".into(),
     }
 }
 
-/// Chaque clé, sa valeur d'origine et la présente. Kinesis n'a pas les phrases
-/// d'Hyprland pour les expliquer.
-pub fn descriptions(configuration: &Configuration) -> String {
-    let dites = kinesis_config::reglages().map(|(cle, _)| {
+/// Each key, its original value and the present one. Kinesis does not have
+/// the sentences of Hyprland to explain them.
+pub fn settings_descriptions(configuration: &Configuration) -> String {
+    let dites = kinesis_config::settings().map(|(cle, _)| {
         let seule = |valeur: Option<Valeur>| {
-            let json = valeur.map(|valeur| options::dire(cle, &valeur).json);
+            let json = valeur.map(|valeur| options::as_getoption(cle, &valeur).json);
             let json = json.unwrap_or_default();
             json.split_once(": ")
                 .map_or("null".into(), |(_, v)| v.to_owned())
@@ -707,15 +720,15 @@ pub fn descriptions(configuration: &Configuration) -> String {
         format!(
             "    {{\n        \"name\": {},\n        \"description\": \"\",\n        \
              \"default\": {},\n        \"current\": {}\n    }}",
-            en_json(&cle.replacen('.', ":", 1)),
-            seule(options::origine(cle)),
-            seule(configuration.valeur_de(cle)),
+            json_string(&cle.replacen('.', ":", 1)),
+            seule(options::default_value(cle)),
+            seule(configuration.value_of(cle)),
         )
     });
     format!("[\n\n{}\n]\n", dites.collect::<Vec<_>>().join(",\n"))
 }
 
-pub fn evaluation(evaluation: &Evaluation) -> String {
+pub fn evaluation_text(evaluation: &Evaluation) -> String {
     let fautes = evaluation.fautes.iter().map(|f| format!("error: {f}"));
     let avis = evaluation.avis.iter().map(|a| format!("warning: {a}"));
     let lignes: Vec<_> = fautes.chain(avis).collect();
@@ -726,8 +739,8 @@ pub fn evaluation(evaluation: &Evaluation) -> String {
     }
 }
 
-/// Une fenêtre n'a que sa bordure, jusqu'à REN-1.
-pub fn decorations(json: bool) -> String {
+/// A window only has its border, until REN-1.
+pub fn decorations_text(json: bool) -> String {
     if json {
         "[{\n\"decorationName\": \"Border\",\n\"priority\": 10000\n}]".into()
     } else {
@@ -735,14 +748,14 @@ pub fn decorations(json: bool) -> String {
     }
 }
 
-pub fn propriete(suivie: &Suivie, nom: &str, json: bool) -> String {
+pub fn property_text(suivie: &Suivie, nom: &str, json: bool) -> String {
     let jugement = &suivie.jugement;
     let vaut = match nom {
         "border_size" => suivie.bord.to_string(),
         "opacity" => suivie.opacite.to_string(),
         "fullscreen" => suivie
             .place
-            .map_or(0, |place| plein(place.etat))
+            .map_or(0, |place| fullscreen_level(place.etat))
             .to_string(),
         "rounding" => "0".into(),
         "no_focus" => jugement.sans_clavier.to_string(),

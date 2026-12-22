@@ -1,8 +1,9 @@
-//! La base des réglages que les outils écrivent : Turso Database, à côté de la
-//! configuration. Ce qu'un client change à l'exécution par `hl.config` y est
-//! écrit dès sa réponse « ok », et repris au démarrage suivant. La
-//! configuration en Lua reste la source de ce qu'elle écrit : un rechargement
-//! l'emporte, la base reprendra au démarrage d'après ce qu'elle retient.
+//! The database of settings written by the tools: Turso Database, next to the
+//! configuration. What a client changes at run time through `hl.config` is
+//! written there as soon as its "ok" answer leaves, and taken up again at the
+//! next start. The Lua configuration remains the source of what it writes: a
+//! reload wins, the database will be read again at the start after it from
+//! what it keeps.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,14 +15,14 @@ use tracing::{info, warn};
 use crate::etat::Kinesis;
 use crate::reglages::Reglages;
 
-/// Ouvre la base, à côté du fichier de configuration.
-pub fn ouvrir(kinesis: &mut Kinesis) {
-    let Some(fichier) = crate::configuration::fichier() else {
+/// Opens the database, next to the configuration file.
+pub fn open(kinesis: &mut Kinesis) {
+    let Some(fichier) = crate::configuration::config_file() else {
         info!("pas de configuration nommée : pas de base de réglages");
         return;
     };
     let chemin: PathBuf = fichier.parent().unwrap_or(&fichier).join("reglages.db");
-    match Base::ouvrir(&chemin) {
+    match Base::open(&chemin) {
         Ok(base) => {
             info!("base de réglages ouverte : {}", chemin.display());
             kinesis.base = Some(base);
@@ -30,28 +31,28 @@ pub fn ouvrir(kinesis: &mut Kinesis) {
     }
 }
 
-/// Ce qu'un `hl.config` d'exécution vient de changer : écrit dans la base
-/// avant que la réponse ne parte. Les valeurs sont gardées en littéraux Lua,
-/// tels que `hl.config` les reprendra.
-pub fn persister(kinesis: &mut Kinesis, avant: &Reglages) {
+/// What a run-time `hl.config` has just changed: written to the database
+/// before the answer leaves. Values are kept as Lua literals, the way
+/// `hl.config` will read them back.
+pub fn persist(kinesis: &mut Kinesis, avant: &Reglages) {
     let Some(base) = &kinesis.base else {
         return;
     };
     let apres = serde_json::to_value(&kinesis.configuration.reglages).unwrap_or(Json::Null);
     let avant: BTreeMap<String, Json> =
-        feuilles(&serde_json::to_value(avant).unwrap_or(Json::Null), "")
+        leaves(&serde_json::to_value(avant).unwrap_or(Json::Null), "")
             .into_iter()
             .collect();
     let mut ecrits = Vec::new();
-    for (cle, apres) in feuilles(&apres, "") {
-        // Ce qui n'a pas changé ne se réécrit pas.
+    for (cle, apres) in leaves(&apres, "") {
+        // What did not change is not written again.
         if avant.get(&cle) == Some(&apres) {
             continue;
         }
-        let Some(nouvelle) = en_lua(&apres) else {
+        let Some(nouvelle) = to_lua_literal(&apres) else {
             continue;
         };
-        let ancienne = avant.get(&cle).and_then(en_lua);
+        let ancienne = avant.get(&cle).and_then(to_lua_literal);
         ecrits.push((cle, ancienne, nouvelle));
     }
     if ecrits.is_empty() {
@@ -61,12 +62,12 @@ pub fn persister(kinesis: &mut Kinesis, avant: &Reglages) {
         .iter()
         .map(|(cle, _, nouvelle)| (cle.as_str(), nouvelle.as_str()))
         .collect();
-    if let Err(erreur) = base.ecrire(&references) {
+    if let Err(erreur) = base.write(&references) {
         warn!("réglages non écrits dans la base : {erreur}");
         return;
     }
-    // L'historique suit : qui, quand, ancienne et nouvelle valeur. Une
-    // annulation ne se raconte pas, elle remet ce qui l'a mérité.
+    // The history follows: who, when, old and new value. An undo is not told,
+    // it puts back what deserved it.
     if kinesis.annule {
         return;
     }
@@ -77,34 +78,34 @@ pub fn persister(kinesis: &mut Kinesis, avant: &Reglages) {
     let qui = kinesis
         .qui_ecrit
         .unwrap_or_else(|| i64::from(rustix::process::getpid().as_raw_pid()));
-    if let Err(erreur) = base.ecrire_historique(qui, &entrees) {
+    if let Err(erreur) = base.write_history(qui, &entrees) {
         warn!("historique non écrit : {erreur}");
     }
 }
 
-/// Annule le dernier lot d'écritures : les anciennes valeurs reprennent leur
-/// place, dans l'ordre inverse. Dit ce qui a été annulé, ou pourquoi rien ne
-/// s'annule.
-pub fn annuler(kinesis: &mut Kinesis) -> anyhow::Result<String> {
-    // Tout se lit d'abord : la base est rendue avant que le rejeu ne l'ôte.
+/// Undoes the last batch of writes: the old values take their place back, in
+/// reverse order. Says what was undone, or why nothing undoes itself.
+pub fn undo(kinesis: &mut Kinesis) -> anyhow::Result<String> {
+    // Everything is read first: the database is rendered before the replay
+    // takes it away.
     let lot_et_lignes = {
         let Some(base) = kinesis.base.as_ref() else {
             anyhow::bail!("pas de base ouverte");
         };
-        let Some(lot) = base.dernier_lot()? else {
+        let Some(lot) = base.latest_batch()? else {
             anyhow::bail!("rien à annuler");
         };
-        let lignes = base.lignes_du_lot(lot)?;
+        let lignes = base.batch_rows(lot)?;
         (lot, lignes)
     };
     let (lot, lignes) = lot_et_lignes;
     let mut dits = Vec::new();
     kinesis.annule = true;
     for (cle, ancienne, _) in lignes.iter().rev() {
-        let Some(lua) = en_config(cle, ancienne.as_deref().unwrap_or("nil")) else {
+        let Some(lua) = to_config_call(cle, ancienne.as_deref().unwrap_or("nil")) else {
             continue;
         };
-        let evaluation = kinesis.evaluer(&lua);
+        let evaluation = kinesis.evaluate(&lua);
         if !evaluation.fautes.is_empty() {
             kinesis.annule = false;
             anyhow::bail!("{} : {}", cle, evaluation.fautes[0]);
@@ -113,36 +114,36 @@ pub fn annuler(kinesis: &mut Kinesis) -> anyhow::Result<String> {
     }
     kinesis.annule = false;
     if let Some(base) = &kinesis.base {
-        base.oublier_lot(lot)?;
+        base.forget_batch(lot)?;
     }
     Ok(dits.join(", "))
 }
 
-/// Écrit toute la base en texte dans ce fichier.
-pub fn exporter(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Result<()> {
+/// Writes the whole database as text into this file.
+pub fn export(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Result<()> {
     let Some(base) = kinesis.base.as_ref() else {
         anyhow::bail!("pas de base ouverte");
     };
-    let texte = base.en_texte()?;
+    let texte = base.to_text()?;
     std::fs::write(fichier, texte)?;
     Ok(())
 }
 
-/// Reprend une base texte : écrite, puis rejouée dans la session.
-pub fn importer(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Result<()> {
+/// Takes up a text database: written, then replayed into the session.
+pub fn import(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Result<()> {
     let Some(base) = kinesis.base.as_ref() else {
         anyhow::bail!("pas de base ouverte");
     };
     let texte = std::fs::read_to_string(fichier)?;
-    base.de_texte(&texte)?;
+    base.from_text(&texte)?;
     for ligne in texte.lines() {
         let Some((cle, litteral)) = ligne.split_once('=') else {
             continue;
         };
-        let Some(lua) = en_config(cle.trim(), litteral.trim()) else {
+        let Some(lua) = to_config_call(cle.trim(), litteral.trim()) else {
             continue;
         };
-        let evaluation = kinesis.evaluer(&lua);
+        let evaluation = kinesis.evaluate(&lua);
         if !evaluation.fautes.is_empty() {
             warn!(
                 "réglage importé mais refusé : {} : {}",
@@ -154,12 +155,12 @@ pub fn importer(kinesis: &mut Kinesis, fichier: &std::path::Path) -> anyhow::Res
     Ok(())
 }
 
-/// Rejoue ce que la base retient, clé à clé.
-pub fn reappliquer(kinesis: &mut Kinesis) {
+/// Replays what the database keeps, key by key.
+pub fn reapply(kinesis: &mut Kinesis) {
     let Some(base) = &kinesis.base else {
         return;
     };
-    let lignes = match base.lignes() {
+    let lignes = match base.rows() {
         Ok(lignes) => lignes,
         Err(erreur) => {
             warn!("base de réglages illisible : {erreur}");
@@ -168,11 +169,11 @@ pub fn reappliquer(kinesis: &mut Kinesis) {
     };
     let nombre = lignes.len();
     for (cle, litteral) in lignes {
-        let Some(lua) = en_config(&cle, &litteral) else {
+        let Some(lua) = to_config_call(&cle, &litteral) else {
             warn!("clé ignorée dans la base : {cle}");
             continue;
         };
-        let evaluation = kinesis.evaluer(&lua);
+        let evaluation = kinesis.evaluate(&lua);
         if !evaluation.fautes.is_empty() {
             warn!(
                 "réglage repris mais refusé : {cle} : {}",
@@ -183,8 +184,8 @@ pub fn reappliquer(kinesis: &mut Kinesis) {
     info!("réglages des outils repris : {nombre}");
 }
 
-/// Les feuilles d'un JSON, par chemin en pointés.
-fn feuilles(valeur: &Json, chemin: &str) -> Vec<(String, Json)> {
+/// The leaves of a JSON, by dotted path.
+fn leaves(valeur: &Json, chemin: &str) -> Vec<(String, Json)> {
     match valeur {
         Json::Object(champs) => {
             let mut toutes = Vec::new();
@@ -194,7 +195,7 @@ fn feuilles(valeur: &Json, chemin: &str) -> Vec<(String, Json)> {
                 } else {
                     format!("{chemin}.{nom}")
                 };
-                toutes.extend(feuilles(champ, &chemin));
+                toutes.extend(leaves(champ, &chemin));
             }
             toutes
         }
@@ -202,33 +203,37 @@ fn feuilles(valeur: &Json, chemin: &str) -> Vec<(String, Json)> {
     }
 }
 
-/// Un JSON en littéral Lua : nombres et booléens nus, textes entre guillemets,
-/// tables en accolades.
-fn en_lua(valeur: &Json) -> Option<String> {
+/// A JSON as a Lua literal: bare numbers and booleans, texts between quotes,
+/// tables in braces.
+fn to_lua_literal(valeur: &Json) -> Option<String> {
     Some(match valeur {
         Json::Null => return None,
         Json::Bool(vrai) => vrai.to_string(),
         Json::Number(nombre) => nombre.to_string(),
-        Json::String(texte) => texte_lua(texte),
+        Json::String(texte) => lua_string(texte),
         Json::Array(valeurs) => {
             let mut morceaux = Vec::new();
             for valeur in valeurs {
-                morceaux.push(en_lua(valeur)?);
+                morceaux.push(to_lua_literal(valeur)?);
             }
             format!("{{ {} }}", morceaux.join(", "))
         }
         Json::Object(champs) => {
             let mut morceaux = Vec::new();
             for (nom, champ) in champs {
-                morceaux.push(format!("[{}] = {}", texte_lua(nom), en_lua(champ)?));
+                morceaux.push(format!(
+                    "[{}] = {}",
+                    lua_string(nom),
+                    to_lua_literal(champ)?
+                ));
             }
             format!("{{ {} }}", morceaux.join(", "))
         }
     })
 }
 
-/// Un texte en littéral Lua, guillemets et échappements compris.
-fn texte_lua(texte: &str) -> String {
+/// A text as a Lua literal, quotes and escapes included.
+fn lua_string(texte: &str) -> String {
     let mut litt = String::with_capacity(texte.len() + 2);
     litt.push('"');
     for lettre in texte.chars() {
@@ -245,12 +250,12 @@ fn texte_lua(texte: &str) -> String {
     litt
 }
 
-/// `fenetres.bordure` et `11` en `kinesis.config({ ["fenetres"] = { ["bordure"] = 11 } })` :
-/// la base retient les clés de Kinesis, le rejeu passe par le même dialecte.
-fn en_config(cle: &str, litteral: &str) -> Option<String> {
+/// `fenetres.bordure` and `11` as `kinesis.config({ ["fenetres"] = { ["bordure"] = 11 } })`:
+/// the database keeps Kinesis keys, the replay goes through the same dialect.
+fn to_config_call(cle: &str, litteral: &str) -> Option<String> {
     let mut lua = litteral.to_owned();
     for segment in cle.rsplit('.') {
-        lua = format!("[{}] = {}", texte_lua(segment), lua);
+        lua = format!("[{}] = {}", lua_string(segment), lua);
         lua = format!("{{ {lua} }}");
     }
     Some(format!("kinesis.config({lua})"))

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use kinesis_config::{Appel, Erreur, Hote, Moteur, NOMS, PRELUDE, Pouvoir, Valeur, au_repos};
+use kinesis_config::{Appel, Erreur, Hote, Moteur, NOMS, PRELUDE, Pouvoir, Valeur, at_rest};
 use luna_core::version::LuaVersion;
 use luna_core::vm::Vm;
 
@@ -10,32 +10,32 @@ fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus.lua")
 }
 
-/// Un hôte qui note, et répond comme au démarrage.
+/// A host that takes notes, and answers as it would at startup.
 #[derive(Debug, Default)]
 struct Configuration {
     appels: Vec<Appel>,
-    /// Les fonctions qui ont échoué.
+    /// The functions that failed.
     erreurs: Vec<String>,
 }
 
 impl Hote for Configuration {
-    fn appel(&mut self, appel: &Appel) -> Result<Valeur, String> {
+    fn on_call(&mut self, appel: &Appel) -> Result<Valeur, String> {
         self.appels.push(appel.clone());
-        Ok(au_repos(&appel.nom))
+        Ok(at_rest(&appel.nom))
     }
 }
 
-/// Exécute une configuration, puis ses fonctions, sans rien appliquer.
-fn charger(fichier: &Path) -> Result<Configuration, Erreur> {
+/// Runs a configuration, then its functions, applying nothing.
+fn run(fichier: &Path) -> Result<Configuration, Erreur> {
     let mut moteur = Moteur::new(Pouvoir::Aucun)?;
     let mut configuration = Configuration::default();
-    moteur.charger(fichier, &mut configuration)?;
+    moteur.run_file(fichier, &mut configuration)?;
     let mut fonctions = Vec::new();
     for argument in configuration.appels.iter().flat_map(|a| &a.arguments) {
-        argument.fonctions(&mut fonctions);
+        argument.collect_functions(&mut fonctions);
     }
     for fonction in fonctions {
-        match moteur.rappeler(fonction, &[], &mut configuration) {
+        match moteur.replay(fonction, &[], &mut configuration) {
             Ok(_) => {}
             Err(Erreur::Lua(erreur)) => configuration.erreurs.push(erreur),
             Err(erreur) => return Err(erreur),
@@ -44,7 +44,7 @@ fn charger(fichier: &Path) -> Result<Configuration, Erreur> {
     Ok(configuration)
 }
 
-/// Un fichier `hyprland.lua` seul dans son dossier, effacé à la fin.
+/// A `hyprland.lua` file alone in its folder, wiped at the end.
 struct Essai(PathBuf);
 
 impl Essai {
@@ -55,8 +55,8 @@ impl Essai {
         Self(dossier)
     }
 
-    fn charger(&self) -> Result<Configuration, Erreur> {
-        charger(&self.0.join("hyprland.lua"))
+    fn run(&self) -> Result<Configuration, Erreur> {
+        run(&self.0.join("hyprland.lua"))
     }
 }
 
@@ -66,58 +66,58 @@ impl Drop for Essai {
     }
 }
 
-fn erreur(nom: &str, texte: &str) -> String {
-    Essai::new(nom, texte).charger().unwrap_err().to_string()
+fn error_message(nom: &str, texte: &str) -> String {
+    Essai::new(nom, texte).run().unwrap_err().to_string()
 }
 
-fn texte(texte: &str) -> Valeur {
+fn text(texte: &str) -> Valeur {
     Valeur::Texte(texte.into())
 }
 
 #[test]
-fn chaque_appel_est_note() {
-    let configuration = charger(&corpus()).unwrap();
+fn every_call_is_recorded() {
+    let configuration = run(&corpus()).unwrap();
     let env = &configuration.appels[1];
     assert_eq!(env.nom, "hl.env");
-    assert_eq!(env.arguments, [texte("XCURSOR_SIZE"), texte("24")]);
+    assert_eq!(env.arguments, [text("XCURSOR_SIZE"), text("24")]);
     assert_eq!((env.fichier.as_path(), env.ligne), (corpus().as_path(), 6));
 
-    // Un raccourci garde l'action qu'il lance.
+    // A binding keeps the action it launches.
     let bind = &configuration.appels[4];
     let focus = configuration.appels[3].clone();
     assert_eq!(focus.nom, "hl.dsp.focus");
     assert_eq!(
         bind.arguments,
-        [texte("SUPER + 1"), Valeur::Appel(Box::new(focus))]
+        [text("SUPER + 1"), Valeur::Appel(Box::new(focus))]
     );
 
     assert!(!format!("{:?}", configuration.appels).contains("après coup"));
-    // `fenetre` est absente hors session : le rappel échoue, pas le reste.
+    // `fenetre` is absent outside a session: the replay fails, not the rest.
     assert_eq!(configuration.erreurs.len(), 1);
     assert!(configuration.erreurs[0].contains("corpus.lua:22:"));
 }
 
 #[test]
-fn une_faute_donne_le_fichier_et_la_ligne() {
-    let message = erreur("faute", "hl.env('A', 'b')\nhl.monitr({})\n");
+fn a_fault_gives_the_file_and_the_line() {
+    let message = error_message("faute", "hl.env('A', 'b')\nhl.monitr({})\n");
     assert!(message.contains("hyprland.lua:2:"), "{message}");
     assert!(message.contains("monitr"), "{message}");
-    let message = erreur("syntaxe", "local a = 1\nhl.config({\n");
+    let message = error_message("syntaxe", "local a = 1\nhl.config({\n");
     assert!(message.contains("hyprland.lua:3:"), "{message}");
 
     let essai = Essai::new("module", "require('regles')\n");
     std::fs::write(essai.0.join("regles.lua"), "\nerror('perdu')\n").unwrap();
-    let message = essai.charger().unwrap_err().to_string();
+    let message = essai.run().unwrap_err().to_string();
     assert!(message.contains("regles.lua:2: perdu"), "{message}");
 
     assert!(matches!(
-        charger(Path::new("/nulle/part.lua")),
+        run(Path::new("/nulle/part.lua")),
         Err(Erreur::Fichier(..))
     ));
 }
 
 #[test]
-fn une_configuration_ne_tourne_pas_sans_fin() {
+fn a_configuration_does_not_run_forever() {
     let cas = [
         ("boucle", "while true do end"),
         (
@@ -156,7 +156,7 @@ fn une_configuration_ne_tourne_pas_sans_fin() {
         for (nom, texte) in cas {
             fils.spawn(move || {
                 let depart = Instant::now();
-                let erreur = Essai::new(nom, texte).charger().unwrap_err();
+                let erreur = Essai::new(nom, texte).run().unwrap_err();
                 let duree = depart.elapsed();
                 println!("{nom} : {duree:?}");
                 assert!(matches!(erreur, Erreur::Interrompue(_)), "{nom} : {erreur}");
@@ -166,9 +166,9 @@ fn une_configuration_ne_tourne_pas_sans_fin() {
     });
 }
 
-/// Le prélude enveloppe les coroutines : elles gardent leur comportement.
+/// The prelude wraps the coroutines: they keep their behavior.
 #[test]
-fn les_coroutines_restent_des_coroutines() {
+fn coroutines_remain_coroutines() {
     let configuration = Essai::new(
         "coroutines",
         "local suite = coroutine.wrap(function(a) local b = coroutine.yield(a + 1) return a, b, nil end)
@@ -183,13 +183,13 @@ fn les_coroutines_restent_des_coroutines() {
         assert(not pcall(coroutine.wrap, 3))
         for i in coroutine.wrap(function() for i = 1, 3 do coroutine.yield(i) end end) do hl.env('I', tostring(i)) end",
     )
-    .charger()
+    .run()
     .unwrap();
     assert_eq!(configuration.appels.len(), 3);
 }
 
 #[test]
-fn verifier_n_agit_pas() {
+fn the_run_does_not_act() {
     let essai = Essai::new("actes", "");
     let temoin = essai.0.join("temoin");
     let chemin = temoin.display();
@@ -207,7 +207,7 @@ fn verifier_n_agit_pas() {
         ),
     )
     .unwrap();
-    let configuration = essai.charger().unwrap();
+    let configuration = essai.run().unwrap();
     assert!(!temoin.exists());
     assert!(essai.0.join("hyprland.lua").exists());
     let noms: Vec<_> = configuration
@@ -228,10 +228,10 @@ fn verifier_n_agit_pas() {
     );
 }
 
-/// luna et le Lua officiel donnent la même chose, sur le corpus et sur la
-/// configuration de cette machine s'il y en a une.
+/// luna and the official Lua return the same thing, on the corpus and on this
+/// machine's configuration if there is one.
 #[test]
-fn comme_le_lua_officiel() {
+fn like_the_official_lua() {
     if Command::new("lua").arg("-v").output().is_err() {
         eprintln!("lua absent : moteurs non comparés");
         return;
@@ -279,9 +279,9 @@ fn comme_le_lua_officiel() {
     }
 }
 
-/// Les listes de réglages et d'événements sont celles de l'Hyprland installé.
+/// The lists of settings and events are those of the installed Hyprland.
 #[test]
-fn les_listes_suivent_hyprland() {
+fn the_lists_follow_hyprland() {
     let Ok(types) = std::fs::read_to_string("/usr/share/hypr/stubs/hl.meta.lua") else {
         eprintln!("Hyprland absent : listes non comparées");
         return;
@@ -293,11 +293,11 @@ fn les_listes_suivent_hyprland() {
         choix.collect::<std::collections::BTreeSet<_>>()
     };
     assert_eq!(
-        kinesis_config::evenements().collect::<std::collections::BTreeSet<_>>(),
+        kinesis_config::events().collect::<std::collections::BTreeSet<_>>(),
         liste("HL.EventName")
     );
     assert_eq!(
-        kinesis_config::reglages()
+        kinesis_config::settings()
             .map(|(cle, _)| cle)
             .collect::<std::collections::BTreeSet<_>>(),
         liste("HL.ConfigKey")

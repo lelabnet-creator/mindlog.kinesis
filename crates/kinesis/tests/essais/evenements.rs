@@ -1,5 +1,5 @@
-//! Les événements du socket d'Hyprland : le même scénario, joué par lui et par
-//! Kinesis, donne la même suite, en v1 et en v2.
+//! The events of Hyprland's socket: the same scenario, played by it and by
+//! Kinesis, gives the same sequence, in v1 and in v2.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use kinesis_banc::{Action, Adresses, Fenetre, Oracle, Scenario, Taille};
 
-use crate::banc::{Banc, attendre};
+use crate::banc::{Banc, wait_for};
 
-/// Sans événement ni changement pendant ce temps, tout est posé.
+/// With no event nor change during this time, everything is settled.
 const CALME: Duration = Duration::from_millis(80);
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -22,23 +22,24 @@ hl.define_submap("essai", function()
 end)
 "#;
 
-/// Ce qui reste à lire d'un socket d'événements.
+/// What remains to be read from an events socket.
 struct Sujet {
     evenements: Arc<Mutex<Vec<String>>>,
 }
 
 impl Sujet {
-    /// Écoute ce socket.
-    fn ecouter(socket: &Path) -> Self {
-        Self::du_flux(UnixStream::connect(socket).unwrap())
+    /// Listens to this socket.
+    fn listen(socket: &Path) -> Self {
+        Self::from_stream(UnixStream::connect(socket).unwrap())
     }
 
-    /// Écoute ce flux déjà relié, si son chemin est trop long pour l'être.
-    fn du_flux(flux: UnixStream) -> Self {
+    /// Listens to this stream already connected, if its path is too long to
+    /// be connected to.
+    fn from_stream(flux: UnixStream) -> Self {
         let evenements = Arc::new(Mutex::new(Vec::new()));
         let garde = evenements.clone();
         let lecteur = BufReader::new(flux);
-        // Le fil s'arrête quand le socket se ferme.
+        // The thread stops when the socket closes.
         std::thread::spawn(move || {
             for ligne in lecteur.lines().map_while(Result::ok) {
                 let mut evenements = garde.lock().unwrap_or_else(PoisonError::into_inner);
@@ -48,8 +49,8 @@ impl Sujet {
         Self { evenements }
     }
 
-    /// Tout ce qui a été dit depuis la dernière fois.
-    fn recolter(&self) -> Vec<String> {
+    /// Everything that was said since the last time.
+    fn drain(&self) -> Vec<String> {
         let mut evenements = self
             .evenements
             .lock()
@@ -58,12 +59,12 @@ impl Sujet {
     }
 }
 
-/// Le socket de requêtes de Kinesis, comme `hyprctl` l'emploie.
+/// Kinesis's request socket, as `hyprctl` uses it.
 struct Instance(PathBuf);
 
 impl Instance {
-    /// Celui de Kinesis, dans le dossier du banc.
-    fn de_kinesis(dossier: &Path) -> Self {
+    /// Kinesis's one, in the bench's folder.
+    fn from_kinesis(dossier: &Path) -> Self {
         let mut instances = fs::read_dir(dossier.join("hypr")).unwrap().flatten();
         let instance = instances
             .find(|instance| {
@@ -76,7 +77,7 @@ impl Instance {
         Self(instance.path())
     }
 
-    fn demander(&self, demande: &str) -> String {
+    fn request(&self, demande: &str) -> String {
         let mut flux = UnixStream::connect(self.0.join(".socket.sock")).unwrap();
         flux.write_all(demande.as_bytes()).unwrap();
         flux.set_read_timeout(Some(PATIENCE)).unwrap();
@@ -85,18 +86,18 @@ impl Instance {
         reponse
     }
 
-    fn socket_d_evenements(&self) -> PathBuf {
+    fn events_socket(&self) -> PathBuf {
         self.0.join(".socket2.sock")
     }
 }
 
-/// Attend que plus rien ne bouge, et rend ce qui a été dit depuis.
-fn se_taire(lui: &Sujet, nous: &Sujet, banc: &Banc) -> (Vec<String>, Vec<String>) {
+/// Waits until nothing moves anymore, and returns what was said since.
+fn wait_until_quiet(lui: &Sujet, nous: &Sujet, banc: &Banc) -> (Vec<String>, Vec<String>) {
     let releve = || {
         (
             lui.evenements.lock().unwrap().len(),
             nous.evenements.lock().unwrap().len(),
-            serde_json::to_value(banc.etat()).unwrap(),
+            serde_json::to_value(banc.state()).unwrap(),
         )
     };
     let mut avant = releve();
@@ -105,69 +106,63 @@ fn se_taire(lui: &Sujet, nous: &Sujet, banc: &Banc) -> (Vec<String>, Vec<String>
         std::thread::sleep(CALME);
         let maintenant = releve();
         if maintenant == avant {
-            return (lui.recolter(), nous.recolter());
+            return (lui.drain(), nous.drain());
         }
         assert!(Instant::now() < limite, "le scénario ne se tait pas");
         avant = maintenant;
     }
 }
 
-/// Les suites, dites avec les mêmes noms de fenêtres, doivent être égales.
-fn comparer(quand: &str, siennes: Vec<String>, notres: Vec<String>) {
+/// The sequences, told with the same window names, must be equal.
+fn compare(quand: &str, siennes: Vec<String>, notres: Vec<String>) {
     let mut pour_lui = Adresses::default();
     let mut pour_nous = Adresses::default();
-    let siennes: Vec<_> = siennes
-        .iter()
-        .map(|ligne| pour_lui.evenement(ligne))
-        .collect();
-    let notres: Vec<_> = notres
-        .iter()
-        .map(|ligne| pour_nous.evenement(ligne))
-        .collect();
+    let siennes: Vec<_> = siennes.iter().map(|ligne| pour_lui.event(ligne)).collect();
+    let notres: Vec<_> = notres.iter().map(|ligne| pour_nous.event(ligne)).collect();
     assert_eq!(siennes, notres, "{quand} : les suites diffèrent");
 }
 
 #[test]
-fn memes_suites_que_l_oracle() {
-    if !Oracle::disponible() {
+fn same_sequences_as_the_oracle() {
+    if !Oracle::available() {
         eprintln!("Hyprland ou bwrap absent : événements non comparés");
         return;
     }
     let hote = Banc::new();
-    let mut oracle = Oracle::lancer(
+    let mut oracle = Oracle::launch(
         &hote.dossier.join("wayland-1"),
         &hote.dossier.join("oracle"),
         CONFIG,
     )
     .unwrap();
-    let ecoute_lui = Sujet::du_flux(oracle.relier(".socket2.sock").unwrap());
-    // Le démarrage ne compte pas : les deux en ont un.
-    oracle.recolter();
+    let ecoute_lui = Sujet::from_stream(oracle.connect(".socket2.sock").unwrap());
+    // The startup does not count: both have one.
+    oracle.drain_events();
 
-    let banc = Banc::avec("1280x800", CONFIG);
-    let nous = Instance::de_kinesis(&banc.dossier);
-    let ecoute_nous = Sujet::ecouter(&nous.socket_d_evenements());
-    se_taire(&ecoute_lui, &ecoute_nous, &banc);
-    oracle.recolter();
-    ecoute_nous.recolter();
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let nous = Instance::from_kinesis(&banc.dossier);
+    let ecoute_nous = Sujet::listen(&nous.events_socket());
+    wait_until_quiet(&ecoute_lui, &ecoute_nous, &banc);
+    oracle.drain_events();
+    ecoute_nous.drain();
 
-    // Le scénario dédié, puis les tuiles du lot 1 : tout ce que les deux
-    // savent faire. Les espaces spéciaux attendent FEN-3 : « espaces » n'y
-    // entre pas.
+    // The dedicated scenario, then the tiles of lot 1: everything both
+    // know how to do. The special screens wait for FEN-3: "espaces" does
+    // not enter there.
     for nom in ["evenements", "tuiles"] {
         let texte = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../essais/scenarios/{nom}.txt")),
         )
         .unwrap();
-        let scenario = Scenario::lire(&texte).unwrap();
+        let scenario = Scenario::parse(&texte).unwrap();
         let mut siennes = Vec::new();
         let mut notres_fenetres = Vec::new();
         for (ligne, action) in &scenario.actions {
             match action {
                 Action::Ouvrir(nom) | Action::OuvrirFixe(nom) => {
                     let sienne =
-                        Fenetre::ouvrir(&oracle.socket(), nom, Taille::Suivie(400, 300)).unwrap();
-                    let notre = Fenetre::ouvrir(
+                        Fenetre::open(&oracle.socket(), nom, Taille::Suivie(400, 300)).unwrap();
+                    let notre = Fenetre::open(
                         &banc.dossier.join("wayland-1"),
                         nom,
                         Taille::Suivie(400, 300),
@@ -175,16 +170,16 @@ fn memes_suites_que_l_oracle() {
                     .unwrap();
                     siennes.push((nom.clone(), sienne));
                     notres_fenetres.push((nom.clone(), notre));
-                    attendre("la fenêtre est là", || {
+                    wait_for("la fenêtre est là", || {
                         oracle
-                            .demander("clients")
+                            .request("clients")
                             .unwrap()
                             .matches("Window ")
                             .count()
                             == siennes.len()
                     });
-                    attendre("la fenêtre est là", || {
-                        nous.demander("clients").matches("Window ").count() == siennes.len()
+                    wait_for("la fenêtre est là", || {
+                        nous.request("clients").matches("Window ").count() == siennes.len()
                     });
                 }
                 Action::Fermer(nom) => {
@@ -195,38 +190,38 @@ fn memes_suites_que_l_oracle() {
                         .position(|(autre, _)| autre == nom)
                         .unwrap();
                     drop(notres_fenetres.remove(rang).1);
-                    attendre("la fenêtre est partie", || {
+                    wait_for("la fenêtre est partie", || {
                         oracle
-                            .demander("clients")
+                            .request("clients")
                             .unwrap()
                             .matches("Window ")
                             .count()
                             == siennes.len()
                     });
-                    attendre("la fenêtre est partie", || {
-                        nous.demander("clients").matches("Window ").count() == siennes.len()
+                    wait_for("la fenêtre est partie", || {
+                        nous.request("clients").matches("Window ").count() == siennes.len()
                     });
                 }
                 Action::Faire(commande) => {
                     assert_eq!(
-                        oracle.demander(&format!("dispatch {commande}")).unwrap(),
+                        oracle.request(&format!("dispatch {commande}")).unwrap(),
                         "ok",
                         "{commande}"
                     );
                     assert_eq!(
-                        nous.demander(&format!("dispatch {commande}")),
+                        nous.request(&format!("dispatch {commande}")),
                         "ok",
                         "{commande}"
                     );
                 }
                 Action::Regler(lua) => {
-                    oracle.demander(&format!("eval {lua}")).unwrap();
-                    nous.demander(&format!("eval {lua}"));
+                    oracle.request(&format!("eval {lua}")).unwrap();
+                    nous.request(&format!("eval {lua}"));
                 }
             }
-            let (siennes_dites, notres_dites) = se_taire(&ecoute_lui, &ecoute_nous, &banc);
-            comparer(ligne, siennes_dites, notres_dites);
+            let (siennes_dites, notres_dites) = wait_until_quiet(&ecoute_lui, &ecoute_nous, &banc);
+            compare(ligne, siennes_dites, notres_dites);
         }
     }
-    assert!(oracle.vivant());
+    assert!(oracle.is_alive());
 }

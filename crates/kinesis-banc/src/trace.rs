@@ -1,17 +1,17 @@
-//! Ce qu'un compositeur a fait d'un scénario, sans rien qui change d'une fois
-//! sur l'autre : les adresses mémoire deviennent des numéros d'ordre.
+//! What a compositor did with a scenario, with nothing that changes from one
+//! run to the next: memory addresses become order numbers.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// L'effet d'une action.
+/// The effect of one action.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Etape {
     pub action: String,
-    /// La réponse à la commande ; vide pour une fenêtre d'essai.
+    /// The reply to the command; empty for a test window.
     pub reponse: String,
     pub evenements: Vec<String>,
-    /// Les fenêtres, espaces et écrans une fois tout posé.
+    /// The windows, workspaces and screens once everything has settled.
     pub etat: Value,
 }
 
@@ -21,13 +21,13 @@ pub struct Trace {
     pub etapes: Vec<Etape>,
 }
 
-/// Les adresses déjà vues, dans l'ordre.
+/// The addresses already seen, in order.
 #[derive(Default)]
 pub struct Adresses(Vec<String>);
 
 impl Adresses {
-    /// Le nom stable de cette adresse hexadécimale, avec ou sans `0x`.
-    fn nommer(&mut self, adresse: &str) -> String {
+    /// The stable name of this hexadecimal address, with or without `0x`.
+    fn stable_name(&mut self, adresse: &str) -> String {
         let adresse = adresse.trim_start_matches("0x");
         let rang = self.0.iter().position(|vue| vue == adresse);
         let rang = rang.unwrap_or_else(|| {
@@ -37,16 +37,16 @@ impl Adresses {
         format!("fenetre-{}", rang + 1)
     }
 
-    /// Remplace les adresses d'une ligne d'événement.
-    pub fn evenement(&mut self, ligne: &str) -> String {
+    /// Replaces the addresses of an event line.
+    pub fn event(&mut self, ligne: &str) -> String {
         let Some((nom, valeurs)) = ligne.split_once(">>") else {
             return ligne.to_owned();
         };
         let valeurs: Vec<_> = valeurs
             .split(',')
             .map(|valeur| {
-                if est_adresse(valeur) {
-                    self.nommer(valeur)
+                if is_address(valeur) {
+                    self.stable_name(valeur)
                 } else {
                     valeur.to_owned()
                 }
@@ -55,32 +55,32 @@ impl Adresses {
         format!("{nom}>>{}", valeurs.join(","))
     }
 
-    /// Remplace les adresses d'un état, et ôte le numéro de processus.
-    pub fn etat(&mut self, valeur: &mut Value) {
+    /// Replaces the addresses of a state, and removes the process number.
+    pub fn state(&mut self, valeur: &mut Value) {
         match valeur {
             Value::String(texte) => {
-                if texte.strip_prefix("0x").is_some_and(est_adresse) {
-                    *texte = self.nommer(texte);
+                if texte.strip_prefix("0x").is_some_and(is_address) {
+                    *texte = self.stable_name(texte);
                 }
             }
-            Value::Array(valeurs) => valeurs.iter_mut().for_each(|valeur| self.etat(valeur)),
+            Value::Array(valeurs) => valeurs.iter_mut().for_each(|valeur| self.state(valeur)),
             Value::Object(champs) => {
                 champs.remove("pid");
-                champs.values_mut().for_each(|valeur| self.etat(valeur));
+                champs.values_mut().for_each(|valeur| self.state(valeur));
             }
             _ => {}
         }
     }
 }
 
-/// Une adresse d'une fenêtre : au moins six chiffres hexadécimaux, comme les
-/// douze d'Hyprland ou les sept de Kinesis.
-fn est_adresse(texte: &str) -> bool {
+/// A window address: at least six hexadecimal digits, like the twelve of
+/// Hyprland or the seven of Kinesis.
+fn is_address(texte: &str) -> bool {
     texte.len() >= 6 && texte.bytes().all(|octet| octet.is_ascii_hexdigit())
 }
 
-/// Ne garde d'un objet que ces champs.
-pub(crate) fn garder(valeur: &Value, champs: &[&str]) -> Value {
+/// Keeps only these fields of an object.
+pub(crate) fn keep_fields(valeur: &Value, champs: &[&str]) -> Value {
     let garde: Map<_, _> = champs
         .iter()
         .filter_map(|champ| Some(((*champ).to_owned(), valeur.get(champ)?.clone())))
@@ -95,13 +95,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn les_adresses_deviennent_des_numeros() {
+    fn addresses_become_numbers() {
         let mut adresses = Adresses::default();
-        let ouverte = adresses.evenement("openwindow>>55ffcd114b80,1,kitty,titre");
+        let ouverte = adresses.event("openwindow>>55ffcd114b80,1,kitty,titre");
         assert_eq!(ouverte, "openwindow>>fenetre-1,1,kitty,titre");
-        assert_eq!(adresses.evenement("workspace>>3"), "workspace>>3");
+        assert_eq!(adresses.event("workspace>>3"), "workspace>>3");
         let mut etat = json!([{ "address": "0x55ffcd114b80", "pid": 7, "swallowing": "0x0" }]);
-        adresses.etat(&mut etat);
+        adresses.state(&mut etat);
         assert_eq!(
             etat,
             json!([{ "address": "fenetre-1", "swallowing": "0x0" }])

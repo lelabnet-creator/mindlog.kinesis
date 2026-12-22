@@ -1,6 +1,6 @@
-//! Les couches du bureau : ce que les barres, docks et fonds posent sur
-//! l'écran, par layer-shell. Elles sont fixes devant la vue, là où la caméra
-//! ne les suit pas.
+//! The desktop layers: what bars, docks and backgrounds put on the screen,
+//! through layer-shell. They are fixed in front of the view, where the camera
+//! does not follow them.
 
 use smithay::desktop::LayerSurface as CouchePosee;
 use smithay::desktop::layer_map_for_output;
@@ -17,26 +17,26 @@ use kinesis_core::Marges;
 
 use crate::etat::Kinesis;
 
-/// Ce qu'`hyprctl layers` raconte d'une couche.
+/// What `hyprctl layers` tells of a layer.
 pub struct FicheCouche {
     pub namespace: String,
-    /// De 0 (fond) à 3 (au-dessus de tout).
+    /// From 0 (background) to 3 (above everything).
     pub niveau: u8,
     pub place: Rectangle<i32, Logical>,
 }
 
 impl Kinesis {
-    /// Une couche demandée : elle entrera à son premier commit.
-    pub fn nouvelle_couche(&mut self, couche: Couche, namespace: String) {
+    /// A layer was asked: it will enter at its first commit.
+    pub fn new_layer(&mut self, couche: Couche, namespace: String) {
         self.couches_attendues
             .push(CouchePosee::new(couche, namespace));
-        self.redessiner();
+        self.redraw();
     }
 
-    /// Une surface vient d'être engagée : si c'est une couche attendue, elle
-    /// entre sur l'écran. Le protocole veut sa place d'abord, puis sa première
-    /// configuration en réponse.
-    pub fn engager_la_couche(&mut self, surface: &WlSurface) {
+    /// A surface has just been committed: if it is an awaited layer, it enters
+    /// the screen. The protocol wants its place first, then its first
+    /// configure in answer.
+    pub fn commit_layer(&mut self, surface: &WlSurface) {
         let Some(rang) = self
             .couches_attendues
             .iter()
@@ -46,36 +46,36 @@ impl Kinesis {
         };
         let couche = self.couches_attendues.swap_remove(rang);
         layer_map_for_output(&self.sortie).map_layer(&couche).ok();
-        self.arranger_les_couches();
-        if !configure_envoyee(&couche) && couche.layer_surface().has_pending_changes() {
+        self.arrange_layers();
+        if !configure_sent(&couche) && couche.layer_surface().has_pending_changes() {
             couche.layer_surface().send_pending_configure();
         }
-        self.redessiner();
+        self.redraw();
     }
 
-    /// Met les couches en accord avec ce que les clients ont demandé. Une
-    /// couche qui arrive ou part peut vouloir, ou rendre, le clavier ; et si
-    /// ses zones exclusives changent, les fenêtres s'écartent d'elles-mêmes.
-    pub fn arranger_les_couches(&mut self) {
+    /// Puts the layers in accord with what the clients asked. A layer that
+    /// arrives or leaves may want, or give back, the keyboard; and if its
+    /// exclusive zones change, the windows move aside on their own.
+    pub fn arrange_layers(&mut self) {
         let changee = {
             let mut carte = layer_map_for_output(&self.sortie);
             carte.cleanup();
             carte.arrange()
         };
-        self.accorder_le_clavier();
-        if self.reserve != self.zones_exclusives() {
-            // Le refoulement refait toute la place : plus rien à faire ici.
-            self.mesurer();
+        self.grant_keyboard();
+        if self.reserve != self.exclusive_zones() {
+            // The reflow re-does the whole place: nothing more to do here.
+            self.remeasure();
             return;
         }
         if changee {
-            self.redessiner();
+            self.redraw();
         }
     }
 
-    /// Les couches posées, avec leur niveau (0 fond à 3 au-dessus de tout) et
-    /// leur place sur l'écran.
-    pub fn les_couches(&self) -> Vec<(CouchePosee, u8, Rectangle<i32, Logical>)> {
+    /// The laid-out layers, with their level (0 background to 3 above
+    /// everything) and their place on the screen.
+    pub fn layers(&self) -> Vec<(CouchePosee, u8, Rectangle<i32, Logical>)> {
         let carte = layer_map_for_output(&self.sortie);
         carte
             .layers()
@@ -89,8 +89,8 @@ impl Kinesis {
             .collect()
     }
 
-    /// Ce qu'`hyprctl layers` raconte : namespace, niveau et place de chacune.
-    pub fn ficher_les_couches(&self) -> Vec<FicheCouche> {
+    /// What `hyprctl layers` tells: namespace, level and place of each.
+    pub fn describe_layers(&self) -> Vec<FicheCouche> {
         let carte = layer_map_for_output(&self.sortie);
         carte
             .layers()
@@ -105,9 +105,10 @@ impl Kinesis {
             .collect()
     }
 
-    /// La surface d'une couche qui exige le clavier (interactive exclusive),
-    /// s'il y en a une. Une couche *à la demande* ne l'a qu'après un clic.
-    pub fn couche_qui_veut_le_clavier(&self) -> Option<WlSurface> {
+    /// The surface of a layer that demands the keyboard (interactive
+    /// exclusive), if there is one. An *on demand* layer only has it after a
+    /// click.
+    pub fn keyboard_layer(&self) -> Option<WlSurface> {
         let carte = layer_map_for_output(&self.sortie);
         carte
             .layers()
@@ -118,13 +119,13 @@ impl Kinesis {
             .map(|couche| couche.wl_surface().clone())
     }
 
-    /// Ce que les couches à zone exclusive réservent sur les bords de la vue :
-    /// la place des barres et des docks, d'où les fenêtres s'écartent. Chez
-    /// Hyprland, une couche ne réserve qu'un bord — celui de son bord
-    /// exclusif, de son ancre seule ou de son ancre avec ses deux bords
-    /// opposés (une barre ancrée haut, gauche et droite réserve le haut) —
-    /// et les couches se cumulent bord par bord.
-    pub fn zones_exclusives(&self) -> Marges {
+    /// What the layers with an exclusive zone reserve on the edges of the
+    /// view: the place of bars and docks, from which the windows move aside.
+    /// In Hyprland, a layer only reserves one edge — that of its exclusive
+    /// edge, of its sole anchor or of its anchor with its two opposite edges
+    /// (a bar anchored top, left and right reserves the top) — and the layers
+    /// add up edge by edge.
+    pub fn exclusive_zones(&self) -> Marges {
         let mut reserve = Marges::default();
         for couche in layer_map_for_output(&self.sortie).layers() {
             let etat = couche.cached_state();
@@ -171,9 +172,9 @@ impl Kinesis {
         reserve
     }
 
-    /// Une couche cliquée veut-elle le clavier ? Les interactives (exclusive
-    /// ou à la demande) oui ; un fond qui ne veut rien, non.
-    pub fn couche_veut_le_clavier(&self, surface: &WlSurface) -> bool {
+    /// Does a clicked layer want the keyboard? The interactive ones
+    /// (exclusive or on demand) do; a background that wants nothing, no.
+    pub fn layer_wants_keyboard(&self, surface: &WlSurface) -> bool {
         layer_map_for_output(&self.sortie).layers().any(|couche| {
             couche.wl_surface() == surface
                 && couche.cached_state().keyboard_interactivity != KeyboardInteractivity::None
@@ -193,16 +194,16 @@ impl WlrLayerShellHandler for Kinesis {
         _: Layer,
         namespace: String,
     ) {
-        self.nouvelle_couche(surface, namespace);
+        self.new_layer(surface, namespace);
     }
 
     fn layer_destroyed(&mut self, _: Couche) {
-        self.arranger_les_couches();
+        self.arrange_layers();
     }
 }
 
-/// Sa première configuration est-elle déjà partie ?
-fn configure_envoyee(couche: &CouchePosee) -> bool {
+/// Has its first configure already left?
+fn configure_sent(couche: &CouchePosee) -> bool {
     with_states(couche.wl_surface(), |etats| {
         etats
             .data_map

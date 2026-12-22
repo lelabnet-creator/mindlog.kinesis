@@ -1,11 +1,11 @@
-//! `master` : une ou plusieurs fenêtres maîtresses, et la pile des autres.
+//! `master`: one or more master windows, and the stack of the others.
 
 use serde::{Deserialize, Serialize};
 
 use super::{Coin, Refus, Zone};
 use crate::{Fenetre, Rect};
 
-/// Où se tient la zone maîtresse.
+/// Where the master area stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Orientation {
     #[default]
@@ -30,9 +30,9 @@ impl Orientation {
         Self::Centre,
     ];
 
-    /// Son nom dans la configuration d'Hyprland.
+    /// Its name in Hyprland's configuration.
     #[must_use]
-    pub fn lire(nom: &str) -> Option<Self> {
+    pub fn from_name(nom: &str) -> Option<Self> {
         Some(match nom {
             "left" => Self::Gauche,
             "top" => Self::Haut,
@@ -43,13 +43,13 @@ impl Orientation {
         })
     }
 
-    /// La zone maîtresse est en haut ou en bas.
-    fn couchee(self) -> bool {
+    /// The master area is at the top or at the bottom.
+    fn is_horizontal(self) -> bool {
         matches!(self, Self::Haut | Self::Bas)
     }
 }
 
-/// Ce que devient une nouvelle fenêtre.
+/// What a new window becomes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StatutNouvelle {
     #[default]
@@ -57,12 +57,12 @@ pub enum StatutNouvelle {
     Pile,
     #[serde(rename = "master")]
     Maitresse,
-    /// Comme la fenêtre active.
+    /// Like the active window.
     #[serde(rename = "inherit")]
     Heritee,
 }
 
-/// Où elle va dans la pile, par rapport à la fenêtre active.
+/// Where it goes in the stack, relative to the active window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum VoisinageNouvelle {
     #[default]
@@ -77,25 +77,25 @@ pub enum VoisinageNouvelle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReglesMaitre {
-    /// La part de la zone maîtresse, de 0 à 1.
+    /// The share of the master area, from 0 to 1.
     pub part: f64,
     pub nouvelle: StatutNouvelle,
     pub pres_de_l_active: VoisinageNouvelle,
-    /// En haut de la pile plutôt qu'en bas.
+    /// At the top of the stack rather than at the bottom.
     pub en_tete: bool,
     pub orientation: Orientation,
-    /// Au centre seulement à partir de ce nombre de fenêtres dans la pile.
+    /// Centered only from this number of windows in the stack.
     pub pile_pour_centrer: usize,
-    /// L'orientation en attendant.
+    /// The orientation meanwhile.
     pub a_defaut_de_centre: Orientation,
-    /// Centre sur l'écran, barres comprises.
+    /// Centers on the screen, bars included.
     pub centre_sur_l_ecran: bool,
     pub redimension_fine: bool,
-    /// Plusieurs maîtresses même s'il ne reste personne dans la pile.
+    /// Several masters even if no one remains in the stack.
     pub petites_parts: bool,
-    /// Une fenêtre seule garde la place d'une maîtresse.
+    /// A lone window keeps the place of a master.
     pub garder_place: bool,
-    /// Fermer une fenêtre active la maîtresse.
+    /// Closing a window focuses the master.
     pub activer_maitre: bool,
 }
 
@@ -122,9 +122,9 @@ impl Default for ReglesMaitre {
 struct Place {
     fenetre: Fenetre,
     maitresse: bool,
-    /// La part de la zone maîtresse, si elle l'est.
+    /// The share of the master area, if it is one.
     part: f64,
-    /// Sa taille dans sa colonne ; 1 est la moyenne.
+    /// Its size in its column; 1 is the average.
     poids: f64,
     tuile: Rect,
 }
@@ -132,15 +132,16 @@ struct Place {
 #[derive(Debug, Clone, Default)]
 pub struct Maitre {
     places: Vec<Place>,
-    /// Choisie par un message ; sinon c'est celle des réglages.
+    /// Chosen by a message; otherwise the settings' one.
     orientation: Option<Orientation>,
-    /// D'où `focusmaster previous` est parti.
+    /// Where `focusmaster previous` started from.
     precedente: Option<Fenetre>,
 }
 
-/// Combien de fenêtres de la pile vont à gauche et à droite du centre. Elles
-/// alternent ; la première, donc l'éventuelle impaire, est du côté par défaut.
-fn colonnes(pile: usize, droite_d_abord: bool) -> [usize; 2] {
+/// How many stack windows go to the left and to the right of the center.
+/// They alternate; the first, hence the possible odd one, is on the default
+/// side.
+fn side_columns(pile: usize, droite_d_abord: bool) -> [usize; 2] {
     let grande = pile.div_ceil(2);
     if droite_d_abord {
         [pile - grande, grande]
@@ -149,10 +150,10 @@ fn colonnes(pile: usize, droite_d_abord: bool) -> [usize; 2] {
     }
 }
 
-/// Répartit une longueur entre des poids, comme Hyprland : au plus 90 % de ce
-/// qui reste, et le reste à la dernière. En redimension fine, les poids sont
-/// remis à l'échelle et gardés.
-fn repartir(longueur: f64, poids: &mut [&mut f64], fine: bool) -> Vec<f64> {
+/// Distributes a length between weights, as Hyprland does: at most 90% of
+/// what remains, and the rest to the last. In fine resizing, the weights are
+/// rescaled and kept.
+fn distribute(longueur: f64, poids: &mut [&mut f64], fine: bool) -> Vec<f64> {
     let nombre = poids.len();
     let somme: f64 = poids.iter().map(|poids| **poids).sum();
     let mut reste = longueur;
@@ -174,23 +175,24 @@ fn repartir(longueur: f64, poids: &mut [&mut f64], fine: bool) -> Vec<f64> {
 }
 
 impl Maitre {
-    pub(super) fn tuiles(&self) -> Vec<(Fenetre, Rect)> {
+    pub(super) fn tiles(&self) -> Vec<(Fenetre, Rect)> {
         self.places.iter().map(|p| (p.fenetre, p.tuile)).collect()
     }
 
-    pub(super) fn maitre(&self) -> Option<Fenetre> {
-        self.premiere().map(|rang| self.places[rang].fenetre)
+    pub(super) fn master(&self) -> Option<Fenetre> {
+        self.first_master_rank()
+            .map(|rang| self.places[rang].fenetre)
     }
 
-    fn premiere(&self) -> Option<usize> {
+    fn first_master_rank(&self) -> Option<usize> {
         self.places.iter().position(|place| place.maitresse)
     }
 
-    fn rang(&self, fenetre: Fenetre) -> Option<usize> {
+    fn rank_of(&self, fenetre: Fenetre) -> Option<usize> {
         self.places.iter().position(|p| p.fenetre == fenetre)
     }
 
-    fn maitresses(&self) -> usize {
+    fn master_count(&self) -> usize {
         self.places.iter().filter(|place| place.maitresse).count()
     }
 
@@ -198,7 +200,7 @@ impl Maitre {
         self.orientation.unwrap_or(regles.orientation)
     }
 
-    pub(super) fn ouvrir(
+    pub(super) fn open(
         &mut self,
         fenetre: Fenetre,
         sur: Option<Fenetre>,
@@ -206,16 +208,16 @@ impl Maitre {
         zone: &Zone,
         regles: &ReglesMaitre,
     ) {
-        if self.rang(fenetre).is_some() {
+        if self.rank_of(fenetre).is_some() {
             return;
         }
         let d_office = regles.nouvelle == StatutNouvelle::Maitresse;
-        // Une fenêtre qui flottait est encore l'active quand elle revient : elle
-        // n'est ni maîtresse, ni sa propre voisine.
+        // A window that floated is still the active one when it comes back:
+        // it is neither master, nor its own neighbor.
         let revient = sur == Some(fenetre);
-        let sur = sur.and_then(|sur| self.rang(sur));
+        let sur = sur.and_then(|sur| self.rank_of(sur));
         let pres = sur.filter(|rang| {
-            let seule = self.maitresses() == 1 || regles.nouvelle == StatutNouvelle::Pile;
+            let seule = self.master_count() == 1 || regles.nouvelle == StatutNouvelle::Pile;
             !d_office && !(self.places[*rang].maitresse && seule)
         });
         let rang = match (regles.pres_de_l_active, pres) {
@@ -226,7 +228,7 @@ impl Maitre {
         };
         let maitresse_active = match sur {
             Some(rang) => self.places[rang].maitresse,
-            None => !revient && self.premiere().is_some(),
+            None => !revient && self.first_master_rank().is_some(),
         };
         let nombre = self.places.len() + 1;
         let maitresse = d_office
@@ -235,7 +237,7 @@ impl Maitre {
             || (regles.nouvelle == StatutNouvelle::Heritee && maitresse_active);
         let mut part = regles.part;
         if maitresse {
-            // Elle prend la place d'une maîtresse, et sa part.
+            // It takes the place of a master, and its share.
             let avant = regles.pres_de_l_active == VoisinageNouvelle::Avant;
             let detronee = if avant {
                 self.places.iter_mut().rev().find(|p| p.maitresse)
@@ -257,14 +259,14 @@ impl Maitre {
                 tuile: zone.utile,
             },
         );
-        self.disposer(zone, regles);
+        self.redistribute(zone, regles);
     }
 
-    pub(super) fn fermer(&mut self, fenetre: Fenetre, zone: &Zone, regles: &ReglesMaitre) {
-        let Some(rang) = self.rang(fenetre) else {
+    pub(super) fn close(&mut self, fenetre: Fenetre, zone: &Zone, regles: &ReglesMaitre) {
+        let Some(rang) = self.rank_of(fenetre) else {
             return;
         };
-        let avant = self.maitresses();
+        let avant = self.master_count();
         let fermee = self.places[rang].clone();
         if fermee.maitresse
             && (avant <= 1 || regles.petites_parts)
@@ -274,7 +276,7 @@ impl Maitre {
             place.part = fermee.part;
         }
         self.places.remove(rang);
-        if self.maitresses() == self.places.len()
+        if self.master_count() == self.places.len()
             && avant > 1
             && let Some(place) = self.places.last_mut()
         {
@@ -283,23 +285,23 @@ impl Maitre {
         if let [seule] = self.places.as_mut_slice() {
             seule.maitresse = true;
         }
-        self.disposer(zone, regles);
+        self.redistribute(zone, regles);
     }
 
-    pub(super) fn echanger(&mut self, a: Fenetre, b: Fenetre) {
-        if let (Some(ici), Some(la)) = (self.rang(a), self.rang(b)) {
+    pub(super) fn swap(&mut self, a: Fenetre, b: Fenetre) {
+        if let (Some(ici), Some(la)) = (self.rank_of(a), self.rank_of(b)) {
             self.places[ici].fenetre = b;
             self.places[la].fenetre = a;
         }
     }
 
-    pub(super) fn disposer(&mut self, zone: &Zone, regles: &ReglesMaitre) {
-        let Some(premiere) = self.premiere() else {
+    pub(super) fn redistribute(&mut self, zone: &Zone, regles: &ReglesMaitre) {
+        let Some(premiere) = self.first_master_rank() else {
             return;
         };
         let utile = zone.utile;
         let part = self.places[premiere].part;
-        let maitresses = self.maitresses();
+        let maitresses = self.master_count();
         let pile = self.places.len() - maitresses;
         let voulue = self.orientation(regles);
         let centre = voulue == Orientation::Centre && pile >= regles.pile_pour_centrer;
@@ -315,23 +317,23 @@ impl Maitre {
             let l = utile.l * part;
             self.places[0].tuile = match orientation {
                 _ if !regles.garder_place => utile,
-                Orientation::Droite => Rect::new(utile.droite() - l, utile.y, l, utile.h),
+                Orientation::Droite => Rect::new(utile.right() - l, utile.y, l, utile.h),
                 _ => Rect { l, ..utile },
             };
             return;
         }
 
-        // La bande des maîtresses, et celles de la pile.
-        let (bande, piles) = if orientation.couchee() {
+        // The masters' band, and those of the stack.
+        let (bande, piles) = if orientation.is_horizontal() {
             let h = if pile == 0 { utile.h } else { utile.h * part };
             let haut = Rect { h, ..utile };
-            let bas = Rect::new(utile.x, utile.bas() - h, utile.l, h);
+            let bas = Rect::new(utile.x, utile.bottom() - h, utile.l, h);
             let reste = Rect {
                 h: utile.h - h,
                 ..utile
             };
             if orientation == Orientation::Haut {
-                (haut, vec![reste.decale(0.0, h)])
+                (haut, vec![reste.translate(0.0, h)])
             } else {
                 (bas, vec![reste])
             }
@@ -344,7 +346,7 @@ impl Maitre {
             let [reserve_g, reserve_d] = if regles.centre_sur_l_ecran {
                 [
                     zone.libre.x - zone.ecran.x,
-                    zone.ecran.droite() - zone.libre.droite(),
+                    zone.ecran.right() - zone.libre.right(),
                 ]
             } else {
                 [0.0, 0.0]
@@ -356,7 +358,7 @@ impl Maitre {
                 l: cote - reserve_g,
                 ..utile
             };
-            let droite = Rect::new(bande.droite(), utile.y, cote - reserve_d, utile.h);
+            let droite = Rect::new(bande.right(), utile.y, cote - reserve_d, utile.h);
             (bande, vec![gauche, droite])
         } else {
             let l = if pile == 0 { utile.l } else { utile.l * part };
@@ -366,28 +368,35 @@ impl Maitre {
             };
             if orientation == Orientation::Droite {
                 (
-                    Rect::new(utile.droite() - l, utile.y, l, utile.h),
+                    Rect::new(utile.right() - l, utile.y, l, utile.h),
                     vec![reste],
                 )
             } else {
-                (Rect { l, ..utile }, vec![reste.decale(l, 0.0)])
+                (Rect { l, ..utile }, vec![reste.translate(l, 0.0)])
             }
         };
 
         let fine = regles.redimension_fine;
-        self.remplir(bande, orientation.couchee(), fine, |_, maitresse| maitresse);
+        self.fill_band(bande, orientation.is_horizontal(), fine, |_, maitresse| {
+            maitresse
+        });
         let droite_d_abord = usize::from(regles.a_defaut_de_centre == Orientation::Droite);
         let bandes = piles.len();
         for (colonne, rect) in piles.into_iter().enumerate() {
-            self.remplir(rect, orientation.couchee(), fine, |rang, maitresse| {
-                !maitresse && (bandes == 1 || (rang + droite_d_abord) % 2 == colonne)
-            });
+            self.fill_band(
+                rect,
+                orientation.is_horizontal(),
+                fine,
+                |rang, maitresse| {
+                    !maitresse && (bandes == 1 || (rang + droite_d_abord) % 2 == colonne)
+                },
+            );
         }
     }
 
-    /// Empile dans une bande les fenêtres choisies. `choisir` reçoit le rang de
-    /// chacune parmi ses pareilles, et si elle est maîtresse.
-    fn remplir(
+    /// Stacks the chosen windows in a band. `choisir` receives the rank of
+    /// each among its likes, and whether it is master.
+    fn fill_band(
         &mut self,
         bande: Rect,
         couchee: bool,
@@ -406,7 +415,7 @@ impl Maitre {
             .collect();
         let longueur = if couchee { bande.l } else { bande.h };
         let mut poids: Vec<_> = choisies.iter_mut().map(|place| &mut place.poids).collect();
-        let tailles = repartir(longueur, &mut poids, fine);
+        let tailles = distribute(longueur, &mut poids, fine);
         let mut debut = 0.0;
         for (place, taille) in choisies.into_iter().zip(tailles) {
             place.tuile = if couchee {
@@ -418,7 +427,7 @@ impl Maitre {
         }
     }
 
-    pub(super) fn redimensionner(
+    pub(super) fn resize(
         &mut self,
         fenetre: Fenetre,
         (dx, dy): (f64, f64),
@@ -426,10 +435,10 @@ impl Maitre {
         zone: &Zone,
         regles: &ReglesMaitre,
     ) {
-        let Some(rang) = self.rang(fenetre) else {
+        let Some(rang) = self.rank_of(fenetre) else {
             return;
         };
-        let maitresses = self.maitresses();
+        let maitresses = self.master_count();
         let pile = self.places.len() - maitresses;
         let orientation = self.orientation(regles);
         let centre = orientation == Orientation::Centre && pile >= regles.pile_pour_centrer;
@@ -437,7 +446,7 @@ impl Maitre {
             return;
         }
         let place = self.places[rang].clone();
-        let [a_gauche, en_haut, a_droite, en_bas] = place.tuile.bords_colles(&zone.libre);
+        let [a_gauche, en_haut, a_droite, en_bas] = place.tuile.touching_edges(&zone.libre);
         let (tire_gauche, tire_haut) = coin.map_or((false, false), |c| (c.gauche, c.haut));
 
         let delta = match orientation {
@@ -467,8 +476,8 @@ impl Maitre {
             place.part = (place.part + delta).clamp(0.05, 0.95);
         }
 
-        // Le long de la colonne.
-        let couchee = orientation.couchee();
+        // Along the column.
+        let couchee = orientation.is_horizontal();
         let etendue = if couchee { zone.libre.l } else { zone.libre.h };
         let delta = if couchee { dx } else { dy };
         let rang_de_pile = self.places[..rang].iter().filter(|p| !p.maitresse).count();
@@ -477,7 +486,7 @@ impl Maitre {
             maitresses
         } else if orientation == Orientation::Centre {
             let a_gauche = (rang_de_pile % 2 == 0) != droite_d_abord;
-            colonnes(pile, droite_d_abord)[usize::from(!a_gauche)]
+            side_columns(pile, droite_d_abord)[usize::from(!a_gauche)]
         } else {
             pile
         };
@@ -489,18 +498,19 @@ impl Maitre {
                 } else {
                     (tire_haut || en_bas) && !en_haut
                 };
-                self.tirer(rang, delta, vers_l_avant, couchee, orientation, moyenne);
+                self.drag(rang, delta, vers_l_avant, couchee, orientation, moyenne);
             } else {
                 let poids = &mut self.places[rang].poids;
                 *poids = (*poids + delta / moyenne).clamp(0.05, 1.95);
             }
         }
-        self.disposer(zone, regles);
+        self.redistribute(zone, regles);
     }
 
-    /// Donne à une fenêtre ce qu'elle prend aux suivantes de sa colonne, ou aux
-    /// précédentes, sans en réduire une à moins du cinquième de la moyenne.
-    fn tirer(
+    /// Gives a window what it takes from the following ones of its column, or
+    /// the preceding ones, without shrinking any below a fifth of the
+    /// average.
+    fn drag(
         &mut self,
         rang: usize,
         delta: f64,
@@ -521,7 +531,7 @@ impl Maitre {
             .filter(|autre| self.places[*autre].maitresse == moi.maitresse)
             .collect();
         if !moi.maitresse && orientation == Orientation::Centre {
-            // Une sur deux est de l'autre côté du centre.
+            // One in two is on the other side of the center.
             voisines = voisines.into_iter().skip(1).step_by(2).collect();
         }
         let minimum = moyenne * 0.2;
@@ -532,7 +542,7 @@ impl Maitre {
         let au_plus = place - voisines.len() as f64 * minimum;
         let au_moins = minimum - longueur(&moi.tuile);
         let delta = if vers_l_avant { -delta } else { delta };
-        // Des bornes croisées arrivent quand tout est déjà au minimum.
+        // Crossed bounds happen when everything is already at the minimum.
         let delta = delta.min(au_plus).max(au_moins.min(au_plus));
         self.places[rang].poids += delta / moyenne;
         for &voisine in &voisines {
@@ -546,9 +556,9 @@ impl Maitre {
         }
     }
 
-    /// La suivante ou la précédente, maîtresses puis pile.
-    fn apres(&self, fenetre: Fenetre, suivante: bool, boucle: bool) -> Option<Fenetre> {
-        let ici = self.rang(fenetre)?;
+    /// The next or the previous one, masters then stack.
+    fn cycle_neighbor(&self, fenetre: Fenetre, suivante: bool, boucle: bool) -> Option<Fenetre> {
+        let ici = self.rank_of(fenetre)?;
         let maitresse = self.places[ici].maitresse;
         let ordre: Vec<usize> = if suivante {
             (0..self.places.len()).collect()
@@ -570,7 +580,7 @@ impl Maitre {
         (boucle || !fait_le_tour).then_some(trouvee.fenetre)
     }
 
-    pub(super) fn message(
+    pub(super) fn handle_message(
         &mut self,
         active: Option<Fenetre>,
         mot: &str,
@@ -581,7 +591,7 @@ impl Maitre {
         const SANS_ACTIVE: Refus = Refus::Etat("aucune tuile active");
         let argument = arguments.first().copied().unwrap_or("");
         let boucle = argument != "noloop";
-        let active = active.filter(|f| self.rang(*f).is_some());
+        let active = active.filter(|f| self.rank_of(*f).is_some());
         let pile = |maitre: &Self| {
             let place = maitre.places.iter().find(|place| !place.maitresse);
             place.map(|place| place.fenetre)
@@ -590,29 +600,29 @@ impl Maitre {
         match mot {
             "swapwithmaster" => {
                 let active = active.ok_or(SANS_ACTIVE)?;
-                let maitre = self.maitre().ok_or(Refus::Etat("aucune maîtresse"))?;
+                let maitre = self.master().ok_or(Refus::Etat("aucune maîtresse"))?;
                 if maitre != active {
-                    self.echanger(active, maitre);
+                    self.swap(active, maitre);
                     a_activer = Some(if argument == "child" { maitre } else { active });
                 } else if !arguments.contains(&"ignoremaster")
                     && let Some(autre) = pile(self)
                 {
-                    self.echanger(autre, maitre);
+                    self.swap(autre, maitre);
                     a_activer = Some(if argument == "master" { autre } else { maitre });
                 }
             }
             "focusmaster" => {
                 let active = active.ok_or(SANS_ACTIVE)?;
-                let maitre = self.maitre().ok_or(Refus::Etat("aucune maîtresse"))?;
+                let maitre = self.master().ok_or(Refus::Etat("aucune maîtresse"))?;
                 if maitre != active {
                     if argument == "previous" {
                         self.precedente = Some(active);
                     }
                     return Ok(Some(maitre));
                 }
-                let precedente = self
-                    .precedente
-                    .filter(|f| argument == "previous" && *f != active && self.rang(*f).is_some());
+                let precedente = self.precedente.filter(|f| {
+                    argument == "previous" && *f != active && self.rank_of(*f).is_some()
+                });
                 return Ok(if argument == "master" {
                     None
                 } else {
@@ -621,21 +631,21 @@ impl Maitre {
             }
             "cyclenext" | "cycleprev" => {
                 let active = active.ok_or(SANS_ACTIVE)?;
-                return Ok(self.apres(active, mot == "cyclenext", boucle));
+                return Ok(self.cycle_neighbor(active, mot == "cyclenext", boucle));
             }
             "swapnext" | "swapprev" => {
                 let active = active.ok_or(SANS_ACTIVE)?;
-                if let Some(autre) = self.apres(active, mot == "swapnext", boucle) {
-                    self.echanger(active, autre);
+                if let Some(autre) = self.cycle_neighbor(active, mot == "swapnext", boucle) {
+                    self.swap(active, autre);
                     a_activer = Some(active);
                 }
             }
             "addmaster" => {
                 let active = active.ok_or(SANS_ACTIVE)?;
-                if self.maitresses() + 2 > self.places.len() && !regles.petites_parts {
+                if self.master_count() + 2 > self.places.len() && !regles.petites_parts {
                     return Err(Refus::Etat("il ne resterait personne dans la pile"));
                 }
-                let rang = self.rang(active).filter(|r| !self.places[*r].maitresse);
+                let rang = self.rank_of(active).filter(|r| !self.places[*r].maitresse);
                 let rang = rang.or_else(|| self.places.iter().position(|p| !p.maitresse));
                 if let Some(rang) = rang {
                     self.places[rang].maitresse = true;
@@ -643,10 +653,10 @@ impl Maitre {
             }
             "removemaster" => {
                 let active = active.ok_or(SANS_ACTIVE)?;
-                if self.maitresses() < 2 {
+                if self.master_count() < 2 {
                     return Err(Refus::Etat("une seule maîtresse"));
                 }
-                let rang = self.rang(active).filter(|r| self.places[*r].maitresse);
+                let rang = self.rank_of(active).filter(|r| self.places[*r].maitresse);
                 let rang = rang.or_else(|| self.places.iter().rposition(|p| p.maitresse));
                 if let Some(rang) = rang {
                     self.places[rang].maitresse = false;
@@ -655,7 +665,7 @@ impl Maitre {
             "orientationnext" | "orientationprev" | "orientationcycle" => {
                 let nommees: Vec<_> = arguments
                     .iter()
-                    .filter_map(|nom| Orientation::lire(nom))
+                    .filter_map(|nom| Orientation::from_name(nom))
                     .collect();
                 let cycle: &[Orientation] = if mot == "orientationcycle" && !nommees.is_empty() {
                     &nommees
@@ -674,33 +684,35 @@ impl Maitre {
                 let exacte = argument == "exact";
                 let valeur = arguments.get(usize::from(exacte)).copied().unwrap_or("");
                 let part: f64 = valeur.parse().map_err(|_| Refus::Argument("part"))?;
-                let premiere = self.premiere().ok_or(Refus::Etat("aucune maîtresse"))?;
+                let premiere = self
+                    .first_master_rank()
+                    .ok_or(Refus::Etat("aucune maîtresse"))?;
                 let place = &mut self.places[premiere];
                 let part = if exacte { part } else { place.part + part };
                 place.part = part.clamp(0.05, 0.95);
             }
             "rollnext" | "rollprev" => {
                 let active = active.ok_or(SANS_ACTIVE)?;
-                a_activer = self.rouler(active, mot == "rollnext");
+                a_activer = self.roll(active, mot == "rollnext");
             }
             _ => {
                 let nom = mot.strip_prefix("orientation").unwrap_or("");
-                let orientation = Orientation::lire(nom);
+                let orientation = Orientation::from_name(nom);
                 self.orientation = Some(orientation.ok_or(Refus::Inconnu(mot.to_owned()))?);
             }
         }
-        self.disposer(zone, regles);
+        self.redistribute(zone, regles);
         Ok(a_activer)
     }
 
-    /// Fait tourner la pile : la première de la pile, ou la dernière, devient
-    /// maîtresse, et l'ancienne maîtresse va à l'autre bout.
-    fn rouler(&mut self, active: Fenetre, suivante: bool) -> Option<Fenetre> {
-        let ici = self.rang(active)?;
+    /// Rotates the stack: the first of the stack, or the last, becomes
+    /// master, and the old master goes to the other end.
+    fn roll(&mut self, active: Fenetre, suivante: bool) -> Option<Fenetre> {
+        let ici = self.rank_of(active)?;
         let ancienne = if self.places[ici].maitresse {
             ici
         } else {
-            self.premiere()?
+            self.first_master_rank()?
         };
         let nouvelle = if suivante {
             self.places.iter().position(|place| !place.maitresse)?
@@ -710,7 +722,7 @@ impl Maitre {
         self.places[nouvelle].maitresse = true;
         self.places[ancienne].maitresse = false;
         let fenetre = self.places[nouvelle].fenetre;
-        // La nouvelle prend le rang de l'ancienne.
+        // The new one takes the rank of the old one.
         let place = self.places.remove(nouvelle);
         self.places
             .insert(ancienne - usize::from(nouvelle < ancienne), place);

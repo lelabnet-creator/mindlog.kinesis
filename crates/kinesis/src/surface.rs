@@ -1,7 +1,7 @@
-//! Là où Kinesis dessine : un écran, la fenêtre d'une session hôte, ou la mémoire.
+//! Where Kinesis draws: a screen, the window of a host session, or memory.
 //!
-//! Sans fenêtre, tout le reste est identique : mêmes clients, mêmes images,
-//! mêmes captures. C'est le mode des essais automatiques.
+//! Without a window, everything else is the same: same clients, same images,
+//! same captures. It is the mode of the automated tests.
 
 use std::cell::Cell;
 use std::path::Path;
@@ -25,14 +25,14 @@ use crate::etat::Kinesis;
 use crate::hote::Hote;
 use crate::session::Acces;
 
-/// Le format des images de Kinesis.
+/// The format of the images of Kinesis.
 pub const FORMAT: Fourcc = Fourcc::Abgr8888;
 
 pub struct Surface {
     moteur: GlesRenderer,
     cible: Cible,
     reveil: Ping,
-    /// Vrai quand une image est demandée et pas encore dessinée.
+    /// True when an image is asked for and not drawn yet.
     voulue: Cell<bool>,
 }
 
@@ -47,35 +47,39 @@ enum Cible {
 }
 
 impl Surface {
-    /// L'écran de la machine : Kinesis est la session.
-    pub fn en_session(boucle: &EventLoop<'static, Kinesis>, session: &mut Acces) -> Result<Self> {
-        let (ecran, carte) = Ecran::ouvrir(boucle, session)?;
-        Self::vers(boucle, moteur(Some(&carte))?, Cible::Ecran(Box::new(ecran)))
+    /// The screen of the machine: Kinesis is the session.
+    pub fn as_session(boucle: &EventLoop<'static, Kinesis>, session: &mut Acces) -> Result<Self> {
+        let (ecran, carte) = Ecran::open(boucle, session)?;
+        Self::with_target(
+            boucle,
+            create_renderer(Some(&carte))?,
+            Cible::Ecran(Box::new(ecran)),
+        )
     }
 
-    /// Une fenêtre de la session Wayland en cours.
-    pub fn en_fenetre(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
-        let hote = Box::new(Hote::ouvrir(boucle)?);
-        Self::vers(boucle, moteur(None)?, Cible::Fenetre(hote))
+    /// A window of the running Wayland session.
+    pub fn in_window(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
+        let hote = Box::new(Hote::open(boucle)?);
+        Self::with_target(boucle, create_renderer(None)?, Cible::Fenetre(hote))
     }
 
-    /// Une surface en mémoire de cette taille.
-    pub fn en_memoire(
+    /// A surface in memory, of this size.
+    pub fn in_memory(
         boucle: &EventLoop<'static, Kinesis>,
         taille: Size<i32, Physical>,
         echelle: f64,
     ) -> Result<Self> {
-        let mut moteur = moteur(None)?;
+        let mut moteur = create_renderer(None)?;
         let texture = texture(&mut moteur, FORMAT, taille)?;
         let cible = Cible::Memoire {
             texture,
             taille,
             echelle,
         };
-        Self::vers(boucle, moteur, cible)
+        Self::with_target(boucle, moteur, cible)
     }
 
-    fn vers(
+    fn with_target(
         boucle: &EventLoop<'static, Kinesis>,
         moteur: GlesRenderer,
         cible: Cible,
@@ -86,13 +90,13 @@ impl Surface {
             .handle()
             .insert_source(source, move |(), (), kinesis| {
                 if !matches!(kinesis.surface.cible, Cible::Memoire { .. }) {
-                    kinesis.image_voulue();
+                    kinesis.render_if_ready();
                     return;
                 }
-                // En mémoire, au rythme d'un écran à 60 Hz.
+                // In memory, at the pace of a 60 Hz screen.
                 let minuterie = Timer::from_duration(Duration::from_micros(16_667));
                 let _ = poignee.insert_source(minuterie, |_, (), kinesis| {
-                    kinesis.image_voulue();
+                    kinesis.render_if_ready();
                     TimeoutAction::Drop
                 });
             })
@@ -105,60 +109,60 @@ impl Surface {
         })
     }
 
-    pub fn moteur(&mut self) -> &mut GlesRenderer {
+    pub fn renderer(&mut self) -> &mut GlesRenderer {
         &mut self.moteur
     }
 
-    /// La fenêtre hôte, s'il y en a une.
-    pub fn hote(&mut self) -> Option<&mut Hote> {
+    /// The host window, if there is one.
+    pub fn host(&mut self) -> Option<&mut Hote> {
         match &mut self.cible {
             Cible::Fenetre(hote) => Some(hote),
             _ => None,
         }
     }
 
-    pub fn ecran(&mut self) -> Option<&mut Ecran> {
+    pub fn screen(&mut self) -> Option<&mut Ecran> {
         match &mut self.cible {
             Cible::Ecran(ecran) => Some(ecran),
             _ => None,
         }
     }
 
-    /// Vrai si une image peut partir maintenant.
-    fn prete(&self) -> bool {
+    /// True if an image can leave now.
+    fn ready(&self) -> bool {
         match &self.cible {
-            Cible::Ecran(ecran) => ecran.pret(),
-            Cible::Fenetre(hote) => hote.pret(),
+            Cible::Ecran(ecran) => ecran.ready(),
+            Cible::Fenetre(hote) => hote.ready(),
             Cible::Memoire { .. } => true,
         }
     }
 
-    /// La fréquence de l'écran, en millihertz.
-    pub fn frequence(&self) -> i32 {
+    /// The refresh rate of the screen, in millihertz.
+    pub fn refresh_rate(&self) -> i32 {
         match &self.cible {
-            Cible::Ecran(ecran) => ecran.frequence(),
+            Cible::Ecran(ecran) => ecran.refresh_rate(),
             _ => 60_000,
         }
     }
 
-    pub fn taille(&self) -> Size<i32, Physical> {
+    pub fn size(&self) -> Size<i32, Physical> {
         match &self.cible {
-            Cible::Ecran(ecran) => ecran.taille(),
-            Cible::Fenetre(hote) => hote.taille(),
+            Cible::Ecran(ecran) => ecran.size(),
+            Cible::Fenetre(hote) => hote.size(),
             Cible::Memoire { taille, .. } => *taille,
         }
     }
 
-    pub fn echelle(&self) -> f64 {
+    pub fn scale(&self) -> f64 {
         match &self.cible {
-            Cible::Fenetre(hote) => hote.echelle(),
+            Cible::Fenetre(hote) => hote.scale(),
             Cible::Memoire { echelle, .. } => *echelle,
             Cible::Ecran(_) => 1.0,
         }
     }
 
-    /// Où Kinesis dessine, dans les mots d'Hyprland.
-    pub fn nature(&self) -> &'static str {
+    /// Where Kinesis draws, in the words of Hyprland.
+    pub fn backend_name(&self) -> &'static str {
         match &self.cible {
             Cible::Ecran(_) => "drm",
             Cible::Fenetre(_) => "wayland",
@@ -166,30 +170,30 @@ impl Surface {
         }
     }
 
-    /// Demande une image.
-    pub fn redessiner(&self) {
+    /// Asks for an image.
+    pub fn request_redraw(&self) {
         if !self.voulue.replace(true) {
             self.reveil.ping();
         }
     }
 
-    /// Montre le curseur demandé par un client.
-    pub fn curseur(&self, image: &CursorImageStatus) {
-        // Dans une fenêtre, c'est la session hôte qui dessine le curseur.
+    /// Shows the cursor asked for by a client.
+    pub fn set_cursor(&self, image: &CursorImageStatus) {
+        // In a window, it is the host session that draws the cursor.
         if let Cible::Fenetre(hote) = &self.cible {
-            hote.curseur(image);
+            hote.set_cursor(image);
         }
     }
 
-    /// Dessine et montre une image. Le dessin rend `None` si rien n'a changé.
-    /// Vrai si une image est partie.
-    pub fn dessiner(
+    /// Draws and shows an image. Drawing returns `None` if nothing changed.
+    /// True if an image left.
+    pub fn draw(
         &mut self,
         dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         match &mut self.cible {
-            Cible::Ecran(ecran) => ecran.dessiner(&mut self.moteur, dessin),
-            Cible::Fenetre(hote) => hote.dessiner(&mut self.moteur, dessin),
+            Cible::Ecran(ecran) => ecran.draw(&mut self.moteur, dessin),
+            Cible::Fenetre(hote) => hote.draw(&mut self.moteur, dessin),
             Cible::Memoire { texture, .. } => {
                 let mut tampon = self.moteur.bind(texture)?;
                 Ok(dessin(&mut self.moteur, &mut tampon)?.is_some())
@@ -199,18 +203,18 @@ impl Surface {
 }
 
 impl Kinesis {
-    /// Dessine l'image demandée, dès que la cible peut la recevoir.
-    pub fn image_voulue(&mut self) {
-        if !self.surface.prete() || !self.surface.voulue.replace(false) {
+    /// Draws the asked-for image, as soon as the target can take it.
+    pub fn render_if_ready(&mut self) {
+        if !self.surface.ready() || !self.surface.voulue.replace(false) {
             return;
         }
-        if let Err(erreur) = self.image() {
+        if let Err(erreur) = self.render_frame() {
             error!("image perdue : {erreur:#}");
         }
     }
 }
 
-/// Une image vide où dessiner.
+/// An empty image to draw into.
 pub fn texture(
     moteur: &mut GlesRenderer,
     format: Fourcc,
@@ -219,8 +223,8 @@ pub fn texture(
     Ok(moteur.create_buffer(format, (taille.w, taille.h).into())?)
 }
 
-/// Le rendu par la carte de cet écran, ou par la première qui répond.
-fn moteur(ecran: Option<&Path>) -> Result<GlesRenderer> {
+/// Rendering by the card of this screen, or by the first one that answers.
+fn create_renderer(ecran: Option<&Path>) -> Result<GlesRenderer> {
     let mut cartes: Vec<_> = EGLDevice::enumerate()
         .context("cartes graphiques")?
         .collect();
@@ -230,13 +234,13 @@ fn moteur(ecran: Option<&Path>) -> Result<GlesRenderer> {
     });
     cartes
         .into_iter()
-        .find_map(|carte| moteur_de(carte).ok())
+        .find_map(|carte| renderer_for(carte).ok())
         .context("aucune carte graphique utilisable")
 }
 
-fn moteur_de(carte: EGLDevice) -> Result<GlesRenderer> {
-    // SAFETY: l'affichage naît d'une carte énumérée par EGL et vit aussi
-    // longtemps que le contexte ; ce contexte n'est courant sur aucun autre fil.
+fn renderer_for(carte: EGLDevice) -> Result<GlesRenderer> {
+    // SAFETY: the display is born of a card enumerated by EGL and lives as
+    // long as the context; this context is current on no other thread.
     #[allow(unsafe_code)]
     let moteur = unsafe {
         let affichage = EGLDisplay::new(carte)?;
@@ -251,12 +255,12 @@ mod tests {
     use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Offscreen, Renderer};
     use smithay::utils::{Rectangle, Transform};
 
-    use super::moteur;
+    use super::create_renderer;
 
-    /// Le HDR demande des lumières au-delà du blanc : GLES doit les garder.
+    /// HDR asks for lights beyond white: GLES must keep them.
     #[test]
     fn gles_garde_les_lumieres_au_dela_du_blanc() {
-        let mut moteur = moteur(None).unwrap();
+        let mut moteur = create_renderer(None).unwrap();
         let mut texture: super::GlesTexture = moteur
             .create_buffer(Fourcc::Abgr16161616f, (4, 4).into())
             .unwrap();
@@ -276,7 +280,7 @@ mod tests {
                 Fourcc::Abgr16161616f,
             )
             .unwrap();
-        // En flottant 16 bits : 4,0 ; 0,5 ; 0 ; 1.
+        // In 16-bit float: 4.0; 0.5; 0; 1.
         let attendu = [0x4400_u16, 0x3800, 0, 0x3c00].map(u16::to_ne_bytes);
         let pixels = moteur.map_texture(&copie).unwrap();
         assert_eq!(pixels[..8], *attendu.as_flattened());

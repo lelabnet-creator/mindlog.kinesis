@@ -1,7 +1,7 @@
-//! Un scénario : une suite d'actions, une par ligne.
+//! A scenario: a sequence of actions, one per line.
 //!
 //! ```text
-//! # deux fenêtres côte à côte
+//! # two windows side by side
 //! ouvrir a
 //! ouvrir b
 //! faire hl.dsp.focus({ direction = "left" })
@@ -13,26 +13,26 @@ use anyhow::{Context, Result, bail};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Ouvre une fenêtre d'essai de ce nom.
+    /// Opens a test window of this name.
     Ouvrir(String),
-    /// Ouvre une fenêtre qui garde sa taille, quoi qu'on lui propose.
+    /// Opens a window that keeps its size, whatever it is offered.
     OuvrirFixe(String),
-    /// Ferme cette fenêtre d'essai.
+    /// Closes this test window.
     Fermer(String),
-    /// Exécute une commande de l'API `hl.dsp`.
+    /// Runs a command of the `hl.dsp` API.
     Faire(String),
-    /// Exécute du Lua de configuration.
+    /// Runs configuration Lua.
     Regler(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scenario {
-    /// Chaque action, avec la ligne qui l'a écrite.
+    /// Each action, with the line that wrote it.
     pub actions: Vec<(String, Action)>,
 }
 
 impl Scenario {
-    pub fn lire(texte: &str) -> Result<Self> {
+    pub fn parse(texte: &str) -> Result<Self> {
         let mut actions = Vec::new();
         for (rang, ligne) in texte.lines().enumerate() {
             let ligne = ligne.trim();
@@ -62,8 +62,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lit_les_actions_et_saute_les_commentaires() {
-        let scenario = Scenario::lire("# note\n\n ouvrir a\nfaire hl.dsp.window.close()\n");
+    fn parses_actions_and_skips_comments() {
+        let scenario = Scenario::parse("# note\n\n ouvrir a\nfaire hl.dsp.window.close()\n");
         let actions: Vec<_> = scenario.unwrap().actions.into_iter().map(|a| a.1).collect();
         assert_eq!(
             actions,
@@ -75,9 +75,9 @@ mod tests {
     }
 
     #[test]
-    fn dit_quelle_ligne_est_fausse() {
-        let erreur = Scenario::lire("ouvrir a\ndanser b").unwrap_err();
+    fn reports_the_bad_line() {
+        let erreur = Scenario::parse("ouvrir a\ndanser b").unwrap_err();
         assert!(erreur.to_string().contains("ligne 2"));
-        assert!(Scenario::lire("ouvrir").is_err());
+        assert!(Scenario::parse("ouvrir").is_err());
     }
 }

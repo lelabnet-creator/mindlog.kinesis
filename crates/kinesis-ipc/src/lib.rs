@@ -1,8 +1,8 @@
-//! Le protocole de pilotage de Kinesis.
+//! The protocol for driving Kinesis.
 //!
-//! Un message JSON par ligne sur un socket Unix : une demande, une réponse.
-//! Le compositeur donne le chemin du socket à ses clients par la variable
-//! [`VARIABLE`].
+//! One JSON message per line on a Unix socket: a request, a response.
+//! The compositor gives the socket path to its clients through the
+//! [`VARIABLE`] variable.
 
 #![forbid(unsafe_code)]
 
@@ -13,50 +13,50 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Variable d'environnement qui porte le chemin du socket.
+/// Environment variable carrying the socket path.
 pub const VARIABLE: &str = "KINESIS_SOCKET";
 
-/// Ce qu'on peut demander au compositeur.
+/// What can be asked of the compositor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Demande {
-    /// L'état complet : caméra, écran, fenêtres.
+    /// The full state: camera, screen, windows.
     Etat,
-    /// Lance un programme dans le compositeur.
+    /// Launches a program inside the compositor.
     Lancer(Vec<String>),
-    /// Mène la vue à un écran virtuel, en glissant.
+    /// Brings the view to a virtual screen, with a slide.
     Ecran { colonne: i32, ligne: i32 },
-    /// Joue un raccourci : touches enfoncées dans l'ordre, puis relâchées.
-    /// Les codes sont ceux d'evdev. Réservé aux essais.
+    /// Plays a shortcut: keys pressed in order, then released.
+    /// The codes are the evdev ones. Reserved for tests.
     Touches(Vec<u32>),
-    /// Enfoncer ou relâcher une touche (code evdev).
+    /// Press or release a key (evdev code).
     Touche { code: u32, enfoncee: bool },
-    /// Mener la souris à ce point de la vue, puis bouger le bouton gauche.
+    /// Bring the mouse to this point of the view, then move the left button.
     Souris {
         x: f64,
         y: f64,
         bouton: Option<bool>,
     },
-    /// Enfoncer ou relâcher un bouton de la souris (code evdev), sans la bouger.
+    /// Press or release a mouse button (evdev code), without moving the mouse.
     Bouton { code: u32, enfonce: bool },
-    /// Annule le dernier changement de réglage écrit par un outil.
+    /// Undoes the last settings change written by a tool.
     Annuler,
-    /// Suit la vue : la connexion reste ouverte et l'état y part à chaque
-    /// changement de caméra ou d'écran, sans qu'on ait à demander.
+    /// Follows the view: the connection stays open and the state goes out on
+    /// it at every camera or screen change, without anyone having to ask.
     Abonner,
-    /// Écrit la base des réglages en texte dans ce fichier.
+    /// Writes the settings database as text into this file.
     Exporter(std::path::PathBuf),
-    /// Reprend une base écrite par [`Demande::Exporter`].
+    /// Loads back a database written by [`Demande::Exporter`].
     Importer(std::path::PathBuf),
-    /// Tourner la molette de tant de crans ; vers le bas si c'est positif.
+    /// Turns the wheel by that many notches; downward when positive.
     Molette(i32),
-    /// Capture la prochaine image en PNG, à ce chemin absolu.
+    /// Captures the next frame as a PNG, at this absolute path.
     Capture(PathBuf),
-    /// Arrête le compositeur.
+    /// Stops the compositor.
     Quitter,
 }
 
-/// La réponse à une demande.
+/// The response to a request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reponse {
@@ -65,42 +65,42 @@ pub enum Reponse {
     Erreur(String),
 }
 
-/// L'état du compositeur au moment de la demande.
+/// The state of the compositor at the time of the request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Etat {
-    /// Position de la caméra sur le plan, en pixels logiques.
+    /// Camera position on the plane, in logical pixels.
     pub camera: (f64, f64),
-    /// L'écran virtuel visé : (colonne, ligne).
+    /// The targeted virtual screen: (column, row).
     pub ecran: (i32, i32),
-    /// Son numéro.
+    /// Its number.
     pub numero: u32,
-    /// Le sous-mode de raccourcis ; vide, aucun.
+    /// The shortcut sub-mode; empty means none.
     pub sous_mode: String,
-    /// Vrai pendant un déplacement.
+    /// True while a move is under way.
     pub en_mouvement: bool,
-    /// Nombre d'images rendues depuis le démarrage.
+    /// Number of frames rendered since startup.
     pub images: u64,
-    /// Pourquoi la dernière configuration a été ignorée, si elle l'a été.
+    /// Why the last configuration was ignored, if it was.
     pub erreur: Option<String>,
     pub fenetres: Vec<Fenetre>,
 }
 
-/// Une fenêtre et sa place sur le plan.
+/// A window and its place on the plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fenetre {
     pub application: String,
     pub titre: String,
     pub position: (i32, i32),
     pub taille: (i32, i32),
-    /// Le numéro de son écran ; aucun si elle est épinglée à la vue.
+    /// The number of its screen; none when it is pinned to the view.
     pub ecran: Option<u32>,
     pub etat: EtatFenetre,
     pub active: bool,
-    /// Ses menus ouverts, position puis taille.
+    /// Its open menus, position then size.
     pub menus: Vec<((i32, i32), (i32, i32))>,
 }
 
-/// Comment une fenêtre tient sa place.
+/// How a window holds its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EtatFenetre {
@@ -110,13 +110,17 @@ pub enum EtatFenetre {
     Maximisee,
 }
 
-/// Envoie une demande et attend sa réponse.
-pub fn demander(socket: &Path, demande: &Demande) -> io::Result<Reponse> {
-    patienter(socket, demande, Duration::from_secs(5))
+/// Sends a request and waits for its response.
+pub fn request(socket: &Path, demande: &Demande) -> io::Result<Reponse> {
+    request_with_timeout(socket, demande, Duration::from_secs(5))
 }
 
-/// Comme [`demander`], en laissant ce temps à la réponse.
-pub fn patienter(socket: &Path, demande: &Demande, patience: Duration) -> io::Result<Reponse> {
+/// Like [`request`], giving the response this much time.
+pub fn request_with_timeout(
+    socket: &Path,
+    demande: &Demande,
+    patience: Duration,
+) -> io::Result<Reponse> {
     let mut flux = UnixStream::connect(socket)?;
     flux.set_read_timeout(Some(patience))?;
     let mut ligne = serde_json::to_vec(demande)?;
@@ -138,7 +142,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn une_demande_fait_l_aller_retour() {
+    fn a_request_survives_the_round_trip() {
         for demande in [
             Demande::Etat,
             Demande::Lancer(vec!["kitty".into(), "--hold".into()]),

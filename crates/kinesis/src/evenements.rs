@@ -1,6 +1,6 @@
-//! Le socket des événements d'Hyprland : `.socket2.sock`, à côté de celui des
-//! requêtes. Chaque événement part à tous ceux qui écoutent, en une ligne
-//! `nom>>données`. Hyprland 0.57.2 les vérifie dans `tests/essais/evenements.rs`.
+//! The event socket of Hyprland: `.socket2.sock`, next to the one of the
+//! requests. Each event leaves to everyone listening, in one line
+//! `name>>data`. Hyprland 0.57.2 checks them in `tests/essais/evenements.rs`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{ErrorKind, Write};
@@ -15,25 +15,25 @@ use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, Regist
 
 use crate::etat::Kinesis;
 
-/// Au-delà, ce client ne suit plus : Hyprland le coupe aussi.
+/// Beyond this, the client no longer follows: Hyprland cuts it too.
 const FILE_MAX: usize = 64;
 
-/// Le socket des événements, et ceux qui les écoutent.
+/// The event socket, and those listening to them.
 pub struct Public {
     clients: Vec<Client>,
 }
 
 struct Client {
     flux: UnixStream,
-    /// Ce qui reste à écrire, un événement par entrée.
+    /// What remains to be written, one event per entry.
     file: VecDeque<Vec<u8>>,
-    /// Le suivi d'écriture, tant que sa file n'est pas vide.
+    /// The write watcher, as long as its queue is not empty.
     jeton: Option<RegistrationToken>,
 }
 
 impl Client {
-    /// Avance l'écriture. Faux : il est perdu.
-    fn sert(&mut self, boucle: &LoopHandle<'static, Kinesis>) -> bool {
+    /// Advances the writing. False: it is lost.
+    fn serve(&mut self, boucle: &LoopHandle<'static, Kinesis>) -> bool {
         while let Some(ligne) = self.file.front().cloned() {
             match self.flux.write(&ligne) {
                 Ok(0) => return false,
@@ -55,7 +55,7 @@ impl Client {
         } else if self.jeton.is_none()
             && let Ok(flux) = self.flux.try_clone()
         {
-            // Il lit plus lentement qu'on n'écrit : on y reviendra.
+            // It reads slower than we write: we will come back to it.
             let fd = self.flux.as_raw_fd();
             let source = Generic::new(flux, Interest::WRITE, Mode::Level);
             if let Ok(jeton) = boucle.insert_source(source, move |_, _, kinesis| {
@@ -63,7 +63,7 @@ impl Client {
                 let vivant = kinesis
                     .public
                     .as_mut()
-                    .is_some_and(|public| public.reprendre(fd, &boucle));
+                    .is_some_and(|public| public.resume(fd, &boucle));
                 Ok(if vivant {
                     PostAction::Continue
                 } else {
@@ -77,8 +77,8 @@ impl Client {
     }
 }
 
-/// Ouvre le socket des événements dans le dossier de l'instance.
-pub fn ouvrir(dossier: &Path, boucle: &LoopHandle<'static, Kinesis>) -> Result<Public> {
+/// Opens the event socket in the directory of the instance.
+pub fn listen_events(dossier: &Path, boucle: &LoopHandle<'static, Kinesis>) -> Result<Public> {
     let ecoute = UnixListener::bind(dossier.join(".socket2.sock"))
         .with_context(|| format!("socket dans {}", dossier.display()))?;
     ecoute.set_nonblocking(true)?;
@@ -106,14 +106,15 @@ pub fn ouvrir(dossier: &Path, boucle: &LoopHandle<'static, Kinesis>) -> Result<P
 }
 
 impl Public {
-    /// Écrit un événement à chacun, en plusieurs fois s'il lit lentement.
-    fn emettre(&mut self, ligne: Vec<u8>, boucle: &LoopHandle<'static, Kinesis>) {
+    /// Writes an event to each, several times if it reads slowly.
+    fn emit(&mut self, ligne: Vec<u8>, boucle: &LoopHandle<'static, Kinesis>) {
         let mut vivants = Vec::with_capacity(self.clients.len());
         for mut client in self.clients.drain(..) {
-            // Il ne lit pas assez vite : il est largué, comme chez Hyprland.
+            // It does not read fast enough: it is dropped, the way Hyprland
+            // does.
             if client.file.len() < FILE_MAX {
                 client.file.push_back(ligne.clone());
-                if client.sert(boucle) {
+                if client.serve(boucle) {
                     vivants.push(client);
                 }
             }
@@ -121,19 +122,19 @@ impl Public {
         self.clients = vivants;
     }
 
-    /// L'écriture de ce client est de nouveau possible. Faux : il est parti.
-    fn reprendre(&mut self, fd: RawFd, boucle: &LoopHandle<'static, Kinesis>) -> bool {
+    /// Writing to this client is possible again. False: it left.
+    fn resume(&mut self, fd: RawFd, boucle: &LoopHandle<'static, Kinesis>) -> bool {
         let rang = self
             .clients
             .iter()
             .position(|client| client.flux.as_raw_fd() == fd);
-        rang.is_some_and(|rang| self.clients[rang].sert(boucle))
+        rang.is_some_and(|rang| self.clients[rang].serve(boucle))
     }
 }
 
-/// `nom>>données`, sur une ligne : les données tiennent en 1024 octets et n'y
-/// contiennent pas de retour à la ligne.
-fn en_ligne(nom: &str, donnees: &str) -> Vec<u8> {
+/// `name>>data`, on one line: the data fits in 1024 bytes and holds no line
+/// feed.
+fn to_line(nom: &str, donnees: &str) -> Vec<u8> {
     let mut ligne = Vec::with_capacity(nom.len() + donnees.len().min(1024) + 2);
     ligne.extend_from_slice(nom.as_bytes());
     ligne.extend_from_slice(b">>");
@@ -147,43 +148,43 @@ fn en_ligne(nom: &str, donnees: &str) -> Vec<u8> {
     ligne
 }
 
-/// Ce qu'on vient de dire, pour ne redire que ce qui change.
+/// What was just said, so as to only say again what changes.
 #[derive(Default)]
 pub(crate) struct Instantane {
     actif: u32,
     active: Option<Numero>,
-    /// L'écran de chaque fenêtre posée ; une épinglée n'en a pas.
+    /// The screen of each placed window; a pinned one has none.
     ecrans: BTreeMap<u64, u32>,
     flottantes: BTreeSet<u64>,
     epinglees: BTreeSet<u64>,
-    /// Les écrans comptés : non vides, ou actifs, ou permanents.
+    /// The screens counted: not empty, or active, or persistent.
     comptes: BTreeSet<String>,
-    /// Vrai si une fenêtre couvre son écran.
+    /// True if a window covers its screen.
     couvre: bool,
 }
 
 impl Kinesis {
-    /// Dit un événement à ceux qui écoutent le socket d'Hyprland.
-    pub fn evenement(&mut self, nom: &str, donnees: &str) {
+    /// Tells an event to those listening to the socket of Hyprland.
+    pub fn emit_event(&mut self, nom: &str, donnees: &str) {
         let Some(public) = &mut self.public else {
             return;
         };
         if public.clients.is_empty() {
             return;
         }
-        public.emettre(en_ligne(nom, donnees), &self.boucle);
+        public.emit(to_line(nom, donnees), &self.boucle);
     }
 
-    /// Ce qui se voit maintenant, sans rien qui change d'une fois sur l'autre.
-    pub(crate) fn instantane(&self) -> Instantane {
+    /// What can be seen now, without anything that changes once out of twice.
+    pub(crate) fn snapshot(&self) -> Instantane {
         let mut un = Instantane {
-            actif: self.monde.actif(),
+            actif: self.monde.active_screen(),
             active: self.monde.active(),
             ..Default::default()
         };
         un.comptes = self
-            .ficher_les_ecrans()
-            .map(|fiche| fiche.adresse())
+            .describe_screens()
+            .map(|fiche| fiche.address())
             .collect();
         for suivie in &self.fenetres {
             let Some(place) = suivie.place else {
@@ -199,107 +200,107 @@ impl Kinesis {
             }
             if place.epinglee {
                 un.epinglees.insert(numero);
-            } else if let Some(ecran) = self.monde.ou(suivie.numero) {
+            } else if let Some(ecran) = self.monde.screen_of(suivie.numero) {
                 un.ecrans.insert(numero, ecran);
             }
         }
         un
     }
 
-    /// Dit ce qui a changé depuis la dernière fois, dans l'ordre d'Hyprland :
-    /// les écrans créés, les fenêtres déplacées, le focus, l'écran quitté, les
-    /// écrans détruits, les épinglées, les flottantes, le plein écran.
-    pub(crate) fn raconter(&mut self) {
-        let maintenant = self.instantane();
+    /// Tells what changed since the last time, in Hyprland's order: the
+    /// created screens, the moved windows, the focus, the screen left, the
+    /// destroyed screens, the pinned, the floating, the full screen.
+    pub(crate) fn report_changes(&mut self) {
+        let maintenant = self.snapshot();
         let avant = std::mem::take(&mut self.dernier_instantane);
         for numero in &maintenant.comptes - &avant.comptes {
-            self.evenement("createworkspace", &numero);
-            self.evenement("createworkspacev2", &format!("{numero},{numero}"));
+            self.emit_event("createworkspace", &numero);
+            self.emit_event("createworkspacev2", &format!("{numero},{numero}"));
         }
         for (fenetre, ecran) in &maintenant.ecrans {
-            // Une fenêtre qui se pose ne « se déplace » pas : elle s'ouvre.
+            // A window that settles does not "move": it opens.
             if avant.ecrans.get(fenetre).is_none_or(|avant| avant == ecran) {
                 continue;
             }
-            let adresse = self.adresse_de(Numero(*fenetre));
-            let nom = self.ficher_un_ecran(*ecran).adresse();
-            self.evenement("movewindow", &format!("{adresse},{nom}"));
-            self.evenement("movewindowv2", &format!("{adresse},{nom},{nom}"));
+            let adresse = self.address_of(Numero(*fenetre));
+            let nom = self.describe_screen(*ecran).address();
+            self.emit_event("movewindow", &format!("{adresse},{nom}"));
+            self.emit_event("movewindowv2", &format!("{adresse},{nom},{nom}"));
         }
         let changee = maintenant.active != avant.active;
         let bouge = maintenant.actif != avant.actif;
-        // Le focus redonné à une fenêtre déplacée : dit avant le changement
-        // d'écran, comme le fait Hyprland qui la refocalise en la posant.
+        // The focus given back to a moved window: told before the screen
+        // change, the way Hyprland does when it refocuses it while placing it.
         let refocus = self.refocus.take().is_some();
         if changee || bouge || refocus {
             let (classe, titre) = maintenant
                 .active
-                .and_then(|active| self.noms_de(active))
+                .and_then(|active| self.names_of(active))
                 .unwrap_or_default();
             let adresse = maintenant
                 .active
-                .map(|active| self.adresse_de(active))
+                .map(|active| self.address_of(active))
                 .unwrap_or_default();
             if changee || refocus {
-                self.dire_active(&classe, &titre, &adresse);
+                self.emit_active_window(&classe, &titre, &adresse);
             }
             if bouge {
-                let nom = self.ficher_un_ecran(maintenant.actif).adresse();
-                self.evenement("workspace", &nom);
-                self.evenement("workspacev2", &format!("{nom},{nom}"));
+                let nom = self.describe_screen(maintenant.actif).address();
+                self.emit_event("workspace", &nom);
+                self.emit_event("workspacev2", &format!("{nom},{nom}"));
             }
             if bouge && !changee {
-                // L'écran refocalise la sienne en arrivant.
-                self.dire_active(&classe, &titre, &adresse);
+                // The screen refocuses its own on arrival.
+                self.emit_active_window(&classe, &titre, &adresse);
             }
         }
         for numero in &avant.comptes - &maintenant.comptes {
-            self.evenement("destroyworkspace", &numero);
-            self.evenement("destroyworkspacev2", &format!("{numero},{numero}"));
+            self.emit_event("destroyworkspace", &numero);
+            self.emit_event("destroyworkspacev2", &format!("{numero},{numero}"));
         }
         let epingles = &maintenant.epinglees ^ &avant.epinglees;
         for fenetre in epingles {
             let posee = maintenant.epinglees.contains(&fenetre);
-            let adresse = self.adresse_de(Numero(fenetre));
-            self.evenement("pin", &format!("{adresse},{}", u8::from(posee)));
+            let adresse = self.address_of(Numero(fenetre));
+            self.emit_event("pin", &format!("{adresse},{}", u8::from(posee)));
         }
         let flottes = &maintenant.flottantes ^ &avant.flottantes;
         for fenetre in flottes {
             let flotte = maintenant.flottantes.contains(&fenetre);
-            let adresse = self.adresse_de(Numero(fenetre));
-            self.evenement(
+            let adresse = self.address_of(Numero(fenetre));
+            self.emit_event(
                 "changefloatingmode",
                 &format!("{adresse},{}", u8::from(flotte)),
             );
         }
         if maintenant.couvre != avant.couvre {
-            self.evenement("fullscreen", &u8::from(maintenant.couvre).to_string());
+            self.emit_event("fullscreen", &u8::from(maintenant.couvre).to_string());
         }
-        // Un écran né ou parti se dit aussi aux espaces d'ext-workspace.
+        // A screen born or gone is also told to the spaces of ext-workspace.
         let compte = self
-            .ficher_les_ecrans()
+            .describe_screens()
             .filter_map(|fiche| fiche.numero)
             .collect();
-        let actif = self.monde.actif();
-        self.espaces_wlr.redire(&compte, actif);
+        let actif = self.monde.active_screen();
+        self.espaces_wlr.reannounce(&compte, actif);
         self.dernier_instantane = maintenant;
     }
 
-    fn dire_active(&mut self, classe: &str, titre: &str, adresse: &str) {
-        self.evenement("activewindow", &format!("{classe},{titre}"));
-        self.evenement("activewindowv2", adresse);
+    fn emit_active_window(&mut self, classe: &str, titre: &str, adresse: &str) {
+        self.emit_event("activewindow", &format!("{classe},{titre}"));
+        self.emit_event("activewindowv2", adresse);
     }
 
-    /// Ce qui désigne cette fenêtre, en hexadécimal.
-    fn adresse_de(&self, numero: Numero) -> String {
+    /// What designates this window, in hexadecimal.
+    fn address_of(&self, numero: Numero) -> String {
         self.fenetres
             .iter()
             .find(|suivie| suivie.numero == numero)
-            .map_or_default(crate::fenetres::Suivie::identite)
+            .map_or_default(crate::fenetres::Suivie::identity)
     }
 
-    /// La classe et le titre de cette fenêtre.
-    fn noms_de(&self, numero: Numero) -> Option<(String, String)> {
-        Some(self.fenetres.iter().find(|f| f.numero == numero)?.noms())
+    /// The class and the title of this window.
+    fn names_of(&self, numero: Numero) -> Option<(String, String)> {
+        Some(self.fenetres.iter().find(|f| f.numero == numero)?.names())
     }
 }

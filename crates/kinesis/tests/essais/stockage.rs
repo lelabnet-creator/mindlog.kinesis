@@ -1,8 +1,8 @@
-//! La base des réglages d'outils : écrite à chaque `hl.config` d'exécution,
-//! reprise au démarrage, et rien de validé n'est perdu par une coupure.
+//! The base of the tools' settings: written at every `hl.config` of the
+//! run, taken back at startup, and nothing validated is lost by a cut.
 //!
-//! La base n'a qu'un processus ouvert : le compositeur. Les essais la lisent
-//! quand il est mort, et passent par lui pour le reste.
+//! The base has only one process opening it: the compositor. The tests read
+//! it when it is dead, and go through it for the rest.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -13,26 +13,27 @@ use std::time::Duration;
 use kinesis_base::Base;
 use kinesis_ipc::Reponse;
 
-use crate::banc::attendre;
+use crate::banc::wait_for;
 
-/// Un Kinesis de l'essai, dans un dossier qu'on garde : il meurt et y revient.
+/// A Kinesis of the test, in a folder we keep: it dies and comes back
+/// there.
 struct Sujet {
     dossier: PathBuf,
     kinesis: Option<Child>,
 }
 
 impl Sujet {
-    fn ouvrir(dossier: PathBuf) -> Self {
+    fn open(dossier: PathBuf) -> Self {
         let mut sujet = Self {
             dossier,
             kinesis: None,
         };
-        sujet.relever();
+        sujet.start();
         sujet
     }
 
-    /// Le lance, ou le relance après une coupure.
-    fn relever(&mut self) {
+    /// Starts it, or starts it again after a cut.
+    fn start(&mut self) {
         let enfant = Command::new(env!("CARGO_BIN_EXE_kinesis"))
             .args(["--sans-fenetre", "1280x800"])
             .env("XDG_RUNTIME_DIR", &self.dossier)
@@ -43,13 +44,13 @@ impl Sujet {
             .spawn()
             .unwrap();
         let socket = self.dossier.join("kinesis-wayland-1.sock");
-        attendre("Kinesis répond", || {
-            kinesis_ipc::demander(&socket, &kinesis_ipc::Demande::Etat).is_ok()
+        wait_for("Kinesis répond", || {
+            kinesis_ipc::request(&socket, &kinesis_ipc::Demande::Etat).is_ok()
         });
         self.kinesis = Some(enfant);
     }
 
-    /// Le dossier de l'instance qui répond, trouvé par sa vie.
+    /// The folder of the instance that answers, found by its life.
     fn instance(&self) -> PathBuf {
         let instances = std::fs::read_dir(self.dossier.join("hypr")).unwrap();
         instances
@@ -59,7 +60,7 @@ impl Sujet {
             .expect("aucune instance vivante")
     }
 
-    fn demander(&self, demande: &str) -> String {
+    fn request(&self, demande: &str) -> String {
         let mut flux = UnixStream::connect(self.instance().join(".socket.sock")).unwrap();
         flux.write_all(demande.as_bytes()).unwrap();
         flux.set_read_timeout(Some(Duration::from_secs(10)))
@@ -69,15 +70,15 @@ impl Sujet {
         reponse
     }
 
-    /// Envoie sans attendre la réponse : elle peut ne jamais partir.
-    fn envoyer(&self, demande: &str) {
+    /// Sends without waiting for the answer: it may never leave.
+    fn send(&self, demande: &str) {
         let mut flux = UnixStream::connect(self.instance().join(".socket.sock")).unwrap();
         flux.write_all(demande.as_bytes()).unwrap();
         flux.flush().unwrap();
     }
 
-    /// Tue le processus sans lui laisser le temps de finir quoi que ce soit.
-    fn couper(&mut self) {
+    /// Kills the process without leaving it time to finish anything.
+    fn cut(&mut self) {
         let enfant = self.kinesis.as_mut().expect("Kinesis déjà mort");
         let pid = enfant.id();
         Command::new("kill")
@@ -87,7 +88,8 @@ impl Sujet {
             .unwrap();
         enfant.wait().unwrap();
         self.kinesis = None;
-        // Son instance est morte : on l'ôte pour ne la confondre avec aucune.
+        // Its instance is dead: we take it away so as to mistake it for
+        // none.
         let instances = std::fs::read_dir(self.dossier.join("hypr")).unwrap();
         for instance in instances.filter_map(Result::ok) {
             let _ = std::fs::remove_dir_all(instance.path());
@@ -105,8 +107,8 @@ impl Drop for Sujet {
     }
 }
 
-/// Le dossier de l'essai, avec sa configuration de départ.
-fn dossier(configuration: &str) -> PathBuf {
+/// The folder of the test, with its starting configuration.
+fn folder(configuration: &str) -> PathBuf {
     static RANG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let rang = RANG.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dossier =
@@ -116,45 +118,46 @@ fn dossier(configuration: &str) -> PathBuf {
     dossier
 }
 
-fn base_chemin(dossier: &Path) -> PathBuf {
+fn database_path(dossier: &Path) -> PathBuf {
     dossier.join("reglages.db")
 }
 
-/// Ce qu'un outil écrit à l'exécution va dans la base, et `getoption` le lit.
+/// What a tool writes at run time goes into the base, and `getoption` reads
+/// it.
 #[test]
-fn les_reglages_ecrits_vont_dans_la_base() {
-    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
-    let sujet = Sujet::ouvrir(dossier.clone());
-    // La base naît au démarrage, ses migrations posant le schéma.
+fn written_settings_end_up_in_the_database() {
+    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
+    let sujet = Sujet::open(dossier.clone());
+    // The base is born at startup, its migrations laying the schema.
     assert!(
-        base_chemin(&dossier).exists(),
+        database_path(&dossier).exists(),
         "la base n'est pas là au démarrage"
     );
     assert_eq!(
-        sujet.demander("eval hl.config({ general = { border_size = 9 } })"),
+        sujet.request("eval hl.config({ general = { border_size = 9 } })"),
         "ok"
     );
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 9"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
 }
 
-/// Une coupure brute ne perd rien de validé : ce qui a eu sa réponse « ok »
-/// est relu au démarrage suivant, et la base reste lisible et typée.
+/// A raw cut loses nothing validated: what got its "ok" answer is read
+/// again at the next startup, and the base stays readable and typed.
 #[test]
-fn une_coupure_ne_perd_rien_de_valide() {
-    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
-    let mut sujet = Sujet::ouvrir(dossier.clone());
-    // Trente écritures validées, puis le courant saute. La bordure plafonne à
-    // vingt : les valeurs y tournent.
+fn a_cut_loses_nothing_validated() {
+    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::open(dossier.clone());
+    // Thirty validated writes, then the power jumps. The border caps at
+    // twenty: the values turn there.
     for rang in 1..=30 {
         let valeur = rang % 20 + 1;
         assert_eq!(
-            sujet.demander(&format!(
+            sujet.request(&format!(
                 "eval hl.config({{ general = {{ border_size = {valeur} }} }})"
             )),
             "ok"
@@ -162,21 +165,22 @@ fn une_coupure_ne_perd_rien_de_valide() {
     }
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 11"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
-    sujet.couper();
-    // Le compositeur est mort : sa base se lit, saine, avec le réglage validé
-    // en toutes lettres et son schéma posé. La lecture rend le verrou avant le
-    // relevé : la base n'a qu'un processus ouvert.
+    sujet.cut();
+    // The compositor is dead: its base is read, sound, with the validated
+    // setting spelled out and its schema laid. The reading hands the lock
+    // back before being brought up: the base has only one process opening
+    // it.
     {
-        let base = Base::ouvrir(&base_chemin(&dossier)).unwrap();
-        assert_eq!(base.controler().unwrap(), Vec::<String>::new());
-        assert_eq!(base.version().unwrap(), 2);
+        let base = Base::open(&database_path(&dossier)).unwrap();
+        assert_eq!(base.check().unwrap(), Vec::<String>::new());
+        assert_eq!(base.schema_version().unwrap(), 2);
         assert_eq!(
-            base.lignes()
+            base.rows()
                 .unwrap()
                 .into_iter()
                 .find(|(cle, _)| cle == "fenetres.bordure")
@@ -184,38 +188,38 @@ fn une_coupure_ne_perd_rien_de_valide() {
             Some("11".to_owned())
         );
     }
-    // Au relevé, il est de retour.
-    sujet.relever();
+    // When brought up, it is back.
+    sujet.start();
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 11"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
 }
 
-/// Une écriture sans réponse n'engage rien : la base reste saine et ce qui
-/// était validé avant reste.
+/// A write without an answer commits to nothing: the base stays sound and
+/// what was validated before stays.
 #[test]
-fn une_ecriture_interrompue_ne_abime_rien() {
-    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
-    let mut sujet = Sujet::ouvrir(dossier.clone());
-    // Une écriture validée d'abord.
+fn an_interrupted_write_harms_nothing() {
+    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::open(dossier.clone());
+    // One validated write first.
     assert_eq!(
-        sujet.demander("eval hl.config({ general = { border_size = 19 } })"),
+        sujet.request("eval hl.config({ general = { border_size = 19 } })"),
         "ok"
     );
-    // Puis une écriture envoyée mais jamais respondue : le courant saute.
-    sujet.envoyer("eval hl.config({ general = { border_size = 7 } })");
-    sujet.couper();
-    // La base est saine, et sa bordure est l'une des deux écrites : la
-    // garantie est un seul sens — validée veut dire durable, l'inverse non.
-    // La lecture rend le verrou avant le relevé.
+    // Then a write sent but never answered: the power jumps.
+    sujet.send("eval hl.config({ general = { border_size = 7 } })");
+    sujet.cut();
+    // The base is sound, and its border is one of the two written: the
+    // guarantee is one-way — validated means durable, the other way round
+    // no. The reading hands the lock back before being brought up.
     let en_base = {
-        let base = Base::ouvrir(&base_chemin(&dossier)).unwrap();
-        assert_eq!(base.controler().unwrap(), Vec::<String>::new());
-        let lignes = base.lignes().unwrap();
+        let base = Base::open(&database_path(&dossier)).unwrap();
+        assert_eq!(base.check().unwrap(), Vec::<String>::new());
+        let lignes = base.rows().unwrap();
         let en_base = lignes
             .iter()
             .find(|(cle, _)| cle == "fenetres.bordure")
@@ -227,78 +231,79 @@ fn une_ecriture_interrompue_ne_abime_rien() {
         );
         en_base
     };
-    // Au relevé, le compositeur et la base disent la même chose.
-    sujet.relever();
-    let dit = sujet.demander("getoption general:border_size");
+    // When brought up, the compositor and the base say the same thing.
+    sujet.start();
+    let dit = sujet.request("getoption general:border_size");
     assert!(
         dit.starts_with(&format!("int: {en_base}")),
         "{dit} contre la base {en_base}"
     );
 }
 
-/// La configuration en Lua reste la source de ce qu'elle écrit : un
-/// rechargement reprend la main, la base reprendra au prochain démarrage.
+/// The configuration in Lua stays the source of what it wrote: a reload
+/// takes over, the base will take back at the next startup.
 #[test]
-fn le_rechargement_reprend_la_main() {
-    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
-    let mut sujet = Sujet::ouvrir(dossier.clone());
-    // Un outil écrit 12, validé et en base.
+fn reloading_takes_over() {
+    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::open(dossier.clone());
+    // A tool writes 12, validated and in the base.
     assert_eq!(
-        sujet.demander("eval hl.config({ general = { border_size = 12 } })"),
+        sujet.request("eval hl.config({ general = { border_size = 12 } })"),
         "ok"
     );
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 12"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
-    // La configuration est réécrite puis rechargée : le fichier reprend la main.
+    // The configuration is rewritten then reloaded: the file takes over.
     std::fs::write(
         dossier.join("kinesis.lua"),
         "hl.config({ general = { border_size = 3 } })\n",
     )
     .unwrap();
-    assert_eq!(sujet.demander("reload"), "ok");
+    assert_eq!(sujet.request("reload"), "ok");
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 3"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
-    // Au démarrage suivant, la base reprend ce qu'elle retient : 12.
-    sujet.couper();
-    sujet.relever();
+    // At the next startup, the base takes back what it keeps: 12.
+    sujet.cut();
+    sujet.start();
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 12"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
 }
 
-/// Tout changement s'annule : la dernière écriture d'un outil reprend
-/// l'ancienne valeur, le compositeur la rejoue, et l'historique raconte qui
-/// a écrit quoi.
+/// Every change can be undone: the last write of a tool takes back the old
+/// value, the compositor plays it again, and the history tells who wrote
+/// what.
 #[test]
-fn tout_changement_s_annule() {
-    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
-    let mut sujet = Sujet::ouvrir(dossier.clone());
-    // Deux écritures validées, l'une d'un client, l'autre du compositeur
-    // lui-même (une fonction de la configuration).
+fn every_change_can_be_undone() {
+    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::open(dossier.clone());
+    // Two validated writes, one from a client, the other from the
+    // compositor itself (a function of the configuration).
     assert_eq!(
-        sujet.demander("eval hl.config({ general = { border_size = 19 } })"),
+        sujet.request("eval hl.config({ general = { border_size = 19 } })"),
         "ok"
     );
     assert_eq!(
-        sujet.demander("eval hl.config({ general = { border_size = 18 } })"),
+        sujet.request("eval hl.config({ general = { border_size = 18 } })"),
         "ok"
     );
-    // L'annulation rend 19, puis une seconde rend 1 : plus rien à annuler.
-    let reponse = kinesis_ipc::demander(
+    // The undo returns 19, then a second one returns 1: nothing left to
+    // undo.
+    let reponse = kinesis_ipc::request(
         &dossier.join("kinesis-wayland-1.sock"),
         &kinesis_ipc::Demande::Annuler,
     )
@@ -306,16 +311,16 @@ fn tout_changement_s_annule() {
     let Reponse::Erreur(dit) = reponse else {
         panic!("annulation sans texte : {reponse:?}");
     };
-    // La réponse nomme ce qu'elle a annulé ; la valeur, elle, se relit.
+    // The answer names what it undid; the value itself is read again.
     assert!(dit.contains("fenetres.bordure"), "{dit}");
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 19"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
-    let reponse = kinesis_ipc::demander(
+    let reponse = kinesis_ipc::request(
         &dossier.join("kinesis-wayland-1.sock"),
         &kinesis_ipc::Demande::Annuler,
     )
@@ -326,13 +331,13 @@ fn tout_changement_s_annule() {
     assert!(dit.contains("fenetres.bordure"), "{dit}");
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 1"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
-    // Plus rien : l'annulation dit qu'elle n'a plus rien.
-    let reponse = kinesis_ipc::demander(
+    // Nothing left: the undo says it has nothing anymore.
+    let reponse = kinesis_ipc::request(
         &dossier.join("kinesis-wayland-1.sock"),
         &kinesis_ipc::Demande::Annuler,
     )
@@ -341,59 +346,60 @@ fn tout_changement_s_annule() {
         panic!("annulation sans texte : {reponse:?}");
     };
     assert!(dit.contains("rien"), "{dit}");
-    // La base n'a plus d'historique, et elle reste saine.
-    sujet.couper();
-    let base = Base::ouvrir(&base_chemin(&dossier)).unwrap();
-    assert_eq!(base.dernier_lot().unwrap(), None);
-    assert_eq!(base.controler().unwrap(), Vec::<String>::new());
+    // The base has no history anymore, and it stays sound.
+    sujet.cut();
+    let base = Base::open(&database_path(&dossier)).unwrap();
+    assert_eq!(base.latest_batch().unwrap(), None);
+    assert_eq!(base.check().unwrap(), Vec::<String>::new());
 }
 
-/// L'historique retient qui a écrit, quand, et de quoi vers quoi.
+/// The history keeps who wrote, when, and from what to what.
 #[test]
-fn l_historique_raconte() {
-    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
-    let mut sujet = Sujet::ouvrir(dossier.clone());
+fn the_history_tells() {
+    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::open(dossier.clone());
     let qui = std::process::id() as i64;
     assert_eq!(
-        sujet.demander("eval hl.config({ general = { border_size = 19 } })"),
+        sujet.request("eval hl.config({ general = { border_size = 19 } })"),
         "ok"
     );
-    sujet.couper();
-    let base = Base::ouvrir(&base_chemin(&dossier)).unwrap();
-    let Some(lot) = base.dernier_lot().unwrap() else {
+    sujet.cut();
+    let base = Base::open(&database_path(&dossier)).unwrap();
+    let Some(lot) = base.latest_batch().unwrap() else {
         panic!("pas de lot en historique");
     };
-    let lignes = base.lignes_du_lot(lot).unwrap();
+    let lignes = base.batch_rows(lot).unwrap();
     let (cle, ancienne, nouvelle) = lignes[0].clone();
     assert_eq!(cle, "fenetres.bordure");
     assert_eq!(ancienne.as_deref(), Some("1"));
     assert_eq!(nouvelle, "19");
-    // Le lot écrit dans la même seconde que le test : l'instant est d'aujourd'hui.
+    // The batch is written in the same second as the test: the instant is
+    // from today.
     let _ = qui;
     drop(base);
     drop(sujet);
 }
 
-/// La base s'exporte en texte et se reprend : l'aller-retour est identique
-/// octet pour octet.
+/// The base exports itself as text and takes it back: the round trip is
+/// identical byte for byte.
 #[test]
-fn le_texte_se_reprend_octet_pour_octet() {
-    let dossier = dossier("hl.config({ general = { border_size = 1 } })\n");
-    let mut sujet = Sujet::ouvrir(dossier.clone());
-    // Deux réglages écrits par des outils.
+fn the_text_is_taken_back_byte_for_byte() {
+    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
+    let mut sujet = Sujet::open(dossier.clone());
+    // Two settings written by tools.
     assert_eq!(
-        sujet.demander("eval hl.config({ general = { border_size = 12 } })"),
+        sujet.request("eval hl.config({ general = { border_size = 12 } })"),
         "ok"
     );
-    // Le nom d'Hyprland pour clavier.options est input.kb_options.
+    // Hyprland's name for clavier.options is input.kb_options.
     assert_eq!(
-        sujet.demander("eval hl.config({ input = { kb_options = \"ctrl:nocaps\" } })"),
+        sujet.request("eval hl.config({ input = { kb_options = \"ctrl:nocaps\" } })"),
         "ok"
     );
-    // L'export passe par l'IPC, dans un fichier du dossier.
+    // The export goes through the IPC, into a file of the folder.
     let export = dossier.join("export.txt");
     assert_eq!(
-        kinesis_ipc::demander(
+        kinesis_ipc::request(
             &dossier.join("kinesis-wayland-1.sock"),
             &kinesis_ipc::Demande::Exporter(export.clone()),
         )
@@ -407,36 +413,36 @@ fn le_texte_se_reprend_octet_pour_octet() {
         "{texte}"
     );
 
-    // Une base toute neuve reprend le même texte : même contenu, mêmes octets.
-    sujet.couper();
-    let neuve = base_chemin(&dossier);
+    // A brand new base takes back the same text: same content, same bytes.
+    sujet.cut();
+    let neuve = database_path(&dossier);
     std::fs::remove_file(&neuve).unwrap();
-    let base = Base::ouvrir(&neuve).unwrap();
-    base.de_texte(&texte).unwrap();
+    let base = Base::open(&neuve).unwrap();
+    base.from_text(&texte).unwrap();
     assert_eq!(
-        base.en_texte().unwrap(),
+        base.to_text().unwrap(),
         texte,
         "l'aller-retour a changé les octets"
     );
-    // Idempotent : repris chez lui, le texte ne bouge pas.
-    base.de_texte(&texte).unwrap();
-    assert_eq!(base.en_texte().unwrap(), texte);
+    // Idempotent: taken back at its own place, the text does not move.
+    base.from_text(&texte).unwrap();
+    assert_eq!(base.to_text().unwrap(), texte);
     drop(base);
 
-    // Le compositeur qui reprend la base importée lit les deux réglages.
-    sujet.relever();
+    // The compositor that takes back the imported base reads both settings.
+    sujet.start();
     assert!(
         sujet
-            .demander("getoption general:border_size")
+            .request("getoption general:border_size")
             .starts_with("int: 12"),
         "{}",
-        sujet.demander("getoption general:border_size")
+        sujet.request("getoption general:border_size")
     );
     assert!(
         sujet
-            .demander("getoption input:kb_options")
+            .request("getoption input:kb_options")
             .contains("ctrl:nocaps"),
         "{}",
-        sujet.demander("getoption input:kb_options")
+        sujet.request("getoption input:kb_options")
     );
 }

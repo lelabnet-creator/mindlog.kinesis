@@ -1,4 +1,4 @@
-//! `cargo xtask <commande>` : l'outillage de Kinesis.
+//! `cargo xtask <commande>`: the Kinesis tooling.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -22,7 +22,7 @@ usage : cargo xtask <commande>
                                       --rapport : montre les écarts sans échouer";
 
 fn main() -> ExitCode {
-    match commande() {
+    match run_command() {
         Ok(code) => code,
         Err(erreur) => {
             eprintln!("xtask : {erreur:#}");
@@ -31,7 +31,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn commande() -> Result<ExitCode> {
+/// Reads the command line and dispatches to the matching subcommand.
+fn run_command() -> Result<ExitCode> {
     let mut arguments = std::env::args().skip(1);
     let nom = arguments.next().unwrap_or_default();
     let reste: Vec<String> = arguments.collect();
@@ -45,7 +46,7 @@ fn commande() -> Result<ExitCode> {
                     _ => options.programmes.push(argument),
                 }
             }
-            bac::ouvrir(&options)?;
+            bac::open(&options)?;
             Ok(ExitCode::SUCCESS)
         }
         "msg" => {
@@ -60,11 +61,11 @@ fn commande() -> Result<ExitCode> {
             let scenario = reste.first().map_or("tuiles", String::as_str);
             let pause = reste.get(1).map_or(Ok(700), |ms| ms.parse())?;
             let pause = Duration::from_millis(pause);
-            comparaison::comparer(&bac::racine(), scenario, pause)?;
+            comparaison::compare(&bac::workspace_root(), scenario, pause)?;
             Ok(ExitCode::SUCCESS)
         }
         "vm" => {
-            vm::ouvrir(&bac::racine(), &reste)?;
+            vm::open(&bac::workspace_root(), &reste)?;
             Ok(ExitCode::SUCCESS)
         }
         "session" => {

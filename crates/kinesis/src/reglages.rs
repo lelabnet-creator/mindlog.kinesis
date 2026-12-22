@@ -1,4 +1,4 @@
-//! Les réglages de Kinesis, et `kinesis.config` qui les change.
+//! The settings of Kinesis, and `kinesis.config` that changes them.
 
 use std::num::NonZeroU16;
 
@@ -20,7 +20,7 @@ pub struct Reglages {
     pub souris: Souris,
 }
 
-/// La disposition du clavier. Vide, un champ laisse le choix à XKB.
+/// The keymap. Empty, a field leaves the choice to XKB.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clavier {
@@ -29,7 +29,7 @@ pub struct Clavier {
     pub modele: String,
     pub options: String,
     pub regles: String,
-    /// Répétitions par seconde d'une touche tenue, et le temps avant la première.
+    /// Repetitions per second of a held key, and the time before the first.
     pub cadence: u16,
     pub delai: u16,
     pub verr_num: bool,
@@ -38,14 +38,14 @@ pub struct Clavier {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Souris {
-    /// La fenêtre survolée devient active.
+    /// The hovered window becomes active.
     pub suivre: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mouvement {
-    #[serde(deserialize_with = "positif")]
+    #[serde(deserialize_with = "positive")]
     pub raideur: f64,
     pub elan: f64,
 }
@@ -53,10 +53,10 @@ pub struct Mouvement {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Espace {
-    #[serde(deserialize_with = "positif")]
+    #[serde(deserialize_with = "positive")]
     pub ecart: f64,
-    /// La taille d'un écran virtuel, en pixels logiques : celle du moniteur
-    /// principal. À défaut, celle de la vue.
+    /// The size of a virtual screen, in logical pixels: the one of the main
+    /// monitor. Failing that, the one of the view.
     pub case: Option<(NonZeroU16, NonZeroU16)>,
 }
 
@@ -71,7 +71,7 @@ pub struct Fenetres {
     pub inactive: Couleur,
 }
 
-/// Le nom d'un rangement, comme dans la configuration d'Hyprland.
+/// The name of a layout, like in the configuration of Hyprland.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rangement {
@@ -80,7 +80,7 @@ pub enum Rangement {
 }
 
 impl Reglages {
-    pub fn regles(&self) -> Regles {
+    pub fn rules(&self) -> Regles {
         let fenetres = &self.fenetres;
         Regles {
             rangement: match fenetres.rangement {
@@ -108,7 +108,7 @@ pub struct Fond {
     pub parallaxe: f32,
 }
 
-/// Une couleur `#rrggbb`, en composantes de 0 à 1.
+/// A color `#rrggbb`, in components from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Couleur(pub [f32; 3]);
@@ -132,9 +132,9 @@ impl TryFrom<String> for Couleur {
     }
 }
 
-/// Un ressort sans raideur n'arrive jamais ; un écart négatif superpose les
-/// écrans.
-fn positif<'de, D: Deserializer<'de>>(source: D) -> Result<f64, D::Error> {
+/// A spring without stiffness never arrives; a negative gap superimposes the
+/// screens.
+fn positive<'de, D: Deserializer<'de>>(source: D) -> Result<f64, D::Error> {
     let valeur = f64::deserialize(source)?;
     if valeur.is_finite() && valeur > 0.0 {
         Ok(valeur)
@@ -143,15 +143,16 @@ fn positif<'de, D: Deserializer<'de>>(source: D) -> Result<f64, D::Error> {
     }
 }
 
-// Les réglages d'origine. `kinesis.lua`, à la racine du dépôt, les reprend tous.
+// The original settings. `kinesis.lua`, at the root of the repository, takes
+// them all up.
 impl Default for Reglages {
     fn default() -> Self {
         Self {
             mouvement: Mouvement::default(),
             espace: Espace::default(),
             fenetres: Fenetres::default(),
-            // Sans cela, changer le sens d'un partage à la main n'aurait pas
-            // d'effet.
+            // Without this, changing the side of a share by hand would have no
+            // effect.
             dwindle: ReglesDwindle {
                 garder_sens: true,
                 ..ReglesDwindle::default()
@@ -204,8 +205,8 @@ impl Default for Fenetres {
             bordure: 2,
             entre: 5,
             autour: 20,
-            active: Couleur::octets(0x73, 0xed, 0xc2),
-            inactive: Couleur::octets(0x2a, 0x31, 0x34),
+            active: Couleur::rgb(0x73, 0xed, 0xc2),
+            inactive: Couleur::rgb(0x2a, 0x31, 0x34),
         }
     }
 }
@@ -213,11 +214,11 @@ impl Default for Fenetres {
 impl Default for Fond {
     fn default() -> Self {
         Self {
-            haut: Couleur::octets(0x10, 0x12, 0x14),
-            bas: Couleur::octets(0x0a, 0x0c, 0x0e),
-            points_lointains: Couleur::octets(0x0e, 0x12, 0x14),
-            points_proches: Couleur::octets(0x18, 0x1c, 0x1f),
-            contour: Couleur::octets(0x73, 0xed, 0xc2),
+            haut: Couleur::rgb(0x10, 0x12, 0x14),
+            bas: Couleur::rgb(0x0a, 0x0c, 0x0e),
+            points_lointains: Couleur::rgb(0x0e, 0x12, 0x14),
+            points_proches: Couleur::rgb(0x18, 0x1c, 0x1f),
+            contour: Couleur::rgb(0x73, 0xed, 0xc2),
             force_contour: 0.30,
             parallaxe: 0.45,
         }
@@ -225,47 +226,48 @@ impl Default for Fond {
 }
 
 impl Couleur {
-    fn octets(r: u8, g: u8, b: u8) -> Self {
+    fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self([r, g, b].map(|c| f32::from(c) / 255.0))
     }
 }
 
 impl Reglages {
-    /// `kinesis.config(table)`. Tout passe, ou rien ne change.
-    pub fn appliquer(&mut self, table: &Valeur) -> Result<(), String> {
+    /// `kinesis.config(table)`. Everything goes through, or nothing changes.
+    pub fn apply(&mut self, table: &Valeur) -> Result<(), String> {
         let mut voulus = Vec::new();
         let tout = serde_json::to_value(&*self).map_err(|erreur| erreur.to_string())?;
-        feuilles(&Json::try_from(table)?, &tout, "", &mut voulus)?;
-        self.poser(voulus)
+        leaves(&Json::try_from(table)?, &tout, "", &mut voulus)?;
+        self.set(voulus)
     }
 
-    /// Change ces réglages, nommés par leur chemin. Tous, ou aucun.
-    pub fn poser(&mut self, voulus: Vec<(String, Json)>) -> Result<(), String> {
+    /// Changes these settings, named by their path. All, or none.
+    pub fn set(&mut self, voulus: Vec<(String, Json)>) -> Result<(), String> {
         let mut tout = serde_json::to_value(&*self).map_err(|erreur| erreur.to_string())?;
         let mut resultat = self.clone();
         for (chemin, valeur) in voulus {
-            if let Some(place) = tout.pointer_mut(&pointeur(&chemin)) {
+            if let Some(place) = tout.pointer_mut(&json_pointer(&chemin)) {
                 *place = valeur.clone();
             }
-            // Un à la fois : l'erreur dit ainsi lequel.
-            resultat = serde_json::from_value(tout.clone())
-                .map_err(|erreur| format!("{chemin} : {}", redire(&erreur.to_string(), &valeur)))?;
+            // One at a time: the error says so which one.
+            resultat = serde_json::from_value(tout.clone()).map_err(|erreur| {
+                format!("{chemin} : {}", reword_error(&erreur.to_string(), &valeur))
+            })?;
         }
         *self = resultat;
         Ok(())
     }
 
     /// `kinesis.get_config("fond.haut")`.
-    pub fn lire(&self, chemin: &str) -> Result<Valeur, String> {
+    pub fn read(&self, chemin: &str) -> Result<Valeur, String> {
         let tout = serde_json::to_value(self).map_err(|erreur| erreur.to_string())?;
-        tout.pointer(&pointeur(chemin))
+        tout.pointer(&json_pointer(chemin))
             .map(|valeur| valeur.clone().into())
             .ok_or_else(|| format!("réglage inconnu : {chemin}"))
     }
 }
 
-/// Les refus de `serde` sont en anglais et parlent de types Rust.
-fn redire(erreur: &str, valeur: &Json) -> String {
+/// The refusals of `serde` are in English and speak of Rust types.
+fn reword_error(erreur: &str, valeur: &Json) -> String {
     let Some((_, attendu)) = erreur.split_once(", expected ") else {
         return erreur.to_owned();
     };
@@ -283,12 +285,12 @@ fn redire(erreur: &str, valeur: &Json) -> String {
     format!("{valeur} ne convient pas, il faut {attendu}")
 }
 
-fn pointeur(chemin: &str) -> String {
+fn json_pointer(chemin: &str) -> String {
     format!("/{}", chemin.replace('.', "/"))
 }
 
-/// Ce que `voulu` change dans `connu`, réglage par réglage.
-fn feuilles(
+/// What `voulu` changes in `connu`, setting by setting.
+fn leaves(
     voulu: &Json,
     connu: &Json,
     prefixe: &str,
@@ -318,7 +320,7 @@ fn feuilles(
                 noms.join(", ")
             )
         })?;
-        feuilles(valeur, connu, &chemin, trouvees)?;
+        leaves(valeur, connu, &chemin, trouvees)?;
     }
     Ok(())
 }
@@ -327,27 +329,27 @@ fn feuilles(
 mod tests {
     use super::*;
 
-    fn table(json: Json) -> Valeur {
+    fn to_valeur(json: Json) -> Valeur {
         json.into()
     }
 
     #[test]
     fn un_reglage_ne_change_que_lui() {
         let mut reglages = Reglages::default();
-        let voulus = table(serde_json::json!({
+        let voulus = to_valeur(serde_json::json!({
             "fond": { "haut": "#ff0080" },
             "mouvement": { "raideur": 9 },
             "espace": { "case": [1920, 1080] },
         }));
-        reglages.appliquer(&voulus).unwrap();
+        reglages.apply(&voulus).unwrap();
         assert_eq!(reglages.fond.haut.0[..2], [1.0, 0.0]);
         assert_eq!(reglages.mouvement.raideur, 9.0);
         assert_eq!(
-            reglages.lire("espace.case").unwrap(),
-            table(serde_json::json!([1920, 1080]))
+            reglages.read("espace.case").unwrap(),
+            to_valeur(serde_json::json!([1920, 1080]))
         );
         assert_eq!(reglages.fond.bas, Reglages::default().fond.bas);
-        assert_eq!(reglages.lire("fond.haut").unwrap(), "#ff0080".into());
+        assert_eq!(reglages.read("fond.haut").unwrap(), "#ff0080".into());
     }
 
     #[test]
@@ -388,15 +390,15 @@ mod tests {
             ),
         ] {
             let mut reglages = Reglages::default();
-            let voulus = table(serde_json::from_str(json).unwrap());
-            let erreur = reglages.appliquer(&voulus).unwrap_err();
+            let voulus = to_valeur(serde_json::from_str(json).unwrap());
+            let erreur = reglages.apply(&voulus).unwrap_err();
             assert!(erreur.starts_with(attendu), "{erreur}");
             assert_eq!(reglages, Reglages::default());
         }
         assert!(Couleur::try_from("#12345é".to_owned()).is_err());
     }
 
-    /// Le fichier de types suit les réglages : mêmes groupes, mêmes noms.
+    /// The types file follows the settings: same groups, same names.
     #[test]
     fn les_types_decrivent_chaque_reglage() {
         let types = include_str!("../../../types/kinesis.meta.lua");

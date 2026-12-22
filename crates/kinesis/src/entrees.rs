@@ -1,4 +1,4 @@
-//! Le clavier et la souris : les raccourcis de Kinesis, puis les clients.
+//! The keyboard and the mouse: the shortcuts of Kinesis, then the clients.
 
 use std::time::{Duration, Instant};
 
@@ -15,43 +15,43 @@ use crate::hl::{Action, Cible, Prise};
 use crate::raccourcis::{self, Cran, Frappe, Modificateurs, Touche};
 use crate::reglages::Clavier;
 
-/// Le code evdev du bouton gauche.
+/// The evdev code of the left button.
 pub const BOUTON_GAUCHE: u32 = 0x110;
 
-/// Sous ce délai, la molette ne rejoue pas de raccourci : celui d'Hyprland.
+/// Below this delay, the wheel does not replay a shortcut: Hyprland's rule.
 const ENTRE_DEUX_CRANS: Duration = Duration::from_millis(300);
 
-/// La console que demande Ctrl + Alt + F1 à F12. Aucune configuration ne prend
-/// ces touches : c'est la sortie de secours.
-fn console(symbole: Keysym, modificateurs: Modificateurs) -> Option<u32> {
+/// The console asked for by Ctrl + Alt + F1 to F12. No configuration takes
+/// these keys: it is the emergency exit.
+fn console_number(symbole: Keysym, modificateurs: Modificateurs) -> Option<u32> {
     let numero = symbole.raw().wrapping_sub(Keysym::F1.raw());
-    (numero < 12 && modificateurs.menent_a_une_console()).then_some(numero + 1)
+    (numero < 12 && modificateurs.lead_to_console()).then_some(numero + 1)
 }
 
 impl Kinesis {
-    /// Joue un raccourci comme s'il venait du clavier.
-    pub fn jouer(&mut self, touches: &[u32]) {
+    /// Plays a shortcut as if it came from the keyboard.
+    pub fn play_keys(&mut self, touches: &[u32]) {
         let temps = InputTime::now();
-        // XKB numérote les touches à partir de 8.
+        // XKB numbers keys from 8 up.
         let code = |touche: &u32| Keycode::new(touche.saturating_add(8));
         for touche in touches {
-            self.frapper(code(touche), KeyState::Pressed, temps);
+            self.press_key(code(touche), KeyState::Pressed, temps);
         }
         for touche in touches.iter().rev() {
-            self.frapper(code(touche), KeyState::Released, temps);
+            self.press_key(code(touche), KeyState::Released, temps);
         }
     }
 
-    /// Une touche bouge.
-    pub fn frapper(&mut self, code: Keycode, etat: KeyState, temps: InputTime) {
-        self.activite();
+    /// A key moves.
+    pub fn press_key(&mut self, code: Keycode, etat: KeyState, temps: InputTime) {
+        self.note_activity();
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
-        self.cesser_de_repeter();
-        // Avant cette touche : Super ne fait pas partie de ses propres
-        // modificateurs quand on l'enfonce.
-        let modificateurs = self.modificateurs();
+        self.stop_repeat();
+        // Before this key: Super is not part of its own modifiers when it is
+        // pressed.
+        let modificateurs = self.read_modifiers();
         let symbole = clavier.with_xkb_state(self, |xkb| {
             let xkb = xkb.xkb().lock().ok()?;
             let symboles = xkb.raw_syms_for_key_in_layout(code, Layout(0));
@@ -59,9 +59,9 @@ impl Kinesis {
         });
         let symbole = symbole.unwrap_or_default();
         let enfoncee = etat == KeyState::Pressed;
-        let avalee = if let Some(numero) = console(symbole, modificateurs) {
+        let avalee = if let Some(numero) = console_number(symbole, modificateurs) {
             if enfoncee && let Some(acces) = &self.acces {
-                acces.changer_de_console(numero);
+                acces.switch_console(numero);
             }
             true
         } else {
@@ -69,14 +69,13 @@ impl Kinesis {
                 code: code.raw(),
                 symbole,
             };
-            self.declencher(code.raw(), touche, enfoncee, modificateurs)
+            self.trigger(code.raw(), touche, enfoncee, modificateurs)
         };
-        self.transmettre(code, etat, temps, avalee);
+        self.forward_key(code, etat, temps, avalee);
     }
 
-    /// Le clavier suit cette touche ; le client aussi, si elle n'est pas
-    /// avalée.
-    fn transmettre(&mut self, code: Keycode, etat: KeyState, temps: InputTime, avalee: bool) {
+    /// The keyboard follows this key; the client too, if it is not swallowed.
+    fn forward_key(&mut self, code: Keycode, etat: KeyState, temps: InputTime, avalee: bool) {
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
@@ -90,9 +89,9 @@ impl Kinesis {
         });
     }
 
-    /// Joue les raccourcis d'une touche ou d'un bouton, et dit s'il faut le
-    /// cacher au client. `cle` l'identifie jusqu'à son relâchement.
-    fn declencher(
+    /// Plays the shortcuts of a key or a button, and says whether to hide it
+    /// from the client. `cle` identifies it until its release.
+    fn trigger(
         &mut self,
         cle: u32,
         touche: Touche,
@@ -100,7 +99,7 @@ impl Kinesis {
         modificateurs: Modificateurs,
     ) -> bool {
         let avant = self.tenues.remove(&cle);
-        // Un relâchement se cherche comme on cherchait à l'appui.
+        // A release is looked up the way the press was.
         let (modificateurs, sous_mode) = match &avant {
             Some(tenue) if !enfoncee => (tenue.modificateurs, tenue.sous_mode.clone()),
             _ => (modificateurs, self.sous_mode.clone()),
@@ -111,15 +110,16 @@ impl Kinesis {
             modificateurs,
             sous_mode: &sous_mode,
             masquees: &self.masquees,
-            accompagnee: self.tenues.values().any(|t| t.touche.est_ordinaire()),
+            accompagnee: self.tenues.values().any(|t| t.touche.is_ordinary()),
         };
         let raccourcis = &self.configuration.raccourcis;
-        let (numeros, retenue) = raccourcis::repondre(raccourcis, &frappe);
-        // Une touche fait souvent taire les raccourcis de celles déjà tenues :
-        // lâcher Entrée après Super + Entrée + A ne joue rien de plus.
+        let (numeros, retenue) = raccourcis::respond(raccourcis, &frappe);
+        // A key often silences the shortcuts of those already held: releasing
+        // Enter after Super + Enter + A plays nothing more.
         let mut tenues: Vec<_> = self.tenues.values().map(|tenue| tenue.touche).collect();
         tenues.push(touche);
-        let muettes = !enfoncee || retenue || raccourcis::fait_taire(raccourcis, &frappe, &tenues);
+        let muettes =
+            !enfoncee || retenue || raccourcis::mutes_held_keys(raccourcis, &frappe, &tenues);
         if enfoncee {
             let tenue = Tenue {
                 touche,
@@ -129,9 +129,9 @@ impl Kinesis {
             };
             self.tenues.insert(cle, tenue);
         }
-        self.jouer_les_raccourcis(&numeros, touche, enfoncee);
-        // Un relâchement suit le sort de l'appui : le client voit les deux, ou
-        // aucun.
+        self.run_shortcuts(&numeros, touche, enfoncee);
+        // A release follows the fate of the press: the client sees both, or
+        // none.
         let avalee = match avant {
             Some(tenue) if !enfoncee => tenue.avalee,
             _ => retenue,
@@ -145,10 +145,11 @@ impl Kinesis {
         avalee
     }
 
-    fn jouer_les_raccourcis(&mut self, numeros: &[u64], touche: Touche, enfoncee: bool) {
+    fn run_shortcuts(&mut self, numeros: &[u64], touche: Touche, enfoncee: bool) {
         let mut repetees = Vec::new();
         for numero in numeros {
-            // Le précédent a pu retirer celui-ci, ou relire la configuration.
+            // The previous one may have removed this one, or re-read the
+            // configuration.
             let mut raccourcis = self.configuration.raccourcis.iter();
             let Some(raccourci) = raccourcis.find(|r| r.numero == *numero) else {
                 continue;
@@ -157,28 +158,28 @@ impl Kinesis {
             if raccourci.options.repete && enfoncee {
                 repetees.push(action.clone());
             }
-            // Certains sous-modes ne servent qu'une fois. Un raccourci qui vaut
-            // partout n'en fait pas sortir si on n'y était pas.
+            // Some sub-modes serve only once. A shortcut that holds everywhere
+            // does not leave one if we were not in it.
             let sous_modes = &self.configuration.sous_modes;
             let retour = Some(&raccourci.sous_mode).filter(|nom| **nom == self.sous_mode);
             let retour = retour.and_then(|nom| sous_modes.get(nom)).cloned();
             let retour = retour.flatten();
             match (&action, touche) {
                 (Action::Prendre(prise), Touche::Bouton(bouton)) if enfoncee => {
-                    self.prendre(*prise, bouton);
+                    self.grab(*prise, bouton);
                 }
-                _ => self.agir(&action),
+                _ => self.perform(&action),
             }
             if let Some(retour) = retour {
-                // Défini en même temps que celui qu'on quitte.
-                let _ = self.changer_de_sous_mode(&retour);
+                // Defined at the same time as the one being left.
+                let _ = self.switch_submode(&retour);
             }
         }
-        self.repeter(repetees);
+        self.start_repeat(repetees);
     }
 
-    /// Recommence ces actions tant qu'aucune touche ne bouge.
-    fn repeter(&mut self, actions: Vec<Action>) {
+    /// Repeats these actions as long as no key moves.
+    fn start_repeat(&mut self, actions: Vec<Action>) {
         let clavier = &self.configuration.reglages.clavier;
         if actions.is_empty() || clavier.cadence == 0 {
             return;
@@ -188,23 +189,23 @@ impl Kinesis {
         let source = Timer::from_duration(attente);
         let jeton = self.boucle.insert_source(source, move |_, (), kinesis| {
             for action in &actions {
-                kinesis.agir(action);
+                kinesis.perform(action);
             }
             TimeoutAction::ToDuration(periode)
         });
-        self.cesser_de_repeter();
+        self.stop_repeat();
         self.repetition = jeton.ok();
     }
 
-    pub fn cesser_de_repeter(&mut self) {
+    pub fn stop_repeat(&mut self) {
         if let Some(jeton) = self.repetition.take() {
             self.boucle.remove(jeton);
         }
     }
 
-    /// Donne au clavier la disposition des réglages. Si elle est fausse, il
-    /// garde la sienne.
-    pub fn regler_le_clavier(&mut self, avant: &Clavier) {
+    /// Gives the keyboard the keymap of the settings. If it is wrong, it keeps
+    /// its own.
+    pub fn set_keyboard(&mut self, avant: &Clavier) {
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
@@ -231,7 +232,7 @@ impl Kinesis {
             };
             if clavier.set_xkb_config(self, configuration).is_err() {
                 let nom = [voulu.disposition, voulu.variante].join(" ");
-                self.annoncer(Some(format!("disposition de clavier inconnue : {nom}")));
+                self.announce_fault(Some(format!("disposition de clavier inconnue : {nom}")));
             }
         }
         if voulu.verr_num && !avant.verr_num {
@@ -241,40 +242,40 @@ impl Kinesis {
         }
     }
 
-    fn modificateurs(&self) -> Modificateurs {
+    fn read_modifiers(&self) -> Modificateurs {
         let clavier = self.siege.get_keyboard();
         clavier.map_or_else(Modificateurs::default, |clavier| {
             Modificateurs::from(&clavier.modifier_state())
         })
     }
 
-    /// Lâche toutes les touches : le clavier est parti ailleurs.
-    pub fn lacher(&mut self) {
+    /// Releases every key: the keyboard went elsewhere.
+    pub fn release_all(&mut self) {
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
-        self.cesser_de_repeter();
+        self.stop_repeat();
         self.masquees.clear();
         let tenues = std::mem::take(&mut self.tenues);
-        // Personne n'a relâché ces touches : aucun raccourci ne part.
+        // Nobody released these keys: no shortcut leaves.
         for touche in clavier.pressed_keys() {
             let avalee = tenues.get(&touche.raw()).is_some_and(|tenue| tenue.avalee);
-            self.transmettre(touche, KeyState::Released, InputTime::now(), avalee);
+            self.forward_key(touche, KeyState::Released, InputTime::now(), avalee);
         }
     }
 
-    /// La souris va à cette position de la vue.
-    pub fn souris(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
+    /// The mouse goes to this position of the view.
+    pub fn move_pointer(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
         let bougee = self.souris.replace(sur_vue) != Some(sur_vue);
         if bougee {
-            self.activite();
+            self.note_activity();
         }
         if let Some(glisse) = &mut self.glisse {
             let maintenant = Instant::now();
             let dt = (maintenant - glisse.instant).as_secs_f64().max(0.001);
             let (dx, dy) = (glisse.souris.x - sur_vue.x, glisse.souris.y - sur_vue.y);
-            // Une pause efface la vitesse d'avant : 25 ms suffisent à en perdre
-            // les deux tiers.
+            // A pause erases the speed of before: 25 ms are enough to lose two
+            // thirds of it.
             let reste = (-dt / 0.025).exp();
             let lisser = |avant: f64, delta: f64| avant * reste + delta / dt * (1.0 - reste);
             glisse.vitesse = (lisser(glisse.vitesse.0, dx), lisser(glisse.vitesse.1, dy));
@@ -283,29 +284,29 @@ impl Kinesis {
             let [x, y] = &mut self.camera;
             x.poser(x.position + dx, 0.0);
             y.poser(y.position + dy, 0.0);
-            self.redessiner();
+            self.redraw();
             return;
         }
         if self.prise.is_some() {
-            self.tirer(sur_vue);
+            self.drag(sur_vue);
             return;
         }
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
-        let position = sur_vue + self.vue();
-        let vise = self.viser(position);
+        let position = sur_vue + self.view();
+        let vise = self.pick_at(position);
         if self.configuration.reglages.souris.suivre
             && bougee
             && !pointeur.is_grabbed()
             && let Some(crate::fenetres::Viser::Fenetre(dessous)) = &vise
             && self.monde.active() != Some(dessous.numero)
             && self
-                .par_numero(dessous.numero)
+                .by_number(dessous.numero)
                 .is_none_or(|f| !f.jugement.sans_survol && !f.jugement.sans_clavier)
         {
-            self.monde.survoler(dessous.numero);
-            self.arranger();
+            self.monde.focus_hovered(dessous.numero);
+            self.arrange();
         }
         let dessous = match vise {
             Some(crate::fenetres::Viser::Couche(surface, loc)) => Some((surface, loc)),
@@ -321,16 +322,16 @@ impl Kinesis {
         pointeur.frame(self);
     }
 
-    /// La scène a bougé sous une souris immobile : elle touche autre chose.
-    pub fn recaler_la_souris(&mut self) {
+    /// The scene moved under a still mouse: it touches something else.
+    pub fn refresh_pointer_focus(&mut self) {
         let (Some(pointeur), Some(souris)) = (self.siege.get_pointer(), self.souris) else {
             return;
         };
         if self.glisse.is_some() || self.prise.is_some() || pointeur.is_grabbed() {
             return;
         }
-        let position = souris + self.vue();
-        let dessous = match self.viser(position) {
+        let position = souris + self.view();
+        let dessous = match self.pick_at(position) {
             Some(crate::fenetres::Viser::Couche(surface, _)) => Some(surface),
             Some(crate::fenetres::Viser::Fenetre(dessous)) => {
                 dessous.surface.map(|(surface, _)| surface)
@@ -338,51 +339,51 @@ impl Kinesis {
             None => None,
         };
         if pointeur.current_location() != position || pointeur.current_focus() != dessous {
-            self.souris(souris, InputTime::now());
+            self.move_pointer(souris, InputTime::now());
         }
     }
 
-    /// Un bouton de la souris bouge.
-    pub fn bouton(&mut self, bouton: u32, etat: ButtonState, temps: InputTime) {
-        self.activite();
+    /// A button of the mouse moves.
+    pub fn button(&mut self, bouton: u32, etat: ButtonState, temps: InputTime) {
+        self.note_activity();
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
         let enfonce = etat == ButtonState::Pressed;
-        let modificateurs = self.modificateurs();
+        let modificateurs = self.read_modifiers();
         if enfonce && self.a_tuer {
-            // `hyprctl kill` : ce clic désigne un programme à arrêter. Hors
-            // d'une fenêtre, il y renonce.
+            // `hyprctl kill`: this click designates a program to stop.
+            // Outside a window, it gives up.
             self.a_tuer = false;
-            if let Some(dessous) = self.dessous(pointeur.current_location()) {
-                self.agir(&Action::Signaler(Cible::Numero(dessous.numero.0), 9));
+            if let Some(dessous) = self.beneath(pointeur.current_location()) {
+                self.perform(&Action::Signaler(Cible::Numero(dessous.numero.0), 9));
             }
             return;
         }
-        let avale = self.declencher(bouton, Touche::Bouton(bouton), enfonce, modificateurs);
+        let avale = self.trigger(bouton, Touche::Bouton(bouton), enfonce, modificateurs);
         if !enfonce {
-            self.lacher_la_prise(bouton);
+            self.release_grab(bouton);
         }
         if avale {
             return;
         }
         if enfonce
             && !pointeur.is_grabbed()
-            && let Some(vise) = self.viser(pointeur.current_location())
+            && let Some(vise) = self.pick_at(pointeur.current_location())
         {
             match vise {
                 crate::fenetres::Viser::Fenetre(dessous) => {
-                    // Un clic sur une fenêtre est une activation délibérée :
-                    // une couche qui tenait le clavier le rend.
+                    // A click on a window is a deliberate activation: a layer
+                    // that held the keyboard gives it back.
                     self.clavier_de_couche = None;
-                    self.monde.activer(dessous.numero);
-                    self.arranger();
+                    self.monde.focus(dessous.numero);
+                    self.arrange();
                 }
-                // Une couche interactive (panneau ouvert, assistant) prend le
-                // clavier quand on la clique, et le garde : un réarrangement
-                // ne doit pas le lui reprendre. Un fond muet ne l'a pas.
+                // An interactive layer (open panel, assistant) takes the
+                // keyboard when clicked, and keeps it: a rearrangement must
+                // not take it back from it. A mute background does not have it.
                 crate::fenetres::Viser::Couche(surface, _) => {
-                    if self.couche_veut_le_clavier(&surface)
+                    if self.layer_wants_keyboard(&surface)
                         && let Some(clavier) = self.siege.get_keyboard()
                         && !clavier.is_grabbed()
                     {
@@ -402,9 +403,9 @@ impl Kinesis {
         pointeur.frame(self);
     }
 
-    /// La molette ou le pavé tactile fait défiler.
-    pub fn molette(&mut self, trame: AxisFrame) {
-        self.activite();
+    /// The wheel or the touchpad scrolls.
+    pub fn wheel(&mut self, trame: AxisFrame) {
+        self.note_activity();
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
@@ -416,7 +417,7 @@ impl Kinesis {
             _ => None,
         };
         if let Some(cran) = cran {
-            let modificateurs = self.modificateurs();
+            let modificateurs = self.read_modifiers();
             let touche = Touche::Molette(cran);
             let frappe = Frappe {
                 touche,
@@ -426,11 +427,11 @@ impl Kinesis {
                 masquees: &[],
                 accompagnee: false,
             };
-            let (numeros, avalee) = raccourcis::repondre(&self.configuration.raccourcis, &frappe);
+            let (numeros, avalee) = raccourcis::respond(&self.configuration.raccourcis, &frappe);
             let recente = self.molette.is_some_and(|m| m.elapsed() < ENTRE_DEUX_CRANS);
             if !numeros.is_empty() && !recente {
                 self.molette = Some(Instant::now());
-                self.jouer_les_raccourcis(&numeros, touche, false);
+                self.run_shortcuts(&numeros, touche, false);
             }
             if avalee {
                 return;
@@ -440,13 +441,13 @@ impl Kinesis {
         pointeur.frame(self);
     }
 
-    /// Prend la vue, ou la fenêtre sous la souris.
-    fn prendre(&mut self, sorte: Prise, bouton: u32) {
+    /// Takes the view, or the window under the mouse.
+    fn grab(&mut self, sorte: Prise, bouton: u32) {
         let pointeur = self.siege.get_pointer();
         if pointeur.is_some_and(|pointeur| pointeur.is_grabbed()) {
             return;
         }
-        let souris = self.souris_ou_milieu();
+        let souris = self.mouse_or_center();
         if sorte == Prise::Vue {
             self.glisse = Some(Glisse {
                 bouton,
@@ -456,20 +457,20 @@ impl Kinesis {
             });
             return;
         }
-        let point = souris + self.vue();
-        let Some(dessous) = self.dessous(point) else {
+        let point = souris + self.view();
+        let Some(dessous) = self.beneath(point) else {
             return;
         };
-        self.monde.activer(dessous.numero);
-        self.arranger();
-        let Some(place) = self.active().and_then(|suivie| suivie.place) else {
+        self.monde.focus(dessous.numero);
+        self.arrange();
+        let Some(place) = self.active_window().and_then(|suivie| suivie.place) else {
             return;
         };
         if matches!(place.etat, Etat::Pleine(_)) {
             return;
         }
         let milieu = place.boite.to_f64().loc + place.boite.size.to_f64().downscale(2.0).to_point();
-        self.imposer_la_taille();
+        self.impose_size();
         self.prise = Some(FenetrePrise {
             numero: dessous.numero,
             bouton,
@@ -483,68 +484,67 @@ impl Kinesis {
         });
     }
 
-    /// La souris a bougé, une fenêtre en main.
-    fn tirer(&mut self, souris: Point<f64, Logical>) {
+    /// The mouse moved, a window in hand.
+    fn drag(&mut self, souris: Point<f64, Logical>) {
         let Some(mut prise) = self.prise.take() else {
             return;
         };
-        // Fermée, ou laissée pour une autre : il n'y a plus rien à tirer.
+        // Closed, or left for another: there is nothing left to drag.
         if self.monde.active() != Some(prise.numero) {
             return;
         }
         let delta = souris - prise.souris;
         if prise.sorte == Prise::Coin {
-            self.monde
-                .redimensionner((delta.x, delta.y), Some(prise.coin));
+            self.monde.resize((delta.x, delta.y), Some(prise.coin));
         } else {
-            let place = self.active().and_then(|suivie| suivie.place);
+            let place = self.active_window().and_then(|suivie| suivie.place);
             if place.is_some_and(|place| place.etat == Etat::Rangee) {
-                self.detacher(prise.souris);
+                self.detach_tile(prise.souris);
             }
-            self.monde.pousser((delta.x, delta.y));
+            self.monde.push((delta.x, delta.y));
         }
         prise.souris = souris;
         self.prise = Some(prise);
-        self.arranger();
+        self.arrange();
     }
 
-    /// Une tuile qu'on emporte se met à flotter, sous la souris.
-    fn detacher(&mut self, souris: Point<f64, Logical>) {
+    /// A tile carried away starts floating, under the mouse.
+    fn detach_tile(&mut self, souris: Point<f64, Logical>) {
         let boite = |kinesis: &Self| {
-            let place = kinesis.active().and_then(|suivie| suivie.place)?;
+            let place = kinesis.active_window().and_then(|suivie| suivie.place)?;
             Some(place.boite.to_f64())
         };
         let Some(avant) = boite(self) else {
             return;
         };
-        let point = souris + self.vue();
+        let point = souris + self.view();
         self.monde
-            .flotter((avant.size.w, avant.size.h), self.souris_dans_l_ecran());
-        self.arranger();
+            .toggle_float((avant.size.w, avant.size.h), self.mouse_on_screen());
+        self.arrange();
         let Some(apres) = boite(self) else {
             return;
         };
-        // La souris garde sa place dans la fenêtre, en proportion.
+        // The mouse keeps its place in the window, in proportion.
         let part = |p: f64, debut: f64, longueur: f64| (p - debut) / longueur.max(1.0);
         let x = point.x - part(point.x, avant.loc.x, avant.size.w) * apres.size.w;
         let y = point.y - part(point.y, avant.loc.y, avant.size.h) * apres.size.h;
-        self.monde.pousser((x - apres.loc.x, y - apres.loc.y));
+        self.monde.push((x - apres.loc.x, y - apres.loc.y));
     }
 
-    fn lacher_la_prise(&mut self, bouton: u32) {
+    fn release_grab(&mut self, bouton: u32) {
         if let Some(glisse) = self.glisse.take_if(|glisse| glisse.bouton == bouton) {
-            // Souris arrêtée avant de relâcher : plus d'élan à transmettre.
+            // Mouse stopped before releasing: no momentum to hand over.
             let arretee = glisse.instant.elapsed().as_millis() > 80;
-            self.relacher(if arretee { (0.0, 0.0) } else { glisse.vitesse });
+            self.release_view(if arretee { (0.0, 0.0) } else { glisse.vitesse });
         }
         if let Some(prise) = self.prise.take_if(|prise| prise.bouton == bouton) {
-            let place = self.active().and_then(|suivie| suivie.place);
+            let place = self.active_window().and_then(|suivie| suivie.place);
             let encore = self.monde.active() == Some(prise.numero);
             if encore && prise.rangee && place.is_some_and(|place| place.etat == Etat::Flottante) {
-                let souris = self.souris_dans_l_ecran();
-                self.monde.flotter((0.0, 0.0), souris);
+                let souris = self.mouse_on_screen();
+                self.monde.toggle_float((0.0, 0.0), souris);
             }
-            self.arranger();
+            self.arrange();
         }
     }
 }

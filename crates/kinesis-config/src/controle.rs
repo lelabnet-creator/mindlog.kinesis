@@ -1,24 +1,24 @@
-//! Le verdict d'Hyprland 0.57.2 sur chaque appel de `hl.*`.
+//! Hyprland 0.57.2's verdict on each `hl.*` call.
 //!
-//! Une faute n'arrête pas la configuration, sauf quand Lua lui-même refuse
-//! l'appel : Hyprland continue, et rend souvent rien à la place d'un objet.
+//! A fault does not stop the configuration, except when Lua itself refuses the
+//! call: Hyprland carries on, and often returns nothing in place of an object.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
-use crate::formes::{Forme, logique, nombre, rangs, texte};
+use crate::formes::{Forme, boolean, is_color, items, number, text};
 use crate::{Appel, Valeur};
 
-/// Chaque réglage et sa forme.
+/// Each setting and its shape.
 const CLES: &str = include_str!("cles.txt");
-/// Chaque champ des règles, des écrans et des périphériques.
+/// Each field of the rules, the monitors and the devices.
 const CHAMPS: &str = include_str!("champs.txt");
-/// Chaque action : combien d'arguments, et ce qu'est le premier. Un `?` permet
-/// de l'omettre, un `!` rend un champ obligatoire.
+/// Each action: how many arguments, and what the first one is. A `?` allows
+/// leaving it out, a `!` makes a field mandatory.
 const ACTIONS: &str = include_str!("actions.txt");
 const EVENEMENTS: &str = include_str!("evenements.txt");
 
-/// Ce qu'une fenêtre peut avoir à vérifier pour qu'une règle s'applique.
+/// What a window may have to match for a rule to apply.
 const CRITERES: &str = "class title initial_class initial_title float tag xwayland fullscreen pin \
     focus group modal fullscreen_state_client fullscreen_state_internal workspace content xdg_tag \
     namespace";
@@ -29,60 +29,60 @@ const ANIMATIONS: &str = "global windows windowsIn windowsOut windowsMove layers
     workspacesIn workspacesOut specialWorkspace specialWorkspaceIn specialWorkspaceOut zoomFactor \
     monitorAdded";
 
-/// Un texte qui n'en est pas un ne compte pas.
+/// A text that is not one does not count.
 const SENS: &str = "mot left,right,up,down,l,r,u,d,t,b";
 
-/// Les réglages et leur forme, à plat.
-pub fn reglages() -> impl Iterator<Item = (&'static str, &'static str)> {
+/// The settings and their shape, flat.
+pub fn settings() -> impl Iterator<Item = (&'static str, &'static str)> {
     CLES.lines().filter_map(|ligne| ligne.split_once(' '))
 }
 
-/// Vrai si `hl.config` accepte ce réglage.
-pub fn cle_connue(cle: &str) -> bool {
+/// True if `hl.config` accepts this setting.
+pub fn is_known_key(cle: &str) -> bool {
     REGLAGES.contains_key(cle)
 }
 
 type Formes = LazyLock<HashMap<&'static str, &'static str>>;
-static REGLAGES: Formes = LazyLock::new(|| reglages().collect());
+static REGLAGES: Formes = LazyLock::new(|| settings().collect());
 static DES_CHAMPS: Formes = LazyLock::new(|| {
     let lignes = CHAMPS.lines();
     lignes.filter_map(|ligne| ligne.split_once(' ')).collect()
 });
 
-/// Les événements que `hl.on` accepte.
-pub fn evenements() -> impl Iterator<Item = &'static str> {
+/// The events `hl.on` accepts.
+pub fn events() -> impl Iterator<Item = &'static str> {
     EVENEMENTS.lines()
 }
 
-/// Les réglages d'un `hl.config`, à plat : `general.col.active_border`…
-pub fn cles(table: &Valeur) -> Vec<(String, &Valeur)> {
-    fn descendre<'a>(valeur: &'a Valeur, chemin: &str, trouvees: &mut Vec<(String, &'a Valeur)>) {
+/// The settings of an `hl.config`, flat: `general.col.active_border`…
+pub fn flat_keys(table: &Valeur) -> Vec<(String, &Valeur)> {
+    fn descend<'a>(valeur: &'a Valeur, chemin: &str, trouvees: &mut Vec<(String, &'a Valeur)>) {
         match valeur {
-            Valeur::Table(paires) if !cle_connue(chemin) => {
+            Valeur::Table(paires) if !is_known_key(chemin) => {
                 for (nom, contenu) in paires {
-                    // Ce qui n'a pas de nom est ignoré.
+                    // What has no name is ignored.
                     let Valeur::Texte(nom) = nom else { continue };
                     let chemin = match chemin {
                         "" => nom.clone(),
                         _ => format!("{chemin}.{nom}"),
                     };
-                    descendre(contenu, &chemin, trouvees);
+                    descend(contenu, &chemin, trouvees);
                 }
             }
             _ => trouvees.push((chemin.to_owned(), valeur)),
         }
     }
     let mut trouvees = Vec::new();
-    descendre(table, "", &mut trouvees);
+    descend(table, "", &mut trouvees);
     trouvees
 }
 
-pub(crate) fn forme_du_reglage(cle: &str) -> Option<&'static str> {
+pub(crate) fn setting_shape(cle: &str) -> Option<&'static str> {
     REGLAGES.get(cle).copied()
 }
 
-/// La valeur que prend ce réglage, écrite comme on l'attend.
-pub fn lire_un_reglage(cle: &str, valeur: &Valeur) -> Result<Valeur, String> {
+/// The value this setting takes, written the way it is expected.
+pub fn read_setting(cle: &str, valeur: &Valeur) -> Result<Valeur, String> {
     let Some(forme) = REGLAGES.get(cle) else {
         return if cle == "autogenerated" {
             Ok(Valeur::Rien)
@@ -90,21 +90,21 @@ pub fn lire_un_reglage(cle: &str, valeur: &Valeur) -> Result<Valeur, String> {
             Err(format!("réglage inconnu : {cle}"))
         };
     };
-    let forme = Forme::lire(forme);
-    match forme.verifier(valeur) {
-        Ok(()) => Ok(forme.normaliser(valeur).unwrap_or(Valeur::Rien)),
+    let forme = Forme::parse(forme);
+    match forme.check(valeur) {
+        Ok(()) => Ok(forme.normalize(valeur).unwrap_or(Valeur::Rien)),
         Err(erreur) => Err(format!("{cle} : {erreur}")),
     }
 }
 
-/// La forme d'un champ de règle, d'écran ou de périphérique.
-fn forme_du_champ(nom: &str, champ: &str) -> Option<&'static str> {
+/// The shape of a field of a rule, a monitor or a device.
+fn field_shape(nom: &str, champ: &str) -> Option<&'static str> {
     DES_CHAMPS.get(format!("{nom}.{champ}").as_str()).copied()
 }
 
-/// Combien d'arguments prend une action, si l'on peut les omettre, et la forme
-/// du premier.
-fn decrire(nom: &str) -> Option<(usize, bool, &'static str)> {
+/// How many arguments an action takes, whether they may be left out, and the
+/// shape of the first one.
+fn action_info(nom: &str) -> Option<(usize, bool, &'static str)> {
     ACTIONS.lines().find_map(|ligne| {
         let (connue, reste) = ligne.split_once(' ')?;
         let (nombre, forme) = reste.split_once(' ').unwrap_or((reste, ""));
@@ -113,18 +113,20 @@ fn decrire(nom: &str) -> Option<(usize, bool, &'static str)> {
     })
 }
 
-/// Les champs d'une forme de table : leur nom, s'ils sont obligatoires, et leur
-/// forme.
-fn champs_decrits(forme: &'static str) -> impl Iterator<Item = (&'static str, bool, &'static str)> {
+/// The fields of a table shape: their name, whether they are mandatory, and
+/// their shape.
+fn described_fields(
+    forme: &'static str,
+) -> impl Iterator<Item = (&'static str, bool, &'static str)> {
     forme.split("; ").filter_map(|champ| {
         let (nom, forme) = champ.split_once(' ')?;
         Some((nom.trim_end_matches('!'), nom.ends_with('!'), forme))
     })
 }
 
-/// Écrit chaque valeur admise comme on l'attend, et retire ce qu'Hyprland
-/// ignore. À faire après [`Controle::verifier`].
-pub fn normaliser(appel: &Appel) -> Appel {
+/// Writes each accepted value the way it is expected, and drops what Hyprland
+/// ignores. To run after [`Controle::check`].
+pub fn normalize(appel: &Appel) -> Appel {
     let ranger = |table: &mut Valeur, forme: &dyn Fn(&str) -> Option<&'static str>| {
         let Valeur::Table(paires) = table else { return };
         paires.retain_mut(|(nom, valeur)| {
@@ -132,14 +134,14 @@ pub fn normaliser(appel: &Appel) -> Appel {
                 return false;
             };
             let Some(forme) = forme(nom) else { return true };
-            let normale = Forme::lire(forme).normaliser(valeur);
+            let normale = Forme::parse(forme).normalize(valeur);
             normale.map(|normale| *valeur = normale).is_some()
         });
     };
     let mut appel = appel.clone();
     for argument in &mut appel.arguments {
         if let Valeur::Appel(action) = argument {
-            **action = normaliser(action);
+            **action = normalize(action);
         }
     }
     let nom = appel.nom.as_str();
@@ -149,26 +151,26 @@ pub fn normaliser(appel: &Appel) -> Appel {
     };
     match nom {
         "hl.window_rule" | "hl.layer_rule" | "hl.workspace_rule" | "hl.monitor" | "hl.device" => {
-            ranger(argument, &|champ| forme_du_champ(nom, champ));
+            ranger(argument, &|champ| field_shape(nom, champ));
             if let Valeur::Table(paires) = argument {
-                let criteres = |nom: &Valeur| nom.texte() == Some("match");
+                let criteres = |nom: &Valeur| nom.as_text() == Some("match");
                 paires.retain(|(nom, v)| !criteres(nom) || matches!(v, Valeur::Table(_)));
                 for (_, valeur) in paires.iter_mut().filter(|(nom, _)| criteres(nom)) {
                     ranger(valeur, &|_| None);
                 }
             }
         }
-        "hl.exec_cmd" => ranger(argument, &|champ| forme_du_champ("hl.window_rule", champ)),
+        "hl.exec_cmd" => ranger(argument, &|champ| field_shape("hl.window_rule", champ)),
         _ if nom.starts_with("hl.dsp.") => {
-            let forme = decrire(nom).map_or("", |(_, _, forme)| forme);
+            let forme = action_info(nom).map_or("", |(_, _, forme)| forme);
             if let Valeur::Table(_) = argument {
                 let forme = |champ: &str| {
-                    let mut connus = champs_decrits(forme);
+                    let mut connus = described_fields(forme);
                     connus.find(|(nom, ..)| *nom == champ).map(|(.., f)| f)
                 };
                 ranger(argument, &forme);
             } else if matches!(forme, "texte" | "reel")
-                && let Some(normale) = Forme::lire(forme).normaliser(argument)
+                && let Some(normale) = Forme::parse(forme).normalize(argument)
             {
                 *argument = normale;
             }
@@ -178,13 +180,13 @@ pub fn normaliser(appel: &Appel) -> Appel {
     appel
 }
 
-/// Pourquoi Hyprland refuse un appel.
+/// Why Hyprland refuses a call.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Faute {
     pub messages: Vec<String>,
-    /// Lua refuse l'appel : la configuration s'arrête là.
+    /// Lua refuses the call: the configuration stops there.
     pub arret: bool,
-    /// L'appel rend quand même son objet.
+    /// The call still returns its object.
     pub objet: bool,
 }
 
@@ -199,11 +201,11 @@ impl From<String> for Faute {
 
 type Verdict = Result<(), Faute>;
 
-fn faute(message: impl Into<String>) -> Verdict {
+fn fault(message: impl Into<String>) -> Verdict {
     Err(message.into().into())
 }
 
-fn arret(message: impl Into<String>) -> Verdict {
+fn halt(message: impl Into<String>) -> Verdict {
     Err(Faute {
         messages: vec![message.into()],
         arret: true,
@@ -218,7 +220,7 @@ struct Geste {
     sens: &'static str,
 }
 
-/// Ce que les appels passés permettent aux suivants.
+/// What the calls made so far allow the following ones.
 #[derive(Debug, Clone)]
 pub struct Controle {
     courbes: HashSet<String>,
@@ -238,62 +240,62 @@ impl Default for Controle {
     }
 }
 
-/// La forme d'un champ, obligatoire ou non.
-fn verifier_un_champ(table: &Valeur, nom: &str, obligatoire: bool, forme: &str) -> Verdict {
-    match table.champ(nom) {
-        None if obligatoire => faute(format!("{nom} : il manque")),
+/// The shape of a field, mandatory or not.
+fn check_field(table: &Valeur, nom: &str, obligatoire: bool, forme: &str) -> Verdict {
+    match table.field(nom) {
+        None if obligatoire => fault(format!("{nom} : il manque")),
         None => Ok(()),
         Some(valeur) => {
-            let verdict = Forme::lire(forme).verifier(valeur);
+            let verdict = Forme::parse(forme).check(valeur);
             verdict.map_err(|erreur| format!("{nom} : {erreur}").into())
         }
     }
 }
 
-/// Vrai si le champ existe et compte comme vrai pour Lua.
-fn mis(table: &Valeur, nom: &str) -> bool {
+/// True if the field exists and counts as true for Lua.
+fn is_set(table: &Valeur, nom: &str) -> bool {
     table
-        .champ(nom)
+        .field(nom)
         .is_some_and(|valeur| *valeur != Valeur::Logique(false))
 }
 
-fn est_une_table(valeur: &Valeur) -> Verdict {
+fn ensure_table(valeur: &Valeur) -> Verdict {
     match valeur {
         Valeur::Table(_) => Ok(()),
-        _ => faute("une table est attendue"),
+        _ => fault("une table est attendue"),
     }
 }
 
-fn est_un_texte(valeur: &Valeur, rang: usize) -> Verdict {
-    match texte(valeur) {
+fn ensure_text(valeur: &Valeur, rang: usize) -> Verdict {
+    match text(valeur) {
         Some(_) => Ok(()),
-        None => faute(format!("argument {rang} : un texte est attendu")),
+        None => fault(format!("argument {rang} : un texte est attendu")),
     }
 }
 
-fn est_une_fonction(valeur: &Valeur, rang: usize) -> Verdict {
+fn ensure_function(valeur: &Valeur, rang: usize) -> Verdict {
     match valeur {
         Valeur::Fonction(_) => Ok(()),
-        _ => arret(format!("argument {rang} : une fonction est attendue")),
+        _ => halt(format!("argument {rang} : une fonction est attendue")),
     }
 }
 
-fn est_une_action(valeur: &Valeur) -> Verdict {
+fn ensure_action(valeur: &Valeur) -> Verdict {
     match valeur {
         Valeur::Fonction(_) => Ok(()),
         Valeur::Appel(appel) if appel.nom.contains(".dsp.") => Ok(()),
-        _ => faute("une action de hl.dsp ou une fonction est attendue"),
+        _ => fault("une action de hl.dsp ou une fonction est attendue"),
     }
 }
 
-/// Une cible : une fenêtre, un écran, un espace.
-fn est_une_cible(valeur: &Valeur) -> Verdict {
-    Ok(Forme::lire("cible").verifier(valeur)?)
+/// A target: a window, a monitor, a workspace.
+fn ensure_target(valeur: &Valeur) -> Verdict {
+    Ok(Forme::parse("cible").check(valeur)?)
 }
 
-/// Les champs d'une règle, d'un écran ou d'un périphérique : tous les refus,
-/// pas seulement le premier.
-fn champs(nom: &str, table: &Valeur, a_part: &[&str]) -> Vec<String> {
+/// The fields of a rule, a monitor or a device: all the refusals, not only the
+/// first one.
+fn check_fields(nom: &str, table: &Valeur, a_part: &[&str]) -> Vec<String> {
     let Valeur::Table(paires) = table else {
         return Vec::new();
     };
@@ -305,8 +307,8 @@ fn champs(nom: &str, table: &Valeur, a_part: &[&str]) -> Vec<String> {
         if a_part.contains(&champ.as_str()) {
             continue;
         }
-        let connu = forme_du_champ(nom, champ);
-        match connu.map(|forme| Forme::lire(forme).verifier(valeur)) {
+        let connu = field_shape(nom, champ);
+        match connu.map(|forme| Forme::parse(forme).check(valeur)) {
             Some(Ok(())) => {}
             Some(Err(erreur)) => refus.push(format!("{champ} : {erreur}")),
             None => refus.push(format!("champ inconnu : {champ}")),
@@ -315,15 +317,15 @@ fn champs(nom: &str, table: &Valeur, a_part: &[&str]) -> Vec<String> {
     refus
 }
 
-/// Les critères d'une règle.
-fn criteres(table: &Valeur) -> Vec<String> {
-    let Some(Valeur::Table(paires)) = table.champ("match") else {
+/// The criteria of a rule.
+fn check_criteria(table: &Valeur) -> Vec<String> {
+    let Some(Valeur::Table(paires)) = table.field("match") else {
         return Vec::new();
     };
     let mut refus = Vec::new();
     for (nom, valeur) in paires {
         let Valeur::Texte(nom) = nom else { continue };
-        if texte(valeur).is_none() && !matches!(valeur, Valeur::Logique(_)) {
+        if text(valeur).is_none() && !matches!(valeur, Valeur::Logique(_)) {
             refus.push(format!("match : {nom} : un texte est attendu"));
         } else if !CRITERES.split_whitespace().any(|connu| connu == nom) {
             refus.push(format!("match : critère inconnu : {nom}"));
@@ -332,7 +334,7 @@ fn criteres(table: &Valeur) -> Vec<String> {
     refus
 }
 
-fn sans_refus(messages: Vec<String>, objet: bool) -> Verdict {
+fn no_faults(messages: Vec<String>, objet: bool) -> Verdict {
     if messages.is_empty() {
         return Ok(());
     }
@@ -343,27 +345,27 @@ fn sans_refus(messages: Vec<String>, objet: bool) -> Verdict {
     })
 }
 
-/// Les actions dont un champ décide des autres.
-fn action_a_choix(nom: &str, table: &Valeur) -> Option<Verdict> {
+/// The actions where one field decides about the others.
+fn check_choice_action(nom: &str, table: &Valeur) -> Option<Verdict> {
     let sens = |champ: &str| {
-        let ecrit = table.champ(champ).filter(|v| texte(v).is_some());
-        ecrit.map(|_| verifier_un_champ(table, champ, false, SENS))
+        let ecrit = table.field(champ).filter(|v| text(v).is_some());
+        ecrit.map(|_| check_field(table, champ, false, SENS))
     };
-    let vise = |champ: &str| table.champ(champ).map(est_une_cible);
+    let vise = |champ: &str| table.field(champ).map(ensure_target);
     let fenetre = || vise("window").unwrap_or(Ok(()));
     let place = || {
-        let lue = |champ: &str| table.champ(champ).and_then(nombre).is_some();
+        let lue = |champ: &str| table.field(champ).and_then(number).is_some();
         (lue("x") && lue("y")).then(fenetre)
     };
-    let present = |champ: &str| table.champ(champ).map(|_| fenetre());
+    let present = |champ: &str| table.field(champ).map(|_| fenetre());
     let (verdict, choix) = match nom {
         "hl.dsp.focus" => (
             sens("direction")
                 .or_else(|| vise("monitor"))
                 .or_else(|| vise("workspace"))
                 .or_else(|| vise("window"))
-                .or_else(|| table.champ("urgent_or_last").map(|_| Ok(())))
-                .or_else(|| table.champ("last").map(|_| Ok(()))),
+                .or_else(|| table.field("urgent_or_last").map(|_| Ok(())))
+                .or_else(|| table.field("last").map(|_| Ok(()))),
             "direction, monitor, window, workspace, urgent_or_last, last",
         ),
         "hl.dsp.window.move" => (
@@ -388,24 +390,24 @@ fn action_a_choix(nom: &str, table: &Valeur) -> Option<Verdict> {
             "direction, target, next, prev",
         ),
         "hl.dsp.window.resize" => (
-            place().or_else(|| table.champ("keep_aspect_ratio").map(|_| Ok(()))),
+            place().or_else(|| table.field("keep_aspect_ratio").map(|_| Ok(()))),
             "x et y, keep_aspect_ratio",
         ),
         _ => return None,
     };
-    Some(verdict.unwrap_or_else(|| faute(format!("l'un de ces champs est attendu : {choix}"))))
+    Some(verdict.unwrap_or_else(|| fault(format!("l'un de ces champs est attendu : {choix}"))))
 }
 
-fn action(appel: &Appel) -> Verdict {
+fn check_action(appel: &Appel) -> Verdict {
     let a_choix = matches!(
         appel.nom.as_str(),
         "hl.dsp.focus" | "hl.dsp.window.move" | "hl.dsp.window.swap" | "hl.dsp.window.resize"
     );
-    let Some((nombre, facultatif, forme)) = decrire(&appel.nom) else {
+    let Some((nombre, facultatif, forme)) = action_info(&appel.nom) else {
         return Ok(());
     };
     if appel.arguments.len() > nombre {
-        return faute(format!(
+        return fault(format!(
             "au plus {nombre} argument, pas {}",
             appel.arguments.len()
         ));
@@ -415,16 +417,16 @@ fn action(appel: &Appel) -> Verdict {
         return Ok(());
     }
     if a_choix {
-        est_une_table(premier)?;
-        return action_a_choix(&appel.nom, premier).unwrap_or(Ok(()));
+        ensure_table(premier)?;
+        return check_choice_action(&appel.nom, premier).unwrap_or(Ok(()));
     }
     match forme {
         "" | "libre" => Ok(()),
-        "texte" | "reel" => Ok(Forme::lire(forme).verifier(premier)?),
+        "texte" | "reel" => Ok(Forme::parse(forme).check(premier)?),
         _ if facultatif && *premier == Valeur::Rien => Ok(()),
-        // `dpms("on")` passe, sans rien vouloir dire.
+        // `dpms("on")` passes, without meaning anything.
         _ if appel.nom == "hl.dsp.dpms" && !matches!(premier, Valeur::Table(_)) => Ok(()),
-        // Elles ignorent ce qui n'est pas une table.
+        // They ignore what is not a table.
         _ if facultatif
             && !matches!(premier, Valeur::Table(_))
             && appel.nom != "hl.dsp.group.lock" =>
@@ -432,9 +434,9 @@ fn action(appel: &Appel) -> Verdict {
             Ok(())
         }
         _ => {
-            est_une_table(premier)?;
-            for (nom, obligatoire, forme) in champs_decrits(forme) {
-                verifier_un_champ(premier, nom, obligatoire, forme)?;
+            ensure_table(premier)?;
+            for (nom, obligatoire, forme) in described_fields(forme) {
+                check_field(premier, nom, obligatoire, forme)?;
             }
             Ok(())
         }
@@ -442,114 +444,114 @@ fn action(appel: &Appel) -> Verdict {
 }
 
 impl Controle {
-    /// Ce qu'Hyprland dit de cet appel. Ce qui n'est pas de lui passe.
-    pub fn verifier(&mut self, appel: &Appel) -> Verdict {
+    /// What Hyprland says about this call. What is not its own goes through.
+    pub fn check(&mut self, appel: &Appel) -> Verdict {
         let rien = Valeur::Rien;
         let argument = |rang: usize| appel.arguments.get(rang).unwrap_or(&rien);
         let premier = argument(0);
         if appel.sur.is_some() {
-            return methode(&appel.nom, premier);
+            return check_method(&appel.nom, premier);
         }
         match appel.nom.as_str() {
-            nom if nom.starts_with("hl.dsp.") => action(appel),
+            nom if nom.starts_with("hl.dsp.") => check_action(appel),
             "hl.config" => {
-                est_une_table(premier)?;
-                let cles = cles(premier).into_iter();
-                let refus = cles.filter_map(|(cle, valeur)| lire_un_reglage(&cle, valeur).err());
-                sans_refus(refus.collect(), false)
+                ensure_table(premier)?;
+                let cles = flat_keys(premier).into_iter();
+                let refus = cles.filter_map(|(cle, valeur)| read_setting(&cle, valeur).err());
+                no_faults(refus.collect(), false)
             }
             "hl.window_rule" | "hl.layer_rule" => {
-                est_une_table(premier)?;
-                let mut refus = criteres(premier);
-                refus.extend(champs(&appel.nom, premier, &["match"]));
-                sans_refus(refus, true)
+                ensure_table(premier)?;
+                let mut refus = check_criteria(premier);
+                refus.extend(check_fields(&appel.nom, premier, &["match"]));
+                no_faults(refus, true)
             }
             "hl.workspace_rule" | "hl.monitor" | "hl.device" => {
-                est_une_table(premier)?;
+                ensure_table(premier)?;
                 let titre = match appel.nom.as_str() {
                     "hl.workspace_rule" => "workspace",
                     "hl.monitor" => "output",
                     _ => "name",
                 };
-                verifier_un_champ(premier, titre, true, "texte")?;
-                let refus = champs(&appel.nom, premier, &[titre]);
-                sans_refus(refus, titre == "workspace")
+                check_field(premier, titre, true, "texte")?;
+                let refus = check_fields(&appel.nom, premier, &[titre]);
+                no_faults(refus, titre == "workspace")
             }
             "hl.bind" => {
-                est_un_texte(premier, 1)?;
-                est_une_action(argument(1))?;
-                options(argument(2))
+                ensure_text(premier, 1)?;
+                ensure_action(argument(1))?;
+                check_options(argument(2))
             }
             "hl.unbind" | "hl.get_config" | "hl.plugin.load" | "hl.is_key_down"
-            | "hl.define_submap" => est_un_texte(premier, 1),
+            | "hl.define_submap" => ensure_text(premier, 1),
             "hl.env" => {
-                est_un_texte(premier, 1)?;
-                est_un_texte(argument(1), 2)
+                ensure_text(premier, 1)?;
+                ensure_text(argument(1), 2)
             }
             "hl.exec_cmd" => {
-                if texte(premier).is_none() {
-                    return arret("argument 1 : un texte est attendu");
+                if text(premier).is_none() {
+                    return halt("argument 1 : un texte est attendu");
                 }
                 match argument(1) {
                     Valeur::Rien => Ok(()),
                     regles => {
-                        est_une_table(regles)?;
-                        let mut refus = champs("hl.window_rule", regles, &[]);
-                        // Ceux-là sont à la règle, pas des effets.
+                        ensure_table(regles)?;
+                        let mut refus = check_fields("hl.window_rule", regles, &[]);
+                        // Those belong to the rule, they are not effects.
                         for nom in ["name", "enabled"] {
-                            if regles.champ(nom).is_some() {
+                            if regles.field(nom).is_some() {
                                 refus.push(format!("champ inconnu : {nom}"));
                             }
                         }
-                        sans_refus(refus, false)
+                        no_faults(refus, false)
                     }
                 }
             }
-            "hl.dispatch" => est_une_action(premier),
+            "hl.dispatch" => ensure_action(premier),
             "hl.on" => {
-                est_un_texte(premier, 1)?;
-                est_une_fonction(argument(1), 2)?;
-                let voulu = texte(premier).unwrap_or_default();
-                if evenements().any(|connu| connu == voulu) {
+                ensure_text(premier, 1)?;
+                ensure_function(argument(1), 2)?;
+                let voulu = text(premier).unwrap_or_default();
+                if events().any(|connu| connu == voulu) {
                     return Ok(());
                 }
-                faute(format!("événement inconnu : « {voulu} »"))
+                fault(format!("événement inconnu : « {voulu} »"))
             }
             "hl.timer" => {
-                est_une_fonction(premier, 1)?;
+                ensure_function(premier, 1)?;
                 if !matches!(argument(1), Valeur::Table(_)) {
-                    return arret("argument 2 : une table est attendue");
+                    return halt("argument 2 : une table est attendue");
                 }
-                match argument(1).champ("timeout").and_then(nombre) {
-                    None => faute("timeout : un nombre de millisecondes est attendu"),
-                    Some(delai) if delai < 1.0 => faute("timeout : il doit dépasser 0"),
-                    Some(_) => verifier_un_champ(argument(1), "type", true, "texte repeat,oneshot"),
+                match argument(1).field("timeout").and_then(number) {
+                    None => fault("timeout : un nombre de millisecondes est attendu"),
+                    Some(delai) if delai < 1.0 => fault("timeout : il doit dépasser 0"),
+                    Some(_) => check_field(argument(1), "type", true, "texte repeat,oneshot"),
                 }
             }
-            "hl.curve" => self.courbe(premier, argument(1)),
-            "hl.animation" => self.animation(premier),
-            "hl.gesture" => self.geste(premier),
-            "hl.permission" => permission(appel),
+            "hl.curve" => self.check_curve(premier, argument(1)),
+            "hl.animation" => self.check_animation(premier),
+            "hl.gesture" => self.check_gesture(premier),
+            "hl.permission" => check_permission(appel),
             "hl.layout.register" => {
-                est_un_texte(premier, 1)?;
+                ensure_text(premier, 1)?;
                 if !matches!(argument(1), Valeur::Table(_)) {
-                    return arret("argument 2 : une table est attendue");
+                    return halt("argument 2 : une table est attendue");
                 }
-                let nom = texte(premier).unwrap_or_default();
+                let nom = text(premier).unwrap_or_default();
                 let nom = nom.strip_prefix("lua:").unwrap_or(&nom);
                 if nom.is_empty() {
-                    return faute("le rangement n'a pas de nom");
+                    return fault("le rangement n'a pas de nom");
                 }
-                if !matches!(argument(1).champ("recalculate"), Some(Valeur::Fonction(_))) {
-                    return faute("recalculate : une fonction est attendue");
+                if !matches!(argument(1).field("recalculate"), Some(Valeur::Fonction(_))) {
+                    return fault("recalculate : une fonction est attendue");
                 }
                 if self.rangements.insert(nom.to_owned()) {
                     Ok(())
                 } else {
-                    faute(format!("le rangement {nom} existe déjà"))
+                    fault(format!("le rangement {nom} existe déjà"))
                 }
             }
-            "hl.notification.create" => notification(premier),
+            "hl.notification.create" => check_notification(premier),
             "hl.get_active_special_workspace"
             | "hl.get_active_workspace"
             | "hl.get_last_workspace"
@@ -571,102 +573,102 @@ impl Controle {
             | "hl.get_monitor"
             | "hl.get_window"
             | "hl.get_workspace"
-            | "hl.get_workspace_windows" => est_une_cible(premier),
+            | "hl.get_workspace_windows" => ensure_target(premier),
             "hl.get_layers" | "hl.get_windows" | "hl.get_monitors" => match premier {
                 Valeur::Rien => Ok(()),
-                filtres => est_une_table(filtres),
+                filtres => ensure_table(filtres),
             },
             "hl.get_monitor_at" => {
                 let (x, y) = match premier {
-                    Valeur::Table(_) => (premier.champ("x"), premier.champ("y")),
+                    Valeur::Table(_) => (premier.field("x"), premier.field("y")),
                     _ => (Some(premier), appel.arguments.get(1)),
                 };
-                if x.and_then(nombre).is_some() && y.and_then(nombre).is_some() {
+                if x.and_then(number).is_some() && y.and_then(number).is_some() {
                     return Ok(());
                 }
-                faute("deux nombres sont attendus : x et y")
+                fault("deux nombres sont attendus : x et y")
             }
-            "hl.clear_crashed_lockscreen" => faute("la session n'est pas verrouillée"),
+            "hl.clear_crashed_lockscreen" => fault("la session n'est pas verrouillée"),
             _ => Ok(()),
         }
     }
 
-    fn courbe(&mut self, nom: &Valeur, table: &Valeur) -> Verdict {
-        est_un_texte(nom, 1)?;
-        est_une_table(table)?;
-        verifier_un_champ(table, "type", true, "texte bezier,spring")?;
-        let nom = texte(nom).unwrap_or_default();
-        if table.champ("type").and_then(Valeur::texte) == Some("bezier") {
-            let points = table.champ("points").map(rangs).unwrap_or_default();
+    fn check_curve(&mut self, nom: &Valeur, table: &Valeur) -> Verdict {
+        ensure_text(nom, 1)?;
+        ensure_table(table)?;
+        check_field(table, "type", true, "texte bezier,spring")?;
+        let nom = text(nom).unwrap_or_default();
+        if table.field("type").and_then(Valeur::as_text) == Some("bezier") {
+            let points = table.field("points").map(items).unwrap_or_default();
             let bons = points.iter().all(|point| {
-                let point = rangs(point);
-                let borne = Forme::lire("nombre -1 2");
-                point.len() == 2 && point.iter().all(|vaut| borne.verifier(vaut).is_ok())
+                let point = items(point);
+                let borne = Forme::parse("nombre -1 2");
+                point.len() == 2 && point.iter().all(|vaut| borne.check(vaut).is_ok())
             });
             if points.len() != 2 || !bons {
-                return faute("points : deux points sont attendus, comme { {0, 0}, {1, 1} }");
+                return fault("points : deux points sont attendus, comme { {0, 0}, {1, 1} }");
             }
             self.courbes.insert(nom);
             return Ok(());
         }
         for champ in ["mass", "stiffness"] {
-            verifier_un_champ(table, champ, true, "reel 0.5 -")?;
+            check_field(table, champ, true, "reel 0.5 -")?;
         }
-        let frein = if table.champ("damping").is_some() {
+        let frein = if table.field("damping").is_some() {
             "damping"
         } else {
             "dampening"
         };
-        verifier_un_champ(table, frein, true, "reel 0.5 -")?;
+        check_field(table, frein, true, "reel 0.5 -")?;
         self.ressorts.insert(nom);
         Ok(())
     }
 
-    fn animation(&self, table: &Valeur) -> Verdict {
-        est_une_table(table)?;
-        verifier_un_champ(table, "leaf", true, "texte")?;
-        let cible = table.champ("leaf").and_then(texte).unwrap_or_default();
+    fn check_animation(&self, table: &Valeur) -> Verdict {
+        ensure_table(table)?;
+        check_field(table, "leaf", true, "texte")?;
+        let cible = table.field("leaf").and_then(text).unwrap_or_default();
         if !ANIMATIONS.split_whitespace().any(|connue| connue == cible) {
-            return faute(format!("leaf : animation inconnue « {cible} »"));
+            return fault(format!("leaf : animation inconnue « {cible} »"));
         }
-        verifier_un_champ(table, "enabled", true, "logique")?;
-        if table.champ("enabled").and_then(logique) == Some(false) {
+        check_field(table, "enabled", true, "logique")?;
+        if table.field("enabled").and_then(boolean) == Some(false) {
             return Ok(());
         }
-        verifier_un_champ(table, "speed", true, "nombre 0 100")?;
-        if table.champ("speed").and_then(nombre) == Some(0.0) {
-            return faute("speed : il doit dépasser 0");
+        check_field(table, "speed", true, "nombre 0 100")?;
+        if table.field("speed").and_then(number) == Some(0.0) {
+            return fault("speed : il doit dépasser 0");
         }
-        let (champ, connues) = match table.champ("bezier") {
+        let (champ, connues) = match table.field("bezier") {
             Some(_) => ("bezier", &self.courbes),
             None => ("spring", &self.ressorts),
         };
-        if table.champ(champ).is_none() {
-            return faute("bezier ou spring est attendu");
+        if table.field(champ).is_none() {
+            return fault("bezier ou spring est attendu");
         }
-        verifier_un_champ(table, champ, true, "texte")?;
-        let courbe = table.champ(champ).and_then(texte).unwrap_or_default();
+        check_field(table, champ, true, "texte")?;
+        let courbe = table.field(champ).and_then(text).unwrap_or_default();
         if !connues.contains(&courbe) {
-            return faute(format!("{champ} : courbe inconnue « {courbe} »"));
+            return fault(format!("{champ} : courbe inconnue « {courbe} »"));
         }
-        verifier_un_champ(table, "style", false, "texte")?;
-        let style = table.champ("style").and_then(texte).unwrap_or_default();
+        check_field(table, "style", false, "texte")?;
+        let style = table.field("style").and_then(text).unwrap_or_default();
         let admis = match cible.trim_end_matches(char::is_uppercase) {
             _ if style.is_empty() => return Ok(()),
             _ if cible.starts_with("windows") => "popin*,slide*,gnome,gnomed",
             _ if cible.starts_with("layers") => "popin*,slide*,fade",
             _ if cible.starts_with("workspaces") || cible.starts_with("special") => "slide*,fade",
             "borderangle" => "once,loop",
-            _ => return faute(format!("style : {cible} n'en a pas")),
+            _ => return fault(format!("style : {cible} n'en a pas")),
         };
-        verifier_un_champ(table, "style", true, &format!("texte {admis}"))
+        check_field(table, "style", true, &format!("texte {admis}"))
     }
 
-    fn geste(&mut self, table: &Valeur) -> Verdict {
-        est_une_table(table)?;
-        verifier_un_champ(table, "fingers", true, "entier 2 9")?;
-        verifier_un_champ(table, "direction", true, "texte")?;
-        let ecrit = table.champ("direction").and_then(texte).unwrap_or_default();
+    fn check_gesture(&mut self, table: &Valeur) -> Verdict {
+        ensure_table(table)?;
+        check_field(table, "fingers", true, "entier 2 9")?;
+        check_field(table, "direction", true, "texte")?;
+        let ecrit = table.field("direction").and_then(text).unwrap_or_default();
         let sens = match ecrit.to_lowercase().as_str() {
             "swipe" => "swipe",
             "horizontal" => "horizontal",
@@ -678,7 +680,7 @@ impl Controle {
             "pinch" => "pinch",
             "pinchin" => "pinchin",
             "pinchout" => "pinchout",
-            _ => return faute(format!("direction : « {ecrit} » n'est pas compris")),
+            _ => return fault(format!("direction : « {ecrit} » n'est pas compris")),
         };
         for (champ, forme) in [
             ("mods", "texte"),
@@ -688,42 +690,42 @@ impl Controle {
             ("workspace_name", "texte"),
             ("disable_inhibit", "logique"),
         ] {
-            verifier_un_champ(table, champ, false, forme)?;
+            check_field(table, champ, false, forme)?;
         }
-        let echelle = table.champ("scale").and_then(nombre).unwrap_or(1.0);
+        let echelle = table.field("scale").and_then(number).unwrap_or(1.0);
         if echelle.abs() < 0.1 {
-            return faute("scale : de 0.1 à 10, ou de -10 à -0.1");
+            return fault("scale : de 0.1 à 10, ou de -10 à -0.1");
         }
         let mut retirer = false;
-        match table.champ("action") {
-            None => return faute("action : elle manque"),
+        match table.field("action") {
+            None => return fault("action : elle manque"),
             Some(Valeur::Fonction(_)) => {}
             Some(fonctions @ Valeur::Table(_)) => {
                 let presentes =
-                    ["start", "update", "end", "finish"].map(|nom| fonctions.champ(nom));
+                    ["start", "update", "end", "finish"].map(|nom| fonctions.field(nom));
                 if presentes.iter().all(Option::is_none) {
-                    return faute("action : start, update, end ou finish est attendu");
+                    return fault("action : start, update, end ou finish est attendu");
                 }
                 let mut presentes = presentes.iter().flatten();
                 if !presentes.all(|valeur| matches!(valeur, Valeur::Fonction(_))) {
-                    return faute("action : des fonctions sont attendues");
+                    return fault("action : des fonctions sont attendues");
                 }
             }
             Some(_) => {
                 let admises = "texte workspace,resize,move,special,close,float,fullscreen,\
                     cursorZoom,cursor_zoom,scroll_move,unset";
-                verifier_un_champ(table, "action", true, admises)?;
-                retirer = table.champ("action").and_then(Valeur::texte) == Some("unset");
+                check_field(table, "action", true, admises)?;
+                retirer = table.field("action").and_then(Valeur::as_text) == Some("unset");
             }
         }
-        let doigts = match table.champ("fingers") {
+        let doigts = match table.field("fingers") {
             Some(Valeur::Entier(doigts)) => *doigts,
             _ => 0,
         };
-        let touches = table.champ("mods").and_then(texte).unwrap_or_default();
+        let touches = table.field("mods").and_then(text).unwrap_or_default();
         let geste = Geste {
             doigts,
-            touches: modificateurs(&touches),
+            touches: modifiers(&touches),
             sens,
         };
         if retirer {
@@ -732,7 +734,7 @@ impl Controle {
             return if self.gestes.len() < avant {
                 Ok(())
             } else {
-                faute("action : aucun geste à retirer")
+                fault("action : aucun geste à retirer")
             };
         }
         let axe = match sens {
@@ -748,15 +750,15 @@ impl Controle {
                     || (connu.sens == "swipe" && axe != "pinch"))
         });
         if cache {
-            return faute("un geste déclaré avant prend déjà celui-ci");
+            return fault("un geste déclaré avant prend déjà celui-ci");
         }
         self.gestes.push(geste);
         Ok(())
     }
 }
 
-/// Les modificateurs nommés, chacun sous un seul nom.
-fn modificateurs(ecrits: &str) -> BTreeSet<&'static str> {
+/// The named modifiers, each under a single name.
+fn modifiers(ecrits: &str) -> BTreeSet<&'static str> {
     let ecrits = ecrits.to_uppercase();
     [
         ("SHIFT", "SHIFT"),
@@ -779,90 +781,91 @@ fn modificateurs(ecrits: &str) -> BTreeSet<&'static str> {
     .collect()
 }
 
-/// Les options d'un raccourci : tout est permis, sauf de se contredire.
-fn options(table: &Valeur) -> Verdict {
+/// The options of a binding: everything is allowed, except contradicting
+/// oneself.
+fn check_options(table: &Valeur) -> Verdict {
     for champ in ["description", "desc"] {
-        verifier_un_champ(table, champ, false, "texte")?;
+        check_field(table, champ, false, "texte")?;
     }
-    let mis = |nom: &str| mis(table, nom);
+    let mis = |nom: &str| is_set(table, nom);
     if mis("mouse") && (mis("repeating") || mis("release") || mis("locked")) {
-        return faute("mouse ne va avec aucune autre option");
+        return fault("mouse ne va avec aucune autre option");
     }
     if mis("click") && mis("drag") {
-        return faute("click et drag s'excluent");
+        return fault("click et drag s'excluent");
     }
     if mis("repeating") && (mis("long_press") || mis("release")) {
-        return faute("repeating ne va ni avec long_press, ni avec release");
+        return fault("repeating ne va ni avec long_press, ni avec release");
     }
     Ok(())
 }
 
-fn permission(appel: &Appel) -> Verdict {
+fn check_permission(appel: &Appel) -> Verdict {
     let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
     let table = match (premier, &appel.arguments[..]) {
         (Valeur::Table(_), _) => premier.clone(),
-        (_, [binaire, quoi, mode, ..]) => Valeur::champs([
+        (_, [binaire, quoi, mode, ..]) => Valeur::from_fields([
             ("binary", binaire.clone()),
             ("type", quoi.clone()),
             ("mode", mode.clone()),
         ]),
-        _ => return faute("binary, type et mode sont attendus"),
+        _ => return fault("binary, type et mode sont attendus"),
     };
     let quoi = "texte screencopy,plugin,keyboard,cursorpos,input-capture";
-    verifier_un_champ(&table, "binary", true, "nomme")?;
-    verifier_un_champ(&table, "type", true, quoi)?;
-    verifier_un_champ(&table, "mode", true, "texte allow,deny,ask")
+    check_field(&table, "binary", true, "nomme")?;
+    check_field(&table, "type", true, quoi)?;
+    check_field(&table, "mode", true, "texte allow,deny,ask")
 }
 
-fn notification(table: &Valeur) -> Verdict {
-    est_une_table(table)?;
-    verifier_un_champ(table, "text", true, "texte")?;
+fn check_notification(table: &Valeur) -> Verdict {
+    ensure_table(table)?;
+    check_field(table, "text", true, "texte")?;
     let durees = ["duration", "timeout", "time"];
     let duree = durees
         .iter()
-        .find_map(|nom| table.champ(nom).and_then(nombre));
+        .find_map(|nom| table.field(nom).and_then(number));
     match duree {
-        None => return faute("duration : elle manque"),
-        Some(duree) if duree < 0.0 => return faute("duration : elle ne peut être négative"),
+        None => return fault("duration : elle manque"),
+        Some(duree) if duree < 0.0 => return fault("duration : elle ne peut être négative"),
         Some(_) => {}
     }
-    if let Some(icone) = table.champ("icon") {
-        let nommee = texte(icone).is_some_and(|nom| {
+    if let Some(icone) = table.field("icon") {
+        let nommee = text(icone).is_some_and(|nom| {
             let nom = nom.to_lowercase();
             "warning info hint error confused ok none"
                 .split(' ')
                 .any(|connue| connue == nom)
         });
-        if !nommee && !nombre(icone).is_some_and(|rang| (0.0..7.0).contains(&rang)) {
-            return faute("icon : icône inconnue");
+        if !nommee && !number(icone).is_some_and(|rang| (0.0..7.0).contains(&rang)) {
+            return fault("icon : icône inconnue");
         }
     }
-    if let Some(couleur) = table.champ("color") {
-        let nommee = texte(couleur).is_some_and(|couleur| crate::formes::couleur(&couleur));
-        if !nommee && nombre(couleur).is_none() {
-            return faute("color : une couleur est attendue");
+    if let Some(couleur) = table.field("color") {
+        let nommee = text(couleur).is_some_and(|couleur| is_color(&couleur));
+        if !nommee && number(couleur).is_none() {
+            return fault("color : une couleur est attendue");
         }
     }
     if table
-        .champ("font_size")
-        .and_then(nombre)
+        .field("font_size")
+        .and_then(number)
         .is_some_and(|taille| taille <= 0.0)
     {
-        return faute("font_size : elle doit dépasser 0");
+        return fault("font_size : elle doit dépasser 0");
     }
     Ok(())
 }
 
-/// Les méthodes des objets rendus.
-fn methode(nom: &str, premier: &Valeur) -> Verdict {
+/// The methods of the returned objects.
+fn check_method(nom: &str, premier: &Valeur) -> Verdict {
     match nom.split_once(':') {
         Some((_, "set_enabled")) if !matches!(premier, Valeur::Logique(_)) => {
-            arret("true ou false est attendu")
+            halt("true ou false est attendu")
         }
         Some(("hl.timer", "set_timeout")) => match premier {
             Valeur::Entier(1..) => Ok(()),
-            Valeur::Entier(_) | Valeur::Nombre(_) => faute("au moins 1 ms est attendue"),
-            _ => arret("un nombre de millisecondes est attendu"),
+            Valeur::Entier(_) | Valeur::Nombre(_) => fault("au moins 1 ms est attendue"),
+            _ => halt("un nombre de millisecondes est attendu"),
         },
         _ => Ok(()),
     }

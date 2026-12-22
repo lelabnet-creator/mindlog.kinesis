@@ -1,8 +1,8 @@
-//! Ce qui passe entre Lua et Kinesis.
+//! What travels between Lua and Kinesis.
 
 use std::path::PathBuf;
 
-/// Une valeur donnée par la configuration, ou rendue à elle.
+/// A value given by the configuration, or handed back to it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Valeur {
     Rien,
@@ -11,19 +11,19 @@ pub enum Valeur {
     Nombre(f64),
     Texte(String),
     Table(Vec<(Valeur, Valeur)>),
-    /// Une fonction gardée par le moteur, à rejouer par son numéro.
+    /// A function kept by the engine, to be replayed by its number.
     Fonction(u64),
-    /// Ce qu'a rendu un autre appel : une action de `hl.dsp`, une règle…
+    /// What another call returned: a `hl.dsp` action, a rule…
     Appel(Box<Appel>),
 }
 
-/// Un appel de l'API par la configuration.
+/// A call of the API by the configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Appel {
     pub numero: u64,
     /// `hl.window_rule`, `hl.dsp.focus`, `hl.window_rule:set_enabled`…
     pub nom: String,
-    /// Pour une méthode, le numéro de l'appel qui a rendu son objet.
+    /// For a method, the number of the call that returned its object.
     pub sur: Option<u64>,
     pub arguments: Vec<Valeur>,
     pub fichier: PathBuf,
@@ -31,43 +31,43 @@ pub struct Appel {
 }
 
 impl Valeur {
-    pub fn texte(&self) -> Option<&str> {
+    pub fn as_text(&self) -> Option<&str> {
         match self {
             Self::Texte(texte) => Some(texte),
             _ => None,
         }
     }
 
-    /// Ajoute les fonctions qu'elle contient, sans doublon.
-    pub fn fonctions(&self, trouvees: &mut Vec<u64>) {
+    /// Adds the functions it contains, without duplicates.
+    pub fn collect_functions(&self, trouvees: &mut Vec<u64>) {
         match self {
             Self::Fonction(numero) if !trouvees.contains(numero) => trouvees.push(*numero),
             Self::Table(paires) => {
                 for (_, contenu) in paires {
-                    contenu.fonctions(trouvees);
+                    contenu.collect_functions(trouvees);
                 }
             }
             _ => {}
         }
     }
 
-    /// Une table faite de ces champs.
-    pub fn champs<const N: usize>(champs: [(&str, Valeur); N]) -> Self {
+    /// A table made of these fields.
+    pub fn from_fields<const N: usize>(champs: [(&str, Valeur); N]) -> Self {
         let paires = champs.into_iter();
         Self::Table(paires.map(|(nom, valeur)| (nom.into(), valeur)).collect())
     }
 
-    /// Une suite, numérotée à partir de 1.
-    pub fn suite(valeurs: impl IntoIterator<Item = Valeur>) -> Self {
+    /// A list, numbered from 1.
+    pub fn list(valeurs: impl IntoIterator<Item = Valeur>) -> Self {
         Self::Table((1..).map(Self::Entier).zip(valeurs).collect())
     }
 
-    /// Ce champ d'une table.
-    pub fn champ(&self, nom: &str) -> Option<&Valeur> {
+    /// This field of a table.
+    pub fn field(&self, nom: &str) -> Option<&Valeur> {
         let Self::Table(paires) = self else {
             return None;
         };
-        let trouvee = paires.iter().find(|(cle, _)| cle.texte() == Some(nom));
+        let trouvee = paires.iter().find(|(cle, _)| cle.as_text() == Some(nom));
         trouvee.map(|(_, valeur)| valeur)
     }
 }
@@ -113,7 +113,7 @@ impl From<serde_json::Value> for Valeur {
                 Self::Entier,
             ),
             Json::String(texte) => Self::Texte(texte),
-            Json::Array(suite) => Self::suite(suite.into_iter().map(Self::from)),
+            Json::Array(suite) => Self::list(suite.into_iter().map(Self::from)),
             Json::Object(champs) => {
                 let champs = champs.into_iter();
                 Self::Table(champs.map(|(nom, v)| (nom.into(), v.into())).collect())
@@ -125,7 +125,7 @@ impl From<serde_json::Value> for Valeur {
 impl TryFrom<&Valeur> for serde_json::Value {
     type Error = String;
 
-    /// Une table numérotée de 1 à n devient une suite, une autre un objet.
+    /// A table numbered from 1 to n becomes a list, any other an object.
     fn try_from(valeur: &Valeur) -> Result<Self, String> {
         Ok(match valeur {
             Valeur::Rien => Self::Null,

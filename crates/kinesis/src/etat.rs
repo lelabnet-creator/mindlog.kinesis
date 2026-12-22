@@ -1,4 +1,4 @@
-//! L'état du compositeur, et ce qui le fait vivre.
+//! The state of the compositor, and what keeps it alive.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
@@ -59,38 +59,38 @@ use crate::raccourcis::{Modificateurs, Touche};
 use crate::reglages::Reglages;
 use crate::regles::Effet;
 use crate::rendu::Fond;
-use crate::session::Acces;
+use crate::session::Acces as AccesSession;
 use crate::surface::Surface;
 
-/// Un déplacement de la vue à la souris, bouton tenu.
+/// A move of the view with the mouse, button held.
 pub struct Glisse {
     pub bouton: u32,
-    /// Où la souris était sur la vue au dernier mouvement.
+    /// Where the mouse was on the view at the last move.
     pub souris: Point<f64, Logical>,
     pub instant: Instant,
-    /// Vitesse lissée de la vue, en pixels par seconde.
+    /// Smoothed speed of the view, in pixels per second.
     pub vitesse: (f64, f64),
 }
 
-/// Une touche ou un bouton qu'on n'a pas encore relâché.
+/// A key or a button not released yet.
 pub struct Tenue {
     pub touche: Touche,
-    /// Les modificateurs quand on l'a enfoncé.
+    /// The modifiers when it was pressed.
     pub modificateurs: Modificateurs,
     pub sous_mode: String,
-    /// Le client n'en sait rien.
+    /// The client knows nothing of it.
     pub avalee: bool,
 }
 
-/// Une fenêtre qu'on déplace, ou dont on tire un coin.
+/// A window being moved, or one of its corners being dragged.
 pub struct FenetrePrise {
     pub numero: kinesis_core::Fenetre,
     pub bouton: u32,
     pub sorte: Prise,
-    /// Où la souris était sur la vue.
+    /// Where the mouse was on the view.
     pub souris: Point<f64, Logical>,
     pub coin: Coin,
-    /// Elle était rangée : elle le sera de nouveau, là où on la lâche.
+    /// It was tiled: it will be again, where it is dropped.
     pub rangee: bool,
 }
 
@@ -99,94 +99,95 @@ pub struct Kinesis {
     pub affichage: DisplayHandle,
     pub arret: LoopSignal,
     pub boucle: LoopHandle<'static, Self>,
-    /// Ce qui nous prête l'écran et les claviers, si Kinesis est la session.
-    pub acces: Option<Acces>,
+    /// What lends us the screen and the keyboards, if Kinesis is the session.
+    pub acces: Option<AccesSession>,
     pub socket_wayland: OsString,
     pub socket_ipc: PathBuf,
     programmes: Vec<Child>,
-    /// Ce qui s'applique aux fenêtres de ces programmes.
+    /// What applies to the windows of these programs.
     lances: Vec<(u32, Vec<(String, Effet)>)>,
 
-    // Rendu.
+    // Rendering.
     pub surface: Surface,
     pub sortie: Output,
     pub degats: OutputDamageTracker,
     pub fond: Fond,
     pub images: u64,
 
-    // L'espace.
+    // The space.
     pub configuration: Configuration,
-    /// Ce qui dit que ses fichiers ont changé.
+    /// What says its files have changed.
     pub guet: Option<Guet>,
-    /// Le Lua de la configuration en cours, avec les fonctions qu'elle a données.
+    /// The Lua of the running configuration, with the functions it gave.
     pub moteur: Option<Moteur>,
-    /// La lecture de la configuration en cours ; les autres sont dépassées.
+    /// The reading of the running configuration; the older ones are stale.
     pub lecture: u64,
-    /// Ce qu'il faut dire à l'utilisateur, en haut de la vue.
+    /// What must be told to the user, at the top of the view.
     pub annonce: Option<Annonce>,
-    /// Ce qu'un programme veut dire, et quand cela s'efface.
+    /// What a program wants to say, and when it fades away.
     pub avis: Option<Annonce>,
     pub fin_de_l_avis: Option<RegistrationToken>,
-    /// Les fautes de la dernière lecture de la configuration.
+    /// The faults of the last reading of the configuration.
     pub fautes: Vec<String>,
-    /// Là où `hyprctl` nous trouve.
+    /// Where `hyprctl` finds us.
     pub maison: Option<Maison>,
-    /// Ceux qui écoutent ses événements.
+    /// Those listening to its events.
     pub public: Option<Public>,
-    /// Ce qu'on leur a dit pour la dernière fois.
+    /// What we told them the last time.
     pub(crate) dernier_instantane: Instantane,
-    /// La fenêtre déplacée dont le focus a suivi : à dire à part.
+    /// The moved window whose focus followed: to be told apart.
     pub(crate) refocus: Option<kinesis_core::Fenetre>,
-    /// Les demandes qui attendent la fin d'une relecture.
+    /// The requests waiting for the end of a re-read.
     pub en_attente: Vec<Echange>,
-    /// Le prochain clic arrête un programme.
+    /// The next click stops a program.
     pub a_tuer: bool,
-    /// Les claviers et les souris lus par Kinesis.
+    /// The keyboards and mice read by Kinesis.
     pub peripheriques: Vec<Branche>,
-    /// Les écrans virtuels et leurs fenêtres : lui seul décide des places.
+    /// The virtual screens and their windows: it alone decides the places.
     pub monde: Monde,
     pub fenetres: Vec<Suivie>,
-    /// Le dernier numéro donné à une fenêtre.
+    /// The last number given to a window.
     pub prochain: u64,
-    /// Les fenêtres visibles, là où elles sont, de la plus basse à la plus haute.
+    /// The visible windows, where they are, from the lowest to the highest.
     pub espace: Space<Window>,
     pub menus: PopupManager,
     pub camera: [Ressort; 2],
     pub derniere_image: Option<Instant>,
     pub glisse: Option<Glisse>,
-    /// Une fenêtre tenue à la souris.
+    /// A window held by the mouse.
     pub prise: Option<FenetrePrise>,
-    /// Où est la souris sur la vue : elle y reste quand la vue bouge. Absente
-    /// tant qu'aucune n'est entrée.
+    /// Where the mouse is on the view: it stays there when the view moves.
+    /// Absent until one entered.
     pub souris: Option<Point<f64, Logical>>,
-    /// Le curseur, si c'est à nous de le dessiner.
+    /// The cursor, if drawing it is up to us.
     pub curseur: Option<Curseur>,
 
-    // Les raccourcis.
-    /// Le sous-mode en cours ; vide, aucun.
+    // The shortcuts.
+    /// The current sub-mode; empty, none.
     pub sous_mode: String,
-    /// Les touches et boutons tenus.
+    /// The held keys and buttons.
     pub tenues: HashMap<u32, Tenue>,
-    /// Celles dont les raccourcis se taisent jusqu'au prochain relâchement.
+    /// Those whose shortcuts keep silent until the next release.
     pub masquees: Vec<Touche>,
-    /// Le raccourci qui se répète.
+    /// The shortcut that repeats.
     pub repetition: Option<RegistrationToken>,
-    /// Quand la molette a joué un raccourci pour la dernière fois.
+    /// When the wheel last played a shortcut.
     pub molette: Option<Instant>,
-    /// L'écran d'où l'on vient, et celui où l'on est.
+    /// The screen we come from, and the one we are on.
     pub precedent: u32,
-    /// Les noms donnés aux écrans.
+    /// The names given to the screens.
     pub noms: BTreeMap<u32, String>,
-    /// Les fenêtres affichées, de la dernière active à la plus ancienne.
+    /// The shown windows, from the last active to the oldest.
     pub recentes: Vec<kinesis_core::Fenetre>,
-    /// Un geste porte sur une autre fenêtre que l'active : rien ne se place
-    /// avant sa fin.
+    /// A gesture bears on another window than the active one: nothing is
+    /// placed before its end.
     pub en_visee: bool,
-    /// Les écrans déjà vus : un nouveau, vide, lance ce que veut sa règle.
+    /// The screens already seen: a new, empty one launches what its rule
+    /// wants.
     pub connus: BTreeSet<u32>,
     pub dernier: u32,
 
-    // Protocoles.
+    // Protocols.
     pub compositeur: CompositorState,
     pub xdg: XdgShellState,
     pub shm: ShmState,
@@ -196,56 +197,56 @@ pub struct Kinesis {
     pub siege: Seat<Self>,
     pub presse_papiers: DataDeviceState,
 
-    // Les services du bureau.
-    /// L'inactivité : quand plus rien ne bouge, il le dit.
+    // The desktop services.
+    /// Idleness: when nothing moves anymore, it says so.
     pub repos: IdleNotifierState<Self>,
-    /// Les surfaces qui l'en empêchent.
+    /// The surfaces that prevent it.
     pub inhibiteurs: HashSet<WlSurface>,
-    /// Le verrou de session, posé par son client.
+    /// The session lock, laid down by its client.
     pub verrou: SessionLockManagerState,
     pub verrouille: bool,
     pub surfaces_verrou: Vec<LockSurface>,
-    /// Ce que les autres compositeurs voient de nos fenêtres.
+    /// What the other compositors see of our windows.
     pub etrangers: ForeignToplevelListState,
     pub etrangers_connus: BTreeMap<u64, ForeignToplevelHandle>,
-    /// Le presse-papiers des gestionnaires de presse-papiers.
+    /// The clipboard of the clipboard managers.
     pub controles: DataControlState,
-    /// Les demandes d'activation d'une fenêtre.
+    /// The requests to activate a window.
     pub activation: XdgActivationState,
-    /// Les couches du bureau (barres, docks), posées sur l'écran.
+    /// The desktop layers (bars, docks), laid onto the screen.
     pub couches: WlrLayerShellState,
     pub couches_attendues: Vec<CouchePosee>,
-    /// Ce que ces couches réservent sur les bords de la vue, la dernière
-    /// fois qu'on l'a mesuré : si cela change, les fenêtres s'écartent.
+    /// What these layers reserve on the edges of the view, the last time it
+    /// was measured: if it changes, the windows move aside.
     pub reserve: Marges,
-    /// La couche qui tient le clavier après un clic sur elle, et la fenêtre
-    /// active à ce moment : un réarrangement ne doit pas le lui reprendre,
-    /// seule une activation délibérée d'ailleurs le peut.
+    /// The layer that holds the keyboard after a click on it, and the active
+    /// window at that moment: a rearrangement must not take it back from it,
+    /// only a deliberate activation from elsewhere can.
     pub clavier_de_couche: Option<(WlSurface, Option<kinesis_core::Fenetre>)>,
-    /// Les mises en veille demandées, écran par écran.
+    /// The standby states asked for, screen by screen.
     pub veilles: crate::etrangers::Veilles,
-    /// Les tables de gamma posées, écran par écran.
+    /// The gamma tables laid down, screen by screen.
     pub gammas: crate::etrangers::Gammas,
-    /// Ce que les clients de la liste étrangère wlr voient de nos fenêtres.
+    /// What the clients of the wlr foreign list see of our windows.
     pub etranges_wlr: crate::etrangers::Etranges,
-    /// Ce que les clients d'ext-workspace voient de nos écrans.
+    /// What the clients of ext-workspace see of our screens.
     pub espaces_wlr: crate::etrangers::Espaces,
-    /// Ce que les clients de la gestion d'écrans wlr en voient.
+    /// What the clients of the wlr output management see of it.
     pub gestion_ecran: crate::etrangers::Germecran,
-    /// La base des réglages que les outils écrivent, s'il y en a une.
+    /// The database of settings written by the tools, if there is one.
     pub base: Option<kinesis_base::Base>,
-    /// Le processus qui tient la requête en cours, pour dire qui écrit.
+    /// The process holding the request being served, to tell who writes.
     pub qui_ecrit: Option<i64>,
-    /// Une annulation est en cours : son rejeu ne se raconte pas.
+    /// An undo is under way: its replay does not tell itself.
     pub annule: bool,
-    /// Les clients abonnés à la vue, par le numéro de leur descripteur.
+    /// The clients subscribed to the view, by the number of their descriptor.
     pub souscriptions: BTreeMap<i64, std::os::unix::net::UnixStream>,
-    /// Ce qu'on leur a poussé pour la dernière fois : la vue arrondie,
-    /// l'écran actif, et si le mouvement va encore. Rien ne part tant que ce
-    /// triple ne change pas.
+    /// What we pushed to them the last time: the snapped view, the active
+    /// screen, and whether the movement still goes. Nothing leaves as long as
+    /// this triple does not change.
     pub derniere_vue_poussee: Option<((i32, i32), u32, bool)>,
 
-    // Gardés en vie pour que leurs objets globaux restent annoncés.
+    // Kept alive so their global objects stay advertised.
     _inhibes: IdleInhibitManagerState,
     _claviers_virtuels: VirtualKeyboardManagerState,
     _pointeurs_virtuels: VirtualPointerManagerState,
@@ -263,9 +264,9 @@ impl Kinesis {
         mut surface: Surface,
     ) -> Result<Self> {
         let poignee = affichage.handle();
-        let sortie = crate::sortie::sortie(&poignee, &surface);
+        let sortie = crate::sortie::create_output(&poignee, &surface);
         let degats = OutputDamageTracker::from_output(&sortie);
-        let fond = Fond::new(surface.moteur())?;
+        let fond = Fond::new(surface.renderer())?;
         let (dmabuf, dmabuf_global) = crate::sortie::dmabuf(&poignee, &mut surface)?;
 
         let reglages = Reglages::default();
@@ -282,15 +283,15 @@ impl Kinesis {
         espace.map_output(&sortie, (0, 0));
         let vue = espace.output_geometry(&sortie).map(|vue| vue.size);
         let vue = vue.unwrap_or_default();
-        let plan = plan(vue, &reglages);
-        let monde = Monde::new(plan, reglages.regles());
+        let plan = plan_for(vue, &reglages);
+        let monde = Monde::new(plan, reglages.rules());
 
-        let socket_wayland = ecouter(boucle, affichage)?;
+        let socket_wayland = listen_wayland(boucle, affichage)?;
         let dossier = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR absent")?;
         let socket_ipc = PathBuf::from(dossier)
             .join(format!("kinesis-{}.sock", socket_wayland.to_string_lossy()));
 
-        // Les services du bureau : leurs globals vivent avec nous.
+        // The desktop services: their globals live with us.
         let repos = IdleNotifierState::new(&poignee, boucle.handle());
         let inhibes = IdleInhibitManagerState::new::<Self>(&poignee);
         let verrou = SessionLockManagerState::new::<Self, _>(&poignee, |_| true);
@@ -394,13 +395,13 @@ impl Kinesis {
         })
     }
 
-    /// Demande une image. Sans appel, rien n'est rendu.
-    pub fn redessiner(&self) {
-        self.surface.redessiner();
+    /// Asks for an image. Without a call, nothing is rendered.
+    pub fn redraw(&self) {
+        self.surface.request_redraw();
     }
 
-    /// Lance un programme comme client de Kinesis, et de lui seul.
-    pub fn lancer(&mut self, commande: &[String], regles: Vec<(String, Effet)>) -> Result<()> {
+    /// Launches a program as a client of Kinesis, and of it alone.
+    pub fn launch(&mut self, commande: &[String], regles: Vec<(String, Effet)>) -> Result<()> {
         self.programmes
             .retain_mut(|programme| matches!(programme.try_wait(), Ok(None)));
         let vivants: Vec<_> = self.programmes.iter().map(Child::id).collect();
@@ -431,9 +432,9 @@ impl Kinesis {
         Ok(())
     }
 
-    /// Ce qui s'applique aux fenêtres de ce programme, s'il vient d'un
-    /// lancement, directement ou par un intermédiaire.
-    pub fn regles_du_lancement(&self, mut pid: u32) -> Vec<(String, Effet)> {
+    /// What applies to the windows of this program, if it comes from a launch,
+    /// directly or through an intermediary.
+    pub fn launch_rules(&self, mut pid: u32) -> Vec<(String, Effet)> {
         if self.lances.is_empty() {
             return Vec::new();
         }
@@ -441,7 +442,7 @@ impl Kinesis {
             if let Some((_, regles)) = self.lances.iter().find(|(lance, _)| *lance == pid) {
                 return regles.clone();
             }
-            // Le nom entre parenthèses peut contenir n'importe quoi.
+            // The name between the parentheses may contain anything.
             let parent = std::fs::read_to_string(format!("/proc/{pid}/stat"))
                 .ok()
                 .and_then(|stat| {
@@ -460,70 +461,71 @@ impl Kinesis {
         Vec::new()
     }
 
-    /// La taille de la vue, en pixels logiques.
-    pub fn taille_vue(&self) -> Size<i32, Logical> {
+    /// The size of the view, in logical pixels.
+    pub fn view_size(&self) -> Size<i32, Logical> {
         self.espace
             .output_geometry(&self.sortie)
             .map_or_else(|| (1, 1).into(), |vue| vue.size)
     }
 
-    /// La souris sur la vue, au milieu à défaut.
-    pub fn souris_ou_milieu(&self) -> Point<f64, Logical> {
+    /// The mouse on the view, at the center by default.
+    pub fn mouse_or_center(&self) -> Point<f64, Logical> {
         self.souris
-            .unwrap_or_else(|| self.taille_vue().to_f64().downscale(2.0).to_point())
+            .unwrap_or_else(|| self.view_size().to_f64().downscale(2.0).to_point())
     }
 
-    /// Refait la place après un changement de taille, de réglages ou de
-    /// zones exclusives des couches : les tuiles s'arrêtent là où elles
-    /// commencent, comme chez Hyprland.
-    pub fn mesurer(&mut self) {
+    /// Re-does the place after a change of size, of settings or of the
+    /// exclusive zones of the layers: the tiles stop where they start, the way
+    /// they do in Hyprland.
+    pub fn remeasure(&mut self) {
         let reglages = &self.configuration.reglages;
-        let plan = plan(self.taille_vue(), reglages);
-        let regles = reglages.regles();
-        self.reserve = self.zones_exclusives();
-        self.monde.regler(plan, self.reserve, regles);
-        self.arranger();
+        let plan = plan_for(self.view_size(), reglages);
+        let regles = reglages.rules();
+        self.reserve = self.exclusive_zones();
+        self.monde.configure(plan, self.reserve, regles);
+        self.arrange();
     }
 
-    pub fn echelle(&self) -> f64 {
+    pub fn scale(&self) -> f64 {
         self.sortie.current_scale().fractional_scale()
     }
 
-    /// Le coin haut gauche de la vue sur le plan, au pixel de l'écran : une vue
-    /// posée entre deux pixels rendrait tout le texte flou.
-    pub fn vue_au_pixel(&self) -> Point<i32, Physical> {
+    /// The top left corner of the view on the plane, snapped to the pixel of
+    /// the screen: a view set between two pixels would render all the text
+    /// blurry.
+    pub fn view_at_pixel(&self) -> Point<i32, Physical> {
         Point::<f64, Logical>::from((self.camera[0].position, self.camera[1].position))
-            .to_physical(self.echelle())
+            .to_physical(self.scale())
             .to_i32_round()
     }
 
-    /// Le même coin, en pixels logiques.
-    pub fn vue(&self) -> Point<f64, Logical> {
-        self.vue_au_pixel().to_f64().to_logical(self.echelle())
+    /// The same corner, in logical pixels.
+    pub fn view(&self) -> Point<f64, Logical> {
+        self.view_at_pixel().to_f64().to_logical(self.scale())
     }
 
-    /// Applique les réglages qui viennent de changer, sans rien interrompre.
-    pub fn regler(&mut self, avant: &Reglages) {
+    /// Applies the settings that just changed, without interrupting anything.
+    pub fn apply_settings(&mut self, avant: &Reglages) {
         let reglages = &self.configuration.reglages;
         for ressort in &mut self.camera {
             ressort.raideur = reglages.mouvement.raideur;
         }
-        self.fond.oublier();
+        self.fond.invalidate();
         if reglages.clavier != avant.clavier {
-            self.regler_le_clavier(&avant.clavier);
+            self.set_keyboard(&avant.clavier);
         }
-        self.mesurer();
+        self.remeasure();
     }
 
-    /// Mène la vue à l'écran de cette case, en glissant depuis là où elle est.
-    pub fn visiter(&mut self, case: Case) {
-        self.monde.visiter(case);
+    /// Leads the view to the screen of this cell, gliding from where it is.
+    pub fn visit_cell(&mut self, case: Case) {
+        self.monde.visit(case);
         self.derniere_image = None;
-        self.arranger();
+        self.arrange();
     }
 
-    /// Relâche la vue : elle rejoint l'écran vers lequel son élan la porte.
-    pub fn relacher(&mut self, vitesse: (f64, f64)) {
+    /// Releases the view: it joins the screen its momentum carries it to.
+    pub fn release_view(&mut self, vitesse: (f64, f64)) {
         let elan = self.configuration.reglages.mouvement.elan;
         let portee = |ressort: &Ressort, v: f64| ressort.position + v * elan;
         let vise = PointDuPlan {
@@ -533,15 +535,15 @@ impl Kinesis {
         self.camera[0].vitesse = vitesse.0;
         self.camera[1].vitesse = vitesse.1;
         let plan = self.monde.plan();
-        let marge = plan.marge(self.taille_vue().to_f64().into());
-        self.visiter(plan.plus_proche(PointDuPlan {
+        let marge = plan.margin(self.view_size().to_f64().into());
+        self.visit_cell(plan.closest(PointDuPlan {
             x: vise.x - marge.x,
             y: vise.y - marge.y,
         }));
     }
 
-    /// Avance l'animation de la vue. Vrai s'il reste du chemin.
-    pub fn avancer(&mut self) -> bool {
+    /// Advances the animation of the view. True if some way remains.
+    pub fn advance(&mut self) -> bool {
         if self.glisse.is_some() {
             return false;
         }
@@ -558,8 +560,8 @@ impl Kinesis {
         en_route
     }
 
-    /// Vrai tant que la vue n'a pas rejoint son écran.
-    pub fn en_mouvement(&self) -> bool {
+    /// True as long as the view has not joined its screen.
+    pub fn is_moving(&self) -> bool {
         self.glisse.is_some()
             || self
                 .camera
@@ -568,8 +570,8 @@ impl Kinesis {
     }
 }
 
-/// Une case a la taille réglée, ou celle de la vue.
-fn plan(vue: Size<i32, Logical>, reglages: &Reglages) -> Plan {
+/// A cell has the set size, or the one of the view.
+fn plan_for(vue: Size<i32, Logical>, reglages: &Reglages) -> Plan {
     let reglee = reglages.espace.case.map(|(l, h)| (l.get(), h.get()));
     let (largeur, hauteur) = reglee.map_or_else(
         || (vue.w.into(), vue.h.into()),
@@ -582,8 +584,11 @@ fn plan(vue: Size<i32, Logical>, reglages: &Reglages) -> Plan {
     }
 }
 
-/// Ouvre le socket Wayland de Kinesis et sert ses clients.
-fn ecouter(boucle: &EventLoop<'static, Kinesis>, affichage: Display<Kinesis>) -> Result<OsString> {
+/// Opens the Wayland socket of Kinesis and serves its clients.
+fn listen_wayland(
+    boucle: &EventLoop<'static, Kinesis>,
+    affichage: Display<Kinesis>,
+) -> Result<OsString> {
     let source = ListeningSocketSource::new_auto().context("socket Wayland")?;
     let nom = source.socket_name().to_os_string();
     let poignee = boucle.handle();
@@ -601,8 +606,8 @@ fn ecouter(boucle: &EventLoop<'static, Kinesis>, affichage: Display<Kinesis>) ->
         .insert_source(
             Generic::new(affichage, Interest::READ, Mode::Level),
             |_, affichage, kinesis| {
-                // SAFETY: la source garde l'affichage jusqu'à la fin de la boucle ;
-                // on ne le remplace ni ne le ferme ici.
+                // SAFETY: the source keeps the display until the end of the
+                // loop; we neither replace nor close it here.
                 #[allow(unsafe_code)]
                 let affichage = unsafe { affichage.get_mut() };
                 affichage.dispatch_clients(kinesis)?;
@@ -613,7 +618,7 @@ fn ecouter(boucle: &EventLoop<'static, Kinesis>, affichage: Display<Kinesis>) ->
     Ok(nom)
 }
 
-/// Ce que Kinesis retient de chaque client.
+/// What Kinesis keeps of each client.
 #[derive(Default)]
 pub struct Client {
     pub compositeur: CompositorClientState,

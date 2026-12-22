@@ -1,6 +1,6 @@
-//! Les protocoles Wayland : ce que Kinesis répond à ses clients.
+//! The Wayland protocols: what Kinesis answers to its clients.
 //!
-//! Structure reprise de `smallvil`, l'exemple minimal de Smithay (MIT, voir
+//! Structure taken from `smallvil`, the minimal example of Smithay (MIT, see
 //! CREDITS.md).
 
 use kinesis_core::Plein;
@@ -47,7 +47,7 @@ impl CompositorHandler for Kinesis {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a ClientWayland) -> &'a CompositorClientState {
-        // Chaque client est inséré avec un `Client` : voir `etat::ecouter`.
+        // Each client is inserted with a `Client`: see `etat::listen_wayland`.
         &client
             .get_data::<Client>()
             .expect("client sans données")
@@ -61,44 +61,44 @@ impl CompositorHandler for Kinesis {
             while let Some(parent) = get_parent(&racine) {
                 racine = parent;
             }
-            self.suivre(&racine);
+            self.window_committed(&racine);
         }
-        self.engager_la_couche(surface);
-        self.arranger_les_couches();
-        self.configurer(surface);
-        self.redessiner();
+        self.commit_layer(surface);
+        self.arrange_layers();
+        self.initial_configure(surface);
+        self.redraw();
     }
 }
 
 impl Kinesis {
-    /// Envoie leur première configuration aux fenêtres et aux menus.
-    fn configurer(&mut self, surface: &WlSurface) {
-        if self.attend_une_place(surface) {
-            self.proposer(surface);
+    /// Sends their first configure to the windows and the menus.
+    fn initial_configure(&mut self, surface: &WlSurface) {
+        if self.awaits_configure(surface) {
+            self.preconfigure(surface);
         }
         self.menus.commit(surface);
         if let Some(PopupKind::Xdg(menu)) = self.menus.find_popup(surface)
             && !menu.is_initial_configure_sent()
         {
-            // Une première configuration est toujours permise.
+            // A first configure is always allowed.
             let _ = menu.send_configure();
         }
     }
 
-    /// Ramène un menu dans la vue.
-    fn contraindre(&self, menu: &PopupSurface) {
+    /// Brings a menu back into the view.
+    fn constrain_popup(&self, menu: &PopupSurface) {
         let sorte = PopupKind::Xdg(menu.clone());
         let Ok(racine) = find_popup_root_surface(&sorte) else {
             return;
         };
-        let Some(suivie) = self.suivie(&racine) else {
+        let Some(suivie) = self.by_surface(&racine) else {
             return;
         };
         let Some(place) = suivie.place else {
             return;
         };
-        let mut cible = self.cadre_de(suivie);
-        // Le calcul se fait par rapport au parent du menu.
+        let mut cible = self.view_frame(suivie);
+        // The computation is done with respect to the parent of the menu.
         cible.loc -= get_popup_toplevel_coords(&sorte);
         cible.loc -= place.boite.loc;
         menu.with_pending_state(|etat| {
@@ -107,8 +107,8 @@ impl Kinesis {
     }
 }
 
-/// Le protocole veut une réponse à chaque demande d'état, même sans changement.
-fn repondre(surface: &ToplevelSurface) {
+/// The protocol wants an answer to each state request, even without change.
+fn reply_configure(surface: &ToplevelSurface) {
     if surface.is_initial_configure_sent() {
         surface.send_configure();
     }
@@ -120,43 +120,43 @@ impl XdgShellHandler for Kinesis {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        self.accueillir(Window::new_wayland_window(surface));
+        self.track(Window::new_wayland_window(surface));
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        self.oublier(surface.wl_surface());
+        self.forget_window(surface.wl_surface());
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<WlOutput>) {
-        self.couvrir(surface.wl_surface(), Some(Plein::Entier));
-        repondre(&surface);
+        self.request_fullscreen(surface.wl_surface(), Some(Plein::Entier));
+        reply_configure(&surface);
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.couvrir(surface.wl_surface(), None);
-        repondre(&surface);
+        self.request_fullscreen(surface.wl_surface(), None);
+        reply_configure(&surface);
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        self.couvrir(surface.wl_surface(), Some(Plein::Maximise));
-        repondre(&surface);
+        self.request_fullscreen(surface.wl_surface(), Some(Plein::Maximise));
+        reply_configure(&surface);
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        self.couvrir(surface.wl_surface(), None);
-        repondre(&surface);
+        self.request_fullscreen(surface.wl_surface(), None);
+        reply_configure(&surface);
     }
 
     fn title_changed(&mut self, surface: ToplevelSurface) {
-        self.renommer(surface.wl_surface());
+        self.rename(surface.wl_surface());
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
-        self.renommer(surface.wl_surface());
+        self.rename(surface.wl_surface());
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
-        self.contraindre(&surface);
+        self.constrain_popup(&surface);
         let _ = self.menus.track_popup(PopupKind::Xdg(surface));
     }
 
@@ -170,11 +170,11 @@ impl XdgShellHandler for Kinesis {
             etat.geometry = positionneur.get_geometry();
             etat.positioner = positionneur;
         });
-        self.contraindre(&surface);
+        self.constrain_popup(&surface);
         surface.send_repositioned(jeton);
     }
 
-    /// Un menu prend la souris et le clavier : un clic ailleurs le ferme.
+    /// A menu takes the mouse and the keyboard: a click elsewhere closes it.
     fn grab(&mut self, menu: PopupSurface, _: WlSeat, serie: Serial) {
         let sorte = PopupKind::Xdg(menu);
         let siege = self.siege.clone();
@@ -188,7 +188,7 @@ impl XdgShellHandler for Kinesis {
         let Ok(mut prise) = self.menus.grab_popup(racine, sorte, &siege, serie) else {
             return;
         };
-        // Une autre prise est en cours, un glisser par exemple : le menu cède.
+        // Another grab is under way, a drag for example: the menu gives way.
         let avant = prise.previous_serial().unwrap_or(serie);
         let libre = |prise: bool, a: &dyn Fn(Serial) -> bool| !prise || a(serie) || a(avant);
         if !libre(clavier.is_grabbed(), &|s| clavier.has_grab(s))
@@ -229,7 +229,7 @@ impl DmabufHandler for Kinesis {
 
     fn dmabuf_imported(&mut self, global: &DmabufGlobal, dmabuf: Dmabuf, retour: ImportNotifier) {
         if *global == self.dmabuf_global
-            && self.surface.moteur().import_dmabuf(&dmabuf, None).is_ok()
+            && self.surface.renderer().import_dmabuf(&dmabuf, None).is_ok()
         {
             let _ = retour.successful::<Self>();
         } else {
@@ -257,10 +257,10 @@ impl SeatHandler for Kinesis {
     }
 
     fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
-        self.surface.curseur(&image);
+        self.surface.set_cursor(&image);
         if let Some(curseur) = &mut self.curseur {
             curseur.image = image;
-            self.redessiner();
+            self.redraw();
         }
     }
 
@@ -307,17 +307,17 @@ impl ShmHandler for Kinesis {
 impl SelectionHandler for Kinesis {
     type SelectionUserData = ();
 
-    /// La sélection d'un client change : elle passe par nous pour aller à tous
-    /// ceux qui la voient. Le contenu, lui, reste chez son client : une
-    /// lecture renverra à travers `send_selection`.
+    /// The selection of a client changes: it goes through us to reach everyone
+    /// who sees it. The content itself stays at its client: a read will come
+    /// back through `send_selection`.
     fn new_selection(
         &mut self,
         cible: SelectionTarget,
         source: Option<SelectionSource>,
         siege: Seat<Self>,
     ) {
-        // La sélection primaire n'est servie par personne ici : seul le
-        // presse-papiers passe.
+        // The primary selection is served by nobody here: only the clipboard
+        // goes through.
         if cible != SelectionTarget::Clipboard {
             return;
         }
@@ -325,7 +325,7 @@ impl SelectionHandler for Kinesis {
         set_data_device_selection(&self.affichage, &siege, mimes, ());
     }
 
-    /// Un client lit la sélection : à qui la demander, si l'on sait.
+    /// A client reads the selection: whom to ask it from, if we know.
     fn send_selection(
         &mut self,
         _: SelectionTarget,

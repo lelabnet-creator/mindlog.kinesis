@@ -1,7 +1,7 @@
-//! Ce que demandent les appels `hl.*`, traduit sans rien faire.
+//! What the `hl.*` calls ask, translated without doing anything.
 //!
-//! La même traduction sert au compositeur et à `kinesis check` : ce que
-//! l'un applique et ce que l'autre annonce ne peuvent pas différer.
+//! The same translation serves the compositor and `kinesis check`: what the
+//! one applies and what the other announces cannot differ.
 
 use kinesis_config::{Appel, Valeur};
 use kinesis_core::{Plein, Sens};
@@ -9,32 +9,32 @@ use serde_json::{Value as Json, json};
 
 use crate::regles::{self, Attentes, Effet};
 
-/// Pourquoi un appel n'est pas appliqué.
+/// Why a call is not applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refus {
-    /// La configuration se trompe.
+    /// The configuration is wrong.
     Faute(String),
-    /// Kinesis ne sait pas encore le faire ; ce ticket l'apportera.
+    /// Kinesis cannot do it yet; this ticket will bring it.
     PlusTard(&'static str),
 }
 
 pub type Lu<T> = Result<T, Refus>;
 
-/// Un geste du compositeur.
+/// A gesture of the compositor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Rien,
-    /// Une fonction de la configuration.
+    /// A function of the configuration.
     Fonction(u64),
     Naviguer(Sens),
     Aller(Lieu),
     Activer(Cible),
     Deplacer(Sens),
     Echanger(Sens),
-    /// Avec la suivante ou la précédente, dans l'ordre d'ouverture.
+    /// With the next or the previous one, in opening order.
     EchangerLaSuivante(bool),
     EchangerAvec(Cible),
-    /// Active la suivante ou la précédente ; `rangees` choisit lesquelles.
+    /// Activates the next or the previous one; `rangees` chooses which.
     Cycler {
         avant: bool,
         rangees: Option<bool>,
@@ -44,7 +44,7 @@ pub enum Action {
         lieu: Lieu,
         suivre: bool,
     },
-    /// Déplace une flottante, de tant ou jusque-là.
+    /// Moves a floating one, by so much or up to there.
     Placer {
         x: f64,
         y: f64,
@@ -55,36 +55,37 @@ pub enum Action {
         y: f64,
         relatif: bool,
     },
-    /// Tant que le bouton est tenu : déplacer la fenêtre, tirer son coin, ou
-    /// faire glisser la vue.
+    /// As long as the button is held: move the window, drag its corner, or
+    /// glide the view.
     Prendre(Prise),
-    /// Fait ce geste, qui ne vaut que pour l'active, sur une autre fenêtre.
+    /// Does this gesture, which only holds for the active one, on another
+    /// window.
     Sur(Cible, Box<Action>),
-    /// Retourne à la fenêtre active d'avant.
+    /// Goes back to the active window of before.
     Revenir,
-    /// Donne ce nom à un écran, ou ce numéro.
+    /// Gives this name to a screen, or this number.
     Nommer(Lieu, String),
     Renumeroter(Lieu, u32),
     Fermer(Cible),
-    /// Arrête son programme par ce signal.
+    /// Stops its program with this signal.
     Signaler(Cible, i32),
-    /// Met ou ôte une étiquette ; aucune, les ôte toutes.
+    /// Puts or removes a tag; none, removes them all.
     Etiqueter(Cible, Option<String>),
-    /// Donne à une fenêtre un effet de règle ; aucun, le lui ôte.
+    /// Gives a window a rule effect; none, takes it away.
     Regler(Cible, String, Option<Effet>),
     Pseudo(Bascule),
-    /// Ce qu'on montre, et ce qu'on dit au client.
+    /// What is shown, and what is told to the client.
     EtatPlein(u8, u8, Bascule),
     Lever,
     Flotter(Bascule),
     Couvrir(Plein, Bascule),
     Epingler(Bascule),
     Centrer,
-    /// Un message au rangement.
+    /// A message to the tiling.
     Ranger(String),
-    /// Une ligne de commande, pour `sh`, et ce qui s'applique à ses fenêtres.
+    /// A command line, for `sh`, and what applies to its windows.
     Lancer(String, Vec<(String, Effet)>),
-    /// Le sous-mode de raccourcis ; vide, on en sort.
+    /// The sub-mode of shortcuts; empty, we leave it.
     SousMode(String),
     Recharger,
     Quitter,
@@ -105,8 +106,8 @@ pub enum Bascule {
 }
 
 impl Bascule {
-    /// Faut-il changer ce qui est ainsi ?
-    pub fn change(self, est: bool) -> bool {
+    /// Must what is so change?
+    pub fn should_change(self, est: bool) -> bool {
         match self {
             Self::Inverser => true,
             Self::Mettre => !est,
@@ -115,34 +116,34 @@ impl Bascule {
     }
 }
 
-/// Une fenêtre désignée.
+/// A designated window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cible {
     Active,
     Numero(u64),
-    /// La première qui répond à cela : `class:kitty`, `floating`…
+    /// The first one that answers this: `class:kitty`, `floating`…
     Choisie(String),
 }
 
-/// Un écran virtuel désigné, comme un espace de travail d'Hyprland.
+/// A designated virtual screen, like a workspace of Hyprland.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lieu {
     Numero(u32),
-    /// Tant de numéros plus loin, qu'il existe ou non.
+    /// So many numbers further, whether it exists or not.
     Relatif(i32),
-    /// Tant d'écrans plus loin, parmi ceux qui ont une fenêtre.
+    /// So many screens further, among those that have a window.
     Occupe(i32),
     Precedent,
-    /// Le premier sans fenêtre.
+    /// The first one without a window.
     Vide,
     Nomme(String),
 }
 
-pub fn faute<T>(message: impl Into<String>) -> Lu<T> {
+pub fn fault<T>(message: impl Into<String>) -> Lu<T> {
     Err(Refus::Faute(message.into()))
 }
 
-pub fn nombre(valeur: Option<&Valeur>) -> Option<f64> {
+pub fn number(valeur: Option<&Valeur>) -> Option<f64> {
     match valeur? {
         #[allow(clippy::cast_precision_loss)]
         Valeur::Entier(entier) => Some(*entier as f64),
@@ -153,90 +154,90 @@ pub fn nombre(valeur: Option<&Valeur>) -> Option<f64> {
     .filter(|nombre| nombre.is_finite())
 }
 
-fn vrai(table: &Valeur, nom: &str) -> Option<bool> {
-    match table.champ(nom)? {
+fn is_true(table: &Valeur, nom: &str) -> Option<bool> {
+    match table.field(nom)? {
         Valeur::Logique(logique) => Some(*logique),
         _ => None,
     }
 }
 
-fn sens(table: &Valeur) -> Lu<Option<Sens>> {
-    let Some(valeur) = table.champ("direction") else {
+fn direction(table: &Valeur) -> Lu<Option<Sens>> {
+    let Some(valeur) = table.field("direction") else {
         return Ok(None);
     };
-    Ok(Some(match valeur.texte() {
+    Ok(Some(match valeur.as_text() {
         Some("left" | "l") => Sens::Gauche,
         Some("right" | "r") => Sens::Droite,
         Some("up" | "u" | "t") => Sens::Haut,
         Some("down" | "d" | "b") => Sens::Bas,
-        _ => return faute("direction : left, right, up ou down est attendu"),
+        _ => return fault("direction : left, right, up ou down est attendu"),
     }))
 }
 
-fn bascule(table: &Valeur) -> Bascule {
-    match table.champ("action").and_then(Valeur::texte) {
+fn toggle(table: &Valeur) -> Bascule {
+    match table.field("action").and_then(Valeur::as_text) {
         Some("set" | "enable" | "on") => Bascule::Mettre,
         Some("unset" | "disable" | "off") => Bascule::Oter,
         _ => Bascule::Inverser,
     }
 }
 
-fn plein(table: &Valeur) -> Lu<Plein> {
-    match table.champ("mode") {
+fn fullscreen(table: &Valeur) -> Lu<Plein> {
+    match table.field("mode") {
         None => Ok(Plein::Entier),
-        Some(mode) => match mode.texte() {
+        Some(mode) => match mode.as_text() {
             Some("fullscreen" | "0") => Ok(Plein::Entier),
             Some("maximized" | "1") => Ok(Plein::Maximise),
-            _ => faute("mode : fullscreen ou maximized est attendu"),
+            _ => fault("mode : fullscreen ou maximized est attendu"),
         },
     }
 }
 
 impl Cible {
-    /// L'adresse d'une fenêtre, telle que l'API la donne : longue comme celle
-    /// d'un objet, certains programmes comptant ses chiffres.
-    pub fn adresse(numero: u64) -> String {
+    /// The address of a window, the way the API gives it: as long as the one
+    /// of an object, some programs counting its digits.
+    pub fn address(numero: u64) -> String {
         format!("0x{:x}", ADRESSES + (numero << 8))
     }
 
-    fn numero(adresse: &str) -> Option<u64> {
+    fn from_address(adresse: &str) -> Option<u64> {
         let adresse = u64::from_str_radix(adresse, 16).ok()?;
         Some(adresse.checked_sub(ADRESSES)? >> 8)
     }
 
-    fn lire(table: &Valeur) -> Lu<Self> {
-        match table.champ("window") {
+    fn parse(table: &Valeur) -> Lu<Self> {
+        match table.field("window") {
             None => Ok(Self::Active),
-            Some(fenetre) => Self::designee(fenetre),
+            Some(fenetre) => Self::designated(fenetre),
         }
     }
 
-    pub fn designee(fenetre: &Valeur) -> Lu<Self> {
-        let designee = fenetre.champ("address").unwrap_or(fenetre);
-        let texte = designee.texte().unwrap_or_default();
+    pub fn designated(fenetre: &Valeur) -> Lu<Self> {
+        let designee = fenetre.field("address").unwrap_or(fenetre);
+        let texte = designee.as_text().unwrap_or_default();
         if matches!(texte, "activewindow" | "active" | "") {
             return Ok(Self::Active);
         }
         let adresse = texte.trim_start_matches("address:").strip_prefix("0x");
         Ok(match adresse {
-            // Inconnue, elle ne désigne personne : aucune ne porte le numéro 0.
-            Some(adresse) => Self::Numero(Self::numero(adresse).unwrap_or(0)),
+            // Unknown, it designates nobody: none carries the number 0.
+            Some(adresse) => Self::Numero(Self::from_address(adresse).unwrap_or(0)),
             None => Self::Choisie(texte.to_owned()),
         })
     }
 }
 
-/// D'où partent les adresses des fenêtres.
+/// Where the addresses of the windows start.
 const ADRESSES: u64 = 0x5555_0000_0000;
 
 impl Lieu {
-    pub fn lire(valeur: &Valeur) -> Lu<Self> {
+    pub fn parse(valeur: &Valeur) -> Lu<Self> {
         let objet = ["id", "addressable_name"];
-        let objet = objet.iter().find_map(|cle| valeur.champ(cle));
+        let objet = objet.iter().find_map(|cle| valeur.field(cle));
         let texte = match objet.unwrap_or(valeur) {
             Valeur::Entier(numero) => numero.to_string(),
             Valeur::Texte(texte) => texte.clone(),
-            _ => return faute("workspace : un numéro ou un nom est attendu"),
+            _ => return fault("workspace : un numéro ou un nom est attendu"),
         };
         if texte.starts_with("special") {
             return Err(Refus::PlusTard("FEN-3"));
@@ -261,9 +262,9 @@ impl Lieu {
         }
         match texte.parse() {
             Ok(numero) if (1..regles::NOMMES).contains(&numero) => Ok(Self::Numero(numero)),
-            Ok(_) => faute(format!("workspace : « {texte} » n'est pas un numéro")),
+            Ok(_) => fault(format!("workspace : « {texte} » n'est pas un numéro")),
             Err(_) => match texte.strip_prefix("name:").unwrap_or(&texte) {
-                "" => faute("workspace : un nom est attendu"),
+                "" => fault("workspace : un nom est attendu"),
                 nom => Ok(Self::Nomme(nom.to_owned())),
             },
         }
@@ -271,23 +272,24 @@ impl Lieu {
 }
 
 impl Action {
-    /// Ce que fait un raccourci, un `hl.dispatch` ou une minuterie.
-    pub fn donnee(valeur: Option<&Valeur>) -> Lu<Self> {
+    /// What a shortcut, a `hl.dispatch` or a timer does.
+    pub fn from_value(valeur: Option<&Valeur>) -> Lu<Self> {
         match valeur {
             Some(Valeur::Fonction(numero)) => Ok(Self::Fonction(*numero)),
-            Some(Valeur::Appel(appel)) if appel.nom.contains(".dsp.") => Self::lire(appel),
-            _ => faute("une action est attendue, comme hl.dsp.window.close(), ou une fonction"),
+            Some(Valeur::Appel(appel)) if appel.nom.contains(".dsp.") => Self::parse(appel),
+            _ => fault("une action est attendue, comme hl.dsp.window.close(), ou une fonction"),
         }
     }
 
-    /// Une action de `hl.dsp` ou de `kinesis.dsp`.
-    pub fn lire(appel: &Appel) -> Lu<Self> {
-        Self::lire_et_dire(appel, &mut Attentes::new())
+    /// An action of `hl.dsp` or of `kinesis.dsp`.
+    pub fn parse(appel: &Appel) -> Lu<Self> {
+        Self::parse_and_expect(appel, &mut Attentes::new())
     }
 
-    /// La même, qui dit aussi ce qu'une part de l'action attend encore.
-    pub fn lire_et_dire(appel: &Appel, attentes: &mut Attentes) -> Lu<Self> {
-        let action = Self::traduire(appel, attentes)?;
+    /// The same one, which also tells what a share of the action still waits
+    /// for.
+    pub fn parse_and_expect(appel: &Appel, attentes: &mut Attentes) -> Lu<Self> {
+        let action = Self::translate(appel, attentes)?;
         let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
         Ok(match action {
             Self::Deplacer(_)
@@ -302,7 +304,7 @@ impl Action {
             | Self::Flotter(_)
             | Self::Couvrir(..)
             | Self::Epingler(_)
-            | Self::Centrer => match Cible::lire(premier)? {
+            | Self::Centrer => match Cible::parse(premier)? {
                 Cible::Active => action,
                 cible => Self::Sur(cible, Box::new(action)),
             },
@@ -310,14 +312,14 @@ impl Action {
         })
     }
 
-    fn traduire(appel: &Appel, attentes: &mut Attentes) -> Lu<Self> {
+    fn translate(appel: &Appel, attentes: &mut Attentes) -> Lu<Self> {
         let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
         let texte = || match premier {
             Valeur::Texte(texte) => Ok(texte.clone()),
-            _ => faute("un texte est attendu"),
+            _ => fault("un texte est attendu"),
         };
         let coordonnees = || {
-            let (x, y) = (nombre(premier.champ("x")), nombre(premier.champ("y")));
+            let (x, y) = (number(premier.field("x")), number(premier.field("y")));
             x.zip(y)
         };
         let nom = appel.nom.split_once(".dsp.").map_or("", |(_, nom)| nom);
@@ -328,7 +330,7 @@ impl Action {
             "exec_cmd" | "exec_raw" => Self::Lancer(
                 texte()?,
                 match appel.arguments.get(1) {
-                    Some(regles @ Valeur::Table(_)) => regles::effets(regles, attentes)?,
+                    Some(regles @ Valeur::Table(_)) => regles::effects_from(regles, attentes)?,
                     _ => Vec::new(),
                 },
             ),
@@ -339,74 +341,74 @@ impl Action {
             }),
             "pan" => Self::Prendre(Prise::Vue),
             "focus" => {
-                if let Some(sens) = sens(premier)? {
+                if let Some(sens) = direction(premier)? {
                     Self::Naviguer(sens)
-                } else if let Some(lieu) = premier.champ("workspace") {
-                    Self::Aller(Lieu::lire(lieu)?)
-                } else if premier.champ("window").is_some() {
-                    Self::Activer(Cible::lire(premier)?)
-                } else if premier.champ("monitor").is_some() {
+                } else if let Some(lieu) = premier.field("workspace") {
+                    Self::Aller(Lieu::parse(lieu)?)
+                } else if premier.field("window").is_some() {
+                    Self::Activer(Cible::parse(premier)?)
+                } else if premier.field("monitor").is_some() {
                     return Err(Refus::PlusTard("AFF-2"));
                 } else if ["last", "urgent_or_last"]
                     .iter()
-                    .any(|n| premier.champ(n).is_some())
+                    .any(|n| premier.field(n).is_some())
                 {
-                    // Aucune fenêtre n'est encore urgente (PRO-1).
+                    // No window is urgent yet (PRO-1).
                     Self::Revenir
                 } else {
-                    return faute(
+                    return fault(
                         "un de ces champs est attendu : direction, workspace, monitor, window, \
                          urgent_or_last, last",
                     );
                 }
             }
-            "window.close" => Self::Fermer(Cible::lire(premier)?),
+            "window.close" => Self::Fermer(Cible::parse(premier)?),
             "window.drag" => Self::Prendre(Prise::Fenetre),
             "window.resize" if appel.arguments.is_empty() => Self::Prendre(Prise::Coin),
             "window.resize" => match coordonnees() {
                 Some((x, y)) => {
-                    let relatif = vrai(premier, "relative") == Some(true);
+                    let relatif = is_true(premier, "relative") == Some(true);
                     Self::Redimensionner { x, y, relatif }
                 }
-                None if premier.champ("keep_aspect_ratio").is_some() => Self::Prendre(Prise::Coin),
-                None => return faute("x et y sont attendus, ou aucun argument"),
+                None if premier.field("keep_aspect_ratio").is_some() => Self::Prendre(Prise::Coin),
+                None => return fault("x et y sont attendus, ou aucun argument"),
             },
             "window.move" => {
-                if let Some(sens) = sens(premier)? {
+                if let Some(sens) = direction(premier)? {
                     Self::Deplacer(sens)
-                } else if let Some(lieu) = premier.champ("workspace") {
+                } else if let Some(lieu) = premier.field("workspace") {
                     Self::Envoyer {
-                        cible: Cible::lire(premier)?,
-                        lieu: Lieu::lire(lieu)?,
-                        suivre: vrai(premier, "follow") != Some(false),
+                        cible: Cible::parse(premier)?,
+                        lieu: Lieu::parse(lieu)?,
+                        suivre: is_true(premier, "follow") != Some(false),
                     }
                 } else if let Some((x, y)) = coordonnees() {
-                    let relatif = vrai(premier, "relative") == Some(true);
+                    let relatif = is_true(premier, "relative") == Some(true);
                     Self::Placer { x, y, relatif }
-                } else if premier.champ("monitor").is_some() {
+                } else if premier.field("monitor").is_some() {
                     return Err(Refus::PlusTard("AFF-2"));
                 } else if ["into_group", "out_of_group", "into_or_create_group"]
                     .iter()
-                    .any(|n| premier.champ(n).is_some())
+                    .any(|n| premier.field(n).is_some())
                 {
                     return Err(Refus::PlusTard("FEN-3"));
                 } else {
-                    return faute(
+                    return fault(
                         "un de ces champs est attendu : direction, x et y, workspace, monitor, \
                          into_group, out_of_group",
                     );
                 }
             }
-            "window.swap" => match sens(premier)? {
+            "window.swap" => match direction(premier)? {
                 Some(sens) => Self::Echanger(sens),
-                None if premier.champ("next").is_some() => Self::EchangerLaSuivante(true),
-                None if premier.champ("prev").is_some() => Self::EchangerLaSuivante(false),
+                None if premier.field("next").is_some() => Self::EchangerLaSuivante(true),
+                None if premier.field("prev").is_some() => Self::EchangerLaSuivante(false),
                 None => {
                     let autre = ["target", "with", "other"].iter();
-                    match autre.filter_map(|nom| premier.champ(nom)).next() {
-                        Some(autre) => Self::EchangerAvec(Cible::designee(autre)?),
+                    match autre.filter_map(|nom| premier.field(nom)).next() {
+                        Some(autre) => Self::EchangerAvec(Cible::designated(autre)?),
                         None => {
-                            return faute(
+                            return fault(
                                 "un de ces champs est attendu : direction, target, next, prev",
                             );
                         }
@@ -414,79 +416,80 @@ impl Action {
                 }
             },
             "window.cycle_next" => Self::Cycler {
-                avant: vrai(premier, "next") != Some(false) && vrai(premier, "prev") != Some(true),
-                rangees: match (vrai(premier, "tiled"), vrai(premier, "floating")) {
+                avant: is_true(premier, "next") != Some(false)
+                    && is_true(premier, "prev") != Some(true),
+                rangees: match (is_true(premier, "tiled"), is_true(premier, "floating")) {
                     (Some(true), Some(true)) => None,
                     (Some(true), _) => Some(true),
                     (_, Some(true)) => Some(false),
                     _ => None,
                 },
             },
-            "window.kill" => Self::Signaler(Cible::lire(premier)?, 9),
-            "window.signal" => match nombre(premier.champ("signal")) {
+            "window.kill" => Self::Signaler(Cible::parse(premier)?, 9),
+            "window.signal" => match number(premier.field("signal")) {
                 Some(signal) if (1.0..=64.0).contains(&signal) => {
-                    Self::Signaler(Cible::lire(premier)?, signal as i32)
+                    Self::Signaler(Cible::parse(premier)?, signal as i32)
                 }
-                _ => return faute("signal : un numéro de 1 à 64 est attendu"),
+                _ => return fault("signal : un numéro de 1 à 64 est attendu"),
             },
-            "window.tag" => match premier.champ("tag") {
+            "window.tag" => match premier.field("tag") {
                 Some(Valeur::Texte(mot)) => {
-                    Self::Etiqueter(Cible::lire(premier)?, Some(mot.clone()))
+                    Self::Etiqueter(Cible::parse(premier)?, Some(mot.clone()))
                 }
-                _ => return faute("tag est attendu"),
+                _ => return fault("tag est attendu"),
             },
-            "window.clear_tags" => Self::Etiqueter(Cible::lire(premier)?, None),
+            "window.clear_tags" => Self::Etiqueter(Cible::parse(premier)?, None),
             "window.set_prop" => {
                 let (Some(prop), Some(valeur)) = (
-                    premier.champ("prop").and_then(Valeur::texte),
-                    premier.champ("value"),
+                    premier.field("prop").and_then(Valeur::as_text),
+                    premier.field("value"),
                 ) else {
-                    return faute("prop et value sont attendus");
+                    return fault("prop et value sont attendus");
                 };
-                let effet = regles::propriete(prop, valeur)?;
-                Self::Regler(Cible::lire(premier)?, prop.to_owned(), effet)
+                let effet = regles::property_effect(prop, valeur)?;
+                Self::Regler(Cible::parse(premier)?, prop.to_owned(), effet)
             }
-            "window.pseudo" => Self::Pseudo(bascule(premier)),
+            "window.pseudo" => Self::Pseudo(toggle(premier)),
             "window.fullscreen_state" => {
-                let etat = |nom| nombre(premier.champ(nom)).filter(|n| (0.0..=3.0).contains(n));
+                let etat = |nom| number(premier.field(nom)).filter(|n| (0.0..=3.0).contains(n));
                 let (Some(montre), Some(dit)) = (etat("internal"), etat("client")) else {
-                    return faute("internal et client sont attendus, de 0 à 3");
+                    return fault("internal et client sont attendus, de 0 à 3");
                 };
-                let bascule = match premier.champ("action").and_then(Valeur::texte) {
+                let bascule = match premier.field("action").and_then(Valeur::as_text) {
                     Some("toggle") => Bascule::Inverser,
                     _ => Bascule::Mettre,
                 };
                 Self::EtatPlein(montre as u8, dit as u8, bascule)
             }
             "window.bring_to_top" => Self::Lever,
-            "window.fullscreen" => Self::Couvrir(plein(premier)?, bascule(premier)),
-            "window.float" => Self::Flotter(bascule(premier)),
-            "window.pin" => Self::Epingler(bascule(premier)),
+            "window.fullscreen" => Self::Couvrir(fullscreen(premier)?, toggle(premier)),
+            "window.float" => Self::Flotter(toggle(premier)),
+            "window.pin" => Self::Epingler(toggle(premier)),
             "window.center" => Self::Centrer,
             "workspace.rename" | "workspace.change_id" => {
-                let Some(lieu) = premier.champ("workspace") else {
-                    return faute("workspace est attendu");
+                let Some(lieu) = premier.field("workspace") else {
+                    return fault("workspace est attendu");
                 };
-                let lieu = Lieu::lire(lieu)?;
+                let lieu = Lieu::parse(lieu)?;
                 if nom == "workspace.rename" {
-                    let nom = premier.champ("name").and_then(Valeur::texte);
+                    let nom = premier.field("name").and_then(Valeur::as_text);
                     Self::Nommer(lieu, nom.unwrap_or_default().to_owned())
                 } else {
-                    match nombre(premier.champ("id")) {
+                    match number(premier.field("id")) {
                         Some(numero) if numero >= 1.0 && numero < f64::from(regles::NOMMES) => {
                             Self::Renumeroter(lieu, numero as u32)
                         }
-                        _ => return faute("un numéro d'au moins 1 est attendu"),
+                        _ => return fault("un numéro d'au moins 1 est attendu"),
                     }
                 }
             }
-            _ => return Err(Refus::PlusTard(ticket(nom, ACTIONS))),
+            _ => return Err(Refus::PlusTard(ticket_for(nom, ACTIONS))),
         })
     }
 }
 
-/// Le ticket du premier préfixe qui convient.
-fn ticket(nom: &str, tickets: &[(&str, &'static str)]) -> &'static str {
+/// The ticket of the first fitting prefix.
+fn ticket_for(nom: &str, tickets: &[(&str, &'static str)]) -> &'static str {
     let trouve = tickets.iter().find(|(prefixe, _)| nom.starts_with(prefixe));
     trouve.map_or("PAR-1", |(_, ticket)| ticket)
 }
@@ -508,9 +511,9 @@ const ACTIONS: &[(&str, &str)] = &[
     ("force_idle", "PRO-1"),
 ];
 
-/// Quel ticket apportera un appel qui n'est pas une action.
-pub fn ticket_d_appel(nom: &str) -> &'static str {
-    ticket(
+/// Which ticket a call that is not an action will bring.
+pub fn call_ticket(nom: &str) -> &'static str {
+    ticket_for(
         nom,
         &[
             ("hl.get_layers", "PRO-1"),
@@ -528,11 +531,11 @@ pub fn ticket_d_appel(nom: &str) -> &'static str {
     )
 }
 
-/// Comment une clé de `hl.config` devient un réglage de Kinesis.
+/// How a key of `hl.config` becomes a setting of Kinesis.
 #[derive(Clone, Copy)]
 enum Passage {
     Tel,
-    /// `0` et `1` valent faux et vrai.
+    /// `0` and `1` are worth false and true.
     Logique,
     Couleur,
     Ecart,
@@ -647,8 +650,8 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     ("input.follow_mouse", "souris.suivre", Passage::Suivi),
 ];
 
-/// Ce qui n'a pas d'objet : Kinesis n'a ni logo, ni nouvelles à annoncer, ni
-/// vérification à taire, et dessine lui-même son curseur.
+/// What has no object: Kinesis has neither logo, nor news to announce, nor
+/// check to silence, and draws its cursor itself.
 const SANS_OBJET: &[&str] = &[
     "misc.disable_hyprland_logo",
     "misc.disable_splash_rendering",
@@ -683,17 +686,17 @@ const CLES: &[(&str, &str)] = &[
     ("xwayland.", "X11-1"),
 ];
 
-/// Le réglage de Kinesis que change cette clé, et sa valeur. Rien si Kinesis
-/// fait déjà ce qu'elle demande.
-pub fn reglage(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)>> {
-    if !kinesis_config::cle_connue(cle) {
-        return faute(format!("réglage inconnu : {cle}"));
+/// The setting of Kinesis this key changes, and its value. Nothing if Kinesis
+/// already does what it asks.
+pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)>> {
+    if !kinesis_config::is_known_key(cle) {
+        return fault(format!("réglage inconnu : {cle}"));
     }
     if SANS_OBJET.iter().any(|connue| cle.starts_with(connue)) {
         return Ok(None);
     }
     let Some((_, reglage, passage)) = REGLAGES.iter().find(|(nom, ..)| *nom == cle) else {
-        // Ce qu'on ne sait pas faire est déjà éteint.
+        // What we cannot do is already off.
         let eteint = match valeur {
             Valeur::Logique(false) | Valeur::Entier(0) => true,
             Valeur::Nombre(nombre) => *nombre == 0.0,
@@ -703,12 +706,12 @@ pub fn reglage(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)>> {
         return if eteint {
             Ok(None)
         } else {
-            Err(Refus::PlusTard(ticket(cle, CLES)))
+            Err(Refus::PlusTard(ticket_for(cle, CLES)))
         };
     };
     let tel = || Json::try_from(valeur).map_err(|erreur| Refus::Faute(format!("{cle} : {erreur}")));
     let json = match (passage, valeur) {
-        (Passage::Tel, _) if *reglage == "fenetres.rangement" => match valeur.texte() {
+        (Passage::Tel, _) if *reglage == "fenetres.rangement" => match valeur.as_text() {
             Some("dwindle" | "master") => tel()?,
             _ => return Err(Refus::PlusTard("RAN-2")),
         },
@@ -721,18 +724,19 @@ pub fn reglage(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)>> {
         (Passage::Suivi, Valeur::Entier(0) | Valeur::Logique(false)) => json!(false),
         (Passage::Suivi, Valeur::Entier(1) | Valeur::Logique(true)) => json!(true),
         (Passage::Suivi, Valeur::Entier(_)) => return Err(Refus::PlusTard("ENT-1")),
-        (Passage::Ecart, _) => ecart(cle, valeur)?,
-        (Passage::Couleur, _) => couleur(cle, valeur)?,
-        _ => return faute(format!("{cle} : valeur inattendue")),
+        (Passage::Ecart, _) => gap(cle, valeur)?,
+        (Passage::Couleur, _) => color(cle, valeur)?,
+        _ => return fault(format!("{cle} : valeur inattendue")),
     };
     Ok(Some((reglage, json)))
 }
 
-/// L'inverse de [`reglage`] : ce qu'il aurait fallu écrire dans `hl.config`.
-pub fn rendre_un_reglage(cle: &str, valeur: &Valeur) -> Valeur {
+/// The reverse of [`setting_for`]: what should have been written in
+/// `hl.config`.
+pub fn reverse_setting(cle: &str, valeur: &Valeur) -> Valeur {
     let passage = REGLAGES.iter().find(|(nom, ..)| *nom == cle).map(|r| r.2);
     match (passage, valeur) {
-        (Some(Passage::Cote), _) => match valeur.texte() {
+        (Some(Passage::Cote), _) => match valeur.as_text() {
             Some("avant") => 1.into(),
             Some("apres") => 2.into(),
             _ => 0.into(),
@@ -742,25 +746,25 @@ pub fn rendre_un_reglage(cle: &str, valeur: &Valeur) -> Valeur {
     }
 }
 
-/// La valeur d'une clé de `hl.config`, si Kinesis la règle.
-pub fn reglage_de(cle: &str) -> Option<&'static str> {
+/// The value of a key of `hl.config`, if Kinesis rules it.
+pub fn setting_key(cle: &str) -> Option<&'static str> {
     REGLAGES.iter().find(|(nom, ..)| *nom == cle).map(|r| r.1)
 }
 
-/// Un écart, le même de chaque côté.
-fn ecart(cle: &str, valeur: &Valeur) -> Lu<Json> {
+/// A gap, the same on each side.
+fn gap(cle: &str, valeur: &Valeur) -> Lu<Json> {
     let cotes: Vec<f64> = match valeur {
         Valeur::Texte(texte) => texte
             .split_whitespace()
             .filter_map(|n| n.parse().ok())
             .collect(),
         Valeur::Table(_) => ["top", "right", "bottom", "left"]
-            .map(|cote| nombre(valeur.champ(cote)).unwrap_or(0.0))
+            .map(|cote| number(valeur.field(cote)).unwrap_or(0.0))
             .to_vec(),
-        _ => nombre(Some(valeur)).into_iter().collect(),
+        _ => number(Some(valeur)).into_iter().collect(),
     };
     match cotes.split_first() {
-        None => faute(format!("{cle} : un nombre de pixels est attendu")),
+        None => fault(format!("{cle} : un nombre de pixels est attendu")),
         #[allow(clippy::cast_possible_truncation)]
         Some((premier, autres)) if autres.iter().all(|c| c == premier) => {
             Ok(json!(premier.round() as i64))
@@ -769,9 +773,9 @@ fn ecart(cle: &str, valeur: &Valeur) -> Lu<Json> {
     }
 }
 
-/// Une couleur d'Hyprland, sans sa transparence ; d'un dégradé, la première.
-pub fn couleur(cle: &str, valeur: &Valeur) -> Lu<Json> {
-    let premiere = match valeur.champ("colors") {
+/// A color of Hyprland, without its transparency; of a gradient, the first.
+pub fn color(cle: &str, valeur: &Valeur) -> Lu<Json> {
+    let premiere = match valeur.field("colors") {
         Some(couleurs) => match couleurs {
             Valeur::Table(paires) => paires.first().map(|(_, couleur)| couleur),
             _ => None,
@@ -796,7 +800,7 @@ pub fn couleur(cle: &str, valeur: &Valeur) -> Lu<Json> {
             contenu.get(..6).map(str::to_owned)
         }
     } else if let Some(rvb) = texte.strip_prefix('#') {
-        // `#f00` vaut `#ff0000`.
+        // `#f00` is worth `#ff0000`.
         match rvb.len() {
             3 => Some(rvb.chars().flat_map(|c| [c, c]).collect()),
             _ => rvb.get(..6).map(str::to_owned),
@@ -811,7 +815,7 @@ pub fn couleur(cle: &str, valeur: &Valeur) -> Lu<Json> {
         Some(chiffres) if chiffres.chars().all(|c| c.is_ascii_hexdigit()) => {
             Ok(json!(format!("#{chiffres}")))
         }
-        _ => faute(format!("{cle} : couleur invalide « {texte} »")),
+        _ => fault(format!("{cle} : couleur invalide « {texte} »")),
     }
 }
 
@@ -827,18 +831,18 @@ mod tests {
             ("rgba(255, 0, 128, 0.5)", "#ff0080"),
             ("0xee33ccff", "#33ccff"),
         ] {
-            assert_eq!(couleur("c", &ecrite.into()), Ok(json!(attendue)));
+            assert_eq!(color("c", &ecrite.into()), Ok(json!(attendue)));
         }
-        let degrade = Valeur::champs([
+        let degrade = Valeur::from_fields([
             (
                 "colors",
-                Valeur::suite(["rgb(010203)".into(), "rgb(040506)".into()]),
+                Valeur::list(["rgb(010203)".into(), "rgb(040506)".into()]),
             ),
             ("angle", 45.into()),
         ]);
-        assert_eq!(couleur("c", &degrade), Ok(json!("#010203")));
-        assert!(couleur("c", &"rouge".into()).is_err());
-        assert!(couleur("c", &"rgb(éé12)".into()).is_err());
+        assert_eq!(color("c", &degrade), Ok(json!("#010203")));
+        assert!(color("c", &"rouge".into()).is_err());
+        assert!(color("c", &"rgb(éé12)".into()).is_err());
     }
 
     #[test]
@@ -854,21 +858,21 @@ mod tests {
             ("name:web", Ok(Lieu::Nomme("web".into()))),
             ("web", Ok(Lieu::Nomme("web".into()))),
         ] {
-            assert_eq!(Lieu::lire(&ecrit.into()), lu, "{ecrit}");
+            assert_eq!(Lieu::parse(&ecrit.into()), lu, "{ecrit}");
         }
-        assert!(Lieu::lire(&"0".into()).is_err());
+        assert!(Lieu::parse(&"0".into()).is_err());
     }
 
-    /// Une clé traduite est une clé d'Hyprland, et mène à un vrai réglage.
+    /// A translated key is a key of Hyprland, and leads to a real setting.
     #[test]
     fn chaque_cle_traduite_existe_des_deux_cotes() {
         let reglages = crate::reglages::Reglages::default();
         for (cle, reglage, _) in REGLAGES {
-            assert!(kinesis_config::cle_connue(cle), "{cle}");
-            assert!(reglages.lire(reglage).is_ok(), "{reglage}");
+            assert!(kinesis_config::is_known_key(cle), "{cle}");
+            assert!(reglages.read(reglage).is_ok(), "{reglage}");
         }
         for (prefixe, _) in CLES {
-            let connue = kinesis_config::reglages().any(|(cle, _)| cle.starts_with(prefixe));
+            let connue = kinesis_config::settings().any(|(cle, _)| cle.starts_with(prefixe));
             assert!(connue, "{prefixe}");
         }
     }

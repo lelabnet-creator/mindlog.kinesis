@@ -1,21 +1,21 @@
-//! Tous les écrans virtuels, posés sur le plan.
+//! All the virtual screens, placed on the plan.
 //!
-//! Chaque écran a un numéro et une case. Rien d'automatique ne lui fait changer
-//! de case : ni une fenêtre qui s'ouvre, ni un écran qui se vide. On retrouve
-//! toujours les choses où on les a laissées.
+//! Each screen has a number and a cell. Nothing automatic makes it change
+//! cell: neither a window opening, nor a screen emptying. Things are always
+//! found where one left them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tuiles::{Coin, Refus, Regles};
 use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, Sens};
 
-/// Le numéro d'un écran virtuel, celui de l'espace de travail pour Hyprland.
+/// The number of a virtual screen, the workspace number for Hyprland.
 pub type Numero = u32;
 
-/// Une fenêtre à sa place sur le plan.
+/// A window at its place on the plan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Posee {
-    /// Son écran ; aucun si elle est épinglée, car elle suit la vue.
+    /// Its screen; none if it is pinned, for it follows the view.
     pub ecran: Option<Numero>,
     pub pose: Pose,
 }
@@ -24,18 +24,19 @@ pub struct Posee {
 struct Lieu {
     case: Case,
     ecran: Ecran,
-    /// Ses réglages, s'il en a d'autres que ceux de tous.
+    /// Its own settings, if any beyond those of all.
     regles: Option<Regles>,
 }
 
-/// Ce qu'il faut remettre après un geste sur une fenêtre qui n'est pas l'active.
+/// What must be put back after a gesture on a window that is not the active
+/// one.
 #[derive(Debug, Clone, Copy)]
 #[must_use]
 pub struct Visee {
     fenetre: Fenetre,
     actif: Numero,
     epinglee: Option<Fenetre>,
-    /// L'écran de la fenêtre visée, et celle qu'il avait pour active.
+    /// The screen of the aimed-at window, and the one it had as active.
     dans: Option<(Numero, Option<Fenetre>)>,
 }
 
@@ -46,16 +47,17 @@ pub struct Monde {
     regles: Regles,
     lieux: BTreeMap<Numero, Lieu>,
     actif: Numero,
-    /// Les flottantes épinglées à la vue, dans ses coordonnées.
+    /// The floating windows pinned to the view, in its coordinates.
     epinglees: Vec<(Fenetre, Rect)>,
-    /// Les épinglées qui n'ont jamais le clavier.
+    /// The pinned ones that never have the keyboard.
     muettes: BTreeSet<Fenetre>,
-    /// Celle des épinglées qui a le clavier, s'il n'est pas à l'écran actif.
+    /// The one among the pinned that has the keyboard, if it is not on the
+    /// active screen.
     epinglee_active: Option<Fenetre>,
 }
 
 impl Monde {
-    /// Un plan qui porte un seul écran, le numéro 1, dans la case d'origine.
+    /// A plan carrying a single screen, number 1, in the origin cell.
     #[must_use]
     pub fn new(plan: Plan, regles: Regles) -> Self {
         let mut monde = Self {
@@ -68,12 +70,12 @@ impl Monde {
             muettes: BTreeSet::new(),
             epinglee_active: None,
         };
-        monde.poser(1, Case::default());
+        monde.place_screen(1, Case::default());
         monde
     }
 
-    fn poser(&mut self, numero: Numero, case: Case) {
-        let ecran = Ecran::new(self.cadre(), self.reserve, &self.regles);
+    fn place_screen(&mut self, numero: Numero, case: Case) {
+        let ecran = Ecran::new(self.screen_rect(), self.reserve, &self.regles);
         let lieu = Lieu {
             case,
             ecran,
@@ -82,8 +84,8 @@ impl Monde {
         self.lieux.insert(numero, lieu);
     }
 
-    /// Un écran, dans ses propres coordonnées.
-    fn cadre(&self) -> Rect {
+    /// A screen, in its own coordinates.
+    fn screen_rect(&self) -> Rect {
         Rect::new(0.0, 0.0, self.plan.largeur, self.plan.hauteur)
     }
 
@@ -93,83 +95,83 @@ impl Monde {
     }
 
     #[must_use]
-    pub fn regles(&self) -> &Regles {
+    pub fn rules(&self) -> &Regles {
         &self.regles
     }
 
-    /// Les réglages de cet écran.
+    /// The settings of this screen.
     #[must_use]
-    pub fn regles_de(&self, numero: Numero) -> &Regles {
+    pub fn rules_for(&self, numero: Numero) -> &Regles {
         let siens = self.lieux.get(&numero).and_then(|l| l.regles.as_ref());
         siens.unwrap_or(&self.regles)
     }
 
-    /// Donne à un écran ses propres réglages ; aucun, il reprend ceux de tous.
-    pub fn particulariser(&mut self, numero: Numero, regles: Option<Regles>) {
-        let (cadre, reserve) = (self.cadre(), self.reserve);
+    /// Gives a screen its own settings; none, it takes back those of all.
+    pub fn customize(&mut self, numero: Numero, regles: Option<Regles>) {
+        let (cadre, reserve) = (self.screen_rect(), self.reserve);
         if let Some(lieu) = self.lieux.get_mut(&numero)
             && lieu.regles != regles
         {
             lieu.regles = regles;
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-            lieu.ecran.disposer(cadre, reserve, regles);
+            lieu.ecran.relayout(cadre, reserve, regles);
         }
     }
 
-    /// Change la taille des cases, la place des barres ou les réglages. Les
-    /// écrans gardent leur case.
-    pub fn regler(&mut self, plan: Plan, reserve: Marges, regles: Regles) {
+    /// Changes the size of the cells, the place of the bars or the settings.
+    /// Screens keep their cell.
+    pub fn configure(&mut self, plan: Plan, reserve: Marges, regles: Regles) {
         (self.plan, self.reserve, self.regles) = (plan, reserve, regles);
-        let cadre = self.cadre();
+        let cadre = self.screen_rect();
         for lieu in self.lieux.values_mut() {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-            lieu.ecran.disposer(cadre, reserve, regles);
+            lieu.ecran.relayout(cadre, reserve, regles);
         }
     }
 
-    /// Le numéro de l'écran actif.
+    /// The number of the active screen.
     #[must_use]
-    pub fn actif(&self) -> Numero {
+    pub fn active_screen(&self) -> Numero {
         self.actif
     }
 
     #[must_use]
-    pub fn ecran(&self, numero: Numero) -> Option<&Ecran> {
+    pub fn screen(&self, numero: Numero) -> Option<&Ecran> {
         self.lieux.get(&numero).map(|lieu| &lieu.ecran)
     }
 
-    /// Les écrans et leur case, par numéro.
-    pub fn ecrans(&self) -> impl Iterator<Item = (Numero, Case, &Ecran)> {
+    /// The screens and their cell, by number.
+    pub fn screens(&self) -> impl Iterator<Item = (Numero, Case, &Ecran)> {
         self.lieux
             .iter()
             .map(|(numero, lieu)| (*numero, lieu.case, &lieu.ecran))
     }
 
     #[must_use]
-    pub fn case(&self, numero: Numero) -> Option<Case> {
+    pub fn cell_of(&self, numero: Numero) -> Option<Case> {
         self.lieux.get(&numero).map(|lieu| lieu.case)
     }
 
     #[must_use]
-    pub fn a(&self, case: Case) -> Option<Numero> {
-        self.ecrans().find(|e| e.1 == case).map(|e| e.0)
+    pub fn screen_at(&self, case: Case) -> Option<Numero> {
+        self.screens().find(|e| e.1 == case).map(|e| e.0)
     }
 
-    /// L'écran où se trouve une fenêtre, sauf si elle est épinglée.
+    /// The screen where a window is, unless it is pinned.
     #[must_use]
-    pub fn ou(&self, fenetre: Fenetre) -> Option<Numero> {
-        self.ecrans().find(|e| e.2.contient(fenetre)).map(|e| e.0)
+    pub fn screen_of(&self, fenetre: Fenetre) -> Option<Numero> {
+        self.screens().find(|e| e.2.contains(fenetre)).map(|e| e.0)
     }
 
-    /// La fenêtre qui a le clavier.
+    /// The window that has the keyboard.
     #[must_use]
     pub fn active(&self) -> Option<Fenetre> {
         self.epinglee_active
-            .or_else(|| self.ecran(self.actif)?.active())
+            .or_else(|| self.screen(self.actif)?.active())
     }
 
-    fn courant(&mut self) -> (&mut Ecran, &Regles) {
-        // L'écran actif existe toujours : aucun retrait ne le vise.
+    fn current(&mut self) -> (&mut Ecran, &Regles) {
+        // The active screen always exists: no removal targets it.
         let lieu = self.lieux.entry(self.actif).or_insert_with(|| Lieu {
             case: Case::default(),
             ecran: Ecran::default(),
@@ -181,82 +183,82 @@ impl Monde {
         )
     }
 
-    /// Va à un écran, et le crée s'il n'existe pas : à droite de l'actif, dans
-    /// la première case libre.
-    pub fn aller(&mut self, numero: Numero) {
-        self.preparer(numero);
+    /// Goes to a screen, creating it if it does not exist: to the right of
+    /// the active one, in the first free cell.
+    pub fn goto(&mut self, numero: Numero) {
+        self.prepare(numero);
         self.actif = numero;
         let avant = self.epinglee_active.take();
         if self.active().is_none() {
-            // Dans un écran vide, il ne reste qu'elles : celle qui l'avait
-            // garde le clavier.
+            // In an empty screen only they remain: the one that had it keeps
+            // the keyboard.
             let mut epinglees = self.epinglees.iter().rev().map(|(f, _)| *f);
             let autre = || epinglees.find(|f| !self.muettes.contains(f));
             self.epinglee_active = avant.or_else(autre);
         }
     }
 
-    /// Crée cet écran s'il n'existe pas, sans y aller.
-    pub fn preparer(&mut self, numero: Numero) {
+    /// Creates this screen if it does not exist, without going there.
+    pub fn prepare(&mut self, numero: Numero) {
         if !self.lieux.contains_key(&numero) {
-            let mut case = self.case(self.actif).unwrap_or_default();
-            while self.a(case).is_some() {
-                case = case.voisine(1, 0);
+            let mut case = self.cell_of(self.actif).unwrap_or_default();
+            while self.screen_at(case).is_some() {
+                case = case.offset(1, 0);
             }
-            self.poser(numero, case);
+            self.place_screen(numero, case);
         }
     }
 
-    /// Fait ces gestes dans un autre écran, sans y aller.
-    pub fn ailleurs(&mut self, numero: Numero, gestes: impl FnOnce(&mut Self)) {
-        self.preparer(numero);
+    /// Performs these gestures in another screen, without going there.
+    pub fn on_screen(&mut self, numero: Numero, gestes: impl FnOnce(&mut Self)) {
+        self.prepare(numero);
         let ici = (self.actif, self.epinglee_active.take());
         self.actif = numero;
-        let avant = self.courant().0.active();
+        let avant = self.current().0.active();
         gestes(self);
-        // Ce qui s'y ouvre en silence n'y prend pas non plus le clavier.
+        // What opens there silently does not take the keyboard there either.
         if let Some(avant) = avant {
-            self.courant().0.activer(avant);
+            self.current().0.focus(avant);
         }
         (self.actif, self.epinglee_active) = ici;
     }
 
-    /// Fait comme si cette fenêtre était l'active, le temps de quelques gestes.
-    /// Rien, si elle n'est nulle part.
-    pub fn viser(&mut self, fenetre: Fenetre) -> Option<Visee> {
+    /// Acts as if this window were the active one, for the duration of a few
+    /// gestures. Nothing, if it is nowhere.
+    pub fn aim_at(&mut self, fenetre: Fenetre) -> Option<Visee> {
         let mut visee = Visee {
             fenetre,
             actif: self.actif,
             epinglee: self.epinglee_active,
             dans: None,
         };
-        if self.epinglee(fenetre) {
+        if self.is_pinned(fenetre) {
             self.epinglee_active = Some(fenetre);
         } else {
-            let numero = self.ou(fenetre)?;
+            let numero = self.screen_of(fenetre)?;
             self.epinglee_active = None;
             self.actif = numero;
-            let ecran = self.courant().0;
+            let ecran = self.current().0;
             visee.dans = Some((numero, ecran.active()));
-            ecran.activer(fenetre);
+            ecran.focus(fenetre);
         }
         Some(visee)
     }
 
-    /// Remet le clavier où il était avant [`Self::viser`].
-    pub fn revenir(&mut self, visee: Visee) {
+    /// Puts the keyboard back where it was before [`Self::aim_at`].
+    pub fn restore(&mut self, visee: Visee) {
         if let Some((numero, Some(avant))) = visee.dans
             && avant != visee.fenetre
             && let Some(lieu) = self.lieux.get_mut(&numero)
         {
-            lieu.ecran.activer(avant);
+            lieu.ecran.focus(avant);
         }
         self.actif = visee.actif;
-        self.epinglee_active = visee.epinglee.filter(|f| self.epinglee(*f));
+        self.epinglee_active = visee.epinglee.filter(|f| self.is_pinned(*f));
     }
 
-    /// Donne un autre numéro à un écran, si aucun ne le porte.
-    pub fn renumeroter(&mut self, numero: Numero, voulu: Numero) -> bool {
+    /// Gives another number to a screen, if none bears it.
+    pub fn renumber(&mut self, numero: Numero, voulu: Numero) -> bool {
         if voulu == 0 || self.lieux.contains_key(&voulu) {
             return false;
         }
@@ -270,9 +272,9 @@ impl Monde {
         true
     }
 
-    /// Prive une fenêtre du clavier, à jamais ou jusqu'à ce qu'on l'active ;
-    /// rien, elle y a droit.
-    pub fn taire(&mut self, fenetre: Fenetre, a_jamais: Option<bool>) {
+    /// Deprives a window of the keyboard, forever or until it is focused;
+    /// nothing, it is entitled to it.
+    pub fn silence(&mut self, fenetre: Fenetre, a_jamais: Option<bool>) {
         if a_jamais.is_some() {
             self.epinglee_active.take_if(|f| *f == fenetre);
         }
@@ -281,62 +283,62 @@ impl Monde {
         } else {
             self.muettes.remove(&fenetre);
         }
-        if let Some(lieu) = self.lieux.values_mut().find(|l| l.ecran.contient(fenetre)) {
-            lieu.ecran.taire(fenetre, a_jamais);
+        if let Some(lieu) = self.lieux.values_mut().find(|l| l.ecran.contains(fenetre)) {
+            lieu.ecran.silence(fenetre, a_jamais);
         }
     }
 
-    /// Donne sa boîte à une flottante, dans les coordonnées de son écran.
-    pub fn caler(&mut self, fenetre: Fenetre, boite: Rect) {
+    /// Gives a floating window its box, in the coordinates of its screen.
+    pub fn set_floating_box(&mut self, fenetre: Fenetre, boite: Rect) {
         for lieu in self.lieux.values_mut() {
-            lieu.ecran.caler(fenetre, boite);
+            lieu.ecran.set_floating_box(fenetre, boite);
         }
     }
 
-    /// La boîte d'une flottante, dans les coordonnées de son écran.
+    /// The box of a floating window, in the coordinates of its screen.
     #[must_use]
-    pub fn flottante(&self, fenetre: Fenetre) -> Option<Rect> {
-        self.ecrans()
-            .find_map(|(.., ecran)| ecran.flottante(fenetre))
+    pub fn floating_box(&self, fenetre: Fenetre) -> Option<Rect> {
+        self.screens()
+            .find_map(|(.., ecran)| ecran.floating_box(fenetre))
     }
 
-    /// Le milieu de ce que les barres laissent.
+    /// The middle of what the bars leave.
     #[must_use]
-    pub fn milieu(&self) -> Point {
-        self.cadre().sans(self.reserve).milieu()
+    pub fn center(&self) -> Point {
+        self.screen_rect().inset(self.reserve).center()
     }
 
-    /// Échange les places de l'active et de celle-ci, si les deux sont rangées
-    /// ou flottent sur l'écran actif.
-    pub fn echanger_avec(&mut self, autre: Fenetre) {
-        let (ecran, regles) = self.courant();
-        ecran.echanger_avec(autre, regles);
+    /// Swaps the places of the active one and this window, if both are tiled
+    /// or float on the active screen.
+    pub fn swap_with(&mut self, autre: Fenetre) {
+        let (ecran, regles) = self.current();
+        ecran.swap_with(autre, regles);
     }
 
-    /// Crée un écran dans une case libre, sans y aller.
-    pub fn creer(&mut self, case: Case) -> Option<Numero> {
-        if self.a(case).is_some() {
+    /// Creates a screen in a free cell, without going there.
+    pub fn create(&mut self, case: Case) -> Option<Numero> {
+        if self.screen_at(case).is_some() {
             return None;
         }
         let numero = (1..).find(|numero| !self.lieux.contains_key(numero))?;
-        self.poser(numero, case);
+        self.place_screen(numero, case);
         Some(numero)
     }
 
-    /// Va à l'écran de cette case, et le crée si elle est libre.
-    pub fn visiter(&mut self, case: Case) {
-        if let Some(numero) = self.a(case).or_else(|| self.creer(case)) {
-            self.aller(numero);
+    /// Goes to the screen of this cell, and creates it if the cell is free.
+    pub fn visit(&mut self, case: Case) {
+        if let Some(numero) = self.screen_at(case).or_else(|| self.create(case)) {
+            self.goto(numero);
         }
     }
 
-    /// Change un écran de case, à la demande de l'utilisateur. Si la case est
-    /// prise, les deux écrans échangent la leur.
-    pub fn deplacer_ecran(&mut self, numero: Numero, vers: Case) {
-        let Some(depuis) = self.case(numero) else {
+    /// Moves a screen to another cell, at the user's request. If the cell is
+    /// taken, the two screens swap theirs.
+    pub fn move_screen(&mut self, numero: Numero, vers: Case) {
+        let Some(depuis) = self.cell_of(numero) else {
             return;
         };
-        if let Some(autre) = self.a(vers).and_then(|n| self.lieux.get_mut(&n)) {
+        if let Some(autre) = self.screen_at(vers).and_then(|n| self.lieux.get_mut(&n)) {
             autre.case = depuis;
         }
         if let Some(lieu) = self.lieux.get_mut(&numero) {
@@ -344,18 +346,19 @@ impl Monde {
         }
     }
 
-    /// Retire un écran vide et inactif, à la demande de l'utilisateur.
-    pub fn retirer_ecran(&mut self, numero: Numero) -> bool {
-        let vide = self.ecran(numero).is_some_and(Ecran::vide);
+    /// Removes an empty, inactive screen, at the user's request.
+    pub fn remove_screen(&mut self, numero: Numero) -> bool {
+        let vide = self.screen(numero).is_some_and(Ecran::is_empty);
         vide && numero != self.actif && self.lieux.remove(&numero).is_some()
     }
 
-    /// L'écran voisin dans ce sens : le plus proche sur la même ligne ou
-    /// colonne, ou à défaut le moins de travers. Les trous et les écrans vides
-    /// sont sautés : un écran vide garde sa case, on y va par son numéro.
+    /// The neighboring screen in this direction: the closest on the same row
+    /// or column, or failing that the least off-course. Holes and empty
+    /// screens are skipped: an empty screen keeps its cell, one goes there by
+    /// its number.
     #[must_use]
-    pub fn voisin(&self, sens: Sens) -> Option<Numero> {
-        let ici = self.case(self.actif)?;
+    pub fn neighbor_screen(&self, sens: Sens) -> Option<Numero> {
+        let ici = self.cell_of(self.actif)?;
         let mesurer = |case: Case| {
             let dc = i64::from(case.colonne) - i64::from(ici.colonne);
             let dl = i64::from(case.ligne) - i64::from(ici.ligne);
@@ -367,131 +370,133 @@ impl Monde {
             };
             (avance > 0).then_some((travers.abs(), avance, travers))
         };
-        self.ecrans()
-            .filter(|e| !e.2.vide())
+        self.screens()
+            .filter(|e| !e.2.is_empty())
             .filter_map(|(numero, case, _)| Some((mesurer(case)?, numero)))
             .min()
             .map(|(_, numero)| numero)
     }
 
-    /// Ouvre une fenêtre dans l'écran actif. `souris` est relative à la vue.
-    pub fn ouvrir(&mut self, fenetre: Fenetre, souris: Point) {
+    /// Opens a window in the active screen. `souris` is relative to the view.
+    pub fn open(&mut self, fenetre: Fenetre, souris: Point) {
         self.epinglee_active = None;
-        let (ecran, regles) = self.courant();
-        ecran.ouvrir(fenetre, souris, regles);
+        let (ecran, regles) = self.current();
+        ecran.open(fenetre, souris, regles);
     }
 
-    pub fn ouvrir_flottante(&mut self, fenetre: Fenetre, taille: (f64, f64)) {
+    pub fn open_floating(&mut self, fenetre: Fenetre, taille: (f64, f64)) {
         self.epinglee_active = None;
-        let (ecran, regles) = self.courant();
-        ecran.ouvrir_flottante(fenetre, taille, regles);
+        let (ecran, regles) = self.current();
+        ecran.open_floating(fenetre, taille, regles);
     }
 
-    /// Ouvre un dialogue au milieu de son parent, dans l'écran de celui-ci :
-    /// la vue ne bouge pas si l'on regarde ailleurs.
-    pub fn ouvrir_sur(&mut self, fenetre: Fenetre, parent: Fenetre, taille: (f64, f64)) {
-        match self.ou(parent).and_then(|n| self.lieux.get_mut(&n)) {
+    /// Opens a dialog at the middle of its parent, in that parent's screen:
+    /// the view does not move if one looks elsewhere.
+    pub fn open_dialog(&mut self, fenetre: Fenetre, parent: Fenetre, taille: (f64, f64)) {
+        match self.screen_of(parent).and_then(|n| self.lieux.get_mut(&n)) {
             Some(lieu) => {
                 self.epinglee_active = None;
                 let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-                lieu.ecran.ouvrir_sur(fenetre, parent, taille, regles);
+                lieu.ecran.open_dialog(fenetre, parent, taille, regles);
             }
-            None => self.ouvrir_flottante(fenetre, taille),
+            None => self.open_floating(fenetre, taille),
         }
     }
 
-    pub fn fermer(&mut self, fenetre: Fenetre) {
+    pub fn close(&mut self, fenetre: Fenetre) {
         self.epinglees.retain(|(f, _)| *f != fenetre);
         self.epinglee_active.take_if(|f| *f == fenetre);
         self.muettes.remove(&fenetre);
         for lieu in self.lieux.values_mut() {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-            lieu.ecran.fermer(fenetre, regles);
+            lieu.ecran.close(fenetre, regles);
         }
     }
 
-    /// Donne le clavier à une fenêtre, et va à son écran.
-    pub fn activer(&mut self, fenetre: Fenetre) {
-        let parle = self.epinglee(fenetre) && !self.muettes.contains(&fenetre);
+    /// Gives the keyboard to a window, and goes to its screen.
+    pub fn focus(&mut self, fenetre: Fenetre) {
+        let parle = self.is_pinned(fenetre) && !self.muettes.contains(&fenetre);
         self.epinglee_active = parle.then_some(fenetre);
-        if let Some(numero) = self.ou(fenetre) {
+        if let Some(numero) = self.screen_of(fenetre) {
             self.actif = numero;
-            let ecran = self.courant().0;
-            ecran.activer(fenetre);
-            ecran.montrer(fenetre);
-            ecran.lever(fenetre);
+            let ecran = self.current().0;
+            ecran.focus(fenetre);
+            ecran.reveal(fenetre);
+            ecran.raise(fenetre);
         }
     }
 
-    /// Donne le clavier à la fenêtre que la souris survole, sans rien bouger :
-    /// ni la vue, ni l'ordre des fenêtres.
-    pub fn survoler(&mut self, fenetre: Fenetre) {
-        if self.epinglee(fenetre) {
+    /// Gives the keyboard to the window the mouse hovers over, without moving
+    /// anything: neither the view, nor the order of the windows.
+    pub fn focus_hovered(&mut self, fenetre: Fenetre) {
+        if self.is_pinned(fenetre) {
             self.epinglee_active = Some(fenetre);
-        } else if self.ou(fenetre) == Some(self.actif) {
+        } else if self.screen_of(fenetre) == Some(self.actif) {
             self.epinglee_active = None;
-            self.courant().0.activer(fenetre);
+            self.current().0.focus(fenetre);
         }
     }
 
-    /// Va dans ce sens : à la fenêtre d'à côté, sinon à l'écran voisin, sinon
-    /// au bord opposé. Tout est ainsi à portée de quatre touches.
-    pub fn naviguer(&mut self, sens: Sens) {
+    /// Goes in this direction: to the next window, else to the neighboring
+    /// screen, else to the opposite edge. Everything is thus within reach of
+    /// four keys.
+    pub fn navigate(&mut self, sens: Sens) {
         self.epinglee_active = None;
-        let ecran = self.courant().0;
-        if let Some(voisine) = ecran.voisine(sens) {
-            ecran.activer(voisine);
-        } else if let Some(voisin) = self.voisin(sens) {
+        let ecran = self.current().0;
+        if let Some(voisine) = ecran.neighbor(sens) {
+            ecran.focus(voisine);
+        } else if let Some(voisin) = self.neighbor_screen(sens) {
             self.actif = voisin;
-            let ecran = self.courant().0;
-            if let Some(premiere) = ecran.premiere(sens) {
-                ecran.activer(premiere);
+            let ecran = self.current().0;
+            if let Some(premiere) = ecran.entry_window(sens) {
+                ecran.focus(premiere);
             }
         } else {
-            let ecran = self.courant().0;
-            if let Some(opposee) = ecran.de_l_autre_bord(sens) {
-                ecran.activer(opposee);
+            let ecran = self.current().0;
+            if let Some(opposee) = ecran.from_opposite_edge(sens) {
+                ecran.focus(opposee);
             }
         }
     }
 
-    /// Déplace l'active dans ce sens, et jusque dans l'écran voisin si elle est
-    /// déjà au bord.
-    pub fn deplacer(&mut self, sens: Sens) {
-        let voisin = self.voisin(sens);
-        let (ecran, regles) = self.courant();
+    /// Moves the active one in this direction, and into the neighboring
+    /// screen if it is already at the edge.
+    pub fn move_active(&mut self, sens: Sens) {
+        let voisin = self.neighbor_screen(sens);
+        let (ecran, regles) = self.current();
         let Some(active) = ecran.active() else {
             return;
         };
-        let au_bord = ecran.au_bord(sens, regles);
+        let au_bord = ecran.at_edge(sens, regles);
         match voisin {
-            Some(voisin) if au_bord && ecran.pleine().is_none() => {
-                let seuil = ecran.seuil(sens);
-                let flotte = ecran.flotte(active);
-                self.porter(active, voisin, Some(seuil));
+            Some(voisin) if au_bord && ecran.fullscreen().is_none() => {
+                let seuil = ecran.entry_point(sens);
+                let flotte = ecran.is_floating(active);
+                self.carry(active, voisin, Some(seuil));
                 self.actif = voisin;
                 if flotte {
-                    // Elle entre par le bord qu'elle vient de franchir.
-                    let (ecran, regles) = self.courant();
-                    ecran.deplacer(sens.oppose(), regles);
+                    // It enters by the edge it just crossed.
+                    let (ecran, regles) = self.current();
+                    ecran.move_active(sens.opposite(), regles);
                 }
             }
             _ => {
-                ecran.deplacer(sens, regles);
+                ecran.move_active(sens, regles);
             }
         }
     }
 
-    /// Envoie une fenêtre dans un autre écran, créé s'il le faut, sans y aller.
-    pub fn envoyer(&mut self, fenetre: Fenetre, numero: Numero) {
-        self.preparer(numero);
+    /// Sends a window to another screen, created if needed, without going
+    /// there.
+    pub fn send_to(&mut self, fenetre: Fenetre, numero: Numero) {
+        self.prepare(numero);
         self.epinglee_active = None;
-        self.porter(fenetre, numero, None);
+        self.carry(fenetre, numero, None);
     }
 
-    fn porter(&mut self, fenetre: Fenetre, vers: Numero, point: Option<Point>) {
-        let point = point.unwrap_or(self.cadre().milieu());
-        let depuis = self.ou(fenetre);
+    fn carry(&mut self, fenetre: Fenetre, vers: Numero, point: Option<Point>) {
+        let point = point.unwrap_or(self.screen_rect().center());
+        let depuis = self.screen_of(fenetre);
         if depuis == Some(vers) || !self.lieux.contains_key(&vers) {
             return;
         }
@@ -499,156 +504,156 @@ impl Monde {
             return;
         };
         let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-        let boite = lieu.ecran.detacher(fenetre, regles);
+        let boite = lieu.ecran.detach(fenetre, regles);
         if let Some(lieu) = self.lieux.get_mut(&vers) {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-            lieu.ecran.accueillir(fenetre, boite, point, regles);
+            lieu.ecran.receive(fenetre, boite, point, regles);
         }
     }
 
-    /// Épingle l'active à la vue si elle flotte ; si elle est déjà épinglée, la
-    /// rend à l'écran actif, là où on la voit.
-    pub fn epingler(&mut self) {
+    /// Pins the active one to the view if it floats; if it is already pinned,
+    /// gives it back to the active screen, where one sees it.
+    pub fn toggle_pin(&mut self) {
         if let Some(epinglee) = self.epinglee_active.take() {
             if let Some(rang) = self.epinglees.iter().position(|(f, _)| *f == epinglee) {
                 let (_, boite) = self.epinglees.remove(rang);
-                let (ecran, regles) = self.courant();
-                ecran.accueillir(epinglee, Some(boite), boite.milieu(), regles);
+                let (ecran, regles) = self.current();
+                ecran.receive(epinglee, Some(boite), boite.center(), regles);
             }
             return;
         }
-        let (ecran, regles) = self.courant();
-        let active = ecran.active().filter(|active| ecran.flotte(*active));
+        let (ecran, regles) = self.current();
+        let active = ecran.active().filter(|active| ecran.is_floating(*active));
         if let Some(active) = active
-            && let Some(boite) = ecran.detacher(active, regles)
+            && let Some(boite) = ecran.detach(active, regles)
         {
             self.epinglees.push((active, boite));
             self.epinglee_active = Some(active);
         }
     }
 
-    /// Vrai s'il y a des fenêtres à faire suivre quand la vue bouge.
+    /// True if there are windows to carry along when the view moves.
     #[must_use]
-    pub fn epingle(&self) -> bool {
+    pub fn has_pinned(&self) -> bool {
         !self.epinglees.is_empty()
     }
 
     #[must_use]
-    pub fn epinglee(&self, fenetre: Fenetre) -> bool {
+    pub fn is_pinned(&self, fenetre: Fenetre) -> bool {
         self.epinglees.iter().any(|(f, _)| *f == fenetre)
     }
 
-    /// Échange l'active avec sa voisine de ce côté.
-    pub fn echanger(&mut self, sens: Sens) {
-        let (ecran, regles) = self.courant();
-        ecran.echanger(sens, regles);
+    /// Swaps the active one with its neighbor on this side.
+    pub fn swap(&mut self, sens: Sens) {
+        let (ecran, regles) = self.current();
+        ecran.swap(sens, regles);
     }
 
-    pub fn redimensionner(&mut self, delta: (f64, f64), coin: Option<Coin>) {
-        let (ecran, regles) = self.courant();
-        ecran.redimensionner(delta, coin, regles);
+    pub fn resize(&mut self, delta: (f64, f64), coin: Option<Coin>) {
+        let (ecran, regles) = self.current();
+        ecran.resize(delta, coin, regles);
     }
 
-    /// Pousse l'active, si elle flotte ou si elle est épinglée.
-    pub fn pousser(&mut self, delta: (f64, f64)) {
+    /// Pushes the active one, if it floats or if it is pinned.
+    pub fn push(&mut self, delta: (f64, f64)) {
         let active = self.epinglee_active;
         match self.epinglees.iter_mut().find(|(f, _)| Some(*f) == active) {
-            Some((_, boite)) => *boite = boite.decale(delta.0, delta.1),
-            None => self.courant().0.pousser(delta),
+            Some((_, boite)) => *boite = boite.translate(delta.0, delta.1),
+            None => self.current().0.push(delta),
         }
     }
 
-    pub fn flotter(&mut self, voulue: (f64, f64), souris: Point) {
-        let (ecran, regles) = self.courant();
-        ecran.flotter(voulue, souris, regles);
+    pub fn toggle_float(&mut self, voulue: (f64, f64), souris: Point) {
+        let (ecran, regles) = self.current();
+        ecran.toggle_float(voulue, souris, regles);
     }
 
-    pub fn remplir(&mut self, plein: Plein) {
-        // Une épinglée est déjà au-dessus de tout : elle ne couvre rien, mais
-        // met fin à ce qui couvre.
+    pub fn toggle_fullscreen(&mut self, plein: Plein) {
+        // A pinned one is already above everything: it covers nothing, but
+        // ends what covers.
         let epinglee = self.epinglee_active.is_some();
-        let ecran = self.courant().0;
-        match ecran.pleine() {
-            Some((pleine, _)) if epinglee => ecran.couvrir(pleine, None),
+        let ecran = self.current().0;
+        match ecran.fullscreen() {
+            Some((pleine, _)) if epinglee => ecran.cover(pleine, None),
             None if epinglee => {}
-            _ => ecran.remplir(plein),
+            _ => ecran.toggle_fullscreen(plein),
         }
     }
 
-    /// Couvre son écran avec cette fenêtre, ou cesse si `plein` est absent.
-    pub fn couvrir(&mut self, fenetre: Fenetre, plein: Option<Plein>) {
+    /// Covers its screen with this window, or stops if `plein` is absent.
+    pub fn cover(&mut self, fenetre: Fenetre, plein: Option<Plein>) {
         for lieu in self.lieux.values_mut() {
-            lieu.ecran.couvrir(fenetre, plein);
+            lieu.ecran.cover(fenetre, plein);
         }
     }
 
-    /// Suit la taille qu'une flottante s'est donnée.
-    pub fn mesurer(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
+    /// Follows the size a floating window gave itself.
+    pub fn set_size(&mut self, fenetre: Fenetre, (l, h): (f64, f64)) {
         for lieu in self.lieux.values_mut() {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-            lieu.ecran.mesurer(fenetre, (l, h), regles);
+            lieu.ecran.set_size(fenetre, (l, h), regles);
         }
         if let Some((_, boite)) = self.epinglees.iter_mut().find(|(f, _)| *f == fenetre) {
-            *boite = Rect::autour(boite.milieu(), l, h);
+            *boite = Rect::around(boite.center(), l, h);
         }
     }
 
-    /// Ce que cette fenêtre partagerait dans cet écran, et sa part : les deux
-    /// sont entiers, écarts et bordure compris.
+    /// What this window would share in this screen, and its share: both are
+    /// whole, gaps and border included.
     #[must_use]
-    pub fn part(
+    pub fn preview_share(
         &self,
         numero: Numero,
         regles: &Regles,
         fenetre: Fenetre,
         souris: Point,
     ) -> (Rect, Rect) {
-        let mut essai = self.ecran(numero).cloned().unwrap_or_default();
-        essai.disposer(self.cadre(), self.reserve, regles);
-        essai.part(fenetre, souris, regles)
+        let mut essai = self.screen(numero).cloned().unwrap_or_default();
+        essai.relayout(self.screen_rect(), self.reserve, regles);
+        essai.preview_share(fenetre, souris, regles)
     }
 
-    /// La place qu'aurait cette fenêtre si elle s'ouvrait maintenant dans cet
-    /// écran, sous ces réglages.
+    /// The place this window would have if it opened now in this screen,
+    /// under these settings.
     #[must_use]
-    pub fn prevoir(
+    pub fn preview_open(
         &self,
         numero: Numero,
         regles: &Regles,
         fenetre: Fenetre,
         souris: Point,
     ) -> Option<Rect> {
-        let mut essai = self.ecran(numero).cloned().unwrap_or_default();
-        essai.disposer(self.cadre(), self.reserve, regles);
-        essai.ouvrir(fenetre, souris, regles);
-        let poses = essai.poses(regles);
+        let mut essai = self.screen(numero).cloned().unwrap_or_default();
+        essai.relayout(self.screen_rect(), self.reserve, regles);
+        essai.open(fenetre, souris, regles);
+        let poses = essai.placements(regles);
         let pose = poses.iter().find(|pose| pose.fenetre == fenetre)?;
         Some(pose.boite)
     }
 
-    pub fn centrer(&mut self) {
-        self.courant().0.centrer();
+    pub fn recenter(&mut self) {
+        self.current().0.recenter();
     }
 
-    /// Un message `hl.dsp.layout` pour l'écran actif.
-    pub fn message(&mut self, message: &str) -> Result<(), Refus> {
-        let (ecran, regles) = self.courant();
-        ecran.message(message, regles)
+    /// A `hl.dsp.layout` message for the active screen.
+    pub fn handle_message(&mut self, message: &str) -> Result<(), Refus> {
+        let (ecran, regles) = self.current();
+        ecran.handle_message(message, regles)
     }
 
-    /// Toutes les fenêtres à leur place sur le plan, de la plus basse à la plus
-    /// haute. `vue` est le coin haut gauche de ce qu'on regarde.
+    /// All the windows at their place on the plan, from the lowest to the
+    /// highest. `vue` is the top-left corner of what one looks at.
     #[must_use]
-    pub fn poses(&self, vue: Point) -> Vec<Posee> {
+    pub fn placements(&self, vue: Point) -> Vec<Posee> {
         let mut poses = Vec::new();
-        for (numero, case, ecran) in self.ecrans() {
-            let origine = self.plan.origine(case);
+        for (numero, case, ecran) in self.screens() {
+            let origine = self.plan.origin(case);
             poses.extend(
                 ecran
-                    .poses(self.regles_de(numero))
+                    .placements(self.rules_for(numero))
                     .into_iter()
                     .map(|mut pose| {
-                        pose.boite = pose.boite.decale(origine.x, origine.y);
+                        pose.boite = pose.boite.translate(origine.x, origine.y);
                         Posee {
                             ecran: Some(numero),
                             pose,
@@ -660,7 +665,7 @@ impl Monde {
             ecran: None,
             pose: Pose {
                 fenetre: *fenetre,
-                boite: boite.decale(vue.x, vue.y).au_pixel(),
+                boite: boite.translate(vue.x, vue.y).pixel_snapped(),
                 etat: Etat::Flottante,
                 cachee: false,
             },

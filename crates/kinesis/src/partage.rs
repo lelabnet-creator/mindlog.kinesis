@@ -1,4 +1,4 @@
-//! Le partage d'une image avec un autre : la session hôte, ou l'écran.
+//! Sharing an image with another: the host session, or the screen.
 
 use anyhow::{Result, ensure};
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -6,8 +6,8 @@ use smithay::backend::egl::ffi::egl as ffi;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::utils::{Physical, Size};
 
-/// Partage une texture hors de ce processus.
-pub fn exporter(
+/// Shares a texture out of this process.
+pub fn export(
     moteur: &mut GlesRenderer,
     texture: &GlesTexture,
     taille: Size<i32, Physical>,
@@ -16,8 +16,8 @@ pub fn exporter(
     let contexte = moteur.egl_context().get_context_handle();
     let brut = affichage.get_display_handle();
     let numero = texture.tex_id();
-    // SAFETY: la texture vit dans ce contexte, rendu courant par
-    // `with_context` ; l'image EGL n'est libérée qu'après l'export.
+    // SAFETY: the texture lives in this context, made current by
+    // `with_context`; the EGL image is only released after the export.
     #[allow(unsafe_code)]
     moteur.with_context(|_| unsafe {
         let image = ffi::CreateImageKHR(

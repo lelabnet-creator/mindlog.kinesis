@@ -1,8 +1,9 @@
-//! Le plan de Kinesis, sans rien savoir de Wayland.
+//! The plan of Kinesis, knowing nothing about Wayland.
 //!
-//! Le plan est sans limites et découpé en cases de même taille. Un écran
-//! virtuel occupe une case et range ses fenêtres ; la vue est une caméra posée
-//! sur le plan, dont la position est le coin haut gauche de ce qu'elle montre.
+//! The plan is boundless and divided into cells of equal size. A virtual
+//! screen occupies a cell and keeps its windows in order; the view is a
+//! camera resting on the plan, whose position is the top-left corner of
+//! what it shows.
 
 #![forbid(unsafe_code)]
 
@@ -17,8 +18,8 @@ pub use cases::{Case, Plan};
 pub use ecran::{Ecran, Etat, Plein, Pose};
 pub use geometrie::{Marges, Point, Rect, Sens};
 pub use monde::{Monde, Numero, Posee, Visee};
-pub use voisinage::{Candidate, voisine};
+pub use voisinage::{Candidate, neighbor};
 
-/// Une fenêtre, désignée par un numéro que le compositeur lui donne.
+/// A window, designated by a number the compositor gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Fenetre(pub u64);

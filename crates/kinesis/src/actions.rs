@@ -1,5 +1,5 @@
-//! Les gestes du compositeur, qu'ils viennent d'un raccourci, d'une minuterie
-//! ou d'une fonction de la configuration.
+//! The gestures of the compositor, whether they come from a shortcut, a timer
+//! or a function of the configuration.
 
 use std::time::Duration;
 
@@ -11,57 +11,57 @@ use smithay::reexports::wayland_server::Resource;
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
-use crate::fenetres::{Place, Suivie, plein};
+use crate::fenetres::{Place, Suivie, fullscreen_level};
 use crate::hl::{Action, Bascule, Cible, Lieu};
 use crate::regles::{self, Motif, NOMMES};
 
 impl Kinesis {
-    /// Fait ce geste. Un geste impossible se dit au journal, sans plus : une
-    /// touche pressée pour rien n'est pas une panne.
-    pub fn agir(&mut self, action: &Action) {
-        if let Err(erreur) = self.tenter(action) {
+    /// Does this gesture. An impossible gesture is told to the journal, and
+    /// that is all: a key pressed for nothing is not a breakdown.
+    pub fn perform(&mut self, action: &Action) {
+        if let Err(erreur) = self.try_perform(action) {
             warn!("{erreur:#}");
         }
     }
 
-    /// Fait ce geste, ou dit pourquoi il est impossible.
-    pub fn tenter(&mut self, action: &Action) -> Result<()> {
+    /// Does this gesture, or says why it is impossible.
+    pub fn try_perform(&mut self, action: &Action) -> Result<()> {
         match action {
             Action::Rien | Action::Prendre(_) => return Ok(()),
             Action::Fonction(numero) => {
-                self.rappeler(*numero, &[]);
+                self.replay_function(*numero, &[]);
                 return Ok(());
             }
             Action::Lancer(commande, regles) => {
                 let commande = ["/bin/sh", "-c", commande].map(str::to_owned);
-                return self.lancer(&commande, regles.clone());
+                return self.launch(&commande, regles.clone());
             }
-            Action::SousMode(nom) => return self.changer_de_sous_mode(nom),
+            Action::SousMode(nom) => return self.switch_submode(nom),
             Action::Sur(cible, action) => {
-                let visee = self.visee(cible)?;
+                let visee = self.target_window(cible)?;
                 let active = self.monde.active();
                 let Some(visee) = visee.filter(|v| Some(*v) != active) else {
-                    return self.tenter(action);
+                    return self.try_perform(action);
                 };
-                let Some(jeton) = self.monde.viser(visee) else {
+                let Some(jeton) = self.monde.aim_at(visee) else {
                     return Ok(());
                 };
-                // Rien ne bouge à l'écran avant que tout soit remis.
+                // Nothing moves on screen before everything is put back.
                 self.en_visee = true;
-                let fait = self.tenter(action);
+                let fait = self.try_perform(action);
                 self.en_visee = false;
-                self.monde.revenir(jeton);
-                self.arranger();
+                self.monde.restore(jeton);
+                self.arrange();
                 return fait;
             }
             Action::Revenir => {
                 let active = self.monde.active();
                 let avant = self.recentes.iter().find(|n| Some(**n) != active);
                 let avant = *avant.context("aucune fenêtre avant celle-ci")?;
-                self.monde.activer(avant);
+                self.monde.focus(avant);
             }
             Action::Nommer(lieu, nom) => {
-                let numero = self.ecran_present(lieu)?;
+                let numero = self.existing_screen(lieu)?;
                 if nom.is_empty() && numero < NOMMES {
                     self.noms.remove(&numero);
                 } else if !nom.is_empty() {
@@ -69,8 +69,8 @@ impl Kinesis {
                 }
             }
             Action::Renumeroter(lieu, voulu) => {
-                let numero = self.ecran_present(lieu)?;
-                if !self.monde.renumeroter(numero, *voulu) {
+                let numero = self.existing_screen(lieu)?;
+                if !self.monde.renumber(numero, *voulu) {
                     bail!("l'écran {voulu} existe déjà");
                 }
                 for vu in [&mut self.precedent, &mut self.dernier] {
@@ -83,61 +83,61 @@ impl Kinesis {
                 let nom = self.noms.remove(&numero);
                 self.noms.extend(nom.map(|nom| (*voulu, nom)));
             }
-            // Pas maintenant : ce geste vient peut-être de la configuration
-            // qu'il va remplacer.
+            // Not now: this gesture may come from the configuration it is
+            // about to replace.
             Action::Recharger => {
-                self.boucle.insert_idle(Self::recharger);
+                self.boucle.insert_idle(Self::reload);
                 return Ok(());
             }
             Action::Quitter => {
                 self.arret.stop();
                 return Ok(());
             }
-            Action::Naviguer(sens) => self.monde.naviguer(*sens),
+            Action::Naviguer(sens) => self.monde.navigate(*sens),
             Action::Aller(lieu) => {
-                let numero = self.numero_de(lieu);
-                self.monde.aller(numero);
+                let numero = self.screen_number(lieu);
+                self.monde.goto(numero);
             }
             Action::Activer(cible) => {
-                if let Some(fenetre) = self.visee(cible)? {
-                    self.monde.activer(fenetre);
+                if let Some(fenetre) = self.target_window(cible)? {
+                    self.monde.focus(fenetre);
                 }
             }
-            Action::Deplacer(sens) => self.monde.deplacer(*sens),
-            Action::Echanger(sens) => self.monde.echanger(*sens),
+            Action::Deplacer(sens) => self.monde.move_active(*sens),
+            Action::Echanger(sens) => self.monde.swap(*sens),
             Action::EchangerLaSuivante(avant) => {
                 if let Some(active) = self.monde.active() {
-                    let rangees = Some(!self.flotte(active));
-                    if let Some(autre) = self.suivante(*avant, rangees) {
-                        self.monde.echanger_avec(autre);
+                    let rangees = Some(!self.is_floating(active));
+                    if let Some(autre) = self.next_window(*avant, rangees) {
+                        self.monde.swap_with(autre);
                     }
                 }
             }
             Action::EchangerAvec(cible) => {
-                if let Some(autre) = self.visee(cible)? {
-                    self.monde.echanger_avec(autre);
+                if let Some(autre) = self.target_window(cible)? {
+                    self.monde.swap_with(autre);
                 }
             }
             Action::Cycler { avant, rangees } => {
-                if let Some(autre) = self.suivante(*avant, *rangees) {
-                    self.monde.activer(autre);
+                if let Some(autre) = self.next_window(*avant, *rangees) {
+                    self.monde.focus(autre);
                 }
             }
             Action::Signaler(cible, signal) => {
-                return self.signaler(cible, *signal);
+                return self.send_signal(cible, *signal);
             }
             Action::Etiqueter(cible, mot) => {
-                let visee = self.visee(cible)?;
-                if let Some(suivie) = visee.and_then(|numero| self.par_numero(numero)) {
+                let visee = self.target_window(cible)?;
+                if let Some(suivie) = visee.and_then(|numero| self.by_number(numero)) {
                     match mot {
-                        Some(mot) => regles::etiqueter(&mut suivie.etiquettes, mot),
+                        Some(mot) => regles::apply_tag(&mut suivie.etiquettes, mot),
                         None => suivie.etiquettes.clear(),
                     }
                 }
             }
             Action::Regler(cible, nom, effet) => {
-                let visee = self.visee(cible)?;
-                if let Some(suivie) = visee.and_then(|numero| self.par_numero(numero)) {
+                let visee = self.target_window(cible)?;
+                if let Some(suivie) = visee.and_then(|numero| self.by_number(numero)) {
                     suivie.propres.retain(|(autre, _)| autre != nom);
                     let effet = effet.clone().map(|effet| (nom.clone(), effet));
                     suivie.propres.extend(effet);
@@ -145,10 +145,10 @@ impl Kinesis {
             }
             Action::Pseudo(bascule) => {
                 let active = self.monde.active();
-                if let Some(suivie) = active.and_then(|numero| self.par_numero(numero))
-                    && bascule.change(suivie.pseudo.is_some())
+                if let Some(suivie) = active.and_then(|numero| self.by_number(numero))
+                    && bascule.should_change(suivie.pseudo.is_some())
                 {
-                    // La taille se choisit d'après celle de sa tuile.
+                    // The size is chosen from the one of its tile.
                     suivie.pseudo = suivie.pseudo.is_none().then(Default::default);
                 }
             }
@@ -158,29 +158,33 @@ impl Kinesis {
                     1 => Some(Plein::Maximise),
                     _ => Some(Plein::Entier),
                 };
-                let Some((numero, etat)) =
-                    self.active().and_then(|f| Some((f.numero, f.place?.etat)))
+                let Some((numero, etat)) = self
+                    .active_window()
+                    .and_then(|f| Some((f.numero, f.place?.etat)))
                 else {
                     return Ok(());
                 };
-                let deja = plein(etat) == voulu.map_or(0, |v| plein(Etat::Pleine(v)))
-                    && self.active().is_some_and(|f| f.dit(etat) == *dit);
+                let deja = fullscreen_level(etat)
+                    == voulu.map_or(0, |v| fullscreen_level(Etat::Pleine(v)))
+                    && self
+                        .active_window()
+                        .is_some_and(|f| f.reported(etat) == *dit);
                 let inverser = *bascule == Bascule::Inverser && deja;
                 let voulu = voulu.filter(|_| !inverser);
-                self.monde.couvrir(numero, voulu);
-                let flotte = self.flotte(numero);
+                self.monde.cover(numero, voulu);
+                let flotte = self.is_floating(numero);
                 let etat = match voulu {
                     Some(voulu) => Etat::Pleine(voulu),
                     None if flotte => Etat::Flottante,
                     None => Etat::Rangee,
                 };
-                if let Some(suivie) = self.par_numero(numero) {
+                if let Some(suivie) = self.by_number(numero) {
                     suivie.feint = (!inverser).then_some((etat, *dit));
                 }
             }
             Action::Lever => {
                 if let Some(active) = self.monde.active() {
-                    self.monde.activer(active);
+                    self.monde.focus(active);
                 }
             }
             Action::Envoyer {
@@ -188,32 +192,32 @@ impl Kinesis {
                 lieu,
                 suivre,
             } => {
-                let numero = self.numero_de(lieu);
-                if let Some(fenetre) = self.visee(cible)? {
-                    self.monde.envoyer(fenetre, numero);
+                let numero = self.screen_number(lieu);
+                if let Some(fenetre) = self.target_window(cible)? {
+                    self.monde.send_to(fenetre, numero);
                     if *suivre {
-                        self.monde.activer(fenetre);
-                        // Le focus la suit : Hyprland le redit à part, entre le
-                        // déplacement et le changement d'écran.
+                        self.monde.focus(fenetre);
+                        // The focus follows it: Hyprland says it again apart,
+                        // between the move and the screen change.
                         self.refocus = Some(fenetre);
                     }
                 }
             }
             Action::Placer { x, y, relatif } => {
-                let Some(ici) = self.boite_active().filter(|p| p.etat == Etat::Flottante) else {
+                let Some(ici) = self.active_place().filter(|p| p.etat == Etat::Flottante) else {
                     return Ok(());
                 };
-                let coin = self.vue_posee();
+                let coin = self.view_origin();
                 let delta = if *relatif {
                     (*x, *y)
                 } else {
                     let (dx, dy) = (ici.boite.loc.x - coin.x, ici.boite.loc.y - coin.y);
                     (x - f64::from(dx), y - f64::from(dy))
                 };
-                self.monde.pousser(delta);
+                self.monde.push(delta);
             }
             Action::Redimensionner { x, y, relatif } => {
-                let Some(ici) = self.boite_active() else {
+                let Some(ici) = self.active_place() else {
                     return Ok(());
                 };
                 let taille = ici.boite.size;
@@ -223,21 +227,21 @@ impl Kinesis {
                     (x - f64::from(taille.w), y - f64::from(taille.h))
                 };
                 if ici.etat == Etat::Rangee
-                    && let Some(suivie) = self.monde.active().and_then(|n| self.par_numero(n))
+                    && let Some(suivie) = self.monde.active().and_then(|n| self.by_number(n))
                     && let Some((l, h)) = &mut suivie.pseudo
                 {
-                    // C'est elle qui change, pas sa tuile.
+                    // It is the one that changes, not its tile.
                     (*l, *h) = ((*l + delta.0).max(20.0), (*h + delta.1).max(20.0));
-                    self.arranger();
+                    self.arrange();
                     return Ok(());
                 }
-                self.imposer_la_taille();
-                self.monde.redimensionner(delta, None);
+                self.impose_size();
+                self.monde.resize(delta, None);
             }
             Action::Fermer(cible) => {
-                let visee = self.visee(cible)?;
+                let visee = self.target_window(cible)?;
                 let suivie = self.fenetres.iter().find(|f| Some(f.numero) == visee);
-                // Une règle la protège juste après son ouverture.
+                // A rule protects it just after its opening.
                 let suivie = suivie.filter(|f| {
                     f.ouverte
                         .is_none_or(|quand| quand.elapsed() >= f.jugement.garde)
@@ -249,55 +253,56 @@ impl Kinesis {
             }
             Action::Flotter(bascule) => {
                 let flotte = self
-                    .boite_active()
+                    .active_place()
                     .is_some_and(|place| place.etat == Etat::Flottante);
-                if bascule.change(flotte) {
-                    self.flotter();
+                if bascule.should_change(flotte) {
+                    self.toggle_float();
                 }
             }
             Action::Couvrir(plein, bascule) => {
                 let couvre = self
-                    .boite_active()
+                    .active_place()
                     .is_some_and(|place| place.etat == Etat::Pleine(*plein));
-                if bascule.change(couvre) {
-                    self.monde.remplir(*plein);
+                if bascule.should_change(couvre) {
+                    self.monde.toggle_fullscreen(*plein);
                 }
             }
             Action::Epingler(bascule) => {
-                let epinglee = self.monde.active().is_some_and(|f| self.monde.epinglee(f));
-                if bascule.change(epinglee) {
-                    self.monde.epingler();
+                let epinglee = self.monde.active().is_some_and(|f| self.monde.is_pinned(f));
+                if bascule.should_change(epinglee) {
+                    self.monde.toggle_pin();
                 }
             }
-            Action::Centrer => self.monde.centrer(),
+            Action::Centrer => self.monde.recenter(),
             Action::Ranger(message) => {
-                if let Err(refus) = self.monde.message(message) {
+                if let Err(refus) = self.monde.handle_message(message) {
                     info!("{message} : {refus}");
                 }
             }
         }
-        self.arranger();
+        self.arrange();
         Ok(())
     }
 
-    fn boite_active(&self) -> Option<Place> {
-        self.active()?.place
+    fn active_place(&self) -> Option<Place> {
+        self.active_window()?.place
     }
 
-    /// La fenêtre désignée. L'active peut manquer ; une autre, c'est une faute.
-    fn visee(&self, cible: &Cible) -> Result<Option<Numero>> {
+    /// The designated window. The active one may be missing; another one
+    /// missing is a fault.
+    fn target_window(&self, cible: &Cible) -> Result<Option<Numero>> {
         if *cible == Cible::Active {
             return Ok(self.monde.active());
         }
-        let trouvee = self.trouver_une_fenetre(cible);
-        // Les mots d'Hyprland : des programmes les attendent.
+        let trouvee = self.find_window(cible);
+        // The words of Hyprland: programs wait for them.
         Ok(Some(trouvee.context("window not found")?.numero))
     }
 
-    /// La première fenêtre affichée qui répond à cette description.
-    pub fn trouver_une_fenetre(&self, cible: &Cible) -> Option<&Suivie> {
+    /// The first shown window that answers this description.
+    pub fn find_window(&self, cible: &Cible) -> Option<&Suivie> {
         let texte = match cible {
-            Cible::Active => return self.active(),
+            Cible::Active => return self.active_window(),
             Cible::Numero(numero) => {
                 let mut fenetres = self.fenetres.iter();
                 return fenetres.find(|f| f.numero.0 == *numero && f.place.is_some());
@@ -306,10 +311,10 @@ impl Kinesis {
         };
         let mut fenetres = self.fenetres.iter().filter(|f| f.place.is_some());
         if let "floating" | "tiled" = texte {
-            let ici = self.monde.actif();
+            let ici = self.monde.active_screen();
             return fenetres.find(|f| {
-                self.flotte(f.numero) == (texte == "floating")
-                    && self.monde.ou(f.numero).is_none_or(|ou| ou == ici)
+                self.is_floating(f.numero) == (texte == "floating")
+                    && self.monde.screen_of(f.numero).is_none_or(|ou| ou == ici)
             });
         }
         let (quoi, voulu) = match texte.split_once(':') {
@@ -320,54 +325,54 @@ impl Kinesis {
             return fenetres.find(|f| self.pid(f).to_string() == voulu);
         }
         if quoi == "stableid" {
-            return fenetres.find(|f| f.identite() == voulu);
+            return fenetres.find(|f| f.identity() == voulu);
         }
-        let motif = |texte| Motif::lire(texte);
+        let motif = |texte| Motif::parse(texte);
         match quoi {
             "class" => {
                 let motif = motif(voulu);
-                fenetres.find(|f| motif.convient(&f.noms().0))
+                fenetres.find(|f| motif.matches(&f.names().0))
             }
             "title" => {
                 let motif = motif(voulu);
-                fenetres.find(|f| motif.convient(&f.noms().1))
+                fenetres.find(|f| motif.matches(&f.names().1))
             }
             "initialclass" => {
                 let motif = motif(voulu);
-                fenetres.find(|f| motif.convient(&f.initiale.0))
+                fenetres.find(|f| motif.matches(&f.initiale.0))
             }
             "initialtitle" => {
                 let motif = motif(voulu);
-                fenetres.find(|f| motif.convient(&f.initiale.1))
+                fenetres.find(|f| motif.matches(&f.initiale.1))
             }
             "tag" => {
                 let motif = motif(voulu);
                 fenetres.find(|f| {
                     let mut toutes = f.etiquettes.union(&f.jugement.etiquettes);
-                    toutes.any(|mot| motif.convient(mot))
+                    toutes.any(|mot| motif.matches(mot))
                 })
             }
-            // Un nom d'application peut contenir « : ».
+            // An application name may contain « : ».
             _ => {
                 let motif = motif(texte);
-                fenetres.find(|f| motif.convient(&f.noms().0))
+                fenetres.find(|f| motif.matches(&f.names().0))
             }
         }
     }
 
-    /// La fenêtre de l'écran actif qui suit ou précède l'active, dans l'ordre
-    /// d'ouverture, parmi celles qui sont ou ne sont pas rangées.
-    fn suivante(&self, avant: bool, rangees: Option<bool>) -> Option<Numero> {
+    /// The shown window of the active screen that follows or precedes the
+    /// active one, in opening order, among those that are or are not tiled.
+    fn next_window(&self, avant: bool, rangees: Option<bool>) -> Option<Numero> {
         let active = self.monde.active();
-        let ici = self.monde.actif();
+        let ici = self.monde.active_screen();
         let numeros: Vec<_> = self
             .fenetres
             .iter()
             .filter(|f| f.place.is_some() && !f.jugement.sans_clavier)
-            // Une épinglée est de tous les écrans.
-            .filter(|f| self.monde.ou(f.numero).is_none_or(|ou| ou == ici))
+            // A pinned one belongs to every screen.
+            .filter(|f| self.monde.screen_of(f.numero).is_none_or(|ou| ou == ici))
             .map(|f| f.numero)
-            .filter(|n| Some(*n) == active || rangees.is_none_or(|r| self.flotte(*n) != r))
+            .filter(|n| Some(*n) == active || rangees.is_none_or(|r| self.is_floating(*n) != r))
             .collect();
         let rang = numeros.iter().position(|n| Some(*n) == active);
         let nombre = numeros.len();
@@ -380,9 +385,9 @@ impl Kinesis {
         Some(numeros[rang]).filter(|n| Some(*n) != active)
     }
 
-    /// Envoie un signal au programme d'une fenêtre.
-    fn signaler(&self, cible: &Cible, signal: i32) -> Result<()> {
-        let visee = self.visee(cible)?;
+    /// Sends a signal to the program of a window.
+    fn send_signal(&self, cible: &Cible, signal: i32) -> Result<()> {
+        let visee = self.target_window(cible)?;
         let suivie = self.fenetres.iter().find(|f| Some(f.numero) == visee);
         let Some(client) = suivie.and_then(|f| f.surface()?.client()) else {
             return Ok(());
@@ -395,9 +400,9 @@ impl Kinesis {
         kill_process(pid, signal).context("signal refusé")
     }
 
-    /// Le numéro de l'écran désigné. Un nom nouveau en reçoit un.
-    pub fn numero_de(&mut self, lieu: &Lieu) -> u32 {
-        if let Some(numero) = self.trouver_un_ecran(lieu) {
+    /// The number of the designated screen. A new name gets one.
+    pub fn screen_number(&mut self, lieu: &Lieu) -> u32 {
+        if let Some(numero) = self.find_screen(lieu) {
             return numero;
         }
         let libre = |numero: &u32| !self.noms.contains_key(numero);
@@ -408,39 +413,39 @@ impl Kinesis {
         numero
     }
 
-    fn ecran_present(&self, lieu: &Lieu) -> Result<u32> {
-        let numero = self.trouver_un_ecran(lieu);
-        let numero = numero.filter(|numero| self.monde.ecran(*numero).is_some());
+    fn existing_screen(&self, lieu: &Lieu) -> Result<u32> {
+        let numero = self.find_screen(lieu);
+        let numero = numero.filter(|numero| self.monde.screen(*numero).is_some());
         numero.context("workspace not found")
     }
 
-    /// Le nom d'un écran, s'il en a un autre que son numéro.
-    pub fn nom_d_ecran(&self, numero: u32) -> Option<&str> {
+    /// The name of a screen, if it has one other than its number.
+    pub fn screen_name(&self, numero: u32) -> Option<&str> {
         let donne = self.noms.get(&numero).map(String::as_str);
-        donne.or_else(|| self.configuration.regles.nom(numero))
+        donne.or_else(|| self.configuration.regles.screen_name(numero))
     }
 
-    /// Le numéro de l'écran désigné, même s'il n'existe pas encore. Rien, si
-    /// aucun ne porte ce nom. Rien ne passe sous 1.
-    pub fn trouver_un_ecran(&self, lieu: &Lieu) -> Option<u32> {
-        let actif = self.monde.actif();
+    /// The number of the designated screen, even if it does not exist yet.
+    /// Nothing, if none carries this name. Nothing goes under 1.
+    pub fn find_screen(&self, lieu: &Lieu) -> Option<u32> {
+        let actif = self.monde.active_screen();
         let relatif = |ecart: i32| actif.saturating_add_signed(ecart).clamp(1, NOMMES - 1);
         Some(match lieu {
             Lieu::Nomme(nom) => {
                 let donnes = self.noms.iter().find(|(_, donne)| *donne == nom);
-                let regle = || self.configuration.regles.nomme(nom);
+                let regle = || self.configuration.regles.number_of(nom);
                 return donnes.map(|(numero, _)| *numero).or_else(regle);
             }
             Lieu::Numero(numero) => *numero,
-            // Un nom n'a pas de suivant : ses voisins en tiennent lieu.
+            // A name has no next: its neighbors stand in for it.
             Lieu::Relatif(ecart) if actif >= NOMMES => {
-                return self.trouver_un_ecran(&Lieu::Occupe(*ecart));
+                return self.find_screen(&Lieu::Occupe(*ecart));
             }
             Lieu::Relatif(ecart) => relatif(*ecart),
             Lieu::Occupe(ecart) => {
-                let ecrans = self.monde.ecrans();
+                let ecrans = self.monde.screens();
                 let occupes: Vec<_> = ecrans
-                    .filter(|(numero, _, ecran)| *numero == actif || !ecran.vide())
+                    .filter(|(numero, _, ecran)| *numero == actif || !ecran.is_empty())
                     .map(|(numero, ..)| numero)
                     .collect();
                 let ici = occupes.iter().position(|n| *n == actif).unwrap_or(0);
@@ -450,26 +455,30 @@ impl Kinesis {
             }
             Lieu::Precedent => self.precedent,
             Lieu::Vide => (1..)
-                .find(|numero| self.monde.ecran(*numero).is_none_or(|ecran| ecran.vide()))
+                .find(|numero| {
+                    self.monde
+                        .screen(*numero)
+                        .is_none_or(|ecran| ecran.is_empty())
+                })
                 .unwrap_or(actif),
         })
     }
 
-    pub fn changer_de_sous_mode(&mut self, nom: &str) -> Result<()> {
+    pub fn switch_submode(&mut self, nom: &str) -> Result<()> {
         if !nom.is_empty() && !self.configuration.sous_modes.contains_key(nom) {
             bail!("sous-mode inconnu : {nom}");
         }
         if nom != self.sous_mode {
             nom.clone_into(&mut self.sous_mode);
-            self.annoncer_evenement("keybinds.submap", &[nom.into()]);
+            self.announce_event("keybinds.submap", &[nom.into()]);
             let dit = self.sous_mode.clone();
-            self.evenement("submap", &dit);
+            self.emit_event("submap", &dit);
         }
         Ok(())
     }
 
-    /// Met en marche les minuteries qui ne le sont pas encore.
-    pub fn armer_les_minuteries(&mut self) {
+    /// Arms the timers that are not armed yet.
+    pub fn arm_timers(&mut self) {
         for minuterie in &mut self.configuration.minuteries {
             if minuterie.jeton.is_some() {
                 continue;
@@ -478,16 +487,15 @@ impl Kinesis {
             let source = Timer::from_duration(delai);
             let jeton = self.boucle.insert_source(source, move |_, (), kinesis| {
                 kinesis
-                    .sonner(numero)
+                    .fire_timer(numero)
                     .map_or(TimeoutAction::Drop, TimeoutAction::ToDuration)
             });
             minuterie.jeton = jeton.ok();
         }
     }
 
-    /// Une minuterie arrive à son terme. Rend le temps jusqu'à la prochaine
-    /// fois.
-    fn sonner(&mut self, numero: u64) -> Option<Duration> {
+    /// A timer comes to its end. Returns the time until the next time.
+    fn fire_timer(&mut self, numero: u64) -> Option<Duration> {
         let minuteries = &self.configuration.minuteries;
         let rang = minuteries.iter().position(|m| m.numero == numero)?;
         let minuterie = &minuteries[rang];
@@ -496,14 +504,14 @@ impl Kinesis {
             self.configuration.minuteries.remove(rang);
         }
         if active {
-            self.rappeler(fonction, &[]);
+            self.replay_function(fonction, &[]);
         }
         if !repete {
             let encore = self.configuration.minuteries.iter();
             if !encore.clone().any(|m| m.fonction == fonction)
                 && let Some(moteur) = &mut self.moteur
             {
-                moteur.oublier(fonction);
+                moteur.forget(fonction);
             }
         }
         let minuteries = &self.configuration.minuteries;

@@ -1,7 +1,7 @@
-//! La fenêtre hôte : Kinesis imbriqué, client de la session en cours.
+//! The host window: Kinesis nested, a client of the running session.
 //!
-//! Les images sont dessinées dans des textures que la session hôte lit
-//! directement (dmabuf), sans copie. Le clavier et la souris viennent d'elle.
+//! Images are drawn into textures the host session reads directly (dmabuf),
+//! without a copy. The keyboard and the mouse come from it.
 
 use std::fs::File;
 use std::os::fd::AsFd;
@@ -42,13 +42,13 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::etat::Kinesis;
-use crate::partage::exporter;
+use crate::partage::export;
 use crate::surface::{FORMAT, texture};
 
-/// La taille de la fenêtre si la session hôte n'en impose pas.
+/// The size of the window if the host session does not impose one.
 const TAILLE: (i32, i32) = (1440, 900);
 
-/// Une image à l'écran, une en attente, une à dessiner.
+/// One image on screen, one waiting, one being drawn.
 const TAMPONS: usize = 3;
 
 pub struct Hote {
@@ -62,11 +62,11 @@ pub struct Hote {
 
     logique: Size<i32, Logical>,
     echelle: f64,
-    /// La session hôte a donné la première taille.
+    /// The host session gave the first size.
     configuree: bool,
-    /// Une image est partie et n'est pas encore à l'écran.
+    /// An image left and is not on screen yet.
     trame: bool,
-    /// Le clavier vient d'arriver : ses verrous restent à reprendre.
+    /// The keyboard just arrived: its locks remain to be taken up.
     arrivee: bool,
     tampons: Vec<Tampon>,
 }
@@ -91,7 +91,7 @@ impl Drop for Tampon {
 }
 
 impl Hote {
-    pub fn ouvrir(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
+    pub fn open(boucle: &EventLoop<'static, Kinesis>) -> Result<Self> {
         let connexion = Connection::connect_to_env().context("aucune session Wayland hôte")?;
         let (objets, evenements) = registry_queue_init::<Kinesis>(&connexion)?;
         let file = evenements.handle();
@@ -135,34 +135,34 @@ impl Hote {
         })
     }
 
-    pub fn taille(&self) -> Size<i32, Physical> {
+    pub fn size(&self) -> Size<i32, Physical> {
         self.logique
             .to_f64()
             .to_physical(self.echelle)
             .to_i32_round()
     }
 
-    pub fn echelle(&self) -> f64 {
+    pub fn scale(&self) -> f64 {
         self.echelle
     }
 
-    /// Vrai si une image peut partir maintenant.
-    pub fn pret(&self) -> bool {
+    /// True if an image can leave now.
+    pub fn ready(&self) -> bool {
         self.configuree
             && !self.trame
             && (self.tampons.len() < TAMPONS || self.tampons.iter().any(|tampon| tampon.libre))
     }
 
-    pub fn dessiner(
+    pub fn draw(
         &mut self,
         moteur: &mut GlesRenderer,
         dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
-        let taille = self.taille();
+        let taille = self.size();
         let rang = match self.tampons.iter().position(|tampon| tampon.libre) {
             Some(rang) => rang,
             None => {
-                self.tampons.push(self.tampon(moteur, taille)?);
+                self.tampons.push(self.create_buffer(moteur, taille)?);
                 self.tampons.len() - 1
             }
         };
@@ -174,8 +174,8 @@ impl Hote {
         let Some(fini) = fini else {
             return Ok(false);
         };
-        // Rien ne dit à l'hôte quand la carte a fini de dessiner : l'attendre,
-        // sinon il montrerait une image incomplète.
+        // Nothing tells the host when the card is done drawing: wait for it,
+        // or it would show an incomplete image.
         fini.wait()?;
         tampon.libre = false;
         self.surface.attach(Some(&tampon.objet), 0, 0);
@@ -189,10 +189,14 @@ impl Hote {
         Ok(true)
     }
 
-    /// Une texture, et le tampon Wayland qui la partage avec l'hôte.
-    fn tampon(&self, moteur: &mut GlesRenderer, taille: Size<i32, Physical>) -> Result<Tampon> {
+    /// A texture, and the Wayland buffer sharing it with the host.
+    fn create_buffer(
+        &self,
+        moteur: &mut GlesRenderer,
+        taille: Size<i32, Physical>,
+    ) -> Result<Tampon> {
         let texture = texture(moteur, FORMAT, taille)?;
-        let partage = exporter(moteur, &texture, taille).context("partage de l'image")?;
+        let partage = export(moteur, &texture, taille).context("partage de l'image")?;
         let plans = self.dmabuf.create_params(&self.file, ());
         let modificateur = u64::from(partage.format().modifier);
         for (rang, ((plan, debut), ligne)) in partage
@@ -220,7 +224,7 @@ impl Hote {
         })
     }
 
-    pub fn curseur(&self, image: &CursorImageStatus) {
+    pub fn set_cursor(&self, image: &CursorImageStatus) {
         let Some(souris) = &self.souris else {
             return;
         };
@@ -228,7 +232,7 @@ impl Hote {
             CursorImageStatus::Hidden => souris.pointeur.set_cursor(souris.entree, None, 0, 0),
             CursorImageStatus::Named(icone) => {
                 if let Some(forme) = &souris.forme {
-                    forme.set_shape(souris.entree, forme_du_curseur(*icone));
+                    forme.set_shape(souris.entree, cursor_shape(*icone));
                 }
             }
             CursorImageStatus::Surface(_) => {}
@@ -236,7 +240,7 @@ impl Hote {
     }
 }
 
-fn forme_du_curseur(icone: CursorIcon) -> Shape {
+fn cursor_shape(icone: CursorIcon) -> Shape {
     match icone {
         CursorIcon::ContextMenu => Shape::ContextMenu,
         CursorIcon::Help => Shape::Help,
@@ -276,21 +280,21 @@ fn forme_du_curseur(icone: CursorIcon) -> Shape {
 }
 
 impl Kinesis {
-    /// Change la taille ou l'échelle de la fenêtre hôte.
-    fn ajuster(&mut self, logique: Size<i32, Logical>, echelle: f64) {
-        let Some(hote) = self.surface.hote() else {
+    /// Changes the size or the scale of the host window.
+    fn resize_host(&mut self, logique: Size<i32, Logical>, echelle: f64) {
+        let Some(hote) = self.surface.host() else {
             return;
         };
         if hote.logique != logique || hote.echelle != echelle {
             hote.logique = logique;
             hote.echelle = echelle;
             hote.tampons.clear();
-            self.redimensionner();
+            self.resize_output();
         }
     }
 
-    /// Reprend la disposition de la session hôte.
-    fn disposition(&mut self, fichier: File, poids: u32) -> Result<()> {
+    /// Takes up the keymap of the host session.
+    fn apply_keymap(&mut self, fichier: File, poids: u32) -> Result<()> {
         let mut texte = vec![0; poids as usize];
         fichier.read_exact_at(&mut texte, 0)?;
         let texte = String::from_utf8(texte)?;
@@ -311,11 +315,11 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Kinesis {
     ) {
         if let xdg_surface::Event::Configure { serial } = evenement {
             surface.ack_configure(serial);
-            if let Some(hote) = kinesis.surface.hote() {
+            if let Some(hote) = kinesis.surface.host() {
                 hote.configuree = true;
             }
-            kinesis.redessiner();
-            kinesis.image_voulue();
+            kinesis.redraw();
+            kinesis.render_if_ready();
         }
     }
 }
@@ -331,8 +335,8 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Kinesis {
     ) {
         match evenement {
             xdg_toplevel::Event::Configure { width, height, .. } if width > 0 && height > 0 => {
-                let echelle = kinesis.surface.echelle();
-                kinesis.ajuster((width, height).into(), echelle);
+                let echelle = kinesis.surface.scale();
+                kinesis.resize_host((width, height).into(), echelle);
             }
             xdg_toplevel::Event::Close => kinesis.arret.stop(),
             _ => {}
@@ -350,10 +354,10 @@ impl Dispatch<WpFractionalScaleV1, ()> for Kinesis {
         _: &QueueHandle<Self>,
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = evenement
-            && let Some(hote) = kinesis.surface.hote()
+            && let Some(hote) = kinesis.surface.host()
         {
             let logique = hote.logique;
-            kinesis.ajuster(logique, f64::from(scale) / 120.0);
+            kinesis.resize_host(logique, f64::from(scale) / 120.0);
         }
     }
 }
@@ -367,10 +371,10 @@ impl Dispatch<wl_callback::WlCallback, ()> for Kinesis {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let Some(hote) = kinesis.surface.hote() {
+        if let Some(hote) = kinesis.surface.host() {
             hote.trame = false;
         }
-        kinesis.image_voulue();
+        kinesis.render_if_ready();
     }
 }
 
@@ -383,12 +387,12 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Kinesis {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let Some(hote) = kinesis.surface.hote() {
+        if let Some(hote) = kinesis.surface.host() {
             for tampon in &mut hote.tampons {
                 tampon.libre |= tampon.objet == *objet;
             }
         }
-        kinesis.image_voulue();
+        kinesis.render_if_ready();
     }
 }
 
@@ -422,7 +426,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for Kinesis {
         else {
             return;
         };
-        let Some(hote) = kinesis.surface.hote() else {
+        let Some(hote) = kinesis.surface.host() else {
             return;
         };
         if capacites.contains(wl_seat::Capability::Keyboard) && hote.clavier.is_none() {
@@ -458,7 +462,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Kinesis {
                 fd,
                 size,
             } => {
-                if let Err(erreur) = kinesis.disposition(fd.into(), size) {
+                if let Err(erreur) = kinesis.apply_keymap(fd.into(), size) {
                     warn!("disposition de l'hôte ignorée : {erreur:#}");
                 }
             }
@@ -473,12 +477,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Kinesis {
                 } else {
                     KeyState::Pressed
                 };
-                // XKB numérote les touches à partir de 8.
+                // XKB numbers keys from 8 up.
                 let code = Keycode::new(key.saturating_add(8));
-                kinesis.frapper(code, etat, InputTime::from_millis(time));
+                kinesis.press_key(code, etat, InputTime::from_millis(time));
             }
             wl_keyboard::Event::Enter { .. } => {
-                if let Some(hote) = kinesis.surface.hote() {
+                if let Some(hote) = kinesis.surface.host() {
                     hote.arrivee = true;
                 }
             }
@@ -487,7 +491,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Kinesis {
             } => {
                 let arrivee = kinesis
                     .surface
-                    .hote()
+                    .host()
                     .is_some_and(|hote| std::mem::take(&mut hote.arrivee));
                 if arrivee && let Some(clavier) = kinesis.siege.get_keyboard() {
                     clavier.with_xkb_state(kinesis, |mut etat| {
@@ -495,7 +499,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Kinesis {
                     });
                 }
             }
-            wl_keyboard::Event::Leave { .. } => kinesis.lacher(),
+            wl_keyboard::Event::Leave { .. } => kinesis.release_all(),
             _ => {}
         }
     }
@@ -517,19 +521,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Kinesis {
                 surface_y,
                 ..
             } => {
-                if let Some(hote) = kinesis.surface.hote() {
+                if let Some(hote) = kinesis.surface.host() {
                     if let Some(souris) = &mut hote.souris {
                         souris.entree = serial;
                     }
-                    hote.curseur(&CursorImageStatus::default_named());
+                    hote.set_cursor(&CursorImageStatus::default_named());
                 }
-                kinesis.souris((surface_x, surface_y).into(), InputTime::now());
+                kinesis.move_pointer((surface_x, surface_y).into(), InputTime::now());
             }
             wl_pointer::Event::Motion {
                 time,
                 surface_x,
                 surface_y,
-            } => kinesis.souris((surface_x, surface_y).into(), InputTime::from_millis(time)),
+            } => kinesis.move_pointer((surface_x, surface_y).into(), InputTime::from_millis(time)),
             wl_pointer::Event::Button {
                 time,
                 button,
@@ -541,21 +545,21 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Kinesis {
                 } else {
                     ButtonState::Released
                 };
-                kinesis.bouton(button, etat, InputTime::from_millis(time));
+                kinesis.button(button, etat, InputTime::from_millis(time));
             }
             wl_pointer::Event::Frame => {
                 let defilement = kinesis
                     .surface
-                    .hote()
+                    .host()
                     .and_then(|hote| hote.souris.as_mut()?.defilement.take());
                 if let Some(trame) = defilement {
-                    kinesis.molette(trame);
+                    kinesis.wheel(trame);
                 }
             }
             _ => {
-                let souris = kinesis.surface.hote().and_then(|hote| hote.souris.as_mut());
+                let souris = kinesis.surface.host().and_then(|hote| hote.souris.as_mut());
                 if let Some(souris) = souris {
-                    souris.defiler(&evenement);
+                    souris.accumulate_scroll(&evenement);
                 }
             }
         }
@@ -563,8 +567,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Kinesis {
 }
 
 impl Souris {
-    /// Accumule un défilement jusqu'à la fin de sa trame.
-    fn defiler(&mut self, evenement: &wl_pointer::Event) {
+    /// Accumulates a scroll until the end of its frame.
+    fn accumulate_scroll(&mut self, evenement: &wl_pointer::Event) {
         let sens = |axe: &WEnum<wl_pointer::Axis>| match axe {
             WEnum::Value(wl_pointer::Axis::HorizontalScroll) => Axis::Horizontal,
             _ => Axis::Vertical,

@@ -1,7 +1,7 @@
-//! Les réglages que les outils écrivent, dans Turso Database.
+//! The settings that tools write, in Turso Database.
 //!
-//! Un seul processus ouvre la base : le compositeur. Les autres passent par
-//! lui. Dans ce processus, chaque fil prend son propre [`Base::acces`].
+//! A single process opens the database: the compositor. The others go through
+//! it. Within that process, each thread takes its own [`Base::access`].
 
 use std::num::NonZero;
 use std::path::Path;
@@ -26,7 +26,7 @@ pub enum Erreur {
 
 type Resultat<T> = Result<T, Erreur>;
 
-/// Les étapes du schéma, dans l'ordre. On n'en modifie jamais une : on ajoute.
+/// The schema steps, in order. One is never modified: steps are only added.
 const SCHEMA: &[&str] = &[
     "CREATE TABLE reglage (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)",
     "CREATE TABLE historique (\
@@ -39,46 +39,46 @@ const SCHEMA: &[&str] = &[
          nouvelle TEXT NOT NULL)",
 ];
 
-/// Un accès à la base de réglages.
+/// An access to the settings database.
 pub struct Base {
     base: Arc<Database>,
     connexion: Arc<Connection>,
-    /// Un seul fil écrit à la fois. Turso fait patienter les autres sans ordre :
-    /// sous la charge, l'un d'eux pouvait ne jamais passer.
+    /// Only one thread writes at a time. Turso makes the others wait with no
+    /// ordering: under load, one of them could never get through.
     tour: Arc<Mutex<()>>,
 }
 
 impl Base {
-    /// Ouvre la base, la crée au besoin et met son schéma à jour.
-    pub fn ouvrir(fichier: &Path) -> Resultat<Self> {
-        Self::ouvrir_avec(fichier, SCHEMA)
+    /// Opens the database, creates it as needed and brings its schema up to date.
+    pub fn open(fichier: &Path) -> Resultat<Self> {
+        Self::open_with(fichier, SCHEMA)
     }
 
-    /// Comme [`Self::ouvrir`], avec un autre schéma. Réservé aux essais.
+    /// Like [`Self::open`], with a different schema. Reserved for tests.
     #[doc(hidden)]
-    pub fn ouvrir_avec(fichier: &Path, schema: &[&str]) -> Resultat<Self> {
+    pub fn open_with(fichier: &Path, schema: &[&str]) -> Resultat<Self> {
         let fichier = fichier.to_str().ok_or(Erreur::Chemin)?;
         let base = Database::open(
             Database::io_for_path(fichier)?,
             fichier,
             OpenOptions::new(Arc::new(SqliteDialect)),
         )?;
-        let acces = Self::relier(base, Arc::default())?;
-        acces.migrer(schema)?;
+        let acces = Self::connect(base, Arc::default())?;
+        acces.migrate(schema)?;
         Ok(acces)
     }
 
-    /// Un second accès à la même base, pour un autre fil.
-    pub fn acces(&self) -> Resultat<Self> {
-        Self::relier(self.base.clone(), self.tour.clone())
+    /// A second access to the same database, for another thread.
+    pub fn access(&self) -> Resultat<Self> {
+        Self::connect(self.base.clone(), self.tour.clone())
     }
 
-    fn relier(base: Arc<Database>, tour: Arc<Mutex<()>>) -> Resultat<Self> {
+    fn connect(base: Arc<Database>, tour: Arc<Mutex<()>>) -> Resultat<Self> {
         let connexion = base.connect()?;
         connexion.set_busy_timeout(Duration::from_secs(5));
-        // Sinon Turso pose un fichier dans /tmp, qu'une coupure y laisserait.
+        // Otherwise Turso drops a file in /tmp, where a power cut would leave it.
         connexion.execute("PRAGMA temp_store = MEMORY")?;
-        // Un réglage validé est sur le disque, même si le courant saute.
+        // A committed setting is on disk, even if the power goes out.
         connexion.execute("PRAGMA synchronous = FULL")?;
         Ok(Self {
             base,
@@ -87,8 +87,8 @@ impl Base {
         })
     }
 
-    fn migrer(&self, schema: &[&str]) -> Resultat<()> {
-        let version = self.version()?;
+    fn migrate(&self, schema: &[&str]) -> Resultat<()> {
+        let version = self.schema_version()?;
         if version > schema.len() {
             return Err(Erreur::TropRecente {
                 base: version,
@@ -96,7 +96,7 @@ impl Base {
             });
         }
         for (rang, etape) in schema.iter().enumerate().skip(version) {
-            self.ensemble(|| {
+            self.with_transaction(|| {
                 self.connexion.execute(etape)?;
                 self.connexion
                     .execute(format!("PRAGMA user_version = {}", rang + 1))?;
@@ -106,8 +106,8 @@ impl Base {
         Ok(())
     }
 
-    /// L'étape du schéma où en est la base.
-    pub fn version(&self) -> Resultat<usize> {
+    /// The schema step the database has reached.
+    pub fn schema_version(&self) -> Resultat<usize> {
         let lignes = self
             .connexion
             .prepare("PRAGMA user_version")?
@@ -118,19 +118,19 @@ impl Base {
             .unwrap_or(0))
     }
 
-    /// La valeur d'un réglage.
-    pub fn lire(&self, cle: &str) -> Resultat<Option<String>> {
+    /// The value of one setting.
+    pub fn read(&self, cle: &str) -> Resultat<Option<String>> {
         let mut requete = self
             .connexion
             .prepare("SELECT valeur FROM reglage WHERE cle = ?1")?;
-        lier(&mut requete, &[cle])?;
+        bind(&mut requete, &[cle])?;
         let lignes = requete.run_collect_rows()?;
         let valeur = lignes.first().and_then(|ligne| ligne.first());
         Ok(valeur.and_then(Value::to_text).map(str::to_owned))
     }
 
-    /// Toutes les lignes, dans l'ordre de la base.
-    pub fn lignes(&self) -> Resultat<Vec<(String, String)>> {
+    /// Every row, in database order.
+    pub fn rows(&self) -> Resultat<Vec<(String, String)>> {
         let mut requete = self.connexion.prepare("SELECT cle, valeur FROM reglage")?;
         let lignes = requete.run_collect_rows()?;
         Ok(lignes
@@ -144,24 +144,24 @@ impl Base {
             .collect())
     }
 
-    /// Écrit des réglages : tous, ou aucun. Au retour, ils sont sur le disque.
-    pub fn ecrire(&self, reglages: &[(&str, &str)]) -> Resultat<()> {
-        self.ensemble(|| {
+    /// Writes settings: all of them, or none. On return, they are on disk.
+    pub fn write(&self, reglages: &[(&str, &str)]) -> Resultat<()> {
+        self.with_transaction(|| {
             for (cle, valeur) in reglages {
                 let mut requete = self.connexion.prepare(
                     "INSERT INTO reglage (cle, valeur) VALUES (?1, ?2) \
                      ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur",
                 )?;
-                lier(&mut requete, &[cle, valeur])?;
+                bind(&mut requete, &[cle, valeur])?;
                 requete.run_ignore_rows()?;
             }
             Ok(())
         })
     }
 
-    /// Écrit un lot de l'historique : qui, quand, ancienne et nouvelle valeur.
-    /// Rend son numéro de lot.
-    pub fn ecrire_historique(
+    /// Writes one batch of history: who, when, old and new value.
+    /// Returns its batch number.
+    pub fn write_history(
         &self,
         qui: i64,
         entrees: &[(String, Option<String>, String)],
@@ -170,7 +170,7 @@ impl Base {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0i64, |duree| duree.as_secs() as i64);
         let mut lot = None;
-        self.ensemble(|| {
+        self.with_transaction(|| {
             let deja = self
                 .connexion
                 .prepare("SELECT COALESCE(MAX(lot), 0) FROM historique")?
@@ -218,8 +218,8 @@ impl Base {
         lot.ok_or_else(|| Erreur::Interne("aucun lot écrit".to_owned()))
     }
 
-    /// Le dernier lot écrit, s'il y en a un.
-    pub fn dernier_lot(&self) -> Resultat<Option<i64>> {
+    /// The last written batch, if any.
+    pub fn latest_batch(&self) -> Resultat<Option<i64>> {
         let lignes = self
             .connexion
             .prepare("SELECT MAX(lot) FROM historique")?
@@ -231,9 +231,9 @@ impl Base {
             .filter(|lot| *lot > 0))
     }
 
-    /// Les lignes du lot, de la dernière à la première : dans cet ordre, elles
-    /// s'annulent.
-    pub fn lignes_du_lot(&self, lot: i64) -> Resultat<Vec<(String, Option<String>, String)>> {
+    /// The rows of the batch, from last to first: in that order, they undo
+    /// one another.
+    pub fn batch_rows(&self, lot: i64) -> Resultat<Vec<(String, Option<String>, String)>> {
         let mut requete = self.connexion.prepare(
             "SELECT cle, ancienne, nouvelle FROM historique \
              WHERE lot = ?1 ORDER BY rang DESC",
@@ -255,9 +255,9 @@ impl Base {
             .collect())
     }
 
-    /// Oublie un lot : il vient d'être annulé.
-    pub fn oublier_lot(&self, lot: i64) -> Resultat<()> {
-        self.ensemble(|| {
+    /// Forgets a batch: it has just been undone.
+    pub fn forget_batch(&self, lot: i64) -> Resultat<()> {
+        self.with_transaction(|| {
             let mut requete = self
                 .connexion
                 .prepare("DELETE FROM historique WHERE lot = ?1")?;
@@ -270,20 +270,20 @@ impl Base {
         })
     }
 
-    /// Écrit toute la base en texte : une ligne « cle = valeur », dans
-    /// l'ordre de la base. Les lignes vides et les commentaires `#` sont
-    /// sautés à l'import.
-    pub fn en_texte(&self) -> Resultat<String> {
+    /// Writes the whole database as text: one `key = value` line per
+    /// setting, in database order. Empty lines and `#` comments are
+    /// skipped on import.
+    pub fn to_text(&self) -> Resultat<String> {
         let mut texte = String::new();
-        for (cle, valeur) in self.lignes()? {
+        for (cle, valeur) in self.rows()? {
             texte.push_str(&format!("{cle} = {valeur}\n"));
         }
         Ok(texte)
     }
 
-    /// Reprend un texte écrit par [`Self::en_texte`] : chaque ligne remplace
-    /// sa clé, tout dans une transaction. Les clés inconnues sont créées.
-    pub fn de_texte(&self, texte: &str) -> Resultat<()> {
+    /// Loads back a text written by [`Self::to_text`]: each line replaces its
+    /// key, all within a transaction. Unknown keys are created.
+    pub fn from_text(&self, texte: &str) -> Resultat<()> {
         let mut reglages = Vec::new();
         for ligne in texte.lines() {
             let ligne = ligne.trim();
@@ -299,11 +299,11 @@ impl Base {
             .iter()
             .map(|(cle, valeur)| (cle.as_str(), valeur.as_str()))
             .collect();
-        self.ecrire(&references)
+        self.write(&references)
     }
 
-    /// Vérifie la base. Rend les défauts trouvés.
-    pub fn controler(&self) -> Resultat<Vec<String>> {
+    /// Checks the database. Returns the defects found.
+    pub fn check(&self) -> Resultat<Vec<String>> {
         let lignes = self
             .connexion
             .prepare("PRAGMA integrity_check")?
@@ -315,23 +315,23 @@ impl Base {
             .collect())
     }
 
-    /// Fait tout le travail dans une transaction.
-    fn ensemble(&self, travail: impl FnOnce() -> Resultat<()>) -> Resultat<()> {
-        // Un fil qui a paniqué n'a rien laissé derrière lui que Turso n'annule.
+    /// Runs all the work inside a transaction.
+    fn with_transaction(&self, travail: impl FnOnce() -> Resultat<()>) -> Resultat<()> {
+        // A thread that panicked left nothing behind that Turso has not rolled back.
         let _tour = self.tour.lock().unwrap_or_else(PoisonError::into_inner);
-        // Prendre la main d'emblée : attendre son tour est possible ici, pas
-        // au milieu d'une transaction commencée en lecture.
+        // Take the lock right away: waiting for one's turn is fine here, not
+        // in the middle of a transaction already started in read.
         self.connexion.execute("BEGIN IMMEDIATE")?;
         let resultat = travail().and_then(|()| Ok(self.connexion.execute("COMMIT")?));
         if resultat.is_err() {
-            // L'erreur utile est la première.
+            // The useful error is the first one.
             let _ = self.connexion.execute("ROLLBACK");
         }
         resultat
     }
 }
 
-fn lier(requete: &mut Statement, valeurs: &[&str]) -> Resultat<()> {
+fn bind(requete: &mut Statement, valeurs: &[&str]) -> Resultat<()> {
     for (rang, valeur) in (1..).zip(valeurs) {
         if let Some(rang) = NonZero::new(rang) {
             requete.bind_at(rang, Value::build_text((*valeur).to_owned()))?;

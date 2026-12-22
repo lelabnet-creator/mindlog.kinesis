@@ -1,7 +1,7 @@
-//! Le banc d'essai de Kinesis.
+//! Kinesis's test bench.
 //!
-//! Hyprland y sert d'oracle : on lui joue un scénario, on note ce qu'il fait,
-//! et Kinesis devra faire de même.
+//! Hyprland serves as the oracle there: we play a scenario for it, take note
+//! of what it does, and Kinesis will have to do the same.
 
 mod fenetre;
 mod isolement;
@@ -10,7 +10,7 @@ mod scenario;
 mod trace;
 
 pub use fenetre::{Fenetre, Taille};
-pub use isolement::{SESSION, enfermer};
+pub use isolement::{SESSION, confine};
 pub use oracle::Oracle;
 pub use scenario::{Action, Scenario};
 pub use trace::{Adresses, Etape, Trace};

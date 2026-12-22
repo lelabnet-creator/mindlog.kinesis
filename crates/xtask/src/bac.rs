@@ -1,8 +1,8 @@
-//! Le bac à sable : Kinesis dans une fenêtre, isolé de la session.
+//! The sandbox: Kinesis in a window, isolated from the session.
 //!
-//! Tout ce que Kinesis et ses clients écrivent va dans un dossier temporaire,
-//! effacé à la fermeture. La session hôte n'est vue que par son socket
-//! Wayland, le temps d'ouvrir la fenêtre.
+//! Everything Kinesis and its test clients write goes into a temporary
+//! directory, deleted on close. The host session is only seen through its
+//! Wayland socket, for the time it takes to open the window.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -14,26 +14,26 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, bail};
 use kinesis_ipc::{Demande, Reponse};
 
-/// Le terminal d'essai, sans la configuration de l'utilisateur.
+/// The test terminal, without the user's configuration.
 const TERMINAL: &str = "kitty --config NONE -o confirm_os_window_close=0";
 
-/// Le journal d'un essai sur l'écran réel, où rien d'autre ne s'affiche.
+/// The log of a run on the real screen, where nothing else is displayed.
 const JOURNAL: &str = "target/session.log";
 
-/// Ce que demande la ligne de commande.
+/// What the command line asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
-    /// Recompile et relance à chaque enregistrement.
+    /// Rebuilds and restarts on every file save.
     pub suivre: bool,
-    /// Programmes d'essai ; un terminal si la liste est vide.
+    /// Test programs; a terminal when the list is empty.
     pub programmes: Vec<String>,
-    /// Rien n'est lancé dans le bac, pas même un terminal.
+    /// Nothing is launched in the sandbox, not even a terminal.
     pub vide: bool,
-    /// Kinesis prend l'écran, au lieu d'ouvrir une fenêtre dans la session.
+    /// Kinesis takes the screen, instead of opening a window in the session.
     pub session: bool,
 }
 
-/// Le dossier temporaire du bac, effacé quand on le quitte.
+/// The sandbox temporary directory, deleted when it is left.
 struct Dossier(PathBuf);
 
 impl Dossier {
@@ -52,9 +52,9 @@ impl Dossier {
 
 impl Drop for Dossier {
     fn drop(&mut self) {
-        // Les clients d'essai se ferment juste après Kinesis, et recréent
-        // volontiers leur dossier : on attend leur fin avant d'effacer, en
-        // l'imposant à ceux qui traînent.
+        // Test clients shut down right after Kinesis, and readily recreate
+        // their directory: we wait for them to end before deleting, forcing
+        // the stragglers out.
         for tour in 0..40 {
             let occupants = occupants(&self.0);
             if occupants.is_empty() {
@@ -71,8 +71,8 @@ impl Drop for Dossier {
     }
 }
 
-/// Les programmes nés dans ce bac : ceux dont l'environnement nomme son
-/// dossier, unique à chaque ouverture.
+/// The programs born in this sandbox: those whose environment names its
+/// directory, unique to each opening.
 fn occupants(dossier: &Path) -> Vec<String> {
     let marque = format!("XDG_RUNTIME_DIR={}/", dossier.display());
     let Ok(processus) = fs::read_dir("/proc") else {
@@ -92,11 +92,11 @@ fn occupants(dossier: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Le chemin absolu du socket Wayland de la session hôte.
-fn socket_hote(affichage: Option<&OsStr>, session: Option<&OsStr>) -> Result<PathBuf> {
+/// The absolute path of the host session's Wayland socket.
+fn host_socket(affichage: Option<&OsStr>, session: Option<&OsStr>) -> Result<PathBuf> {
     let affichage =
         affichage.context("WAYLAND_DISPLAY absent : le bac s'ouvre dans une session Wayland")?;
-    // `join` garde un chemin déjà absolu.
+    // `join` keeps an already absolute path.
     let socket = Path::new(session.unwrap_or_default()).join(affichage);
     if !socket.is_absolute() {
         bail!("XDG_RUNTIME_DIR absent : socket Wayland introuvable");
@@ -104,12 +104,13 @@ fn socket_hote(affichage: Option<&OsStr>, session: Option<&OsStr>) -> Result<Pat
     Ok(socket)
 }
 
-/// Le fichier qui dit où parler au bac ouvert.
-pub(crate) fn repere(racine: &Path) -> PathBuf {
+/// The file that says where to talk to the open sandbox.
+pub(crate) fn pointer_file(racine: &Path) -> PathBuf {
     racine.join("target/bac-a-sable")
 }
 
-pub fn racine() -> PathBuf {
+/// The absolute path of the workspace root.
+pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -117,7 +118,7 @@ pub fn racine() -> PathBuf {
         .to_path_buf()
 }
 
-fn compiler(racine: &Path) -> Result<bool> {
+fn compile(racine: &Path) -> Result<bool> {
     let statut = Command::new(env!("CARGO"))
         .args(["build", "--quiet", "-p", "kinesis"])
         .current_dir(racine)
@@ -126,15 +127,15 @@ fn compiler(racine: &Path) -> Result<bool> {
     Ok(statut.success())
 }
 
-/// Le socket Wayland de la session hôte.
-pub(crate) fn session_hote() -> Result<PathBuf> {
-    socket_hote(
+/// The host session's Wayland socket, read from the environment.
+pub(crate) fn host_session_socket() -> Result<PathBuf> {
+    host_socket(
         std::env::var_os("WAYLAND_DISPLAY").as_deref(),
         std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
     )
 }
 
-/// Un bac compilé et prêt, pour les autres commandes.
+/// A built and ready sandbox, for the other commands.
 pub(crate) struct Bac {
     racine: PathBuf,
     dossier: Dossier,
@@ -142,10 +143,11 @@ pub(crate) struct Bac {
 
 impl Bac {
     pub fn new(racine: &Path) -> Result<Self> {
-        if !compiler(racine)? {
+        if !compile(racine)? {
             bail!("la compilation a échoué");
         }
-        // Ctrl-C arrête Kinesis ; nous lui survivons le temps de tout effacer.
+        // Ctrl-C stops Kinesis; we outlive it for the time it takes to clean
+        // everything up.
         ctrlc::set_handler(|| {}).context("interception de Ctrl-C")?;
         Ok(Self {
             racine: racine.to_owned(),
@@ -153,25 +155,27 @@ impl Bac {
         })
     }
 
-    pub fn dossier(&self) -> &Path {
+    /// The sandbox temporary directory.
+    pub fn directory(&self) -> &Path {
         &self.dossier.0
     }
 
-    /// Lance Kinesis et rend son socket de pilotage.
-    pub fn demarrer(&self, options: &Options) -> Result<(Child, PathBuf)> {
-        let mut kinesis = demarrer(&self.racine, &self.dossier.0, options)?;
-        let socket = attendre(&self.racine, &self.dossier.0, &mut kinesis)?;
+    /// Starts Kinesis and returns its control socket.
+    pub fn start(&self, options: &Options) -> Result<(Child, PathBuf)> {
+        let mut kinesis = spawn_kinesis(&self.racine, &self.dossier.0, options)?;
+        let socket = wait_until_ready(&self.racine, &self.dossier.0, &mut kinesis)?;
         Ok((kinesis, socket))
     }
 }
 
 impl Drop for Bac {
     fn drop(&mut self) {
-        let _ = fs::remove_file(repere(&self.racine));
+        let _ = fs::remove_file(pointer_file(&self.racine));
     }
 }
 
-fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
+/// Spawns the Kinesis binary with the sandbox environment.
+fn spawn_kinesis(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
     let mut commande = Command::new(racine.join("target/debug/kinesis"));
     if options.session {
         let journal = fs::File::create(racine.join(JOURNAL))?;
@@ -181,7 +185,7 @@ fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
             .stdout(journal.try_clone()?)
             .stderr(journal);
     } else {
-        commande.env("WAYLAND_DISPLAY", session_hote()?);
+        commande.env("WAYLAND_DISPLAY", host_session_socket()?);
     }
     if options.programmes.is_empty() && !options.vide {
         commande.args(["--lancer", TERMINAL]);
@@ -199,7 +203,7 @@ fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
         .env("XDG_DATA_HOME", dossier.join("donnees"))
         .env("XDG_CACHE_HOME", dossier.join("cache"))
         .env("XDG_STATE_HOME", dossier.join("etat"));
-    // Rien de la session hôte ne doit pouvoir être commandé depuis le bac.
+    // Nothing from the host session may be commanded from the sandbox.
     let hote = std::env::vars_os().map(|(nom, _)| nom).filter(|nom| {
         let nom = nom.as_encoded_bytes();
         nom.starts_with(b"HYPR") || nom.starts_with(b"KITTY")
@@ -210,8 +214,8 @@ fn demarrer(racine: &Path, dossier: &Path, options: &Options) -> Result<Child> {
     commande.spawn().context("lancement de Kinesis")
 }
 
-/// Attend que Kinesis réponde, et note où lui parler.
-fn attendre(racine: &Path, dossier: &Path, kinesis: &mut Child) -> Result<PathBuf> {
+/// Waits for Kinesis to answer, and records where to talk to it.
+fn wait_until_ready(racine: &Path, dossier: &Path, kinesis: &mut Child) -> Result<PathBuf> {
     let limite = Instant::now() + Duration::from_secs(10);
     while Instant::now() < limite {
         if let Some(statut) = kinesis.try_wait()? {
@@ -226,9 +230,9 @@ fn attendre(racine: &Path, dossier: &Path, kinesis: &mut Child) -> Result<PathBu
                     .is_some_and(|extension| extension == "sock")
             });
         if let Some(socket) = socket
-            && kinesis_ipc::demander(&socket, &Demande::Etat).is_ok()
+            && kinesis_ipc::request(&socket, &Demande::Etat).is_ok()
         {
-            fs::write(repere(racine), socket.as_os_str().as_encoded_bytes())?;
+            fs::write(pointer_file(racine), socket.as_os_str().as_encoded_bytes())?;
             return Ok(socket);
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -237,9 +241,9 @@ fn attendre(racine: &Path, dossier: &Path, kinesis: &mut Child) -> Result<PathBu
     bail!("Kinesis ne répond pas après 10 secondes");
 }
 
-/// La date de la dernière modification des sources.
-fn derniere_modification(racine: &Path) -> SystemTime {
-    fn parcourir(chemin: &Path, plus_recent: &mut SystemTime) {
+/// The date of the last modification of the sources.
+fn latest_modification(racine: &Path) -> SystemTime {
+    fn walk(chemin: &Path, plus_recent: &mut SystemTime) {
         let Ok(entrees) = fs::read_dir(chemin) else {
             return;
         };
@@ -248,7 +252,7 @@ fn derniere_modification(racine: &Path) -> SystemTime {
                 continue;
             };
             if details.is_dir() {
-                parcourir(&entree.path(), plus_recent);
+                walk(&entree.path(), plus_recent);
             } else if let Ok(date) = details.modified() {
                 *plus_recent = (*plus_recent).max(date);
             }
@@ -256,32 +260,34 @@ fn derniere_modification(racine: &Path) -> SystemTime {
     }
     let mut plus_recent = SystemTime::UNIX_EPOCH;
     for crate_suivie in ["kinesis", "kinesis-core", "kinesis-motion", "kinesis-ipc"] {
-        parcourir(&racine.join("crates").join(crate_suivie), &mut plus_recent);
+        walk(&racine.join("crates").join(crate_suivie), &mut plus_recent);
     }
     plus_recent
 }
 
-/// Ouvre le bac et le garde ouvert jusqu'à la fermeture de sa fenêtre.
-pub fn ouvrir(options: &Options) -> Result<()> {
-    let racine = racine();
+/// Opens the sandbox and keeps it open until its window is closed.
+pub fn open(options: &Options) -> Result<()> {
+    let racine = workspace_root();
     let bac = Bac::new(&racine)?;
-    let statut = garder(&bac, options)?;
+    let statut = keep_open(&bac, options)?;
     if !statut.success() {
         bail!("Kinesis s'est arrêté : {statut}");
     }
     Ok(())
 }
 
-fn garder(bac: &Bac, options: &Options) -> Result<ExitStatus> {
+/// Runs Kinesis in the sandbox, restarting it on source changes when
+/// `options.suivre` is set.
+fn keep_open(bac: &Bac, options: &Options) -> Result<ExitStatus> {
     let racine = &bac.racine;
-    let mut vues = derniere_modification(racine);
+    let mut vues = latest_modification(racine);
     let mut ecran = None;
     loop {
         let depart = Instant::now();
-        let (mut kinesis, socket) = bac.demarrer(options)?;
+        let (mut kinesis, socket) = bac.start(options)?;
         eprintln!("bac à sable ouvert en {} ms", depart.elapsed().as_millis());
         if let Some((colonne, ligne)) = ecran {
-            let _ = kinesis_ipc::demander(&socket, &Demande::Ecran { colonne, ligne });
+            let _ = kinesis_ipc::request(&socket, &Demande::Ecran { colonne, ligne });
         }
         if !options.suivre {
             return Ok(kinesis.wait()?);
@@ -290,17 +296,16 @@ fn garder(bac: &Bac, options: &Options) -> Result<ExitStatus> {
             if let Some(statut) = kinesis.try_wait()? {
                 return Ok(statut);
             }
-            let date = derniere_modification(racine);
+            let date = latest_modification(racine);
             if date > vues {
                 vues = date;
                 eprintln!("modification vue : compilation…");
-                // Une erreur laisse le bac en cours ouvert.
-                if compiler(racine)? {
-                    if let Ok(Reponse::Etat(etat)) = kinesis_ipc::demander(&socket, &Demande::Etat)
-                    {
+                // An error leaves the running sandbox open.
+                if compile(racine)? {
+                    if let Ok(Reponse::Etat(etat)) = kinesis_ipc::request(&socket, &Demande::Etat) {
                         ecran = Some(etat.ecran);
                     }
-                    let _ = kinesis_ipc::demander(&socket, &Demande::Quitter);
+                    let _ = kinesis_ipc::request(&socket, &Demande::Quitter);
                     kinesis.wait()?;
                     break;
                 }
@@ -310,9 +315,9 @@ fn garder(bac: &Bac, options: &Options) -> Result<ExitStatus> {
     }
 }
 
-/// `cargo xtask session` : essaie Kinesis sur l'écran réel, depuis une console.
+/// `cargo xtask session`: tries Kinesis on the real screen, from a console.
 ///
-/// L'essai se termine seul : un écran resté noir ne bloque personne.
+/// The run ends on its own: a screen left black blocks no one.
 pub fn session(duree: Duration) -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
         bail!(
@@ -320,7 +325,7 @@ pub fn session(duree: Duration) -> Result<()> {
              (Ctrl + Alt + F3), s'y connecter, et relancer la commande là"
         );
     }
-    let racine = racine();
+    let racine = workspace_root();
     let bac = Bac::new(&racine)?;
     let options = Options {
         session: true,
@@ -331,9 +336,9 @@ pub fn session(duree: Duration) -> Result<()> {
         duree.as_secs()
     );
     let (mut kinesis, socket) = bac
-        .demarrer(&options)
+        .start(&options)
         .with_context(|| format!("voir {JOURNAL}"))?;
-    let _ = kinesis_ipc::demander(
+    let _ = kinesis_ipc::request(
         &socket,
         &Demande::Capture(racine.join("target/session.png")),
     );
@@ -341,25 +346,25 @@ pub fn session(duree: Duration) -> Result<()> {
     while Instant::now() < fin && kinesis.try_wait()?.is_none() {
         std::thread::sleep(Duration::from_millis(100));
     }
-    if let Ok(Reponse::Etat(etat)) = kinesis_ipc::demander(&socket, &Demande::Etat) {
+    if let Ok(Reponse::Etat(etat)) = kinesis_ipc::request(&socket, &Demande::Etat) {
         println!("{} images dessinées", etat.images);
     }
-    let _ = kinesis_ipc::demander(&socket, &Demande::Quitter);
+    let _ = kinesis_ipc::request(&socket, &Demande::Quitter);
     let limite = Instant::now() + Duration::from_secs(3);
     while Instant::now() < limite && kinesis.try_wait()?.is_none() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Sans effet s'il s'est arrêté : logind remet la console en état.
+    // No effect if it already stopped: logind restores the console.
     let _ = kinesis.kill();
     let statut = kinesis.wait()?;
     println!("Kinesis s'est arrêté ({statut}). Journal : {JOURNAL}");
     Ok(())
 }
 
-/// Transmet une commande `kinesis msg …` au bac ouvert.
+/// Forwards a `kinesis msg …` command to the open sandbox.
 pub fn message(arguments: &[String]) -> Result<ExitStatus> {
-    let racine = racine();
-    let socket = fs::read_to_string(repere(&racine)).context("aucun bac à sable ouvert")?;
+    let racine = workspace_root();
+    let socket = fs::read_to_string(pointer_file(&racine)).context("aucun bac à sable ouvert")?;
     Command::new(racine.join("target/debug/kinesis"))
         .arg("msg")
         .args(arguments)
@@ -373,9 +378,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn le_socket_hote_devient_absolu() {
+    fn host_socket_becomes_absolute() {
         let chemin = |affichage: &str, session: Option<&str>| {
-            socket_hote(Some(OsStr::new(affichage)), session.map(OsStr::new)).ok()
+            host_socket(Some(OsStr::new(affichage)), session.map(OsStr::new)).ok()
         };
         assert_eq!(
             chemin("wayland-1", Some("/run/user/1000")),
@@ -389,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn le_dossier_disparait_avec_le_bac() {
+    fn directory_disappears_with_the_sandbox() {
         let dossier = Dossier::new().unwrap();
         let chemin = dossier.0.clone();
         assert!(chemin.join("session").is_dir());

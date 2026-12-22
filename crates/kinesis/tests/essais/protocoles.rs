@@ -1,4 +1,5 @@
-//! Les services du bureau, vus par leurs clients : chaque protocole a le sien.
+//! The services of the desktop, seen by their clients: each protocol has
+//! its own.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -56,16 +57,17 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 };
 use xkbcommon::xkb;
 
-use crate::banc::{Banc, attendre};
+use crate::banc::{Banc, wait_for};
 
-/// La configuration des essais : deux raccourcis que le clavier virtuel jouera.
+/// The configuration of the tests: two shortcuts that the virtual keyboard
+/// will play.
 const CONFIG: &str = r#"
 hl.config({ input = { follow_mouse = 0 } })
 hl.bind("SUPER + SPACE", hl.dsp.window.float({ action = "toggle" }))
 hl.bind("ALT + RIGHT", hl.dsp.focus({ direction = "right" }))
 "#;
 
-/// Ce que Kinesis a dit à ce client, dans l'ordre.
+/// What Kinesis told this client, in order.
 #[derive(Debug, PartialEq, Eq)]
 enum Dit {
     Inactif,
@@ -85,52 +87,53 @@ enum Dit {
         largeur: u32,
         hauteur: u32,
     },
-    /// La mise en veille de l'écran, dite par le protocole wlr.
+    /// The screen's power saving, told by the wlr protocol.
     Veille(zwlr_output_power_v1::Mode),
-    /// La taille de table de gamma annoncée.
+    /// The announced gamma table size.
     GammaTaille(u32),
-    /// La table a été refusée.
+    /// The table was refused.
     GammaEchec,
-    /// Le nom d'une tête d'écran vue par la gestion d'écrans.
+    /// The name of a screen head seen by output management.
     EcranNomme(String),
-    /// Le résultat d'une configuration d'écran : vraie si passée.
+    /// The result of a screen configuration: true if passed.
     ConfigurationEcran(bool),
-    /// Le clavier du siège est entré sur une surface de ce client.
+    /// The seat's keyboard entered a surface of this client.
     ClavierEntree,
-    /// Le clavier du siège a quitté ce client.
+    /// The seat's keyboard left this client.
     ClavierSorti,
 }
 
-/// Un espace vu par ext-workspace : sa poignée, et le nom arrivé dessus.
+/// A workspace seen by ext-workspace: its handle, and the name that arrived
+/// on it.
 struct PoigneeEspace {
     poignee: ext_workspace_handle_v1::ExtWorkspaceHandleV1,
     nom: Option<String>,
 }
 
-/// Un client qui parle les services du bureau.
+/// A client that speaks the desktop's services.
 struct Sujet {
     file: EventQueue<Etat>,
     etat: Etat,
 }
 
-/// Tout ce que le client retient, sans la file d'événements.
+/// Everything the client keeps, without the event queue.
 struct Etat {
     poignee: QueueHandle<Etat>,
     objets: GlobalList,
     compositeur: wl_compositor::WlCompositor,
     siege: wl_seat::WlSeat,
     sortie: wl_output::WlOutput,
-    /// Une surface nue, pour l'inhibition et le verrou.
+    /// A bare surface, for inhibition and the lock.
     surface: wl_surface::WlSurface,
     dits: Vec<Dit>,
-    /// Les fenêtres aperçues : leur premier titre a-t-il déjà été dit ?
+    /// The windows caught sight of: has their first title already been told?
     aperçues: Vec<(
         ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
         bool,
     )>,
-    /// Les mimes offerts par le presse-papiers.
+    /// The mimes offered by the clipboard.
     offres: Vec<String>,
-    /// Ce qui reste en vie sans quoi Kinesis oublie.
+    /// What stays alive, without which Kinesis forgets.
     liste: Option<ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1>,
     notification: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
     inhibiteur: Option<zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1>,
@@ -140,31 +143,33 @@ struct Etat {
     appareil: Option<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1>,
     clavier: Option<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
     pointeur: Option<zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1>,
-    /// Le clavier que ce client a demandé sur le siège, pour voir qui tient
-    /// le focus clavier.
+    /// The keyboard this client asked on the seat, to see who holds the
+    /// keyboard focus.
     clavier_client: Option<wl_keyboard::WlKeyboard>,
-    /// Le matériel du dessin : la couche s'y montre.
+    /// The hardware of drawing: the layer shows itself there.
     shm: wl_shm::WlShm,
     serie_couche: Option<u32>,
-    /// La mise en veille de l'écran.
+    /// The screen's power saving.
     veille: Option<zwlr_output_power_v1::ZwlrOutputPowerV1>,
     gamma: Option<zwlr_gamma_control_v1::ZwlrGammaControlV1>,
-    /// Les fenêtres étrangères, par titre, dans l'ordre où elles sont venues.
+    /// The foreign windows, by title, in the order they came.
     etrangeres: Vec<(
         zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
         String,
     )>,
-    /// Les espaces vus par ext-workspace : leur nom, et s'ils sont actifs.
+    /// The workspaces seen by ext-workspace: their name, and whether they
+    /// are active.
     espaces: BTreeMap<String, bool>,
     manager_espaces: Option<ext_workspace_manager_v1::ExtWorkspaceManagerV1>,
     poignees_espaces: Vec<PoigneeEspace>,
-    /// La tête d'écran vue par la gestion wlr, et sa configuration en cours.
+    /// The screen head seen by wlr management, and its configuration in
+    /// progress.
     tete: Option<zwlr_output_head_v1::ZwlrOutputHeadV1>,
     configuration: Option<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1>,
 }
 
 impl Sujet {
-    fn ouvrir(socket: &Path) -> Self {
+    fn open(socket: &Path) -> Self {
         let flux = UnixStream::connect(socket).unwrap();
         let connexion = Connection::from_socket(flux).unwrap();
         let (objets, file) =
@@ -207,52 +212,52 @@ impl Sujet {
             poignees_espaces: Vec::new(),
         };
         let mut sujet = Self { file, etat };
-        sujet.tour();
+        sujet.roundtrip();
         sujet
     }
 
-    fn tour(&mut self) {
+    fn roundtrip(&mut self) {
         let Self { file, etat } = self;
         file.roundtrip(etat).unwrap();
     }
 
-    fn dit(&self, quoi: &dyn Fn(&Dit) -> bool) -> bool {
+    fn said(&self, quoi: &dyn Fn(&Dit) -> bool) -> bool {
         self.etat.dits.iter().any(quoi)
     }
 
-    /// Demande à être prévenu après ce silence, en millisecondes.
-    fn inactivite(&mut self, millisecondes: u32) {
+    /// Asks to be warned after this silence, in milliseconds.
+    fn await_idle(&mut self, millisecondes: u32) {
         let Self { file, etat } = self;
-        let manager: ext_idle_notifier_v1::ExtIdleNotifierV1 = etat.gale(1..=1);
+        let manager: ext_idle_notifier_v1::ExtIdleNotifierV1 = etat.bind_global(1..=1);
         etat.notification =
             Some(manager.get_idle_notification(millisecondes, &etat.siege, &etat.poignee, ()));
         file.roundtrip(etat).unwrap();
     }
 
-    /// Empêche l'inactivité depuis une surface toute neuve.
-    fn inhiber(&mut self) {
+    /// Prevents idleness from a brand new surface.
+    fn inhibit(&mut self) {
         let Self { file, etat } = self;
-        let manager: zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1 = etat.gale(1..=1);
+        let manager: zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1 = etat.bind_global(1..=1);
         let surface = etat.compositeur.create_surface(&etat.poignee, ());
         surface.commit();
         etat.inhibiteur = Some(manager.create_inhibitor(&surface, &etat.poignee, ()));
         file.roundtrip(etat).unwrap();
     }
 
-    fn lacher_l_inhibiteur(&mut self) {
-        // La demande `destroy` dit au serveur de lever l'inhibition ; une
-        // destruction muette ne le lui dit pas.
+    fn release_inhibitor(&mut self) {
+        // The `destroy` request tells the server to lift the inhibition; a
+        // mute destruction does not tell it so.
         if let Some(inhibiteur) = self.etat.inhibiteur.take() {
             inhibiteur.destroy();
         }
-        self.tour();
+        self.roundtrip();
     }
 
-    /// Verrouille la session et y ouvre sa surface : configuration d'abord,
-    /// acceptée, puis montrée.
-    fn verrouiller(&mut self) {
+    /// Locks the session and opens its surface there: configuration first,
+    /// accepted, then shown.
+    fn lock(&mut self) {
         let Self { file, etat } = self;
-        let manager: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = etat.gale(1..=1);
+        let manager: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = etat.bind_global(1..=1);
         etat.verrou = Some(manager.lock(&etat.poignee, ()));
         file.roundtrip(etat).unwrap();
         let surface = etat.verrou.as_ref().unwrap().get_lock_surface(
@@ -271,35 +276,37 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Rend la session : la demande `unlock_and_destroy` le lève.
-    fn deverrouiller(&mut self) {
+    /// Hands the session back: the `unlock_and_destroy` request lifts it.
+    fn unlock(&mut self) {
         let etat = &mut self.etat;
         etat.surface_verrou = None;
         if let Some(verrou) = etat.verrou.take() {
             verrou.unlock_and_destroy();
         }
-        self.tour();
+        self.roundtrip();
     }
 
-    /// Écoute la liste des fenêtres de Kinesis.
-    fn ecouter_les_fenetres(&mut self) {
+    /// Listens to the list of Kinesis's windows.
+    fn listen_toplevel_list(&mut self) {
         let Self { file, etat } = self;
-        etat.liste = Some(etat.gale(1..=1));
+        etat.liste = Some(etat.bind_global(1..=1));
         file.roundtrip(etat).unwrap();
     }
 
-    /// Prépare l'appareil du presse-papiers.
-    fn presse_papiers(&mut self) {
+    /// Prepares the clipboard's device.
+    fn prepare_clipboard(&mut self) {
         let Self { file, etat } = self;
-        let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 = etat.gale(1..=2);
+        let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 =
+            etat.bind_global(1..=2);
         etat.appareil = Some(manager.get_data_device(&etat.siege, &etat.poignee, ()));
         file.roundtrip(etat).unwrap();
     }
 
-    /// Offre ce contenu au presse-papiers.
-    fn offrir(&mut self, mime: &str) {
+    /// Offers this content to the clipboard.
+    fn offer(&mut self, mime: &str) {
         let Self { file, etat } = self;
-        let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 = etat.gale(1..=2);
+        let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 =
+            etat.bind_global(1..=2);
         let source: zwlr_data_control_source_v1::ZwlrDataControlSourceV1 =
             manager.create_data_source(&etat.poignee, ());
         source.offer(mime.into());
@@ -307,36 +314,36 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Crée un clavier virtuel, avec une carte de touches réelle.
-    fn clavier_virtuel(&mut self) {
+    /// Creates a virtual keyboard, with a real keymap.
+    fn virtual_keyboard(&mut self) {
         let Self { file, etat } = self;
         let manager: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 =
-            etat.gale(1..=1);
-        let (fichier, taille) = carte_des_touches();
+            etat.bind_global(1..=1);
+        let (fichier, taille) = keymap_file();
         etat.clavier = Some(manager.create_virtual_keyboard(&etat.siege, &etat.poignee, ()));
         let clavier = etat.clavier.as_ref().unwrap();
         clavier.keymap(1, fichier.as_fd(), taille as u32);
         file.roundtrip(etat).unwrap();
     }
 
-    /// Une touche, en code XKB : ceux que la carte du clavier nomme.
-    fn touche(&mut self, code: u32, enfoncee: bool) {
+    /// A key, as an XKB code: those that the keyboard's keymap names.
+    fn key(&mut self, code: u32, enfoncee: bool) {
         let Self { file, etat } = self;
         let etat_touche = u32::from(enfoncee);
         etat.clavier.as_ref().unwrap().key(0, code, etat_touche);
         file.roundtrip(etat).unwrap();
     }
 
-    /// Un pointeur virtuel.
-    fn pointeur_virtuel(&mut self) {
+    /// A virtual pointer.
+    fn virtual_pointer(&mut self) {
         let Self { file, etat } = self;
         let manager: zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1 =
-            etat.gale(1..=2);
+            etat.bind_global(1..=2);
         etat.pointeur = Some(manager.create_virtual_pointer(Some(&etat.siege), &etat.poignee, ()));
         file.roundtrip(etat).unwrap();
     }
 
-    fn mener(&mut self, x: u32, y: u32) {
+    fn move_pointer(&mut self, x: u32, y: u32) {
         let Self { file, etat } = self;
         let pointeur = etat.pointeur.as_ref().unwrap();
         pointeur.motion_absolute(0, x, y, 1280, 800);
@@ -344,7 +351,7 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    fn cliquer(&mut self, bouton: u32, enfonce: bool) {
+    fn click(&mut self, bouton: u32, enfonce: bool) {
         let Self { file, etat } = self;
         let pointeur = etat.pointeur.as_ref().unwrap();
         pointeur.button(
@@ -360,30 +367,30 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Une barre de layer-shell, de cette hauteur, ancrée en haut.
-    fn couche(&mut self, hauteur: u32, teinte: [u8; 3]) {
-        self.une_couche(hauteur, teinte, None);
+    /// A layer-shell bar, of this height, anchored on top.
+    fn layer(&mut self, hauteur: u32, teinte: [u8; 3]) {
+        self.add_layer(hauteur, teinte, None);
     }
 
-    /// La même, avec le clavier à la demande : un clic doit lui donner le
-    /// clavier.
-    fn couche_au_clavier(&mut self, hauteur: u32, teinte: [u8; 3]) {
-        self.une_couche(
+    /// The same, with the keyboard on demand: a click must give it the
+    /// keyboard.
+    fn on_demand_layer(&mut self, hauteur: u32, teinte: [u8; 3]) {
+        self.add_layer(
             hauteur,
             teinte,
             Some(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand),
         );
     }
 
-    /// Une couche de layer-shell ancrée en haut, avec son clavier voulu.
-    fn une_couche(
+    /// A layer-shell layer anchored on top, with its wanted keyboard.
+    fn add_layer(
         &mut self,
         hauteur: u32,
         teinte: [u8; 3],
         clavier: Option<zwlr_layer_surface_v1::KeyboardInteractivity>,
     ) {
         let Self { file, etat } = self;
-        let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 = etat.gale(1..=4);
+        let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 = etat.bind_global(1..=4);
         let surface = etat.compositeur.create_surface(&etat.poignee, ());
         let couche = manager.get_layer_surface(
             &surface,
@@ -406,8 +413,8 @@ impl Sujet {
             panic!("pas de configuration pour la couche");
         };
         couche.ack_configure(serie);
-        // Elle se montre : un aplat de la teinte voulue.
-        let (fichier, taille, _) = aplat(1280, hauteur, teinte);
+        // It shows itself: a flat fill of the wanted tint.
+        let (fichier, taille, _) = flat_fill(1280, hauteur, teinte);
         let reserve: wl_shm_pool::WlShmPool =
             etat.shm
                 .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
@@ -425,11 +432,12 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Écoute la mise en veille de l'écran, et la pousse vers le repos ou la
-    /// lumière.
-    fn veille(&mut self, off: bool) {
+    /// Listens to the screen's power saving, and pushes it towards rest or
+    /// light.
+    fn screen_power(&mut self, off: bool) {
         let Self { file, etat } = self;
-        let manager: zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1 = etat.gale(1..=1);
+        let manager: zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1 =
+            etat.bind_global(1..=1);
         etat.veille = Some(manager.get_output_power(&etat.sortie, &etat.poignee, ()));
         let veille = etat.veille.as_ref().unwrap();
         if off {
@@ -438,22 +446,22 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Écoute les espaces d'ext-workspace.
-    fn ecouter_les_espaces(&mut self) {
+    /// Listens to ext-workspace's workspaces.
+    fn listen_workspaces(&mut self) {
         let Self { file, etat } = self;
         etat.manager_espaces =
-            Some(etat.gale::<ext_workspace_manager_v1::ExtWorkspaceManagerV1>(1..=1));
+            Some(etat.bind_global::<ext_workspace_manager_v1::ExtWorkspaceManagerV1>(1..=1));
         file.roundtrip(etat).unwrap();
     }
 
-    /// Demande l'activation de l'espace nommé, puis commite.
-    fn activer_l_espace(&mut self, nom: &str) {
+    /// Asks for the activation of the workspace so named, then commits.
+    fn activate_workspace(&mut self, nom: &str) {
         let Self { file, etat } = self;
         let Some((_, actif)) = etat.espaces.iter().find(|(vu, _)| vu.as_str() == nom) else {
             panic!("pas d'espace « {nom} »");
         };
         let _ = actif;
-        // La poignée du nom : celle qui porte ce nom.
+        // The handle of the name: the one that carries this name.
         let rang = etat
             .poignees_espaces
             .iter()
@@ -464,16 +472,16 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Écoute la gestion d'écrans wlr, et fait tester une configuration.
-    fn ecouter_la_gestion_ecran(&mut self) {
+    /// Listens to wlr output management, and has a configuration tested.
+    fn listen_output_manager(&mut self) {
         let Self { file, etat } = self;
-        let manager: zwlr_output_manager_v1::ZwlrOutputManagerV1 = etat.gale(1..=4);
+        let manager: zwlr_output_manager_v1::ZwlrOutputManagerV1 = etat.bind_global(1..=4);
         etat.configuration = Some(manager.create_configuration(0, &etat.poignee, ()));
         file.roundtrip(etat).unwrap();
     }
 
-    /// Fait passer une configuration : la tête est activée telle quelle.
-    fn tester_la_configuration(&mut self) {
+    /// Has a configuration go through: the head is enabled as it is.
+    fn test_configuration(&mut self) {
         let Self { file, etat } = self;
         let configuration = etat.configuration.as_ref().unwrap();
         let tete = etat.tete.as_ref().expect("pas de tête vue");
@@ -482,15 +490,15 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Écoute la liste étrangère wlr.
-    fn ecouter_les_etranges(&mut self) {
+    /// Listens to the wlr foreign list.
+    fn listen_wlr_toplevels(&mut self) {
         let Self { file, etat } = self;
-        etat.gale::<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1>(1..=3);
+        etat.bind_global::<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1>(1..=3);
         file.roundtrip(etat).unwrap();
     }
 
-    /// Demande le clavier pour la fenêtre nommée, vue par le protocole wlr.
-    fn activer_etrangere(&mut self, titre: &str) {
+    /// Asks the keyboard for the named window, seen by the wlr protocol.
+    fn activate_toplevel(&mut self, titre: &str) {
         let Self { file, etat } = self;
         let Some((poignee, _)) = etat.etrangeres.iter().rev().find(|(_, vue)| vue == titre) else {
             panic!("pas de fenêtre étrangère « {titre} »");
@@ -499,8 +507,8 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Ferme la fenêtre nommée, vue par le protocole wlr.
-    fn fermer_etrangere(&mut self, titre: &str) {
+    /// Closes the named window, seen by the wlr protocol.
+    fn close_toplevel(&mut self, titre: &str) {
         let Self { file, etat } = self;
         let Some((poignee, _)) = etat.etrangeres.iter().rev().find(|(_, vue)| vue == titre) else {
             panic!("pas de fenêtre étrangère « {titre} »");
@@ -509,18 +517,19 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Écoute la table de gamma de l'écran, puis y pose une rampe complète.
-    fn gamma(&mut self) {
+    /// Listens to the screen's gamma table, then lays a complete ramp in it.
+    fn listen_gamma(&mut self) {
         let Self { file, etat } = self;
-        let manager: zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1 = etat.gale(1..=1);
+        let manager: zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1 =
+            etat.bind_global(1..=1);
         etat.gamma = Some(manager.get_gamma_control(&etat.sortie, &etat.poignee, ()));
         file.roundtrip(etat).unwrap();
     }
 
-    fn poser_la_rampe(&mut self, taille: u32) {
+    fn set_gamma_ramp(&mut self, taille: u32) {
         let Self { file, etat } = self;
         let mut rampe = Vec::new();
-        // Rouge montante, verte et bleu pâles : un contenu recognizable.
+        // Rising red, pale green and blue: a recognizable content.
         for canal in 0..3 {
             for rang in 0..taille {
                 rampe.push(match canal {
@@ -533,7 +542,7 @@ impl Sujet {
         for valeur in &rampe {
             octets.extend_from_slice(&valeur.to_le_bytes());
         }
-        let chemin = chemin_sans_nom();
+        let chemin = unnamed_path();
         let mut fichier = File::options()
             .read(true)
             .write(true)
@@ -541,8 +550,8 @@ impl Sujet {
             .open(&chemin)
             .unwrap();
         fichier.write_all(&octets).unwrap();
-        // Le curseur du fichier se partage avec le serveur : on le remet au
-        // début, ou il lirait la fin.
+        // The file's cursor is shared with the server: we set it back to the
+        // beginning, or it would read the end.
         use std::io::Seek as _;
         fichier.rewind().unwrap();
         std::fs::remove_file(&chemin).unwrap();
@@ -550,11 +559,11 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
-    /// Un jeton d'activation tout neuf.
-    fn jeton(&mut self) -> String {
+    /// A brand new activation token.
+    fn activation_token(&mut self) -> String {
         {
             let Self { file, etat } = self;
-            let activation: xdg_activation_v1::XdgActivationV1 = etat.gale(1..=1);
+            let activation: xdg_activation_v1::XdgActivationV1 = etat.bind_global(1..=1);
             let jeton: xdg_activation_token_v1::XdgActivationTokenV1 =
                 activation.get_activation_token(&etat.poignee, ());
             jeton.set_surface(&etat.surface);
@@ -563,7 +572,7 @@ impl Sujet {
         }
         let limite = Instant::now() + Duration::from_secs(5);
         while Instant::now() < limite {
-            self.tour();
+            self.roundtrip();
             if let Some(Dit::Jeton(dit)) = self
                 .etat
                 .dits
@@ -580,8 +589,8 @@ impl Sujet {
 }
 
 impl Etat {
-    /// Lie un global, à la version demandée.
-    fn gale<I>(&self, version: std::ops::RangeInclusive<u32>) -> I
+    /// Binds a global, at the asked version.
+    fn bind_global<I>(&self, version: std::ops::RangeInclusive<u32>) -> I
     where
         I: wayland_client::Proxy + Clone + 'static,
         Self: Dispatch<I, ()>,
@@ -590,16 +599,16 @@ impl Etat {
     }
 }
 
-/// Un aplat de teinte, en ARGB8888, écrit dans un fichier sans nom : la
-/// surface de la couche s'y montre. Rend le fichier, sa taille et la place du
-/// contenu.
-fn aplat(largeur: u32, hauteur: u32, teinte: [u8; 3]) -> (File, usize, ()) {
+/// A flat fill of tint, in ARGB8888, written into an unnamed file: the
+/// layer's surface shows itself there. Returns the file, its size and the
+/// place of the content.
+fn flat_fill(largeur: u32, hauteur: u32, teinte: [u8; 3]) -> (File, usize, ()) {
     let mut pixels = vec![0u8; (largeur * hauteur * 4) as usize];
     for pixel in pixels.as_chunks_mut::<4>().0 {
-        // ARGB8888 se lit en petits bouts : bleu, vert, rouge, opaque.
+        // ARGB8888 is read in little chunks: blue, green, red, opaque.
         *pixel = [teinte[2], teinte[1], teinte[0], 255];
     }
-    let chemin = chemin_sans_nom();
+    let chemin = unnamed_path();
     let mut fichier = File::options()
         .read(true)
         .write(true)
@@ -611,8 +620,8 @@ fn aplat(largeur: u32, hauteur: u32, teinte: [u8; 3]) -> (File, usize, ()) {
     (fichier, pixels.len(), ())
 }
 
-/// Une carte de touches valable, écrite dans un fichier sans nom.
-fn carte_des_touches() -> (File, usize) {
+/// A valid keymap, written into an unnamed file.
+fn keymap_file() -> (File, usize) {
     let contexte = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
     let carte = xkb::Keymap::new_from_names(
         &contexte,
@@ -625,7 +634,7 @@ fn carte_des_touches() -> (File, usize) {
     )
     .unwrap();
     let texte = carte.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
-    let chemin = chemin_sans_nom();
+    let chemin = unnamed_path();
     let mut fichier = File::options()
         .read(true)
         .write(true)
@@ -637,51 +646,52 @@ fn carte_des_touches() -> (File, usize) {
     (fichier, texte.len())
 }
 
-fn chemin_sans_nom() -> std::path::PathBuf {
+fn unnamed_path() -> std::path::PathBuf {
     static RANG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let rang = RANG.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::env::temp_dir().join(format!("kinesis-carte-{}-{rang}", std::process::id()))
 }
 
-/// La fin d'inactivité arrive, sauf si un client la retient.
+/// The end of idleness arrives, unless a client holds it back.
 #[test]
-fn inactivite_et_inhibition() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.inactivite(150);
-    attendre("l'avis d'inactivité", || {
-        sujet.tour();
-        sujet.dit(&|dit| matches!(dit, Dit::Inactif))
+fn idle_and_inhibition() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.await_idle(150);
+    wait_for("l'avis d'inactivité", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Inactif))
     });
-    // Un inhibiteur retient l'avis, même sans rien toucher.
+    // An inhibitor holds the notice back, even without touching anything.
     sujet.etat.dits.clear();
-    sujet.inhiber();
+    sujet.inhibit();
     std::thread::sleep(Duration::from_millis(300));
-    sujet.tour();
+    sujet.roundtrip();
     assert!(
-        !sujet.dit(&|dit| matches!(dit, Dit::Inactif)),
+        !sujet.said(&|dit| matches!(dit, Dit::Inactif)),
         "l'inhibiteur n'a pas tenu"
     );
-    sujet.lacher_l_inhibiteur();
-    attendre("l'avis revient", || {
-        sujet.tour();
-        sujet.dit(&|dit| matches!(dit, Dit::Inactif))
+    sujet.release_inhibitor();
+    wait_for("l'avis revient", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Inactif))
     });
 }
 
-/// Le verrou tient, sa surface reçoit sa taille, puis tout se rend.
+/// The lock holds, its surface receives its size, then everything hands
+/// back.
 #[test]
-fn verrou_de_session() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.verrouiller();
-    attendre("le verrou posé", || {
-        sujet.tour();
-        sujet.dit(&|dit| matches!(dit, Dit::Verrouille))
+fn session_lock() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.lock();
+    wait_for("le verrou posé", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Verrouille))
     });
-    attendre("la surface du verrou configurée", || {
-        sujet.tour();
-        sujet.dit(&|dit| {
+    wait_for("la surface du verrou configurée", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| {
             matches!(
                 dit,
                 Dit::VerrouConfigure {
@@ -691,67 +701,67 @@ fn verrou_de_session() {
             )
         })
     });
-    sujet.deverrouiller();
-    // Le client n'aura pas d'avis de fin : c'est le compositeur qui dit
-    // `finished`, quand lui-même lève un verrou que le client tient encore.
-    // On vérifie que la session n'est pas restée bloquée.
-    let d = banc.fenetre("d", (400, 300));
-    attendre("la session repartie", || {
+    sujet.unlock();
+    // The client will have no end notice: it is the compositor that tells
+    // `finished`, when itself lifts a lock that the client still holds.
+    // We check that the session did not stay stuck.
+    let d = banc.window("d", (400, 300));
+    wait_for("la session repartie", || {
         banc.active().as_deref() == Some("d")
     });
     drop(d);
 }
 
-/// Les fenêtres de Kinesis se voient dans la liste étrangère, et leur fin.
+/// Kinesis's windows are seen in the foreign list, and their end too.
 #[test]
-fn les_fenetres_listees() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.ecouter_les_fenetres();
-    let a = banc.fenetre("a", (400, 300));
-    attendre("la fenêtre dite", || {
-        sujet.tour();
-        sujet.dit(&|dit| matches!(dit, Dit::Fenetre(titre) if titre == "a"))
+fn windows_are_listed() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.listen_toplevel_list();
+    let a = banc.window("a", (400, 300));
+    wait_for("la fenêtre dite", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Fenetre(titre) if titre == "a"))
     });
     drop(a);
-    attendre("la fenêtre partie", || {
-        sujet.tour();
-        sujet.dit(&|dit| matches!(dit, Dit::FenetreFermee))
+    wait_for("la fenêtre partie", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::FenetreFermee))
     });
 }
 
-/// Un gestionnaire de presse-papiers offre, l'autre reçoit.
+/// One clipboard manager offers, the other receives.
 #[test]
-fn presse_papiers_controle() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut donneur = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    let mut receveur = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    donneur.presse_papiers();
-    receveur.presse_papiers();
-    donneur.offrir("texte/pur");
-    attendre("l'offre arrivée", || {
-        receveur.tour();
+fn clipboard_control() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut donneur = Sujet::open(&banc.dossier.join("wayland-1"));
+    let mut receveur = Sujet::open(&banc.dossier.join("wayland-1"));
+    donneur.prepare_clipboard();
+    receveur.prepare_clipboard();
+    donneur.offer("texte/pur");
+    wait_for("l'offre arrivée", || {
+        receveur.roundtrip();
         receveur.etat.dits.iter().any(
             |dit| matches!(dit, Dit::Proposee(offres) if offres.contains(&"texte/pur".to_owned())),
         )
     });
 }
 
-/// Le clavier virtuel joue un raccourci, comme un vrai clavier.
+/// The virtual keyboard plays a shortcut, like a real keyboard.
 #[test]
-fn clavier_virtuel_joue_un_raccourci() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let a = banc.tuile("a");
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.clavier_virtuel();
-    // SUPER + ESPACE flotte la fenêtre : en codes evdev, ceux que Smithay
-    // décale de 8, Super_L est en 125 et Espace en 57.
-    sujet.touche(125, true);
-    sujet.touche(57, true);
-    sujet.touche(57, false);
-    sujet.touche(125, false);
-    attendre("la fenêtre flotte", || {
-        banc.etat()
+fn virtual_keyboard_plays_a_shortcut() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.virtual_keyboard();
+    // SUPER + ESPACE floats the window: as evdev codes, those that Smithay
+    // shifts by 8, Super_L is at 125 and Space at 57.
+    sujet.key(125, true);
+    sujet.key(57, true);
+    sujet.key(57, false);
+    sujet.key(125, false);
+    wait_for("la fenêtre flotte", || {
+        banc.state()
             .fenetres
             .iter()
             .any(|f| f.application == "a" && f.etat == kinesis_ipc::EtatFenetre::Flottante)
@@ -759,43 +769,43 @@ fn clavier_virtuel_joue_un_raccourci() {
     drop(a);
 }
 
-/// Le pointeur virtuel mène et clique, comme une vraie souris.
+/// The virtual pointer leads and clicks, like a real mouse.
 #[test]
-fn pointeur_virtuel_clique() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let a = banc.tuile("a");
-    let b = banc.tuile("b");
+fn virtual_pointer_clicks() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    let b = banc.tile("b");
     assert_eq!(banc.active().as_deref(), Some("b"));
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.pointeur_virtuel();
-    // La moitié droite de la vue : la fenêtre b.
-    sujet.mener(900, 400);
-    sujet.cliquer(0x110, true);
-    sujet.cliquer(0x110, false);
-    attendre("b active par le clic", || {
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.virtual_pointer();
+    // The right half of the view: window b.
+    sujet.move_pointer(900, 400);
+    sujet.click(0x110, true);
+    sujet.click(0x110, false);
+    wait_for("b active par le clic", || {
         banc.active().as_deref() == Some("b")
     });
     drop((a, b));
 }
 
-/// Un jeton d'activation donne le clavier à la fenêtre qui le présente.
+/// An activation token gives the keyboard to the window that presents it.
 #[test]
-fn activation_prend_le_clavier() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let a = banc.fenetre("a", (400, 300));
-    let c = banc.fenetre("c", (400, 300));
-    // Une ouverture prend le clavier d'elle-même : on le rend à a, puis c se
-    // présente avec son jeton.
+fn activation_takes_the_keyboard() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.window("a", (400, 300));
+    let c = banc.window("c", (400, 300));
+    // An opening takes the keyboard by itself: we give it back to a, then c
+    // presents itself with its token.
     banc.alt(&[106]); // Alt + droite.
     assert_eq!(
         banc.active().as_deref(),
         Some("a"),
         "le clavier ne va pas à a"
     );
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    let jeton = sujet.jeton();
-    c.activer(&jeton);
-    attendre("c réactive par son jeton", || {
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    let jeton = sujet.activation_token();
+    c.activate(&jeton);
+    wait_for("c réactive par son jeton", || {
         banc.active().as_deref() == Some("c")
     });
     drop((a, c));
@@ -1117,7 +1127,7 @@ impl Dispatch<ext_workspace_handle_v1::ExtWorkspaceHandleV1, ()> for Etat {
             ext_workspace_handle_v1::Event::State {
                 state: WEnum::Value(ext_workspace_handle_v1::State::Active),
             } => {
-                // L'état est un seul entier : actif ou pas.
+                // The state is a single integer: active or not.
                 for actif in etat.espaces.values_mut() {
                     *actif = false;
                 }
@@ -1307,17 +1317,17 @@ delegate_noop!(Etat: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Etat: ignore wl_buffer::WlBuffer);
 delegate_noop!(Etat: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 
-/// Une couche de layer-shell se pose en haut de l'écran et s'y dessine.
+/// A layer-shell layer sits at the top of the screen and draws itself there.
 #[test]
-fn une_couche_se_pose_et_se_dessine() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.couche(40, [255, 40, 40]);
-    attendre("la couche configurée", || {
-        sujet.dit(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 40, .. }))
+fn a_layer_sits_and_draws() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.layer(40, [255, 40, 40]);
+    wait_for("la couche configurée", || {
+        sujet.said(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 40, .. }))
     });
-    // Le rouge se voit en haut de l'écran, et rien au-dessous de la barre.
-    attendre("la barre rouge posée", || {
+    // The red is seen at the top of the screen, and nothing below the bar.
+    wait_for("la barre rouge posée", || {
         let image = banc.capture();
         image.pixel(10, 10) == [255, 40, 40]
     });
@@ -1329,64 +1339,64 @@ fn une_couche_se_pose_et_se_dessine() {
     );
 }
 
-/// Une couche à clavier à la demande le prend au clic et le garde : un
-/// réarrangement ne le lui reprend pas, un clic sur une fenêtre si.
+/// A layer with on-demand keyboard takes it at a click and keeps it: a
+/// rearrangement does not take it back, a click on a window does.
 #[test]
-fn une_couche_au_clavier_le_garde() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let a = banc.tuile("a");
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.pointeur_virtuel();
-    // Une couche interactive couvre le haut : un clic dessus lui donne le
-    // clavier, comme il irait à un panneau ouvert par-dessus les fenêtres.
-    sujet.couche_au_clavier(200, [40, 40, 255]);
-    attendre("la couche configurée", || {
-        sujet.dit(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 200, .. }))
+fn an_on_demand_layer_keeps_the_keyboard() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.virtual_pointer();
+    // An interactive layer covers the top: a click on it gives it the
+    // keyboard, as it would go to a panel opened over the windows.
+    sujet.on_demand_layer(200, [40, 40, 255]);
+    wait_for("la couche configurée", || {
+        sujet.said(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 200, .. }))
     });
-    sujet.mener(640, 100);
-    sujet.cliquer(272, true);
-    sujet.cliquer(272, false);
-    attendre("le clavier à la couche", || {
-        sujet.tour();
-        sujet.dit(&|dit| matches!(dit, Dit::ClavierEntree))
+    sujet.move_pointer(640, 100);
+    sujet.click(272, true);
+    sujet.click(272, false);
+    wait_for("le clavier à la couche", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ClavierEntree))
     });
-    // Un réarrangement — une barre exclusive qui refoule les fenêtres —
-    // n'est pas une activation : le clavier reste à la couche.
-    sujet.couche(40, [255, 40, 40]);
-    attendre("le réarrangement passé", || {
+    // A rearrangement — an exclusive bar that pushes the windows away —
+    // is not an activation: the keyboard stays with the layer.
+    sujet.layer(40, [255, 40, 40]);
+    wait_for("le réarrangement passé", || {
         let image = banc.capture();
         image.pixel(10, 220) == [255, 40, 40]
     });
     assert!(
-        !sujet.dit(&|dit| matches!(dit, Dit::ClavierSorti)),
+        !sujet.said(&|dit| matches!(dit, Dit::ClavierSorti)),
         "le clavier a quitté la couche au réarrangement"
     );
-    // Un clic sur la fenêtre, en dessous, est une activation délibérée : le
-    // clavier lui revient.
-    sujet.mener(400, 400);
-    sujet.cliquer(272, true);
-    sujet.cliquer(272, false);
-    attendre("le clavier rendu au clic fenêtre", || {
-        sujet.tour();
-        sujet.dit(&|dit| matches!(dit, Dit::ClavierSorti))
+    // A click on the window, below, is a deliberate activation: the
+    // keyboard comes back to it.
+    sujet.move_pointer(400, 400);
+    sujet.click(272, true);
+    sujet.click(272, false);
+    wait_for("le clavier rendu au clic fenêtre", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ClavierSorti))
     });
     drop(a);
 }
 
-/// La mise en veille de l'écran se lit, puis se pousse vers le repos.
+/// The screen's power saving can be read, then pushed towards rest.
 #[test]
-fn la_mise_en_veille_se_demande() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.veille(false);
-    attendre("l'écran éclairé", || {
+fn screen_power_can_be_requested() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.screen_power(false);
+    wait_for("l'écran éclairé", || {
         sujet
             .etat
             .dits
             .contains(&Dit::Veille(zwlr_output_power_v1::Mode::On))
     });
-    sujet.veille(true);
-    attendre("l'écran mis au repos", || {
+    sujet.screen_power(true);
+    wait_for("l'écran mis au repos", || {
         sujet
             .etat
             .dits
@@ -1394,36 +1404,37 @@ fn la_mise_en_veille_se_demande() {
     });
 }
 
-/// La table de gamma se lit : sa taille est annoncée et la rampe passe.
+/// The gamma table can be read: its size is announced and the ramp goes
+/// through.
 #[test]
-fn la_table_de_gamma_se_pose() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.gamma();
-    attendre("la taille du gamma", || {
-        sujet.dit(&|dit| matches!(dit, Dit::GammaTaille(1024)))
+fn the_gamma_table_is_set() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.listen_gamma();
+    wait_for("la taille du gamma", || {
+        sujet.said(&|dit| matches!(dit, Dit::GammaTaille(1024)))
     });
-    sujet.poser_la_rampe(1024);
+    sujet.set_gamma_ramp(1024);
     for _ in 0..3 {
-        sujet.tour();
+        sujet.roundtrip();
         std::thread::sleep(Duration::from_millis(40));
     }
     assert!(
-        !sujet.dit(&|dit| matches!(dit, Dit::GammaEchec)),
+        !sujet.said(&|dit| matches!(dit, Dit::GammaEchec)),
         "la rampe a été refusée"
     );
 }
 
-/// La liste étrangère wlr montre les fenêtres et porte leurs ordres.
+/// The wlr foreign list shows the windows and carries their orders.
 #[test]
-fn la_liste_etrangere_wlr_se_tient() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let a = banc.tuile("a");
-    let b = banc.tuile("b");
+fn the_wlr_toplevel_list_holds_up() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    let b = banc.tile("b");
     assert_eq!(banc.active().as_deref(), Some("b"));
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.ecouter_les_etranges();
-    attendre("les deux fenêtres vues", || {
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.listen_wlr_toplevels();
+    wait_for("les deux fenêtres vues", || {
         sujet
             .etat
             .etrangeres
@@ -1437,58 +1448,59 @@ fn la_liste_etrangere_wlr_se_tient() {
                 .map(|(_, vue)| vue.as_str())
                 .eq(["b", "a"])
     });
-    // Le clavier va à a, à la demande du protocole.
-    sujet.activer_etrangere("a");
-    attendre("a active par la liste", || {
+    // The keyboard goes to a, at the protocol's request.
+    sujet.activate_toplevel("a");
+    wait_for("a active par la liste", || {
         banc.active().as_deref() == Some("a")
     });
-    // b se ferme, à la demande du protocole.
-    sujet.fermer_etrangere("b");
-    attendre("b fermée par la liste", || {
-        banc.etat().fenetres.iter().all(|f| f.application != "b")
+    // b closes, at the protocol's request.
+    sujet.close_toplevel("b");
+    wait_for("b fermée par la liste", || {
+        banc.state().fenetres.iter().all(|f| f.application != "b")
     });
     drop((a, b));
 }
 
-/// Les écrans virtuels se voient comme des espaces d'ext-workspace, et
-/// l'activation passe.
+/// The virtual screens are seen as ext-workspace workspaces, and the
+/// activation goes through.
 #[test]
-fn les_espaces_se_voient_et_s_activent() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let a = banc.tuile("a");
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.ecouter_les_espaces();
-    attendre("l'espace 1 vu", || {
-        sujet.tour();
+fn workspaces_are_seen_and_activate() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.listen_workspaces();
+    wait_for("l'espace 1 vu", || {
+        sujet.roundtrip();
         sujet.etat.espaces.contains_key("1")
     });
-    // Le 1 est actif au départ. Un second écran naît quand on le visite.
-    banc.demander(&kinesis_ipc::Demande::Ecran {
+    // The 1 is active at the start. A second screen is born when we visit
+    // it.
+    banc.request(&kinesis_ipc::Demande::Ecran {
         colonne: 2,
         ligne: 1,
     });
-    attendre("l'espace 2 vu", || {
-        sujet.tour();
+    wait_for("l'espace 2 vu", || {
+        sujet.roundtrip();
         sujet.etat.espaces.contains_key("2")
     });
-    sujet.activer_l_espace("1");
-    attendre("l'espace 1 réactivé", || {
+    sujet.activate_workspace("1");
+    wait_for("l'espace 1 réactivé", || {
         banc.active().as_deref() == Some("a")
     });
     drop(a);
 }
 
-/// La gestion d'écrans wlr annonce la tête et passe les configurations.
+/// wlr output management announces the head and passes the configurations.
 #[test]
-fn la_gestion_ecran_annonce_et_passe() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let mut sujet = Sujet::ouvrir(&banc.dossier.join("wayland-1"));
-    sujet.ecouter_la_gestion_ecran();
-    attendre("la tête annoncée", || {
-        sujet.dit(&|dit| matches!(dit, Dit::EcranNomme(_)))
+fn output_management_announces_and_passes() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.listen_output_manager();
+    wait_for("la tête annoncée", || {
+        sujet.said(&|dit| matches!(dit, Dit::EcranNomme(_)))
     });
-    sujet.tester_la_configuration();
-    attendre("la configuration passée", || {
-        sujet.dit(&|dit| matches!(dit, Dit::ConfigurationEcran(true)))
+    sujet.test_configuration();
+    wait_for("la configuration passée", || {
+        sujet.said(&|dit| matches!(dit, Dit::ConfigurationEcran(true)))
     });
 }

@@ -1,10 +1,9 @@
-//! Les services du bureau : les protocoles qui n'ouvrent pas de fenêtre, mais
-//! écoutent, verrouillent ou commandent. Chacun a son client dans
-//! `tests/essais/protocoles.rs`.
+//! The desktop services: the protocols that do not open a window, but listen,
+//! lock or command. Each has its client in `tests/essais/protocoles.rs`.
 //!
-//! Ceux qui dessinent (layer-shell) ou que Smithay ne sert pas (foreign-toplevel
-//! wlr, ext-workspace, gamma, écrans) vivent ailleurs : `couches.rs` et
-//! `etrangers.rs`.
+//! Those that draw (layer-shell) or that Smithay does not serve
+//! (foreign-toplevel wlr, ext-workspace, gamma, outputs) live elsewhere:
+//! `couches.rs` and `etrangers.rs`.
 
 use kinesis_core::Fenetre as Numero;
 use smithay::backend::input::{
@@ -34,28 +33,28 @@ use smithay::wayland::xdg_activation::{
 use crate::etat::Kinesis;
 
 impl Kinesis {
-    /// Une entrée vient d'arriver : l'inactivité repart de là.
-    pub fn activite(&mut self) {
+    /// An input just arrived: idleness starts over from there.
+    pub fn note_activity(&mut self) {
         self.repos.notify_activity(&self.siege);
     }
 
-    /// L'inhibition d'inactivité, revue : un seul inhibiteur vivant suffit.
-    /// Une surface morte n'empêche plus de dormir : son client a pu partir sans
-    /// le dire.
-    fn repeser_le_repos(&mut self) {
+    /// The idle inhibition, reviewed: a single living inhibitor is enough. A
+    /// dead surface no longer prevents sleeping: its client may have left
+    /// without saying so.
+    fn refresh_idle_inhibit(&mut self) {
         self.inhibiteurs.retain(|surface| surface.alive());
         let tenu = !self.inhibiteurs.is_empty();
         self.repos.set_is_inhibited(tenu);
     }
 
-    /// Une fenêtre de plus à dire à ceux qui les listent. Déjà connue, elle est
-    /// seulement renommée.
-    pub fn dire_les_fenetres(&mut self, numero: Numero) {
+    /// One more window to tell to those listing them. Already known, it is
+    /// only renamed.
+    pub fn sync_foreign_window(&mut self, numero: Numero) {
         let Some((classe, titre)) = self
             .fenetres
             .iter()
             .find(|suivie| suivie.numero == numero)
-            .map(|suivie| suivie.noms())
+            .map(|suivie| suivie.names())
         else {
             return;
         };
@@ -63,26 +62,27 @@ impl Kinesis {
         if let Some(handle) = self.etrangers_connus.get(&numero.0) {
             handle.send_title(&titre);
             handle.send_done();
-            self.etranges_wlr.renommer(numero, &classe, &titre, active);
+            self.etranges_wlr
+                .update_window(numero, &classe, &titre, active);
             return;
         }
         let handle = self.etrangers.new_toplevel::<Self>(&titre, &classe);
         self.etrangers_connus.insert(numero.0, handle);
         let affichage = self.affichage.clone();
         self.etranges_wlr
-            .ouvrir(&affichage, numero, &classe, &titre, active);
+            .add_window(&affichage, numero, &classe, &titre, active);
     }
 
-    /// Une fenêtre de moins à dire à ceux qui les listent.
-    pub fn taire_une_fenetre(&mut self, numero: Numero) {
+    /// One window less to tell to those listing them.
+    pub fn forget_foreign_window(&mut self, numero: Numero) {
         if let Some(handle) = self.etrangers_connus.remove(&numero.0) {
             handle.send_closed();
         }
-        self.etranges_wlr.fermer(numero);
+        self.etranges_wlr.remove_window(numero);
     }
 
-    /// La surface qui tient le clavier pendant un verrouillage, sinon rien.
-    pub fn surface_verrou(&self) -> Option<WlSurface> {
+    /// The surface that holds the keyboard during a locking, else nothing.
+    pub fn locked_surface(&self) -> Option<WlSurface> {
         if !self.verrouille {
             return None;
         }
@@ -101,12 +101,12 @@ impl IdleNotifierHandler for Kinesis {
 impl IdleInhibitHandler for Kinesis {
     fn inhibit(&mut self, surface: WlSurface) {
         self.inhibiteurs.insert(surface);
-        self.repeser_le_repos();
+        self.refresh_idle_inhibit();
     }
 
     fn uninhibit(&mut self, surface: WlSurface) {
         self.inhibiteurs.remove(&surface);
-        self.repeser_le_repos();
+        self.refresh_idle_inhibit();
     }
 }
 
@@ -118,17 +118,17 @@ impl SessionLockHandler for Kinesis {
     fn lock(&mut self, confirmation: SessionLocker) {
         confirmation.lock();
         self.verrouille = true;
-        self.accorder_le_clavier();
-        self.redessiner();
+        self.grant_keyboard();
+        self.redraw();
     }
 
     fn unlock(&mut self) {
-        self.deverrouiller();
+        self.end_lock();
     }
 
     fn new_surface(&mut self, surface: LockSurface, _: WlOutput) {
-        // Le verrou couvre la vue, à sa taille.
-        let vue = self.taille_vue();
+        // The lock covers the view, at its size.
+        let vue = self.view_size();
         surface.with_pending_state(|etat| {
             etat.size = Some(smithay::utils::Size::<u32, smithay::utils::Logical>::from(
                 (vue.w as u32, vue.h as u32),
@@ -136,22 +136,22 @@ impl SessionLockHandler for Kinesis {
         });
         surface.send_configure();
         self.surfaces_verrou.push(surface);
-        self.redessiner();
+        self.redraw();
     }
 
     fn ack_configure(&mut self, _: WlSurface, _: LockSurfaceConfigure) {}
 
     fn lock_destroyed(&mut self, _: &ExtSessionLockV1) {
-        self.deverrouiller();
+        self.end_lock();
     }
 }
 
 impl Kinesis {
-    fn deverrouiller(&mut self) {
+    fn end_lock(&mut self) {
         self.verrouille = false;
         self.surfaces_verrou.clear();
-        self.accorder_le_clavier();
-        self.redessiner();
+        self.grant_keyboard();
+        self.redraw();
     }
 }
 
@@ -172,8 +172,8 @@ impl VirtualKeyboardHandler for Kinesis {
         match evenement {
             InputEvent::Keyboard { event } => {
                 let temps = event.time();
-                self.activite();
-                self.frapper(event.key_code(), event.state(), temps);
+                self.note_activity();
+                self.press_key(event.key_code(), event.state(), temps);
             }
             autre => {
                 eprintln!("DEBUG clavier virtuel : autre événement {autre:?}");
@@ -186,16 +186,16 @@ impl VirtualPointerHandler for Kinesis {
     fn process_virtual_pointer_event(&mut self, evenement: InputEvent<VirtualPointerBackend>) {
         match evenement {
             InputEvent::PointerMotionAbsolute { event } => {
-                let vue = self.taille_vue();
+                let vue = self.view_size();
                 let point = event.position_transformed(vue);
                 let temps = event.time();
-                self.activite();
-                self.souris(point, temps);
+                self.note_activity();
+                self.move_pointer(point, temps);
             }
             InputEvent::PointerButton { event } => {
                 let temps = event.time();
-                self.activite();
-                self.bouton(event.button_code(), event.state(), temps);
+                self.note_activity();
+                self.button(event.button_code(), event.state(), temps);
             }
             InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. } => {}
             _ => {}
@@ -214,16 +214,16 @@ impl XdgActivationHandler for Kinesis {
         _: XdgActivationTokenData,
         surface: WlSurface,
     ) {
-        // On suit : la fenêtre visée prend le clavier, comme une ouverture.
+        // We follow: the aimed window takes the keyboard, like an opening.
         let mut racine = surface.clone();
         while let Some(parent) = get_parent(&racine) {
             racine = parent;
         }
-        let Some(suivie) = self.suivie(&racine) else {
+        let Some(suivie) = self.by_surface(&racine) else {
             return;
         };
         let numero = suivie.numero;
-        self.monde.activer(numero);
-        self.arranger();
+        self.monde.focus(numero);
+        self.arrange();
     }
 }

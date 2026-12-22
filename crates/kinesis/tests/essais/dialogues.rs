@@ -1,4 +1,4 @@
-//! Les sélecteurs de fichiers et les menus de vraies applications.
+//! The file choosers and the menus of real applications.
 
 use std::fs;
 use std::path::Path;
@@ -6,13 +6,13 @@ use std::path::Path;
 use kinesis_banc::SESSION;
 use kinesis_ipc::{Demande, EtatFenetre, Fenetre};
 
-use crate::banc::{Application, Banc, VUE, attendre};
+use crate::banc::{Application, Banc, VUE, wait_for};
 
 const ENTREE: u32 = 28;
 
-fn cliquer(banc: &Banc, (x, y): (i32, i32)) {
+fn click(banc: &Banc, (x, y): (i32, i32)) {
     for bouton in [None, Some(true), Some(false)] {
-        banc.demander(&Demande::Souris {
+        banc.request(&Demande::Souris {
             x: x.into(),
             y: y.into(),
             bouton,
@@ -20,11 +20,11 @@ fn cliquer(banc: &Banc, (x, y): (i32, i32)) {
     }
 }
 
-fn milieu(f: &Fenetre) -> (i32, i32) {
+fn center(f: &Fenetre) -> (i32, i32) {
     (f.position.0 + f.taille.0 / 2, f.position.1 + f.taille.1 / 2)
 }
 
-fn garder(banc: &Banc, nom: &str) {
+fn save_capture(banc: &Banc, nom: &str) {
     if let Some(ou) = std::env::var_os("KINESIS_CAPTURES") {
         std::thread::sleep(std::time::Duration::from_millis(300));
         banc.capture();
@@ -33,16 +33,17 @@ fn garder(banc: &Banc, nom: &str) {
     }
 }
 
-/// `champ` : la hauteur du champ de saisie dans la fenêtre.
-fn essayer(nom: &str, champ: i32) {
+/// `champ`: the height of the input field in the window.
+fn try_dialog(nom: &str, champ: i32) {
     let banc = Banc::new();
-    // Une voisine à gauche : le parent est au bord droit, pas au milieu.
-    let _voisine = banc.tuile("voisine");
+    // A neighbor on the left: the parent is at the right edge, not in the
+    // middle.
+    let _voisine = banc.tile("voisine");
     let script = format!("{SESSION}/{nom}.py");
-    let Some(application) = Application::lancer(&banc, nom, &["python3", &script]) else {
+    let Some(application) = Application::launch(&banc, nom, &["python3", &script]) else {
         return;
     };
-    let parent = application.fenetre("le parent s'ouvre", &|f| {
+    let parent = application.window("le parent s'ouvre", &|f| {
         f.titre == "parent" && f.active && f.etat == EtatFenetre::Rangee
     });
     let (droite, bas) = (
@@ -50,17 +51,18 @@ fn essayer(nom: &str, champ: i32) {
         parent.position.1 + parent.taille.1,
     );
 
-    // Le menu : ouvert au coin bas droit, il reste entier dans la vue.
+    // The menu: opened at the bottom right corner, it stays whole within
+    // the view.
     let avec_menu = |f: &Fenetre| f.titre == "parent" && !f.menus.is_empty();
-    attendre("la liste se déroule", || {
-        cliquer(&banc, (droite - 30, bas - 15));
+    wait_for("la liste se déroule", || {
+        click(&banc, (droite - 30, bas - 15));
         std::thread::sleep(std::time::Duration::from_millis(200));
-        banc.etat().fenetres.iter().any(avec_menu)
+        banc.state().fenetres.iter().any(avec_menu)
     });
-    let ouvert = application.fenetre("le menu a sa taille", &|f| {
+    let ouvert = application.window("le menu a sa taille", &|f| {
         avec_menu(f) && f.menus[0].1.1 > 30
     });
-    garder(&banc, &format!("{nom}-menu"));
+    save_capture(&banc, &format!("{nom}-menu"));
     let ((x, y), (l, h)) = ouvert.menus[0];
     assert!(
         x >= 0 && y >= 0 && x + l <= VUE.0 && y + h <= VUE.1,
@@ -68,25 +70,25 @@ fn essayer(nom: &str, champ: i32) {
         ouvert.menus
     );
     assert!(ouvert.active, "le clavier est au menu de cette fenêtre");
-    // Un clic ailleurs le ferme.
-    cliquer(&banc, (parent.position.0 + 200, parent.position.1 + 200));
-    application.fenetre("le menu se ferme", &|f| {
+    // A click elsewhere closes it.
+    click(&banc, (parent.position.0 + 200, parent.position.1 + 200));
+    application.window("le menu se ferme", &|f| {
         f.titre == "parent" && f.menus.is_empty()
     });
 
-    // Le sélecteur de fichiers, centré sur son parent.
-    cliquer(&banc, (parent.position.0 + 100, parent.position.1 + champ));
-    banc.demander(&Demande::Touches(vec![ENTREE]));
-    let dialogue = application.fenetre("le sélecteur s'ouvre", &|f| f.titre == "fichiers");
+    // The file chooser, centered on its parent.
+    click(&banc, (parent.position.0 + 100, parent.position.1 + champ));
+    banc.request(&Demande::Touches(vec![ENTREE]));
+    let dialogue = application.window("le sélecteur s'ouvre", &|f| f.titre == "fichiers");
     assert_eq!(dialogue.etat, EtatFenetre::Flottante);
     std::thread::sleep(std::time::Duration::from_millis(300));
-    garder(&banc, nom);
-    let dialogue = application.fenetre("le sélecteur est actif", &|f| {
+    save_capture(&banc, nom);
+    let dialogue = application.window("le sélecteur est actif", &|f| {
         f.titre == "fichiers" && f.active
     });
-    let (a, b) = (milieu(&dialogue), milieu(&parent));
-    // Trop large pour son parent, il est ramené dans l'écran, bordure de deux
-    // pixels comprise.
+    let (a, b) = (center(&dialogue), center(&parent));
+    // Too wide for its parent, it is brought back within the screen,
+    // two-pixel border included.
     let bute = dialogue.position.0 + dialogue.taille.0 == VUE.0 - 2;
     assert!(
         (a.0 - b.0).abs() <= 1 || bute,
@@ -98,11 +100,11 @@ fn essayer(nom: &str, champ: i32) {
 
 #[test]
 fn gtk4() {
-    // Sous la barre de titre que GTK dessine.
-    essayer("dialogue_gtk4", 56);
+    // Below the title bar that GTK draws.
+    try_dialog("dialogue_gtk4", 56);
 }
 
 #[test]
 fn qt6() {
-    essayer("dialogue_qt6", 15);
+    try_dialog("dialogue_qt6", 15);
 }

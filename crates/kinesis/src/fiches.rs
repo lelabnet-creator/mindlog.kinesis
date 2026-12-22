@@ -1,5 +1,5 @@
-//! Ce que Kinesis dit de lui-même à qui parle Hyprland : `hl.get_*` dans la
-//! configuration, et `hyprctl` au dehors. Les deux lisent les mêmes fiches.
+//! What Kinesis tells of itself to whoever talks Hyprland: `hl.get_*` in the
+//! configuration, and `hyprctl` outside. Both read the same records.
 
 use kinesis_config::{Appel, Valeur};
 use kinesis_core::Etat;
@@ -8,24 +8,24 @@ use smithay::input::keyboard::Layout;
 use smithay::reexports::wayland_server::Resource;
 
 use crate::etat::Kinesis;
-use crate::fenetres::{Suivie, plein};
+use crate::fenetres::{Suivie, fullscreen_level};
 use crate::hl::{Cible, Lieu};
 use crate::regles::{Motif, NOMMES};
 
-/// Une fenêtre affichée.
+/// A shown window.
 pub struct FicheFenetre {
     pub adresse: String,
     pub classe: String,
     pub titre: String,
     pub initiale: (String, String),
     pub ecran: FicheEcran,
-    /// Relative à son écran, comme pour Hyprland.
+    /// Relative to its screen, like for Hyprland.
     pub place: (i32, i32),
     pub taille: (i32, i32),
     pub active: bool,
     pub visible: bool,
     pub accepte: bool,
-    /// Aucun plein écran ne la cache.
+    /// No full screen hides it.
     pub dessus: bool,
     pub flotte: bool,
     pub epinglee: bool,
@@ -33,29 +33,29 @@ pub struct FicheFenetre {
     pub dit: u8,
     pub etiquettes: Vec<String>,
     pub pid: i32,
-    /// Son rang parmi les dernières actives ; 0, elle l'est.
+    /// Its rank among the last actives; 0, it is the one.
     pub rang: usize,
     pub identite: String,
 }
 
-/// Un écran virtuel : un espace de travail, pour Hyprland.
+/// A virtual screen: a workspace, for Hyprland.
 #[derive(Clone)]
 pub struct FicheEcran {
-    /// Aucun, s'il n'a qu'un nom.
+    /// None, if it only has a name.
     pub numero: Option<u32>,
     pub nom: String,
     pub actif: bool,
     pub fenetres: usize,
     pub plein: u8,
-    /// L'adresse et le titre de sa dernière active.
+    /// The address and the title of its last active.
     pub derniere: Option<(String, String)>,
     pub permanent: bool,
     pub rangement: &'static str,
 }
 
 impl FicheEcran {
-    /// Ce qui le désigne : son numéro, sinon son nom.
-    pub fn adresse(&self) -> String {
+    /// What designates it: its number, else its name.
+    pub fn address(&self) -> String {
         let numero = self.numero.map(|numero| numero.to_string());
         numero.unwrap_or_else(|| self.nom.clone())
     }
@@ -68,7 +68,7 @@ pub struct FicheMoniteur {
     pub modele: String,
     pub serie: String,
     pub taille: (i32, i32),
-    /// En millimètres.
+    /// In millimeters.
     pub physique: (i32, i32),
     pub cadence: f64,
     pub echelle: f64,
@@ -81,7 +81,7 @@ pub struct FicheClavier {
     pub principal: bool,
 }
 
-/// Les dispositions du clavier, et ce qui y est verrouillé.
+/// The layouts of the keyboard, and what is locked there.
 pub struct FicheDisposition {
     pub rang: u32,
     pub nom: String,
@@ -91,86 +91,86 @@ pub struct FicheDisposition {
 }
 
 impl Kinesis {
-    /// Le programme d'une fenêtre ; 0, inconnu.
+    /// The program of a window; 0, unknown.
     pub fn pid(&self, suivie: &Suivie) -> i32 {
         let client = suivie.surface().and_then(Resource::client);
         let droits = client.and_then(|c| c.get_credentials(&self.affichage).ok());
         droits.map_or(0, |droits| droits.pid)
     }
 
-    pub fn ficher(&self, suivie: &Suivie) -> Option<FicheFenetre> {
+    pub fn describe_window(&self, suivie: &Suivie) -> Option<FicheFenetre> {
         let place = suivie.place?;
-        let (classe, titre) = suivie.noms();
-        let origine = self.cadre_de(suivie).loc;
-        let actif = self.monde.actif();
-        let numero = self.monde.ou(suivie.numero).unwrap_or(actif);
+        let (classe, titre) = suivie.names();
+        let origine = self.view_frame(suivie).loc;
+        let actif = self.monde.active_screen();
+        let numero = self.monde.screen_of(suivie.numero).unwrap_or(actif);
         let toutes = suivie.etiquettes.union(&suivie.jugement.etiquettes);
         let mut recentes = self.recentes.iter();
         Some(FicheFenetre {
-            adresse: Cible::adresse(suivie.numero.0),
+            adresse: Cible::address(suivie.numero.0),
             classe,
             titre,
             initiale: suivie.initiale.clone(),
-            ecran: self.ficher_un_ecran(numero),
+            ecran: self.describe_screen(numero),
             place: (place.boite.loc - origine).into(),
             taille: place.boite.size.into(),
             active: self.monde.active() == Some(suivie.numero),
-            // Hyprland dit visible celle d'un écran qu'on ne regarde pas.
+            // Hyprland says visible the one of a screen we are not looking at.
             visible: !place.cachee && !suivie.jugement.sans_clavier,
             accepte: !suivie.jugement.sans_clavier,
             dessus: !place.cachee,
-            flotte: self.flotte(suivie.numero),
+            flotte: self.is_floating(suivie.numero),
             epinglee: place.epinglee,
-            plein: plein(place.etat),
-            dit: suivie.dit(place.etat),
+            plein: fullscreen_level(place.etat),
+            dit: suivie.reported(place.etat),
             etiquettes: toutes.cloned().collect(),
             pid: self.pid(suivie),
             rang: recentes
                 .position(|n| *n == suivie.numero)
                 .unwrap_or(self.recentes.len()),
-            identite: suivie.identite(),
+            identite: suivie.identity(),
         })
     }
 
-    pub fn ficher_les_fenetres(&self) -> impl Iterator<Item = FicheFenetre> {
-        self.fenetres.iter().filter_map(|f| self.ficher(f))
+    pub fn describe_windows(&self) -> impl Iterator<Item = FicheFenetre> {
+        self.fenetres.iter().filter_map(|f| self.describe_window(f))
     }
 
-    pub fn ficher_un_ecran(&self, numero: u32) -> FicheEcran {
-        let dedans = |f: &&Suivie| self.monde.ou(f.numero) == Some(numero);
-        let ecran = self.monde.ecran(numero);
+    pub fn describe_screen(&self, numero: u32) -> FicheEcran {
+        let dedans = |f: &&Suivie| self.monde.screen_of(f.numero) == Some(numero);
+        let ecran = self.monde.screen(numero);
         let derniere = ecran.and_then(kinesis_core::Ecran::active);
         let derniere = self.fenetres.iter().find(|f| Some(f.numero) == derniere);
-        let permanents = &mut self.configuration.regles.permanents();
+        let permanents = &mut self.configuration.regles.persistent();
         FicheEcran {
             numero: (numero < NOMMES).then_some(numero),
             nom: self
-                .nom_d_ecran(numero)
+                .screen_name(numero)
                 .map_or_else(|| numero.to_string(), str::to_owned),
-            actif: numero == self.monde.actif(),
+            actif: numero == self.monde.active_screen(),
             fenetres: self.fenetres.iter().filter(dedans).count(),
             plein: ecran
-                .and_then(kinesis_core::Ecran::pleine)
-                .map_or(0, |(_, comment)| plein(Etat::Pleine(comment))),
-            derniere: derniere.map(|f| (Cible::adresse(f.numero.0), f.noms().1)),
-            permanent: permanents.any(|lieu| self.trouver_un_ecran(&lieu) == Some(numero)),
-            rangement: match self.monde.regles_de(numero).rangement {
+                .and_then(kinesis_core::Ecran::fullscreen)
+                .map_or(0, |(_, comment)| fullscreen_level(Etat::Pleine(comment))),
+            derniere: derniere.map(|f| (Cible::address(f.numero.0), f.names().1)),
+            permanent: permanents.any(|lieu| self.find_screen(&lieu) == Some(numero)),
+            rangement: match self.monde.rules_for(numero).rangement {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
             },
         }
     }
 
-    /// Les écrans qu'Hyprland compterait. Kinesis garde aussi la case de ceux
-    /// qu'on a vidés, mais une barre n'a pas à les montrer.
-    pub fn ficher_les_ecrans(&self) -> impl Iterator<Item = FicheEcran> {
-        let ecrans = self.monde.ecrans().map(|(numero, ..)| numero);
+    /// The screens Hyprland would count. Kinesis also keeps the cell of those
+    /// we emptied, but a bar does not have to show them.
+    pub fn describe_screens(&self) -> impl Iterator<Item = FicheEcran> {
+        let ecrans = self.monde.screens().map(|(numero, ..)| numero);
         ecrans
-            .map(|numero| self.ficher_un_ecran(numero))
+            .map(|numero| self.describe_screen(numero))
             .filter(|fiche| fiche.actif || fiche.permanent || fiche.fenetres > 0)
     }
 
-    pub fn ficher_le_moniteur(&self) -> FicheMoniteur {
+    pub fn describe_monitor(&self) -> FicheMoniteur {
         let mode = self.sortie.current_mode();
         let proprietes = self.sortie.physical_properties();
         let cadence = |mode: smithay::output::Mode| f64::from(mode.refresh) / 1000.0;
@@ -185,17 +185,17 @@ impl Kinesis {
             taille: mode.map_or((0, 0), |mode| mode.size.into()),
             physique: proprietes.size.into(),
             cadence: mode.map_or(0.0, cadence),
-            echelle: self.echelle(),
+            echelle: self.scale(),
             modes: modes
                 .map(|m| format!("{}x{}@{:.2}Hz", m.size.w, m.size.h, cadence(m)))
                 .collect(),
-            nature: self.surface.nature(),
+            nature: self.surface.backend_name(),
         }
     }
 
-    /// Les souris puis les claviers. Dans une fenêtre, il n'y a que ceux que
-    /// l'hôte nous prête.
-    pub fn ficher_les_peripheriques(&self) -> (Vec<String>, Vec<FicheClavier>) {
+    /// The mice then the keyboards. In a window, there are only those the
+    /// host lends us.
+    pub fn describe_devices(&self) -> (Vec<String>, Vec<FicheClavier>) {
         let (claviers, souris): (Vec<_>, Vec<_>) =
             self.peripheriques.iter().partition(|p| p.clavier);
         let noms = |de: Vec<&crate::peripheriques::Branche>, defaut: &str| {
@@ -212,7 +212,7 @@ impl Kinesis {
         (noms(souris, "wl_pointer"), claviers.collect())
     }
 
-    pub fn ficher_la_disposition(&mut self) -> FicheDisposition {
+    pub fn describe_layout(&mut self) -> FicheDisposition {
         let mut fiche = FicheDisposition {
             rang: 0,
             nom: String::new(),
@@ -236,83 +236,84 @@ impl Kinesis {
         fiche
     }
 
-    /// Répond à une question de la configuration sur l'état présent.
-    pub fn interroger(&mut self, appel: &Appel) -> Option<Valeur> {
+    /// Answers a question of the configuration about the present state.
+    pub fn answer(&mut self, appel: &Appel) -> Option<Valeur> {
         let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
         let decrire = |suivie: Option<&Suivie>| {
-            let fiche = suivie.and_then(|suivie| self.ficher(suivie));
-            fiche.map_or(Valeur::Rien, |fiche| self.decrire(&fiche))
+            let fiche = suivie.and_then(|suivie| self.describe_window(suivie));
+            fiche.map_or(Valeur::Rien, |fiche| self.window_value(&fiche))
         };
         let ecran = |numero: Option<u32>| {
-            let present = numero.filter(|numero| self.monde.ecran(*numero).is_some());
+            let present = numero.filter(|numero| self.monde.screen(*numero).is_some());
             present.map_or(Valeur::Rien, |n| {
-                self.decrire_un_ecran(&self.ficher_un_ecran(n))
+                self.screen_value(&self.describe_screen(n))
             })
         };
-        // Un écran mal désigné n'existe pas.
+        // A badly designated screen does not exist.
         let designe =
-            |valeur: &Valeur| Lieu::lire(valeur).map_or(None, |lieu| self.trouver_un_ecran(&lieu));
-        let ici = premier == &Valeur::Rien || self.est_le_moniteur(premier);
+            |valeur: &Valeur| Lieu::parse(valeur).map_or(None, |lieu| self.find_screen(&lieu));
+        let ici = premier == &Valeur::Rien || self.is_our_monitor(premier);
         Some(match appel.nom.as_str() {
-            "hl.get_active_window" => decrire(self.active()),
+            "hl.get_active_window" => decrire(self.active_window()),
             "hl.get_window" => {
-                let cible = Cible::designee(premier).ok();
-                decrire(cible.and_then(|cible| self.trouver_une_fenetre(&cible)))
+                let cible = Cible::designated(premier).ok();
+                decrire(cible.and_then(|cible| self.find_window(&cible)))
             }
             "hl.get_last_window" => {
                 let active = self.monde.active();
                 let avant = self.recentes.iter().find(|n| Some(**n) != active);
                 decrire(self.fenetres.iter().find(|f| Some(&f.numero) == avant))
             }
-            "hl.get_windows" => self.choisir(premier),
+            "hl.get_windows" => self.select_windows(premier),
             "hl.get_workspace_windows" => {
-                self.choisir(&Valeur::champs([("workspace", premier.clone())]))
+                self.select_windows(&Valeur::from_fields([("workspace", premier.clone())]))
             }
-            "hl.get_active_workspace" if ici => ecran(Some(self.monde.actif())),
+            "hl.get_active_workspace" if ici => ecran(Some(self.monde.active_screen())),
             "hl.get_last_workspace" if ici => {
-                ecran(Some(self.precedent).filter(|n| *n != self.monde.actif()))
+                ecran(Some(self.precedent).filter(|n| *n != self.monde.active_screen()))
             }
             "hl.get_workspace" => ecran(designe(premier)),
             "hl.get_workspaces" => {
-                let fiches = self.ficher_les_ecrans();
-                Valeur::suite(fiches.map(|fiche| self.decrire_un_ecran(&fiche)))
+                let fiches = self.describe_screens();
+                Valeur::list(fiches.map(|fiche| self.screen_value(&fiche)))
             }
-            "hl.get_monitor" if self.est_le_moniteur(premier) => self.decrire_le_moniteur(),
+            "hl.get_monitor" if self.is_our_monitor(premier) => self.monitor_value(),
             "hl.get_monitor_at" => {
-                let x = crate::hl::nombre(premier.champ("x").or(Some(premier)));
-                let y = crate::hl::nombre(premier.champ("y").or(appel.arguments.get(1)));
-                let (l, h) = self.taille_vue().into();
+                let x = crate::hl::number(premier.field("x").or(Some(premier)));
+                let y = crate::hl::number(premier.field("y").or(appel.arguments.get(1)));
+                let (l, h) = self.view_size().into();
                 match x.zip(y) {
                     Some((x, y))
                         if (0.0..f64::from(l)).contains(&x) && (0.0..f64::from(h)).contains(&y) =>
                     {
-                        self.decrire_le_moniteur()
+                        self.monitor_value()
                     }
                     _ => Valeur::Rien,
                 }
             }
-            "hl.get_active_monitor" | "hl.get_monitor_at_cursor" => self.decrire_le_moniteur(),
-            "hl.get_monitors" => Valeur::suite([self.decrire_le_moniteur()]),
-            // Ni tiroir (FEN-3), ni fenêtre urgente (PRO-1), ni autre moniteur.
+            "hl.get_active_monitor" | "hl.get_monitor_at_cursor" => self.monitor_value(),
+            "hl.get_monitors" => Valeur::list([self.monitor_value()]),
+            // Neither drawer (FEN-3), nor urgent window (PRO-1), nor another
+            // monitor.
             "hl.get_active_special_workspace"
             | "hl.get_urgent_window"
             | "hl.get_active_workspace"
             | "hl.get_last_workspace"
             | "hl.get_monitor" => Valeur::Rien,
-            "hl.get_loaded_plugins" => Valeur::suite([]),
-            "hl.get_devices" => self.decrire_les_peripheriques(),
+            "hl.get_loaded_plugins" => Valeur::list([]),
+            "hl.get_devices" => self.devices_value(),
             "hl.get_cursor_pos" => {
-                let souris = self.souris_ou_milieu();
-                point(souris.x, souris.y)
+                let souris = self.mouse_or_center();
+                point_value(souris.x, souris.y)
             }
             "hl.get_current_submap" => self.sous_mode.clone().into(),
             _ => return None,
         })
     }
 
-    /// Désigne-t-on ainsi notre moniteur, le seul pour l'instant ?
-    fn est_le_moniteur(&self, designe: &Valeur) -> bool {
-        let designe = designe.champ("name").unwrap_or(designe);
+    /// Do we designate our monitor this way, the only one for now?
+    fn is_our_monitor(&self, designe: &Valeur) -> bool {
+        let designe = designe.field("name").unwrap_or(designe);
         match designe {
             Valeur::Entier(0) => true,
             Valeur::Texte(texte) => {
@@ -321,7 +322,7 @@ impl Kinesis {
                 matches!(texte.as_str(), "current" | "0")
                     || *texte == nom
                     || decrit.is_some_and(|d| {
-                        let description = self.ficher_le_moniteur().description;
+                        let description = self.describe_monitor().description;
                         description.starts_with(d.trim())
                     })
             }
@@ -329,43 +330,48 @@ impl Kinesis {
         }
     }
 
-    /// `hl.get_windows` : les fenêtres qui remplissent toutes ces conditions.
-    fn choisir(&self, filtre: &Valeur) -> Valeur {
-        let motif = |nom: &str| filtre.champ(nom).and_then(Valeur::texte).map(Motif::lire);
+    /// `hl.get_windows`: the windows that fulfill all these conditions.
+    fn select_windows(&self, filtre: &Valeur) -> Valeur {
+        let motif = |nom: &str| {
+            filtre
+                .field(nom)
+                .and_then(Valeur::as_text)
+                .map(Motif::parse)
+        };
         let (classe, titre, etiquette) = (motif("class"), motif("title"), motif("tag"));
-        let logique = |nom: &str| match filtre.champ(nom) {
+        let logique = |nom: &str| match filtre.field(nom) {
             Some(Valeur::Logique(voulu)) => Some(*voulu),
             _ => None,
         };
-        // Mal désigné, aucune fenêtre n'y est.
-        let ecran = filtre.champ("workspace").map(|lieu| {
-            let numero = Lieu::lire(lieu).map_or(None, |lieu| self.trouver_un_ecran(&lieu));
-            numero.map(|numero| self.ficher_un_ecran(numero).adresse())
+        // Badly designated, no window is there.
+        let ecran = filtre.field("workspace").map(|lieu| {
+            let numero = Lieu::parse(lieu).map_or(None, |lieu| self.find_screen(&lieu));
+            numero.map(|numero| self.describe_screen(numero).address())
         });
         let ailleurs = filtre
-            .champ("monitor")
-            .is_some_and(|moniteur| !self.est_le_moniteur(moniteur))
+            .field("monitor")
+            .is_some_and(|moniteur| !self.is_our_monitor(moniteur))
             || logique("mapped") == Some(false);
-        let fiches = self.ficher_les_fenetres().filter(|fiche| {
+        let fiches = self.describe_windows().filter(|fiche| {
             !ailleurs
-                && classe.as_ref().is_none_or(|m| m.convient(&fiche.classe))
-                && titre.as_ref().is_none_or(|m| m.convient(&fiche.titre))
+                && classe.as_ref().is_none_or(|m| m.matches(&fiche.classe))
+                && titre.as_ref().is_none_or(|m| m.matches(&fiche.titre))
                 && etiquette
                     .as_ref()
-                    .is_none_or(|m| fiche.etiquettes.iter().any(|mot| m.convient(mot)))
+                    .is_none_or(|m| fiche.etiquettes.iter().any(|mot| m.matches(mot)))
                 && logique("floating").is_none_or(|voulu| voulu == fiche.flotte)
                 && ecran
                     .as_ref()
-                    .is_none_or(|voulu| *voulu == Some(fiche.ecran.adresse()))
+                    .is_none_or(|voulu| *voulu == Some(fiche.ecran.address()))
         });
-        Valeur::suite(fiches.map(|fiche| self.decrire(&fiche)))
+        Valeur::list(fiches.map(|fiche| self.window_value(&fiche)))
     }
 
-    fn decrire(&self, fiche: &FicheFenetre) -> Valeur {
-        let paire = |(x, y): (i32, i32)| point(x.into(), y.into());
+    fn window_value(&self, fiche: &FicheFenetre) -> Valeur {
+        let paire = |(x, y): (i32, i32)| point_value(x.into(), y.into());
         let rang = i64::try_from(fiche.rang).unwrap_or(i64::MAX);
         let etiquettes = fiche.etiquettes.iter();
-        Valeur::champs([
+        Valeur::from_fields([
             ("address", fiche.adresse.clone().into()),
             ("class", fiche.classe.clone().into()),
             ("title", fiche.titre.clone().into()),
@@ -383,7 +389,7 @@ impl Kinesis {
             ("allowed_over_fullscreen", fiche.dessus.into()),
             (
                 "tags",
-                Valeur::suite(etiquettes.map(|mot| mot.clone().into())),
+                Valeur::list(etiquettes.map(|mot| mot.clone().into())),
             ),
             ("mapped", true.into()),
             ("hidden", false.into()),
@@ -398,18 +404,18 @@ impl Kinesis {
             ("content_type", "none".into()),
             ("xdg_tag", "".into()),
             ("xdg_description", "".into()),
-            ("workspace", self.decrire_un_ecran(&fiche.ecran)),
-            ("monitor", self.decrire_le_moniteur()),
+            ("workspace", self.screen_value(&fiche.ecran)),
+            ("monitor", self.monitor_value()),
         ])
     }
 
-    fn decrire_un_ecran(&self, fiche: &FicheEcran) -> Valeur {
+    fn screen_value(&self, fiche: &FicheEcran) -> Valeur {
         let nombre = i64::try_from(fiche.fenetres).unwrap_or(i64::MAX);
         let numero = fiche.numero.map_or(Valeur::Rien, |n| i64::from(n).into());
-        let mut description = Valeur::champs([
+        let mut description = Valeur::from_fields([
             ("id", numero),
             ("name", fiche.nom.clone().into()),
-            ("addressable_name", fiche.adresse().into()),
+            ("addressable_name", fiche.address().into()),
             ("active", fiche.actif.into()),
             ("visible", fiche.actif.into()),
             ("special", false.into()),
@@ -420,7 +426,7 @@ impl Kinesis {
             ("has_fullscreen", (fiche.plein != 0).into()),
             ("fullscreen_mode", i64::from(fiche.plein).into()),
             ("tiled_layout", fiche.rangement.into()),
-            ("monitor", self.decrire_le_moniteur()),
+            ("monitor", self.monitor_value()),
         ]);
         if let Valeur::Table(champs) = &mut description {
             champs.retain(|(_, valeur)| *valeur != Valeur::Rien);
@@ -428,20 +434,20 @@ impl Kinesis {
         description
     }
 
-    fn decrire_le_moniteur(&self) -> Valeur {
-        let fiche = self.ficher_le_moniteur();
+    fn monitor_value(&self) -> Valeur {
+        let fiche = self.describe_monitor();
         let (l, h) = fiche.taille;
-        Valeur::champs([
+        Valeur::from_fields([
             ("id", 0.into()),
             ("name", fiche.nom.into()),
             ("description", fiche.description.into()),
             ("serial", fiche.serie.into()),
             ("x", 0.into()),
             ("y", 0.into()),
-            ("position", point(0.0, 0.0)),
+            ("position", point_value(0.0, 0.0)),
             ("width", i64::from(l).into()),
             ("height", i64::from(h).into()),
-            ("size", point(l.into(), h.into())),
+            ("size", point_value(l.into(), h.into())),
             ("physical_width", i64::from(fiche.physique.0).into()),
             ("physical_height", i64::from(fiche.physique.1).into()),
             ("scale", fiche.echelle.into()),
@@ -455,15 +461,15 @@ impl Kinesis {
         ])
     }
 
-    fn decrire_les_peripheriques(&mut self) -> Valeur {
-        let (souris, claviers) = self.ficher_les_peripheriques();
-        let disposition = self.ficher_la_disposition();
-        let reglee = self.valeur_de("input.kb_layout");
+    fn devices_value(&mut self) -> Valeur {
+        let (souris, claviers) = self.describe_devices();
+        let disposition = self.describe_layout();
+        let reglee = self.value_of("input.kb_layout");
         let souris = souris
             .into_iter()
-            .map(|nom| Valeur::champs([("type", "pointer".into()), ("name", nom.into())]));
+            .map(|nom| Valeur::from_fields([("type", "pointer".into()), ("name", nom.into())]));
         let claviers = claviers.into_iter().map(|clavier| {
-            Valeur::champs([
+            Valeur::from_fields([
                 ("type", "keyboard".into()),
                 ("name", clavier.nom.into()),
                 ("main", clavier.principal.into()),
@@ -474,12 +480,12 @@ impl Kinesis {
                 ("num_lock", disposition.chiffres.into()),
             ])
         });
-        Valeur::suite(souris.chain(claviers))
+        Valeur::list(souris.chain(claviers))
     }
 }
 
-fn point(x: f64, y: f64) -> Valeur {
-    // Un entier reste un entier : « 800 », pas « 800.0 ».
+fn point_value(x: f64, y: f64) -> Valeur {
+    // A whole number stays a whole number: "800", not "800.0".
     #[allow(clippy::cast_possible_truncation)]
     let nombre = |n: f64| {
         if n.fract() == 0.0 {
@@ -488,5 +494,5 @@ fn point(x: f64, y: f64) -> Valeur {
             n.into()
         }
     };
-    Valeur::champs([("x", nombre(x)), ("y", nombre(y))])
+    Valeur::from_fields([("x", nombre(x)), ("y", nombre(y))])
 }

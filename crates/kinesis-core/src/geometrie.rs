@@ -1,13 +1,13 @@
-//! Points, rectangles, marges et sens.
+//! Points, rectangles, margins and directions.
 
-/// Un point du plan, en pixels logiques.
+/// A point of the plan, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
 }
 
-/// Un rectangle : son coin haut gauche, sa largeur et sa hauteur.
+/// A rectangle: its top-left corner, its width and its height.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
     pub x: f64,
@@ -16,7 +16,7 @@ pub struct Rect {
     pub h: f64,
 }
 
-/// Un sens de déplacement.
+/// A direction of movement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sens {
     Gauche,
@@ -26,14 +26,14 @@ pub enum Sens {
 }
 
 impl Sens {
-    /// Vrai pour haut et bas.
+    /// True for up and down.
     #[must_use]
     pub fn vertical(self) -> bool {
         matches!(self, Self::Haut | Self::Bas)
     }
 
     #[must_use]
-    pub fn oppose(self) -> Self {
+    pub fn opposite(self) -> Self {
         match self {
             Self::Gauche => Self::Droite,
             Self::Droite => Self::Gauche,
@@ -42,14 +42,14 @@ impl Sens {
         }
     }
 
-    /// Vrai pour gauche et haut : vers le début de l'axe.
+    /// True for left and up: toward the start of the axis.
     #[must_use]
-    pub fn recule(self) -> bool {
+    pub fn backward(self) -> bool {
         matches!(self, Self::Gauche | Self::Haut)
     }
 }
 
-/// Une épaisseur par côté.
+/// A thickness per side.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Marges {
     pub haut: f64,
@@ -69,8 +69,8 @@ impl From<f64> for Marges {
     }
 }
 
-/// Deux bords se touchent à moins de deux pixels.
-pub(crate) fn colle(a: f64, b: f64) -> bool {
+/// Two edges touch within less than two pixels.
+pub(crate) fn touching(a: f64, b: f64) -> bool {
     (a - b).abs() < 2.0
 }
 
@@ -81,39 +81,39 @@ impl Rect {
     }
 
     #[must_use]
-    pub fn droite(&self) -> f64 {
+    pub fn right(&self) -> f64 {
         self.x + self.l
     }
 
     #[must_use]
-    pub fn bas(&self) -> f64 {
+    pub fn bottom(&self) -> f64 {
         self.y + self.h
     }
 
     #[must_use]
-    pub fn milieu(&self) -> Point {
+    pub fn center(&self) -> Point {
         Point {
             x: self.x + self.l / 2.0,
             y: self.y + self.h / 2.0,
         }
     }
 
-    /// Le rectangle au pixel : ce sont ses bords qu'on arrondit, pas sa
-    /// taille, pour que deux voisins se touchent toujours.
+    /// The rectangle snapped to the pixel: its edges are what get rounded,
+    /// not its size, so that two neighbors always touch.
     #[must_use]
-    pub fn au_pixel(&self) -> Self {
+    pub fn pixel_snapped(&self) -> Self {
         let (x, y) = (self.x.round(), self.y.round());
         Self {
             x,
             y,
-            l: self.droite().round() - x,
-            h: self.bas().round() - y,
+            l: self.right().round() - x,
+            h: self.bottom().round() - y,
         }
     }
 
-    /// Le rectangle sans ses marges, jamais plus petit que rien.
+    /// The rectangle without its margins, never smaller than nothing.
     #[must_use]
-    pub fn sans(&self, marges: Marges) -> Self {
+    pub fn inset(&self, marges: Marges) -> Self {
         Self {
             x: self.x + marges.gauche,
             y: self.y + marges.haut,
@@ -123,7 +123,7 @@ impl Rect {
     }
 
     #[must_use]
-    pub fn decale(&self, dx: f64, dy: f64) -> Self {
+    pub fn translate(&self, dx: f64, dy: f64) -> Self {
         Self {
             x: self.x + dx,
             y: self.y + dy,
@@ -131,43 +131,43 @@ impl Rect {
         }
     }
 
-    /// Un rectangle de cette taille, posé sur ce milieu.
+    /// A rectangle of this size, resting on this center.
     #[must_use]
-    pub fn autour(milieu: Point, l: f64, h: f64) -> Self {
+    pub fn around(milieu: Point, l: f64, h: f64) -> Self {
         Self::new(milieu.x - l / 2.0, milieu.y - h / 2.0, l, h)
     }
 
-    /// Le même, ramené dans `cadre`. S'il n'y tient pas, son coin haut gauche
-    /// reste visible : c'est là qu'est le début d'un dialogue.
+    /// The same one, brought back inside `cadre`. If it does not fit there,
+    /// its top-left corner stays visible: that is where a dialog begins.
     #[must_use]
-    pub fn dans(&self, cadre: &Self) -> Self {
+    pub fn clamped_to(&self, cadre: &Self) -> Self {
         Self {
-            x: self.x.min(cadre.droite() - self.l).max(cadre.x),
-            y: self.y.min(cadre.bas() - self.h).max(cadre.y),
+            x: self.x.min(cadre.right() - self.l).max(cadre.x),
+            y: self.y.min(cadre.bottom() - self.h).max(cadre.y),
             ..*self
         }
     }
 
     #[must_use]
-    pub fn contient(&self, point: Point) -> bool {
-        point.x >= self.x && point.x < self.droite() && point.y >= self.y && point.y < self.bas()
+    pub fn contains(&self, point: Point) -> bool {
+        point.x >= self.x && point.x < self.right() && point.y >= self.y && point.y < self.bottom()
     }
 
-    /// Le carré de la distance d'un point au rectangle, nulle dedans.
+    /// The square of the distance from a point to the rectangle, zero inside.
     #[must_use]
-    pub fn distance2(&self, point: Point) -> f64 {
-        let dx = (self.x - point.x).max(point.x - self.droite()).max(0.0);
-        let dy = (self.y - point.y).max(point.y - self.bas()).max(0.0);
+    pub fn distance_sq(&self, point: Point) -> f64 {
+        let dx = (self.x - point.x).max(point.x - self.right()).max(0.0);
+        let dy = (self.y - point.y).max(point.y - self.bottom()).max(0.0);
         dx * dx + dy * dy
     }
 
-    /// Les bords collés à ceux d'un autre : gauche, haut, droite, bas.
-    pub(crate) fn bords_colles(&self, autre: &Self) -> [bool; 4] {
+    /// The edges touching those of another: left, top, right, bottom.
+    pub(crate) fn touching_edges(&self, autre: &Self) -> [bool; 4] {
         [
-            colle(self.x, autre.x),
-            colle(self.y, autre.y),
-            colle(self.droite(), autre.droite()),
-            colle(self.bas(), autre.bas()),
+            touching(self.x, autre.x),
+            touching(self.y, autre.y),
+            touching(self.right(), autre.right()),
+            touching(self.bottom(), autre.bottom()),
         ]
     }
 }
@@ -177,18 +177,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deux_voisins_se_touchent_encore_au_pixel() {
+    fn two_neighbors_still_touch_after_pixel_snapping() {
         for part in 1..200 {
             let l = 1280.0 * f64::from(part) / 200.0;
             let gauche = Rect::new(20.3, 0.0, l, 10.0);
-            let droite = Rect::new(gauche.droite(), 0.0, 1280.0 - l, 10.0);
-            assert_eq!(gauche.au_pixel().droite(), droite.au_pixel().x);
+            let droite = Rect::new(gauche.right(), 0.0, 1280.0 - l, 10.0);
+            assert_eq!(gauche.pixel_snapped().right(), droite.pixel_snapped().x);
         }
     }
 
     #[test]
-    fn des_marges_trop_larges_ne_donnent_rien() {
-        let petit = Rect::new(0.0, 0.0, 10.0, 10.0).sans(20.0.into());
+    fn margins_too_large_yield_nothing() {
+        let petit = Rect::new(0.0, 0.0, 10.0, 10.0).inset(20.0.into());
         assert_eq!((petit.l, petit.h), (0.0, 0.0));
     }
 }

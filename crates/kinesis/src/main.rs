@@ -1,7 +1,7 @@
-//! Kinesis, compositeur Wayland spatial.
+//! Kinesis, spatial Wayland compositor.
 //!
-//! Il tourne dans une fenêtre d'une session existante (le bac à sable,
-//! `cargo xtask sandbox`), ou seul sur l'écran (`--session`).
+//! It runs in a window of a running session (the sandbox,
+//! `cargo xtask sandbox`), or alone on the screen (`--session`).
 
 mod actions;
 mod annonce;
@@ -55,7 +55,7 @@ fn main() -> Result<()> {
     let mut ou = Ou::Fenetre;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
-            "msg" => return message(&arguments.collect::<Vec<_>>()),
+            "msg" => return send_message(&arguments.collect::<Vec<_>>()),
             "--sans-fenetre" => {
                 let texte = arguments.next().context(USAGE)?;
                 let (taille, echelle) = texte.split_once('@').unwrap_or((&texte, "1"));
@@ -63,7 +63,7 @@ fn main() -> Result<()> {
                 let taille = (largeur.parse()?, hauteur.parse()?).into();
                 ou = Ou::Memoire(taille, echelle.parse()?);
             }
-            "check" => return verifier(arguments.next()),
+            "check" => return run_check(arguments.next()),
             "--types" => {
                 print!("{}", include_str!("../../../types/kinesis.meta.lua"));
                 return Ok(());
@@ -80,19 +80,19 @@ fn main() -> Result<()> {
             autre => bail!("argument inconnu : {autre}\n{USAGE}"),
         }
     }
-    composer(programmes, ou)
+    run_compositor(programmes, ou)
 }
 
-/// `kinesis check` : lit une configuration Hyprland sans rien afficher ni
-/// exécuter. Dit ce qu'Hyprland y refuserait, et ce que Kinesis n'applique pas
-/// encore ; échoue s'il y a une faute.
-fn verifier(fichier: Option<String>) -> Result<()> {
+/// `kinesis check`: reads a Hyprland configuration without showing or running
+/// anything. Says what Hyprland would refuse in it, and what Kinesis does not
+/// apply yet; fails if there is a fault.
+fn run_check(fichier: Option<String>) -> Result<()> {
     let fichier = match fichier {
         Some(fichier) => fichier.into(),
         None => Path::new(&std::env::var_os("HOME").context("HOME absent")?)
             .join(".config/hypr/hyprland.lua"),
     };
-    let verdict = configuration::verifier(&fichier)?;
+    let verdict = configuration::check_config(&fichier)?;
     let configuration = &verdict.configuration;
     let sans_effet = configuration.sans_effet.values().map(Vec::len);
     let mut lignes = Vec::new();
@@ -109,7 +109,7 @@ fn verifier(fichier: Option<String>) -> Result<()> {
     for ((ticket, quoi), lieux) in &configuration.sans_effet {
         lignes.push(format!("{:4}  {ticket}  {quoi}", lieux.len()));
     }
-    // `| head` ferme le tuyau avant la fin : ce n'est pas une erreur.
+    // `| head` closes the pipe before the end: it is not an error.
     let _ = writeln!(std::io::stdout(), "{}", lignes.join("\n"));
     if !verdict.fautes.is_empty() {
         std::process::exit(1);
@@ -117,18 +117,18 @@ fn verifier(fichier: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// Où Kinesis dessine.
+/// Where Kinesis draws.
 enum Ou {
-    /// L'écran de la machine, sans compositeur hôte.
+    /// The screen of the machine, without a host compositor.
     Session,
-    /// Une fenêtre de la session en cours.
+    /// A window of the running session.
     Fenetre,
-    /// La mémoire, à cette taille et cette échelle : c'est le mode des essais.
+    /// Memory, at this size and this scale: it is the mode of the tests.
     Memoire(Size<i32, Physical>, f64),
 }
 
-/// Fait tourner le compositeur jusqu'à sa fermeture.
-fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
+/// Runs the compositor until it closes.
+fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     let filtre = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,kinesis=info"));
     tracing_subscriber::fmt()
@@ -139,25 +139,25 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     let mut boucle: EventLoop<etat::Kinesis> = EventLoop::try_new()?;
     let affichage: Display<etat::Kinesis> = Display::new()?;
     let mut acces = match ou {
-        Ou::Session => Some(session::Acces::ouvrir_session(&boucle)?),
+        Ou::Session => Some(session::Acces::open_session(&boucle)?),
         _ => None,
     };
     let surface = match (&ou, &mut acces) {
-        (Ou::Session, Some(acces)) => Surface::en_session(&boucle, acces)?,
-        (Ou::Memoire(taille, echelle), _) => Surface::en_memoire(&boucle, *taille, *echelle)?,
-        _ => Surface::en_fenetre(&boucle)?,
+        (Ou::Session, Some(acces)) => Surface::as_session(&boucle, acces)?,
+        (Ou::Memoire(taille, echelle), _) => Surface::in_memory(&boucle, *taille, *echelle)?,
+        _ => Surface::in_window(&boucle)?,
     };
     let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface)?;
     if let Some(mut acces) = acces {
-        kinesis.curseur = Some(curseur::Curseur::new(kinesis.souris_ou_milieu()));
-        kinesis.souris = Some(kinesis.souris_ou_milieu());
-        kinesis.peripheriques = peripheriques::ecouter(&boucle.handle(), &mut acces)?;
+        kinesis.curseur = Some(curseur::Curseur::new(kinesis.mouse_or_center()));
+        kinesis.souris = Some(kinesis.mouse_or_center());
+        kinesis.peripheriques = peripheriques::listen_devices(&boucle.handle(), &mut acces)?;
         kinesis.acces = Some(acces);
     }
-    pilotage::ecouter(&boucle, &kinesis.socket_ipc)?;
-    match hyprctl::ecouter(&boucle, &kinesis) {
+    pilotage::listen_ipc(&boucle, &kinesis.socket_ipc)?;
+    match hyprctl::listen_hyprctl(&boucle, &kinesis) {
         Ok(maison) => {
-            match evenements::ouvrir(maison.dossier(), &boucle.handle()) {
+            match evenements::listen_events(maison.directory(), &boucle.handle()) {
                 Ok(public) => kinesis.public = Some(public),
                 Err(erreur) => tracing::warn!("les événements ne partiront pas : {erreur:#}"),
             }
@@ -165,33 +165,33 @@ fn composer(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         }
         Err(erreur) => tracing::warn!("hyprctl ne répondra pas : {erreur:#}"),
     }
-    etrangers::poser_la_veille(&kinesis.affichage);
-    etrangers::poser_le_gamma(&kinesis.affichage);
-    etrangers::poser_les_etranges(&kinesis.affichage);
-    etrangers::poser_les_espaces(&kinesis.affichage);
-    etrangers::poser_la_gestion_ecran(&kinesis.affichage);
-    configuration::surveiller(&boucle, &mut kinesis)?;
-    base::ouvrir(&mut kinesis);
-    base::reappliquer(&mut kinesis);
+    etrangers::create_output_power_global(&kinesis.affichage);
+    etrangers::create_gamma_global(&kinesis.affichage);
+    etrangers::create_foreign_toplevel_global(&kinesis.affichage);
+    etrangers::create_workspace_global(&kinesis.affichage);
+    etrangers::create_output_manager_global(&kinesis.affichage);
+    configuration::watch_config(&boucle, &mut kinesis)?;
+    base::open(&mut kinesis);
+    base::reapply(&mut kinesis);
     for programme in &programmes {
-        kinesis.lancer(programme, Vec::new())?;
+        kinesis.launch(programme, Vec::new())?;
     }
-    kinesis.redessiner();
+    kinesis.redraw();
     boucle.run(None, &mut kinesis, |kinesis| {
         kinesis.espace.refresh();
         kinesis.menus.cleanup();
-        // Un menu qui se ferme rend le clavier à la fenêtre d'alors.
-        kinesis.accorder_le_clavier();
-        // Un client parti n'empêche pas de servir les autres.
+        // A menu that closes gives the keyboard back to the window of then.
+        kinesis.grant_keyboard();
+        // A client gone does not prevent serving the others.
         let _ = kinesis.affichage.flush_clients();
     })?;
-    kinesis.annoncer_evenement("hyprland.shutdown", &[]);
+    kinesis.announce_event("hyprland.shutdown", &[]);
     let _ = std::fs::remove_file(&kinesis.socket_ipc);
     Ok(())
 }
 
-/// Le code evdev des touches utiles aux essais.
-fn code(nom: &str) -> Option<u32> {
+/// The evdev code of the keys useful to the tests.
+fn evdev_code(nom: &str) -> Option<u32> {
     Some(match nom {
         "alt" => 56,
         "maj" => 42,
@@ -206,8 +206,8 @@ fn code(nom: &str) -> Option<u32> {
     })
 }
 
-/// `kinesis msg …` : pilote un Kinesis en marche.
-fn message(arguments: &[String]) -> Result<()> {
+/// `kinesis msg …`: drives a running Kinesis.
+fn send_message(arguments: &[String]) -> Result<()> {
     let mots: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let demande = match mots.as_slice() {
         ["etat"] => Demande::Etat,
@@ -219,7 +219,7 @@ fn message(arguments: &[String]) -> Result<()> {
         ["touches", raccourci] => Demande::Touches(
             raccourci
                 .split('+')
-                .map(|nom| code(nom).with_context(|| format!("touche inconnue : {nom}")))
+                .map(|nom| evdev_code(nom).with_context(|| format!("touche inconnue : {nom}")))
                 .collect::<Result<_>>()?,
         ),
         ["capture", fichier] => Demande::Capture(std::path::absolute(fichier)?),
@@ -234,7 +234,7 @@ fn message(arguments: &[String]) -> Result<()> {
             kinesis_ipc::VARIABLE
         )
     })?;
-    match kinesis_ipc::demander(Path::new(&socket), &demande)? {
+    match kinesis_ipc::request(Path::new(&socket), &demande)? {
         Reponse::Fait => {}
         Reponse::Etat(etat) => println!("{}", serde_json::to_string_pretty(&etat)?),
         Reponse::Erreur(erreur) => bail!(erreur),

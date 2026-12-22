@@ -1,4 +1,4 @@
-//! Le socket de pilotage : une demande par ligne, une réponse par ligne.
+//! The control socket: one request per line, one answer per line.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
@@ -22,11 +22,11 @@ use tracing::warn;
 use crate::entrees::BOUTON_GAUCHE;
 use crate::etat::Kinesis;
 
-/// Au-delà, la ligne n'est pas une demande : on coupe.
+/// Beyond this, the line is not a request: we cut.
 const LIGNE_MAX: usize = 64 * 1024;
 
-/// Ouvre le socket et sert les demandes sans jamais bloquer la boucle.
-pub fn ecouter(boucle: &EventLoop<'static, Kinesis>, socket: &Path) -> Result<()> {
+/// Opens the socket and serves the requests without ever blocking the loop.
+pub fn listen_ipc(boucle: &EventLoop<'static, Kinesis>, socket: &Path) -> Result<()> {
     let _ = std::fs::remove_file(socket);
     let ecoute =
         UnixListener::bind(socket).with_context(|| format!("socket {}", socket.display()))?;
@@ -38,7 +38,7 @@ pub fn ecouter(boucle: &EventLoop<'static, Kinesis>, socket: &Path) -> Result<()
             Generic::new(ecoute, Interest::READ, Mode::Level),
             move |_, ecoute, _| {
                 while let Ok((flux, _)) = ecoute.accept() {
-                    if let Err(erreur) = suivre(&poignee, flux) {
+                    if let Err(erreur) = read_requests(&poignee, flux) {
                         warn!("pilotage : {erreur:#}");
                     }
                 }
@@ -49,8 +49,8 @@ pub fn ecouter(boucle: &EventLoop<'static, Kinesis>, socket: &Path) -> Result<()
     Ok(())
 }
 
-/// Lit une demande à mesure qu'elle arrive, puis y répond.
-fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()> {
+/// Reads a request as it arrives, then answers it.
+fn read_requests(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()> {
     flux.set_nonblocking(true)?;
     let mut recu = Vec::new();
     poignee
@@ -58,12 +58,12 @@ fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()
             Generic::new(flux, Interest::READ, Mode::Level),
             move |_, flux, kinesis| {
                 let mut morceau = [0; 4096];
-                // SAFETY: on lit et on écrit dans le flux sans le remplacer.
+                // SAFETY: we read and write in the stream without replacing it.
                 #[allow(unsafe_code)]
                 let flux = unsafe { flux.get_mut() };
-                // On vide le flux jusqu'à ce qu'il soit à sec : une lecture
-                // peut s'arrêter au milieu d'une ligne, et le reste qui
-                // traîne ne réveillerait pas la source à coup sûr.
+                // We empty the stream until it is dry: a read can stop in the
+                // middle of a line, and the remainder hanging would not wake
+                // the source for sure.
                 loop {
                     match flux.read(&mut morceau) {
                         Ok(0) => return Ok(PostAction::Remove),
@@ -81,14 +81,15 @@ fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()
                 };
                 let demande = serde_json::from_slice::<Demande>(&recu[..fin]);
                 if let Ok(Demande::Abonner) = demande {
-                    // La connexion reste ouverte : l'état y part à chaque
-                    // changement de la vue. Qui s'en va est ôté à ce moment.
+                    // The connection stays open: the state leaves there at each
+                    // change of the view. Whoever leaves is removed at that
+                    // moment.
                     let qui = i64::from(flux.as_raw_fd());
                     if let Ok(mut ligne) = serde_json::to_vec(&Reponse::Fait) {
                         ligne.push(b'\n');
                         let _ = flux.write_all(&ligne);
                     }
-                    let mut etat = kinesis.etat();
+                    let mut etat = kinesis.state();
                     etat.fenetres.clear();
                     if let Ok(mut ligne) = serde_json::to_vec(&Reponse::Etat(etat)) {
                         ligne.push(b'\n');
@@ -98,12 +99,12 @@ fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()
                     return Ok(PostAction::Continue);
                 }
                 let reponse = match demande {
-                    Ok(demande) => kinesis.repondre(demande),
+                    Ok(demande) => kinesis.handle_request(demande),
                     Err(erreur) => Reponse::Erreur(format!("demande illisible : {erreur}")),
                 };
                 if let Ok(mut ligne) = serde_json::to_vec(&reponse) {
                     ligne.push(b'\n');
-                    // Le demandeur peut être parti : ce n'est pas notre affaire.
+                    // The requester may be gone: it is not our business.
                     let _ = flux.write_all(&ligne);
                 }
                 Ok(PostAction::Remove)
@@ -114,23 +115,24 @@ fn suivre(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()
 }
 
 impl Kinesis {
-    /// Pousse l'état de la vue aux abonnés, si elle a changé depuis la
-    /// dernière fois. Un client qui ne lit pas est ôté : il lira quand il
-    /// voudra, l'état complet se demande.
-    pub fn pousser_la_vue(&mut self) {
+    /// Pushes the state of the view to the subscribers, if it changed since
+    /// the last time. A client that does not read is removed: it will read
+    /// when it wants, the full state is asked for.
+    pub fn publish_view(&mut self) {
         if self.souscriptions.is_empty() {
             return;
         }
-        let vue = self.vue();
+        let vue = self.view();
         let vue = (vue.x.round() as i32, vue.y.round() as i32);
-        let numero = self.monde.actif();
-        let en_mouvement = self.en_mouvement();
-        // La fin du mouvement se pousse aussi : l'abonné doit voir la pose.
+        let numero = self.monde.active_screen();
+        let en_mouvement = self.is_moving();
+        // The end of the movement is pushed too: the subscriber must see the
+        // settling.
         if self.derniere_vue_poussee == Some((vue, numero, en_mouvement)) {
             return;
         }
         self.derniere_vue_poussee = Some((vue, numero, en_mouvement));
-        let mut etat = self.etat();
+        let mut etat = self.state();
         etat.fenetres.clear();
         let Ok(mut ligne) = serde_json::to_vec(&Reponse::Etat(etat)) else {
             return;
@@ -140,17 +142,17 @@ impl Kinesis {
             .retain(|_, flux| flux.write_all(&ligne).and_then(|_| flux.flush()).is_ok());
     }
 
-    fn repondre(&mut self, demande: Demande) -> Reponse {
+    fn handle_request(&mut self, demande: Demande) -> Reponse {
         let fait = |resultat: Result<()>| match resultat {
             Ok(()) => Reponse::Fait,
             Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
         };
         match demande {
             Demande::Abonner => Reponse::Fait,
-            Demande::Etat => Reponse::Etat(self.etat()),
-            Demande::Lancer(commande) => fait(self.lancer(&commande, Vec::new())),
+            Demande::Etat => Reponse::Etat(self.state()),
+            Demande::Lancer(commande) => fait(self.launch(&commande, Vec::new())),
             Demande::Ecran { colonne, ligne } => {
-                self.visiter(Case { colonne, ligne });
+                self.visit_cell(Case { colonne, ligne });
                 Reponse::Fait
             }
             Demande::Touche { code, enfoncee } => {
@@ -159,20 +161,20 @@ impl Kinesis {
                 } else {
                     KeyState::Released
                 };
-                // XKB numérote les touches à partir de 8.
-                self.frapper(Keycode::new(code.saturating_add(8)), etat, InputTime::now());
+                // XKB numbers keys from 8 up.
+                self.press_key(Keycode::new(code.saturating_add(8)), etat, InputTime::now());
                 Reponse::Fait
             }
             Demande::Souris { x, y, bouton } => {
                 let temps = InputTime::now();
-                self.souris((x, y).into(), temps);
+                self.move_pointer((x, y).into(), temps);
                 if let Some(enfonce) = bouton {
                     let etat = if enfonce {
                         ButtonState::Pressed
                     } else {
                         ButtonState::Released
                     };
-                    self.bouton(BOUTON_GAUCHE, etat, temps);
+                    self.button(BOUTON_GAUCHE, etat, temps);
                 }
                 Reponse::Fait
             }
@@ -182,26 +184,26 @@ impl Kinesis {
                 } else {
                     ButtonState::Released
                 };
-                self.bouton(code, etat, InputTime::now());
+                self.button(code, etat, InputTime::now());
                 Reponse::Fait
             }
             Demande::Molette(crans) => {
                 let trame = AxisFrame::new(InputTime::now()).source(AxisSource::Wheel);
                 let trame = trame.value(Axis::Vertical, f64::from(crans) * 15.0);
-                self.molette(trame.v120(Axis::Vertical, crans * 120));
+                self.wheel(trame.v120(Axis::Vertical, crans * 120));
                 Reponse::Fait
             }
             Demande::Touches(touches) => {
-                self.jouer(&touches);
+                self.play_keys(&touches);
                 Reponse::Fait
             }
-            Demande::Capture(fichier) => fait(self.capturer(&fichier)),
-            Demande::Annuler => match crate::base::annuler(self) {
+            Demande::Capture(fichier) => fait(self.capture(&fichier)),
+            Demande::Annuler => match crate::base::undo(self) {
                 Ok(dits) => Reponse::Erreur(format!("annulé : {dits}")),
                 Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
             },
-            Demande::Exporter(fichier) => fait(crate::base::exporter(self, &fichier)),
-            Demande::Importer(fichier) => fait(crate::base::importer(self, &fichier)),
+            Demande::Exporter(fichier) => fait(crate::base::export(self, &fichier)),
+            Demande::Importer(fichier) => fait(crate::base::import(self, &fichier)),
             Demande::Quitter => {
                 self.arret.stop();
                 Reponse::Fait
@@ -209,7 +211,7 @@ impl Kinesis {
         }
     }
 
-    fn etat(&self) -> Etat {
+    fn state(&self) -> Etat {
         let clavier = self
             .siege
             .get_keyboard()
@@ -234,7 +236,7 @@ impl Kinesis {
                     titre: titre.unwrap_or_default(),
                     position: place.boite.loc.into(),
                     taille: place.boite.size.into(),
-                    ecran: self.monde.ou(suivie.numero),
+                    ecran: self.monde.screen_of(suivie.numero),
                     etat: match place.etat {
                         kinesis_core::Etat::Rangee => EtatFenetre::Rangee,
                         kinesis_core::Etat::Flottante => EtatFenetre::Flottante,
@@ -257,12 +259,12 @@ impl Kinesis {
             .collect();
         Etat {
             camera: (self.camera[0].position, self.camera[1].position),
-            ecran: (self.case().colonne, self.case().ligne),
-            numero: self.monde.actif(),
+            ecran: (self.active_cell().colonne, self.active_cell().ligne),
+            numero: self.monde.active_screen(),
             sous_mode: self.sous_mode.clone(),
-            en_mouvement: self.en_mouvement(),
+            en_mouvement: self.is_moving(),
             images: self.images,
-            erreur: self.annonce.as_ref().map(|a| a.texte().to_owned()),
+            erreur: self.annonce.as_ref().map(|a| a.message().to_owned()),
             fenetres,
         }
     }

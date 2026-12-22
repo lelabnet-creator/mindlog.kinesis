@@ -1,5 +1,5 @@
-//! `hyprctl` parle à Kinesis comme à Hyprland : les mêmes demandes, dans la
-//! même situation, reçoivent des réponses de même forme.
+//! `hyprctl` talks to Kinesis as it does to Hyprland: the same requests, in
+//! the same situation, receive replies of the same shape.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -10,7 +10,7 @@ use std::time::Duration;
 use kinesis_banc::{Fenetre, Oracle, Taille};
 use serde_json::Value;
 
-use crate::banc::{Application, Banc, attendre};
+use crate::banc::{Application, Banc, wait_for};
 
 const CONFIG: &str = r#"
 hl.config({
@@ -33,7 +33,7 @@ hl.workspace_rule({ workspace = "3", persistent = true, monitor = "WAYLAND-1", g
 hl.workspace_rule({ workspace = "r[4-6]", gaps_in = 0 })
 "#;
 
-/// Celles qui décrivent la situation, en texte et en JSON.
+/// The ones that describe the situation, in text and in JSON.
 const ETATS: &[&str] = &[
     "workspaces",
     "workspacerules",
@@ -57,7 +57,7 @@ const ETATS: &[&str] = &[
     "getprop class:a border_size",
 ];
 
-/// Celles dont la réponse doit être la même, au caractère près.
+/// The ones whose reply must be the same, to the character.
 const EXACTES: &[&str] = &[
     "zz",
     "monitors a b c",
@@ -82,7 +82,7 @@ const EXACTES: &[&str] = &[
     "dispatch hl.dsp.focus({ workspace = '2' })",
     "repl #hl.get_workspaces()",
     "dispatch hl.dsp.focus({ workspace = '1' })",
-    // L'écran 2, quitté vide, n'est plus compté.
+    // Screen 2, left empty, is no longer counted.
     "repl #hl.get_workspaces()",
     "notify 1 100 0 essai",
     "notify 1",
@@ -110,7 +110,7 @@ const EXACTES: &[&str] = &[
     "[[BATCH]]",
 ];
 
-/// Ce que chacun dit à sa façon, ou qui dépend de la machine.
+/// What each one tells its own way, or what depends on the machine.
 const PROPRES: &[&str] = &[
     "address",
     "lastwindow",
@@ -142,22 +142,23 @@ const PROPRES: &[&str] = &[
     "currentFormat",
     "x",
     "y",
-    // Hyprland oublie la dernière active d'un écran où l'on dépose une fenêtre.
+    // Hyprland forgets the last active one of a screen where a window is
+    // dropped.
     "lastwindowtitle",
-    // Chez Hyprland, dépend des pleins écrans passés.
+    // At Hyprland's, depends on past fullscreens.
     "allowedOverFullscreen",
 ];
 
 struct Hyprctl(PathBuf);
 
 impl Hyprctl {
-    /// Celui de Kinesis, dans son dossier.
-    fn de(banc: &Banc) -> Self {
+    /// Kinesis's one, in its folder.
+    fn from_bench(banc: &Banc) -> Self {
         let dossiers = std::fs::read_dir(banc.dossier.join("hypr")).unwrap();
         Self(dossiers.last().unwrap().unwrap().path())
     }
 
-    fn demander(&self, demande: &str) -> String {
+    fn request(&self, demande: &str) -> String {
         let mut flux = UnixStream::connect(self.0.join(".socket.sock")).unwrap();
         flux.write_all(demande.as_bytes()).unwrap();
         flux.set_read_timeout(Some(Duration::from_secs(10)))
@@ -168,16 +169,16 @@ impl Hyprctl {
     }
 }
 
-/// Compare deux réponses JSON : les clés, les types, et les valeurs que rien
-/// n'oblige à différer.
-fn comparer(ou: &str, siens: &Value, notres: &Value, ecarts: &mut Vec<String>) {
+/// Compares two JSON replies: the keys, the types, and the values that
+/// nothing forces to differ.
+fn compare(ou: &str, siens: &Value, notres: &Value, ecarts: &mut Vec<String>) {
     match (siens, notres) {
         (Value::Object(siens), Value::Object(notres)) => {
-            // Le nom du moniteur sert de clé.
+            // The monitor's name serves as the key.
             if ou.ends_with("layers") {
                 let (siens, notres) = (siens.values(), notres.values());
                 for (sien, notre) in siens.zip(notres) {
-                    comparer(&format!("{ou}.*"), sien, notre, ecarts);
+                    compare(&format!("{ou}.*"), sien, notre, ecarts);
                 }
                 return;
             }
@@ -185,7 +186,7 @@ fn comparer(ou: &str, siens: &Value, notres: &Value, ecarts: &mut Vec<String>) {
             for cle in siens.keys().chain(nouvelles) {
                 match (siens.get(cle), notres.get(cle)) {
                     (Some(sien), Some(notre)) => {
-                        comparer(&format!("{ou}.{cle}"), sien, notre, ecarts);
+                        compare(&format!("{ou}.{cle}"), sien, notre, ecarts);
                     }
                     (sien, _) => ecarts.push(format!("{ou}.{cle} : présent {}", sien.is_some())),
                 }
@@ -197,16 +198,16 @@ fn comparer(ou: &str, siens: &Value, notres: &Value, ecarts: &mut Vec<String>) {
                 ecarts.push(format!("{ou} : {} contre {}", siens.len(), notres.len()));
             }
             for (rang, (sien, notre)) in siens.iter().zip(notres).enumerate() {
-                comparer(&format!("{ou}[{rang}]"), sien, notre, ecarts);
+                compare(&format!("{ou}[{rang}]"), sien, notre, ecarts);
             }
         }
         _ => {
             let genre = |valeur: &Value| std::mem::discriminant(valeur);
             let cle = ou.rsplit('.').next().unwrap_or(ou);
             let cle = cle.split('[').next().unwrap_or(cle);
-            // Kinesis n'a rien des bibliothèques d'Hyprland.
+            // Kinesis has none of Hyprland's libraries.
             let propre = PROPRES.contains(&cle) || ou.contains("version.");
-            // Ce qui empêche un raccourci d'affichage : une liste, ou rien.
+            // What prevents a display shortcut: a list, or nothing.
             let raison = cle.ends_with("BlockedBy") || siens.is_boolean() && notres.is_boolean();
             if genre(siens) != genre(notres) && !raison || siens != notres && !propre {
                 ecarts.push(format!("{ou} : {siens} contre {notres}"));
@@ -215,8 +216,8 @@ fn comparer(ou: &str, siens: &Value, notres: &Value, ecarts: &mut Vec<String>) {
     }
 }
 
-/// Le début de chaque ligne : ce qu'un script y cherche.
-fn squelette(texte: &str) -> Vec<String> {
+/// The beginning of each line: what a script looks for there.
+fn skeleton(texte: &str) -> Vec<String> {
     let lignes = texte.lines().map(|ligne| {
         let marge: String = ligne.chars().take_while(|l| *l == '\t').collect();
         let reste = ligne.trim_start_matches('\t');
@@ -229,55 +230,55 @@ fn squelette(texte: &str) -> Vec<String> {
     lignes.collect()
 }
 
-fn ouvrir(socket: &std::path::Path, demander: &dyn Fn(&str) -> String) -> [Fenetre; 2] {
+fn open_windows(socket: &std::path::Path, demander: &dyn Fn(&str) -> String) -> [Fenetre; 2] {
     let presente = |nombre: usize| {
-        attendre("les fenêtres", || {
+        wait_for("les fenêtres", || {
             demander("clients").matches("Window ").count() == nombre
         });
         std::thread::sleep(Duration::from_millis(150));
     };
-    let a = Fenetre::ouvrir(socket, "a", Taille::Suivie(400, 300)).unwrap();
+    let a = Fenetre::open(socket, "a", Taille::Suivie(400, 300)).unwrap();
     presente(1);
-    let b = Fenetre::ouvrir(socket, "b", Taille::Bornee(300, 200)).unwrap();
+    let b = Fenetre::open(socket, "b", Taille::Bornee(300, 200)).unwrap();
     presente(2);
     [a, b]
 }
 
 #[test]
-fn memes_reponses_qu_hyprland() {
-    if !Oracle::disponible() {
+fn same_answers_as_hyprland() {
+    if !Oracle::available() {
         eprintln!("Hyprland ou bwrap absent : réponses non comparées");
         return;
     }
     let hote = Banc::new();
     let (socket, dossier) = (hote.dossier.join("wayland-1"), hote.dossier.join("oracle"));
-    let mut oracle = Oracle::lancer(&socket, &dossier, CONFIG).unwrap();
-    let banc = Banc::avec("1280x800", CONFIG);
-    let kinesis = Hyprctl::de(&banc);
-    let demander_a_lui = |demande: &str| oracle.demander(demande).unwrap();
-    let demander_a_nous = |demande: &str| kinesis.demander(demande);
+    let mut oracle = Oracle::launch(&socket, &dossier, CONFIG).unwrap();
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let kinesis = Hyprctl::from_bench(&banc);
+    let demander_a_lui = |demande: &str| oracle.request(demande).unwrap();
+    let demander_a_nous = |demande: &str| kinesis.request(demande);
 
     let mut ecarts = Vec::new();
     let mut etats = |quand: &str| {
         for demande in ETATS {
             let ou = format!("{quand}, {demande}");
             let (sien, notre) = (demander_a_lui(demande), demander_a_nous(demande));
-            if *demande != "version" && squelette(&sien) != squelette(&notre) {
+            if *demande != "version" && skeleton(&sien) != skeleton(&notre) {
                 ecarts.push(format!("{ou} :\n--- lui\n{sien}\n--- nous\n{notre}"));
             }
             let json = format!("j/{demande}");
             let (sien, notre) = (demander_a_lui(&json), demander_a_nous(&json));
             match (serde_json::from_str(&sien), serde_json::from_str(&notre)) {
-                (Ok(sien), Ok(notre)) => comparer(&ou, &sien, &notre, &mut ecarts),
-                // Certaines réponses d'Hyprland ne sont pas du JSON.
+                (Ok(sien), Ok(notre)) => compare(&ou, &sien, &notre, &mut ecarts),
+                // Some replies of Hyprland are not JSON.
                 (Err(_), _) if sien == notre => {}
                 _ => ecarts.push(format!("{ou}, JSON :\n--- lui\n{sien}\n--- nous\n{notre}")),
             }
         }
     };
     etats("vide");
-    let _siennes = ouvrir(&oracle.socket(), &demander_a_lui);
-    let _notres = ouvrir(&banc.dossier.join("wayland-1"), &demander_a_nous);
+    let _siennes = open_windows(&oracle.socket(), &demander_a_lui);
+    let _notres = open_windows(&banc.dossier.join("wayland-1"), &demander_a_nous);
     etats("deux fenêtres");
     for ordre in [
         "dispatch hl.dsp.window.tag({ tag = '+x' })",
@@ -298,11 +299,11 @@ fn memes_reponses_qu_hyprland() {
             ecarts.push(format!("{demande} : {sien:?} contre {notre:?}"));
         }
     }
-    for (cle, _) in kinesis_config::reglages() {
+    for (cle, _) in kinesis_config::settings() {
         for demande in [format!("getoption {cle}"), format!("j/getoption {cle}")] {
             let (sien, notre) = (demander_a_lui(&demande), demander_a_nous(&demande));
-            // Le banc règle quelques clés d'Hyprland, et celui-ci ne sait pas
-            // dire une graisse.
+            // The bench sets a few keys of Hyprland, and this one does not
+            // know how to tell a weight.
             let a_part = sien.starts_with("invalid type")
                 || sien.contains("set\": true") && notre.contains("set\": false")
                 || sien.ends_with("set: true") && notre.ends_with("set: false");
@@ -311,7 +312,7 @@ fn memes_reponses_qu_hyprland() {
             }
         }
     }
-    // Les mots des fautes sont les nôtres, pas leur présence.
+    // The words of the faults are ours, not their presence.
     for demande in [
         "eval zz(",
         "eval error('non')",
@@ -337,13 +338,13 @@ fn memes_reponses_qu_hyprland() {
         ecarts.len(),
         ecarts.join("\n")
     );
-    assert!(oracle.vivant());
+    assert!(oracle.is_alive());
 }
 
 #[test]
-fn hyprctl_nous_parle() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let kinesis = Hyprctl::de(&banc);
+fn hyprctl_talks_to_us() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let kinesis = Hyprctl::from_bench(&banc);
     let hyprctl = |arguments: &[&str]| {
         let sortie = Command::new("hyprctl")
             .args(arguments)
@@ -361,7 +362,7 @@ fn hyprctl_nous_parle() {
     };
     let version: Value = serde_json::from_str(&version).unwrap();
     assert_eq!(version["version"], "0.57.2");
-    let _a = banc.fenetre("a", (400, 300));
+    let _a = banc.window("a", (400, 300));
     let fenetres: Value = serde_json::from_str(&hyprctl(&["clients", "-j"]).unwrap()).unwrap();
     assert_eq!(fenetres[0]["class"], "a");
     assert_eq!(fenetres[0]["pid"], std::process::id());
@@ -375,71 +376,72 @@ fn hyprctl_nous_parle() {
         lot.starts_with("default\n") && lot.contains("int: 1"),
         "{lot}"
     );
-    // Hors session, il ne se présente pas parmi les Hyprland.
+    // Out of a session, it does not introduce itself among the Hyprland
+    // instances.
     assert!(!hyprctl(&["instances"]).unwrap().contains("kinesis"));
 }
 
-/// La demande `reload` ne répond qu'une fois la nouvelle configuration en place.
+/// The `reload` request only answers once the new configuration is in place.
 #[test]
-fn reload_attend_la_configuration() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let kinesis = Hyprctl::de(&banc);
+fn reload_waits_for_the_configuration() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let kinesis = Hyprctl::from_bench(&banc);
     let fichier = banc.dossier.join("kinesis.lua");
     std::fs::write(&fichier, "hl.config({ general = { border_size = 7 } })").unwrap();
-    let reponse = kinesis.demander("[[BATCH]]reload;getoption general:border_size;configerrors");
+    let reponse = kinesis.request("[[BATCH]]reload;getoption general:border_size;configerrors");
     assert_eq!(reponse, "ok\n\n\nint: 7\nset: true\n\n\n\n");
     std::fs::write(&fichier, "hl.config({ general = { border_size = 'x' } })").unwrap();
-    let fautes = kinesis.demander("[[BATCH]]reload;j/configerrors");
+    let fautes = kinesis.request("[[BATCH]]reload;j/configerrors");
     assert!(fautes.contains("border_size"), "{fautes}");
 }
 
-/// Un demandeur lent, ou muet, ne retient ni l'image ni les autres.
+/// A slow, or mute, requester holds back neither the image nor the others.
 #[test]
-fn personne_ne_retient_kinesis() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let kinesis = Hyprctl::de(&banc);
-    // Qui n'envoie rien, ou ne lit pas, ne bloque personne.
+fn nobody_holds_kinesis_back() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let kinesis = Hyprctl::from_bench(&banc);
+    // Whoever sends nothing, or does not read, blocks nobody.
     let muet = UnixStream::connect(kinesis.0.join(".socket.sock")).unwrap();
     let mut sourd = UnixStream::connect(kinesis.0.join(".socket.sock")).unwrap();
     sourd
         .write_all(b"[[BATCH]]descriptions;descriptions;descriptions;descriptions")
         .unwrap();
-    assert_eq!(kinesis.demander("submap"), "default\n");
+    assert_eq!(kinesis.request("submap"), "default\n");
     let vide = banc.capture();
-    assert_eq!(kinesis.demander("notify 3 400 0 Essai de message"), "ok");
-    attendre("le message", || banc.capture().pixels != vide.pixels);
-    attendre("la fin du message", || banc.capture().pixels == vide.pixels);
+    assert_eq!(kinesis.request("notify 3 400 0 Essai de message"), "ok");
+    wait_for("le message", || banc.capture().pixels != vide.pixels);
+    wait_for("la fin du message", || banc.capture().pixels == vide.pixels);
     let mut tout = String::new();
     sourd.read_to_string(&mut tout).unwrap();
     assert_eq!(tout.matches("\"general:border_size\"").count(), 4);
     drop(muet);
 }
 
-/// Après `hyprctl kill`, un clic hors des fenêtres y renonce ; sur l'une
-/// d'elles, il arrête son programme.
+/// After `hyprctl kill`, a click outside the windows gives it up; on one of
+/// them, it stops its program.
 #[test]
-fn kill_arrete_le_programme_clique() {
-    let banc = Banc::avec("1280x800", CONFIG);
-    let kinesis = Hyprctl::de(&banc);
-    let Some(kitty) = Application::lancer(&banc, "kitty", &["kitty"]) else {
+fn kill_stops_the_clicked_program() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let kinesis = Hyprctl::from_bench(&banc);
+    let Some(kitty) = Application::launch(&banc, "kitty", &["kitty"]) else {
         return;
     };
-    kitty.fenetre("kitty", &|f| f.taille.0 > 1);
-    let ouvertes = || kinesis.demander("clients").matches("Window ").count();
-    // Sans `kill`, puis dans la marge, rien ne s'arrête.
+    kitty.window("kitty", &|f| f.taille.0 > 1);
+    let ouvertes = || kinesis.request("clients").matches("Window ").count();
+    // Without `kill`, then within the margin, nothing stops.
     for (x, avant) in [(640.0, None), (2.0, Some("kill"))] {
         if let Some(ordre) = avant {
-            assert_eq!(kinesis.demander(ordre), "ok");
+            assert_eq!(kinesis.request(ordre), "ok");
         }
-        banc.souris(x, 400.0);
-        banc.bouton(0x110, true);
-        banc.bouton(0x110, false);
+        banc.move_mouse(x, 400.0);
+        banc.button(0x110, true);
+        banc.button(0x110, false);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(ouvertes(), 1);
     }
-    assert_eq!(kinesis.demander("kill"), "ok");
-    banc.souris(640.0, 400.0);
-    banc.bouton(0x110, true);
-    banc.bouton(0x110, false);
-    attendre("la fin de kitty", || ouvertes() == 0);
+    assert_eq!(kinesis.request("kill"), "ok");
+    banc.move_mouse(640.0, 400.0);
+    banc.button(0x110, true);
+    banc.button(0x110, false);
+    wait_for("la fin de kitty", || ouvertes() == 0);
 }

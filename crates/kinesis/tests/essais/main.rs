@@ -1,4 +1,4 @@
-//! Les essais de Kinesis, sans rien ouvrir à l'écran.
+//! The tests of Kinesis, without opening anything on screen.
 
 mod abonnement;
 mod applications;

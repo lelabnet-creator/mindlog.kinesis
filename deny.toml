@@ -43,7 +43,11 @@ confidence-threshold = 0.9
 # Several versions of one crate: reported, not blocking (iced, wgpu and stylo
 # pull several, outside of our control).
 multiple-versions = "warn"
-wildcards = "deny"
+# Smithay is a git dependency pinned by rev (Cargo.toml): reproducible, but
+# cargo-deny cannot exempt one dependency from the wildcard rule, so it is
+# reported rather than blocking. Every other dependency is on crates.io with
+# an explicit version.
+wildcards = "warn"
 
 [sources]
 # crates.io, and Smithay from its own repository.

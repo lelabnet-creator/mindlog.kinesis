@@ -1,7 +1,7 @@
-//! Les vraies fenêtres, à la place que leur donne le plan.
+//! The real windows, at the place the plan gives them.
 //!
-//! `kinesis-core` décide de tout ce qui est place et activation ; ici, on le
-//! dit aux clients et à l'écran.
+//! `kinesis-core` decides everything that is place and activation; here, we
+//! tell it to the clients and to the screen.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -26,58 +26,58 @@ use crate::hl::Action;
 use crate::reglages::Couleur;
 use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
 
-/// La place d'une fenêtre sur le plan, sans sa bordure.
+/// The place of a window on the plane, without its border.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub boite: Rectangle<i32, Logical>,
     pub etat: Etat,
-    /// Sous un plein écran : ni dessinée, ni cliquable.
+    /// Under a full screen: neither drawn, nor clickable.
     pub cachee: bool,
-    /// Tenue à la vue, et non au plan.
+    /// Held to the view, and not to the plane.
     pub epinglee: bool,
 }
 
-/// Une fenêtre que Kinesis connaît, affichée ou pas encore.
+/// A window Kinesis knows of, shown or not yet.
 pub struct Suivie {
     pub numero: Numero,
     pub fenetre: Window,
-    /// Absente tant qu'elle n'a rien montré.
+    /// Absent until it has shown something.
     pub place: Option<Place>,
-    /// Flottante, elle choisit sa taille, sauf si on lui en a donné une.
+    /// Floating, it chooses its size, unless we gave it one.
     imposee: bool,
     pub cadre: Cadre,
-    /// Ce que les règles font d'elle.
+    /// What the rules make of it.
     pub jugement: Jugement,
-    /// Les effets qu'on lui a donnés à elle seule.
+    /// The effects given to it alone.
     pub propres: Vec<(String, Effet)>,
-    /// Les étiquettes mises par un geste ; celles des règles sont à part.
+    /// The tags put by a gesture; those of the rules are apart.
     pub etiquettes: BTreeSet<String>,
-    /// Sa classe et son titre quand elle s'est présentée.
+    /// Its class and its title when it introduced itself.
     pub initiale: (String, String),
-    /// Les siens, tels que le socket des événements les a dits.
+    /// Its own, the way the event socket told them.
     pub annonces: (String, String),
-    /// Rangée, mais à sa taille, bordure comprise.
+    /// Tiled, but at its size, border included.
     pub pseudo: Option<(f64, f64)>,
-    /// L'état qu'on lui dit dans cet état-ci, s'il n'est pas le vrai.
+    /// The state we tell in this very state, if it is not the true one.
     pub feint: Option<(Etat, u8)>,
-    /// Ce qu'elle a demandé avant de s'ouvrir.
+    /// What it asked before opening.
     demande: Option<Plein>,
-    /// Ce qu'on lui a dit la dernière fois.
+    /// What we told it the last time.
     dite: Option<Annonce>,
-    /// L'épaisseur de sa bordure.
+    /// The thickness of its border.
     pub bord: i32,
     pub opacite: f32,
     pub ouverte: Option<Instant>,
 }
 
-/// La taille, l'état et l'état dit d'une configuration.
+/// The size, the state and the told state of a configuration.
 type Annonce = (Option<Size<i32, Logical>>, Etat, u8);
 
-/// La bordure d'une fenêtre.
+/// The border of a window.
 pub struct Cadre {
     cotes: [Id; 4],
     couleur: Color32F,
-    /// Avance quand la couleur change : c'est ce qui la fait redessiner.
+    /// Advances when the color changes: it is what makes it redraw.
     version: CommitCounter,
 }
 
@@ -92,7 +92,7 @@ impl Default for Cadre {
 }
 
 impl Cadre {
-    fn peindre(&mut self, Couleur([r, g, b]): Couleur, opacite: f32) {
+    fn paint(&mut self, Couleur([r, g, b]): Couleur, opacite: f32) {
         let couleur = Color32F::new(r, g, b, 1.0) * opacite;
         if couleur != self.couleur {
             self.couleur = couleur;
@@ -100,7 +100,7 @@ impl Cadre {
         }
     }
 
-    /// Les quatre côtés autour de cette boîte, en pixels de l'écran.
+    /// The four sides around this box, in pixels of the screen.
     pub fn elements(
         &self,
         boite: Rectangle<i32, Physical>,
@@ -124,31 +124,31 @@ impl Cadre {
     }
 }
 
-fn rectangle(boite: &Rect) -> Rectangle<i32, Logical> {
+fn to_rectangle(boite: &Rect) -> Rectangle<i32, Logical> {
     Rectangle::new(
         (boite.x.round() as i32, boite.y.round() as i32).into(),
         (boite.l.round() as i32, boite.h.round() as i32).into(),
     )
 }
 
-/// La place d'une fenêtre rangée ou maximisée, à partir de celle qu'elle aurait
-/// avec la bordure de tous.
-fn ajuster(boite: &Rect, commune: f64, bord: f64, pseudo: Option<(f64, f64)>) -> Rect {
-    let entiere = boite.sans((-commune).into());
+/// The place of a tiled or maximized window, from the one it would have with
+/// the border of everyone.
+fn adjusted_box(boite: &Rect, commune: f64, bord: f64, pseudo: Option<(f64, f64)>) -> Rect {
+    let entiere = boite.inset((-commune).into());
     let entiere = match pseudo {
-        // Trop grande pour sa tuile, elle garde sa forme.
+        // Too big for its tile, it keeps its shape.
         Some((l, h)) if l > 0.0 && h > 0.0 => {
             let part = (entiere.l / l).min(entiere.h / h).min(1.0);
-            Rect::autour(entiere.milieu(), l * part, h * part)
+            Rect::around(entiere.center(), l * part, h * part)
         }
         _ => entiere,
     };
-    entiere.sans(bord.into())
+    entiere.inset(bord.into())
 }
 
 impl Suivie {
-    /// Sa classe et son titre du moment.
-    pub fn noms(&self) -> (String, String) {
+    /// Its class and its title of the moment.
+    pub fn names(&self) -> (String, String) {
         let noms = self.surface().and_then(|surface| {
             with_states(surface, |etats| {
                 let donnees = etats.data_map.get::<XdgToplevelSurfaceData>()?;
@@ -160,15 +160,15 @@ impl Suivie {
         (classe.unwrap_or_default(), titre.unwrap_or_default())
     }
 
-    /// Ce qui la désigne toute sa vie, en hexadécimal.
-    pub fn identite(&self) -> String {
+    /// What designates it its whole life, in hexadecimal.
+    pub fn identity(&self) -> String {
         format!("{:x}", 0x1800_0000 + self.numero.0 - 1)
     }
 
-    /// L'état qu'on dit au client : 1 maximisé, 2 en plein écran, 3 les deux.
-    pub fn dit(&self, etat: Etat) -> u8 {
+    /// The state we tell the client: 1 maximized, 2 full screen, 3 both.
+    pub fn reported(&self, etat: Etat) -> u8 {
         let feint = self.feint.filter(|(quand, _)| *quand == etat);
-        feint.map_or_else(|| plein(etat), |(_, dit)| dit)
+        feint.map_or_else(|| fullscreen_level(etat), |(_, dit)| dit)
     }
 
     pub fn surface(&self) -> Option<&WlSurface> {
@@ -177,13 +177,13 @@ impl Suivie {
             .map(|toplevel| toplevel.wl_surface())
     }
 
-    /// Un dialogue, qui s'ouvre sur sa fenêtre.
-    fn parent(&self) -> Option<WlSurface> {
+    /// A dialog, which opens onto its window.
+    fn parent_surface(&self) -> Option<WlSurface> {
         self.fenetre.toplevel()?.parent()
     }
 
-    /// Le minimum et le maximum que le client annonce ; zéro, aucun.
-    fn bornes(&self) -> [Size<i32, Logical>; 2] {
+    /// The minimum and the maximum the client announces; zero, none.
+    fn size_limits(&self) -> [Size<i32, Logical>; 2] {
         self.surface().map_or_else(Default::default, |surface| {
             with_states(surface, |etats| {
                 let mut etat = etats.cached_state.get::<SurfaceCachedState>();
@@ -192,15 +192,15 @@ impl Suivie {
         })
     }
 
-    /// Ramène une taille entre ses bornes : celles des règles, sinon celles du
+    /// Brings a size between its limits: those of the rules, else those of the
     /// client.
-    fn borner(
+    fn clamp_size(
         &self,
         (l, h): (f64, f64),
         mini: Option<(f64, f64)>,
         maxi: Option<(f64, f64)>,
     ) -> (f64, f64) {
-        let [petite, grande] = self.bornes();
+        let [petite, grande] = self.size_limits();
         let ou = |borne: i32, defaut: f64| if borne > 0 { f64::from(borne) } else { defaut };
         let mini = mini.unwrap_or((ou(petite.w, 1.0), ou(petite.h, 1.0)));
         let maxi = maxi.unwrap_or((ou(grande.w, f64::MAX), ou(grande.h, f64::MAX)));
@@ -208,33 +208,33 @@ impl Suivie {
         (entre(l, mini.0, maxi.0), entre(h, mini.1, maxi.1))
     }
 
-    /// Une fenêtre qui n'a qu'une taille flotte, sauf si une règle la range.
-    fn a_une_seule_taille(&self) -> bool {
-        let [petite, grande] = self.bornes();
+    /// A window that has only one size floats, unless a rule tiles it.
+    fn has_fixed_size(&self) -> bool {
+        let [petite, grande] = self.size_limits();
         petite == grande && !petite.is_empty()
     }
 
-    /// Comment elle couvrira son écran : une règle le dit, ou elle le demande
-    /// et rien ne le lui interdit.
-    fn plein_voulu(&self, jugement: &Jugement) -> Option<Plein> {
-        let demande = self.demande.filter(|plein| !jugement.refuse(*plein));
-        jugement.plein().or(demande)
+    /// How it will cover its screen: a rule says it, or it asks for it and
+    /// nothing forbids it.
+    fn wanted_fullscreen(&self, jugement: &Jugement) -> Option<Plein> {
+        let demande = self.demande.filter(|plein| !jugement.rejects(*plein));
+        jugement.fullscreen().or(demande)
     }
 
-    fn flottera(&self) -> bool {
+    fn will_float(&self) -> bool {
         let voulu = self.jugement.flotte;
-        voulu.unwrap_or_else(|| self.parent().is_some() || self.a_une_seule_taille())
+        voulu.unwrap_or_else(|| self.parent_surface().is_some() || self.has_fixed_size())
     }
 
-    fn montre_quelque_chose(&self) -> bool {
+    fn shows_content(&self) -> bool {
         self.surface().is_some_and(|surface| {
             with_renderer_surface_state(surface, |etat| etat.buffer().is_some()).unwrap_or(false)
         })
     }
 
-    /// Dit au client son état et sa taille. Une flottante libre choisit.
-    fn dire(&mut self, etat: Etat, taille: Option<Size<i32, Logical>>) {
-        let dit = self.dit(etat);
+    /// Tells the client its state and its size. A free floating one chooses.
+    fn tell_state(&mut self, etat: Etat, taille: Option<Size<i32, Logical>>) {
+        let dit = self.reported(etat);
         let dite = Some((taille, etat, dit));
         if std::mem::replace(&mut self.dite, dite) == dite {
             return;
@@ -266,8 +266,8 @@ impl Suivie {
     }
 }
 
-/// 0, ou 1 maximisée, ou 2 en plein écran.
-pub fn plein(etat: Etat) -> u8 {
+/// 0, or 1 maximized, or 2 full screen.
+pub fn fullscreen_level(etat: Etat) -> u8 {
     match etat {
         Etat::Pleine(Plein::Entier) => 2,
         Etat::Pleine(Plein::Maximise) => 1,
@@ -275,8 +275,8 @@ pub fn plein(etat: Etat) -> u8 {
     }
 }
 
-/// Les fenêtres visibles, de la plus haute à la plus basse.
-pub fn visibles<'a>(
+/// The visible windows, from the highest to the lowest.
+pub fn visible_windows<'a>(
     espace: &'a Space<Window>,
     fenetres: &'a [Suivie],
 ) -> impl Iterator<Item = (&'a Suivie, Place)> {
@@ -287,22 +287,22 @@ pub fn visibles<'a>(
 }
 
 impl Kinesis {
-    pub fn suivie(&self, surface: &WlSurface) -> Option<&Suivie> {
+    pub fn by_surface(&self, surface: &WlSurface) -> Option<&Suivie> {
         self.fenetres.iter().find(|f| f.surface() == Some(surface))
     }
 
-    pub fn par_numero(&mut self, numero: Numero) -> Option<&mut Suivie> {
+    pub fn by_number(&mut self, numero: Numero) -> Option<&mut Suivie> {
         self.fenetres.iter_mut().find(|f| f.numero == numero)
     }
 
-    /// La fenêtre active, celle qui a ou aura le clavier.
-    pub fn active(&self) -> Option<&Suivie> {
+    /// The active window, the one that has or will have the keyboard.
+    pub fn active_window(&self) -> Option<&Suivie> {
         let active = self.monde.active()?;
         self.fenetres.iter().find(|f| f.numero == active)
     }
 
-    /// Commence à suivre une fenêtre qui n'a encore rien dit d'elle.
-    pub fn accueillir(&mut self, fenetre: Window) {
+    /// Starts tracking a window that has said nothing of itself yet.
+    pub fn track(&mut self, fenetre: Window) {
         self.prochain += 1;
         self.fenetres.push(Suivie {
             numero: Numero(self.prochain),
@@ -325,27 +325,27 @@ impl Kinesis {
         });
     }
 
-    /// Un écran, tel que le voient les règles.
-    fn ecran_vu(&self, numero: u32) -> EcranVu {
-        let ecran = self.monde.ecran(numero);
-        let nombres = |visibles| ecran.map_or((0, 0), |ecran| ecran.nombres(visibles));
+    /// A screen, the way the rules see it.
+    fn screen_view(&self, numero: u32) -> EcranVu {
+        let ecran = self.monde.screen(numero);
+        let nombres = |visibles| ecran.map_or((0, 0), |ecran| ecran.counts(visibles));
         let (rangees, flottantes) = nombres(false);
         EcranVu {
             numero,
-            nom: self.nom_d_ecran(numero).map(str::to_owned),
+            nom: self.screen_name(numero).map(str::to_owned),
             rangees,
             flottantes,
             visibles: nombres(true),
             plein: ecran
-                .and_then(|ecran| ecran.pleine())
+                .and_then(|ecran| ecran.fullscreen())
                 .map(|(_, plein)| plein),
             moniteur: self.sortie.name(),
         }
     }
 
-    /// Les réglages qu'aura cet écran quand une fenêtre de plus y sera.
-    fn reglage_a_venir(&self, numero: u32, flottante: bool) -> Reglage {
-        let mut vu = self.ecran_vu(numero);
+    /// The settings this screen will have when one more window is there.
+    fn upcoming_rules(&self, numero: u32, flottante: bool) -> Reglage {
+        let mut vu = self.screen_view(numero);
         if flottante {
             vu.flottantes += 1;
             vu.visibles.1 += 1;
@@ -354,91 +354,94 @@ impl Kinesis {
             vu.plein = None;
             vu.visibles = (vu.rangees, vu.flottantes);
         }
-        self.configuration.regles.regler(&vu, self.monde.regles())
+        self.configuration.regles.resolve(&vu, self.monde.rules())
     }
 
-    /// Donne à chaque écran les réglages que ses règles lui font.
-    fn regler_les_ecrans(&mut self) {
-        let numeros: Vec<_> = self.monde.ecrans().map(|(numero, ..)| numero).collect();
+    /// Gives each screen the settings its rules make for it.
+    fn apply_screen_rules(&mut self) {
+        let numeros: Vec<_> = self.monde.screens().map(|(numero, ..)| numero).collect();
         let mut a_lancer = Vec::new();
         for numero in numeros {
-            let vu = self.ecran_vu(numero);
+            let vu = self.screen_view(numero);
             let regles = &self.configuration.regles;
             if self.connus.insert(numero)
                 && vu.rangees + vu.flottantes == 0
-                && let Some(commande) = regles.a_lancer(&vu)
+                && let Some(commande) = regles.launch_command(&vu)
             {
                 a_lancer.push(Action::Lancer(commande, Vec::new()));
             }
-            let reglage = self.configuration.regles.regler(&vu, self.monde.regles());
-            let sien = (reglage != *self.monde.regles()).then_some(reglage);
-            self.monde.particulariser(numero, sien);
+            let reglage = self.configuration.regles.resolve(&vu, self.monde.rules());
+            let sien = (reglage != *self.monde.rules()).then_some(reglage);
+            self.monde.customize(numero, sien);
         }
         for action in a_lancer {
-            self.agir(&action);
+            self.perform(&action);
         }
     }
 
-    /// Ce que les règles font d'une fenêtre, dans son état présent.
-    fn juger(&self, suivie: &Suivie) -> Jugement {
-        let (classe, titre) = suivie.noms();
+    /// What the rules make of a window, in its present state.
+    fn judge(&self, suivie: &Suivie) -> Jugement {
+        let (classe, titre) = suivie.names();
         let etat = suivie.place.map(|place| place.etat);
-        let ecran = self.monde.ou(suivie.numero).unwrap_or(self.monde.actif());
+        let ecran = self
+            .monde
+            .screen_of(suivie.numero)
+            .unwrap_or(self.monde.active_screen());
         let profil = Profil {
             classe,
             titre,
             classe_initiale: suivie.initiale.0.clone(),
             titre_initial: suivie.initiale.1.clone(),
             flotte: match etat {
-                None => suivie.flottera(),
-                Some(_) => self.flotte(suivie.numero),
+                None => suivie.will_float(),
+                Some(_) => self.is_floating(suivie.numero),
             },
-            epinglee: self.monde.epinglee(suivie.numero),
+            epinglee: self.monde.is_pinned(suivie.numero),
             active: self.monde.active() == Some(suivie.numero),
-            plein: etat.map_or(0, plein),
-            dit: etat.map_or(0, |etat| suivie.dit(etat)),
+            plein: etat.map_or(0, fullscreen_level),
+            dit: etat.map_or(0, |etat| suivie.reported(etat)),
             etiquettes: suivie.etiquettes.clone(),
-            ecran: self.ecran_vu(ecran),
+            ecran: self.screen_view(ecran),
         };
-        self.configuration.regles.juger(&profil, &suivie.propres)
+        self.configuration.regles.judge(&profil, &suivie.propres)
     }
 
-    /// Vrai si cette fenêtre flotte, même sous un plein écran.
-    pub fn flotte(&self, numero: Numero) -> bool {
-        self.monde.flottante(numero).is_some() || self.monde.epinglee(numero)
+    /// True if this window floats, even under a full screen.
+    pub fn is_floating(&self, numero: Numero) -> bool {
+        self.monde.floating_box(numero).is_some() || self.monde.is_pinned(numero)
     }
 
-    /// Fait suivre leurs règles aux fenêtres.
-    fn juger_les_fenetres(&mut self) {
+    /// Makes the windows follow their rules.
+    fn judge_windows(&mut self) {
         for rang in 0..self.fenetres.len() {
             let suivie = &self.fenetres[rang];
-            if suivie.propres.is_empty() && self.configuration.regles.est_vide() {
+            if suivie.propres.is_empty() && self.configuration.regles.is_empty() {
                 self.fenetres[rang].jugement = Jugement::default();
                 continue;
             }
-            let jugement = self.juger(suivie);
+            let jugement = self.judge(suivie);
             let suivie = &mut self.fenetres[rang];
             if jugement.sans_clavier != suivie.jugement.sans_clavier && suivie.place.is_some() {
                 let muette = jugement.sans_clavier.then_some(true);
-                self.monde.taire(suivie.numero, muette);
+                self.monde.silence(suivie.numero, muette);
             }
             suivie.jugement = jugement;
         }
     }
 
-    /// Où est la souris, vue de l'écran actif.
-    pub fn souris_dans_l_ecran(&self) -> PointDuPlan {
-        // La vue s'arrête toujours centrée sur l'écran actif.
-        let souris = self.souris_ou_milieu();
-        let marge = self.monde.plan().marge(self.taille_vue().to_f64().into());
+    /// Where the mouse is, seen from the active screen.
+    pub fn mouse_on_screen(&self) -> PointDuPlan {
+        // The view always stops centered on the active screen.
+        let souris = self.mouse_or_center();
+        let marge = self.monde.plan().margin(self.view_size().to_f64().into());
         PointDuPlan {
             x: souris.x + marge.x,
             y: souris.y + marge.y,
         }
     }
 
-    /// Une fenêtre dit son nom, ou en change.
-    pub fn renommer(&mut self, surface: &WlSurface) {
+    /// A window says its name, or changes it.
+    pub fn rename(&mut self, surface: &WlSurface) {
         let dite = {
             let Some(suivie) = self
                 .fenetres
@@ -448,44 +451,44 @@ impl Kinesis {
             else {
                 return;
             };
-            let noms = suivie.noms();
-            (noms != suivie.annonces).then_some((suivie.numero, suivie.identite(), noms))
+            let noms = suivie.names();
+            (noms != suivie.annonces).then_some((suivie.numero, suivie.identity(), noms))
         };
         let Some((numero, adresse, (classe, titre))) = dite else {
-            if !self.configuration.regles.est_vide() {
-                self.arranger();
+            if !self.configuration.regles.is_empty() {
+                self.arrange();
             }
             return;
         };
         if let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == numero) {
             suivie.annonces = (classe.clone(), titre.clone());
         }
-        self.evenement("windowtitle", &adresse);
-        self.evenement("windowtitlev2", &format!("{adresse},{titre}"));
-        self.dire_les_fenetres(numero);
+        self.emit_event("windowtitle", &adresse);
+        self.emit_event("windowtitlev2", &format!("{adresse},{titre}"));
+        self.sync_foreign_window(numero);
         if Some(numero) == self.monde.active() {
-            self.evenement("activewindow", &format!("{classe},{titre}"));
-            self.evenement("activewindowv2", &adresse);
+            self.emit_event("activewindow", &format!("{classe},{titre}"));
+            self.emit_event("activewindowv2", &adresse);
         }
-        if !self.configuration.regles.est_vide() {
-            self.arranger();
+        if !self.configuration.regles.is_empty() {
+            self.arrange();
         }
     }
 
-    /// L'écran où s'ouvrira cette fenêtre, et s'il faut rester ici.
+    /// The screen where this window will open, and whether to stay here.
     fn destination(&mut self, jugement: &Jugement) -> (u32, bool) {
-        let ici = self.monde.actif();
+        let ici = self.monde.active_screen();
         let (la, silencieux) = match &jugement.ecran {
-            Some((lieu, silencieux)) => (self.numero_de(lieu), *silencieux),
+            Some((lieu, silencieux)) => (self.screen_number(lieu), *silencieux),
             None => (ici, false),
         };
         let muette = jugement.sans_activation || jugement.sans_clavier;
         (la, la != ici && (silencieux || muette))
     }
 
-    /// Propose d'emblée à une fenêtre la place qu'elle aura : elle ne se
-    /// dessine ainsi qu'une fois.
-    pub fn proposer(&mut self, surface: &WlSurface) {
+    /// Offers a window from the start the place it will have: it draws itself
+    /// this way only once.
+    pub fn preconfigure(&mut self, surface: &WlSurface) {
         let Some(rang) = self
             .fenetres
             .iter()
@@ -497,38 +500,40 @@ impl Kinesis {
             let droits = client.get_credentials(&self.affichage).ok()?;
             u32::try_from(droits.pid).ok()
         });
-        let propres = pid.map_or_else(Vec::new, |pid| self.regles_du_lancement(pid));
+        let propres = pid.map_or_else(Vec::new, |pid| self.launch_rules(pid));
         let suivie = &mut self.fenetres[rang];
-        suivie.initiale = suivie.noms();
+        suivie.initiale = suivie.names();
         suivie.propres = propres;
-        let jugement = self.juger(&self.fenetres[rang]);
+        let jugement = self.judge(&self.fenetres[rang]);
         self.fenetres[rang].jugement = jugement.clone();
 
         let (ecran, _) = self.destination(&jugement);
         let suivie = &self.fenetres[rang];
-        let souris = self.souris_dans_l_ecran();
-        // Sa propre taille n'est pas encore connue.
-        let calcul = |paire: &Option<regles::Paire>| self.calculer(paire.as_ref()?, None);
-        let flottera = suivie.flottera()
+        let souris = self.mouse_on_screen();
+        // Its own size is not known yet.
+        let calcul = |paire: &Option<regles::Paire>| self.compute_pair(paire.as_ref()?, None);
+        let flottera = suivie.will_float()
             || self
-                .trop_grande(rang, ecran, calcul(&jugement.maxi))
+                .oversized(rang, ecran, calcul(&jugement.maxi))
                 .is_some();
         let (etat, taille) = if flottera {
             let taille = calcul(&jugement.taille);
             let taille = taille.map(|taille| {
-                suivie.borner(taille, calcul(&jugement.mini), calcul(&jugement.maxi))
+                suivie.clamp_size(taille, calcul(&jugement.mini), calcul(&jugement.maxi))
             });
             (
                 Etat::Flottante,
                 taille.map(|(l, h)| Rect::new(0.0, 0.0, l, h)),
             )
         } else {
-            let reglage = self.reglage_a_venir(ecran, false);
-            let boite = self.monde.prevoir(ecran, &reglage, suivie.numero, souris);
+            let reglage = self.upcoming_rules(ecran, false);
+            let boite = self
+                .monde
+                .preview_open(ecran, &reglage, suivie.numero, souris);
             let commune = reglage.bordure;
-            let bord = jugement.bordure().unwrap_or(commune);
+            let bord = jugement.border().unwrap_or(commune);
             let muette = jugement.sans_activation || jugement.sans_clavier;
-            match suivie.plein_voulu(&jugement).filter(|_| !muette) {
+            match suivie.wanted_fullscreen(&jugement).filter(|_| !muette) {
                 Some(Plein::Entier) => {
                     let plan = self.monde.plan();
                     let entier = Rect::new(0.0, 0.0, plan.largeur, plan.hauteur);
@@ -536,30 +541,30 @@ impl Kinesis {
                 }
                 Some(plein) => (
                     Etat::Pleine(plein),
-                    boite.map(|boite| ajuster(&boite, commune, bord, None)),
+                    boite.map(|boite| adjusted_box(&boite, commune, bord, None)),
                 ),
                 None => {
                     let pseudo = calcul(&jugement.taille).filter(|_| jugement.pseudo);
                     (
                         Etat::Rangee,
-                        boite.map(|boite| ajuster(&boite, commune, bord, pseudo)),
+                        boite.map(|boite| adjusted_box(&boite, commune, bord, pseudo)),
                     )
                 }
             }
         };
         let suivie = &mut self.fenetres[rang];
-        suivie.feint = jugement.dit().map(|dit| (etat, dit));
-        suivie.dire(etat, taille.map(|boite| rectangle(&boite).size));
+        suivie.feint = jugement.reported().map(|dit| (etat, dit));
+        suivie.tell_state(etat, taille.map(|boite| to_rectangle(&boite).size));
         if let Some(toplevel) = suivie.fenetre.toplevel() {
             toplevel.send_configure();
         }
     }
 
-    /// Calcule deux valeurs d'une règle. `fenetre` est la place qu'aurait la
-    /// fenêtre sans elles, si on la connaît.
-    fn calculer(&self, paire: &regles::Paire, fenetre: Option<Rect>) -> Option<(f64, f64)> {
+    /// Computes two values of a rule. `fenetre` is the place the window would
+    /// have without them, if we know it.
+    fn compute_pair(&self, paire: &regles::Paire, fenetre: Option<Rect>) -> Option<(f64, f64)> {
         let plan = self.monde.plan();
-        let souris = self.souris_dans_l_ecran();
+        let souris = self.mouse_on_screen();
         let valeur = |nom: &str| match nom {
             "monitor_w" => Some(plan.largeur),
             "monitor_h" => Some(plan.hauteur),
@@ -571,15 +576,15 @@ impl Kinesis {
             "cursor_y" => Some(souris.y),
             _ => None,
         };
-        let calculee = |mot: &String| regles::calculer(mot, &valeur).map(f64::round);
+        let calculee = |mot: &String| regles::evaluate(mot, &valeur).map(f64::round);
         Some((calculee(&paire[0])?, calculee(&paire[1])?))
     }
 
-    /// Si la tuile qu'elle partagerait dépasse son maximum, une fenêtre flotte.
-    /// Voici alors la part qu'elle aurait eue.
-    fn trop_grande(&self, rang: usize, ecran: u32, maxi: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    /// If the tile it would share goes past its maximum, a window floats.
+    /// Here is then the share it would have had.
+    fn oversized(&self, rang: usize, ecran: u32, maxi: Option<(f64, f64)>) -> Option<(f64, f64)> {
         let suivie = &self.fenetres[rang];
-        let [_, grande] = suivie.bornes();
+        let [_, grande] = suivie.size_limits();
         let borne = |borne: i32| {
             if borne > 0 {
                 f64::from(borne)
@@ -588,92 +593,96 @@ impl Kinesis {
             }
         };
         let (l, h) = maxi.unwrap_or((borne(grande.w), borne(grande.h)));
-        let reglage = self.reglage_a_venir(ecran, false);
-        let souris = self.souris_dans_l_ecran();
-        let (tuile, part) = self.monde.part(ecran, &reglage, suivie.numero, souris);
+        let reglage = self.upcoming_rules(ecran, false);
+        let souris = self.mouse_on_screen();
+        let (tuile, part) = self
+            .monde
+            .preview_share(ecran, &reglage, suivie.numero, souris);
         (tuile.l > l || tuile.h > h).then_some((part.l, part.h))
     }
 
-    /// Ouvre une fenêtre qui vient de se montrer, comme ses règles le veulent.
-    fn ouvrir(&mut self, rang: usize, voulue: (f64, f64)) {
-        let jugement = self.juger(&self.fenetres[rang]);
+    /// Opens a window that just showed itself, the way its rules want.
+    fn open_window(&mut self, rang: usize, voulue: (f64, f64)) {
+        let jugement = self.judge(&self.fenetres[rang]);
         let (ecran, ailleurs) = self.destination(&jugement);
         let suivie = &self.fenetres[rang];
         let numero = suivie.numero;
-        let parent = suivie.parent().filter(|_| jugement.ecran.is_none());
-        let parent = parent.and_then(|parent| Some(self.suivie(&parent)?.numero));
-        let souris = self.souris_dans_l_ecran();
+        let parent = suivie.parent_surface().filter(|_| jugement.ecran.is_none());
+        let parent = parent.and_then(|parent| Some(self.by_surface(&parent)?.numero));
+        let souris = self.mouse_on_screen();
         let plan = self.monde.plan();
-        let mut flotte = self.fenetres[rang].flottera();
-        let milieu = self.monde.milieu();
-        let naturelle = Rect::autour(milieu, voulue.0, voulue.1);
+        let mut flotte = self.fenetres[rang].will_float();
+        let milieu = self.monde.center();
+        let naturelle = Rect::around(milieu, voulue.0, voulue.1);
         let calcul =
-            |paire: &Option<regles::Paire>| self.calculer(paire.as_ref()?, Some(naturelle));
+            |paire: &Option<regles::Paire>| self.compute_pair(paire.as_ref()?, Some(naturelle));
         let taille = calcul(&jugement.taille);
         let (mini, maxi) = (calcul(&jugement.mini), calcul(&jugement.maxi));
         let mut depart = voulue;
-        if !flotte && let Some(place) = self.trop_grande(rang, ecran, maxi) {
+        if !flotte && let Some(place) = self.oversized(rang, ecran, maxi) {
             (flotte, depart) = (true, place);
         }
-        let finale = self.fenetres[rang].borner(taille.unwrap_or(depart), mini, maxi);
-        let voulu = Rect::autour(milieu, finale.0, finale.1);
+        let finale = self.fenetres[rang].clamp_size(taille.unwrap_or(depart), mini, maxi);
+        let voulu = Rect::around(milieu, finale.0, finale.1);
         let position = jugement.position.as_ref();
-        let position = position.and_then(|paire| self.calculer(paire, Some(voulu)));
+        let position = position.and_then(|paire| self.compute_pair(paire, Some(voulu)));
         let imposee = flotte && (taille.is_some() || finale != voulue);
         let epinglee = flotte && jugement.epingle;
-        let plein = self.fenetres[rang].plein_voulu(&jugement);
-        // Comme chez Hyprland : couvrir l'écran sans avoir le clavier gênerait.
+        let plein = self.fenetres[rang].wanted_fullscreen(&jugement);
+        // Like in Hyprland: covering the screen without having the keyboard
+        // would get in the way.
         let muette = jugement.sans_activation || jugement.sans_clavier;
         let plein = plein.filter(|_| !epinglee && !muette);
 
-        let ici = self.monde.actif();
-        self.monde.preparer(ecran);
-        let reglage = self.reglage_a_venir(ecran, flotte);
-        let sien = (reglage != *self.monde.regles()).then_some(reglage);
-        self.monde.particulariser(ecran, sien);
+        let ici = self.monde.active_screen();
+        self.monde.prepare(ecran);
+        let reglage = self.upcoming_rules(ecran, flotte);
+        let sien = (reglage != *self.monde.rules()).then_some(reglage);
+        self.monde.customize(ecran, sien);
         let gestes = |monde: &mut Monde| {
             match parent {
-                _ if !flotte => monde.ouvrir(numero, souris),
-                Some(parent) => monde.ouvrir_sur(numero, parent, finale),
-                None => monde.ouvrir_flottante(numero, finale),
+                _ if !flotte => monde.open(numero, souris),
+                Some(parent) => monde.open_dialog(numero, parent, finale),
+                None => monde.open_floating(numero, finale),
             }
-            if let Some(boite) = monde.flottante(numero)
+            if let Some(boite) = monde.floating_box(numero)
                 && (imposee || position.is_some() || jugement.centre)
             {
                 let milieu = match parent {
-                    Some(_) if !jugement.centre => boite.milieu(),
+                    Some(_) if !jugement.centre => boite.center(),
                     _ => milieu,
                 };
-                let mut boite = Rect::autour(milieu, finale.0, finale.1);
+                let mut boite = Rect::around(milieu, finale.0, finale.1);
                 if let Some((x, y)) = position {
                     (boite.x, boite.y) = (x, y);
                 }
-                // Trop grande, c'est son début qui sort : ainsi fait Hyprland.
+                // Too big, it is its beginning that gets out: Hyprland does
+                // this.
                 boite.x = boite.x.max(0.0).min(plan.largeur - boite.l);
                 boite.y = boite.y.max(0.0).min(plan.hauteur - boite.h);
-                monde.caler(numero, boite);
+                monde.set_floating_box(numero, boite);
             }
             if epinglee && monde.active() == Some(numero) {
-                monde.epingler();
+                monde.toggle_pin();
             } else if plein.is_some() {
-                monde.couvrir(numero, plein);
+                monde.cover(numero, plein);
             }
             if jugement.sans_clavier {
-                monde.taire(numero, Some(true));
+                monde.silence(numero, Some(true));
             } else if jugement.sans_activation && !ailleurs {
-                monde.taire(numero, Some(false));
+                monde.silence(numero, Some(false));
             }
         };
         if ailleurs {
-            self.monde.ailleurs(ecran, gestes);
+            self.monde.on_screen(ecran, gestes);
         } else {
-            if ecran != self.monde.actif() {
-                self.monde.aller(ecran);
+            if ecran != self.monde.active_screen() {
+                self.monde.goto(ecran);
             }
             let avant = self.monde.active();
             gestes(&mut self.monde);
             if let Some(avant) = avant.filter(|_| muette && ecran == ici) {
-                self.monde.survoler(avant);
+                self.monde.focus_hovered(avant);
             }
         }
         let etat = match plein {
@@ -684,69 +693,69 @@ impl Kinesis {
         let dits = {
             let suivie = &mut self.fenetres[rang];
             suivie.imposee = imposee;
-            suivie.feint = jugement.dit().map(|dit| (etat, dit));
+            suivie.feint = jugement.reported().map(|dit| (etat, dit));
             suivie.pseudo = jugement.pseudo.then(|| taille.unwrap_or_default());
             let premiere = suivie.ouverte.is_none();
             suivie.ouverte = Some(Instant::now());
             suivie.jugement = jugement;
             if premiere {
-                let (classe, titre) = suivie.noms();
+                let (classe, titre) = suivie.names();
                 suivie.annonces = (classe.clone(), titre.clone());
-                Some((suivie.identite(), classe, titre))
+                Some((suivie.identity(), classe, titre))
             } else {
-                // Montrée de nouveau : elle s'était déjà annoncée.
+                // Shown again: it had already announced itself.
                 None
             }
         };
         self.recentes.push(numero);
         if let Some((adresse, classe, titre)) = dits
-            && let Some(ecran) = self.monde.ou(numero)
+            && let Some(ecran) = self.monde.screen_of(numero)
         {
-            let nom = self.ficher_un_ecran(ecran).adresse();
-            self.evenement("windowtitle", &adresse);
-            self.evenement("windowtitlev2", &format!("{adresse},{titre}"));
-            self.evenement("openwindow", &format!("{adresse},{nom},{classe},{titre}"));
+            let nom = self.describe_screen(ecran).address();
+            self.emit_event("windowtitle", &adresse);
+            self.emit_event("windowtitlev2", &format!("{adresse},{titre}"));
+            self.emit_event("openwindow", &format!("{adresse},{nom},{classe},{titre}"));
         }
-        self.dire_les_fenetres(numero);
-        self.arranger();
+        self.sync_foreign_window(numero);
+        self.arrange();
     }
 
-    /// Une fenêtre vient de changer d'image : elle s'ouvre à la première, et se
-    /// referme si elle n'en a plus.
-    pub fn suivre(&mut self, surface: &WlSurface) {
-        let Some(suivie) = self.suivie(surface) else {
+    /// A window just changed its image: it opens at the first one, and closes
+    /// again if it has none left.
+    pub fn window_committed(&mut self, surface: &WlSurface) {
+        let Some(suivie) = self.by_surface(surface) else {
             return;
         };
         suivie.fenetre.on_commit();
-        let (numero, montre) = (suivie.numero, suivie.montre_quelque_chose());
+        let (numero, montre) = (suivie.numero, suivie.shows_content());
         let taille = suivie.fenetre.geometry().size;
         let voulue = (f64::from(taille.w), f64::from(taille.h));
         match suivie.place {
             None if montre && !taille.is_empty() => {
                 let rang = self.fenetres.iter().position(|f| f.numero == numero);
                 if let Some(rang) = rang {
-                    self.ouvrir(rang, voulue);
+                    self.open_window(rang, voulue);
                 }
             }
             Some(_) if !montre => {
                 self.recentes.retain(|recente| *recente != numero);
-                self.monde.fermer(numero);
-                self.arranger();
+                self.monde.close(numero);
+                self.arrange();
             }
             Some(place)
                 if place.etat == Etat::Flottante
                     && !suivie.imposee
                     && place.boite.size != taille =>
             {
-                self.monde.mesurer(numero, voulue);
-                self.arranger();
+                self.monde.set_size(numero, voulue);
+                self.arrange();
             }
             _ => {}
         }
     }
 
-    /// Oublie une fenêtre détruite.
-    pub fn oublier(&mut self, surface: &WlSurface) {
+    /// Forgets a destroyed window.
+    pub fn forget_window(&mut self, surface: &WlSurface) {
         let Some(rang) = self
             .fenetres
             .iter()
@@ -756,30 +765,30 @@ impl Kinesis {
         };
         let suivie = self.fenetres.remove(rang);
         if suivie.ouverte.is_some() {
-            self.evenement("closewindow", &suivie.identite());
+            self.emit_event("closewindow", &suivie.identity());
         }
-        self.taire_une_fenetre(suivie.numero);
+        self.forget_foreign_window(suivie.numero);
         self.espace.unmap_elem(&suivie.fenetre);
-        self.monde.fermer(suivie.numero);
+        self.monde.close(suivie.numero);
         self.recentes.retain(|recente| *recente != suivie.numero);
-        self.arranger();
+        self.arrange();
     }
 
-    /// Met tout en accord avec le plan : places, clavier et vue.
-    pub fn arranger(&mut self) {
+    /// Puts everything in accord with the plan: places, keyboard and view.
+    pub fn arrange(&mut self) {
         if self.en_visee {
             return;
         }
-        let actif = self.monde.actif();
+        let actif = self.monde.active_screen();
         if actif != self.dernier {
             self.precedent = std::mem::replace(&mut self.dernier, actif);
         }
-        if !self.configuration.regles.est_vide() {
-            self.regler_les_ecrans();
+        if !self.configuration.regles.is_empty() {
+            self.apply_screen_rules();
         }
-        self.juger_les_fenetres();
-        self.poser();
-        let active = self.active().map(|suivie| suivie.fenetre.clone());
+        self.judge_windows();
+        self.place();
+        let active = self.active_window().map(|suivie| suivie.fenetre.clone());
         for suivie in &self.fenetres {
             suivie
                 .fenetre
@@ -790,30 +799,30 @@ impl Kinesis {
                 toplevel.send_pending_configure();
             }
         }
-        self.accorder_le_clavier();
+        self.grant_keyboard();
         if let Some(active) = self.monde.active()
             && self.recentes.first() != Some(&active)
         {
             self.recentes.retain(|recente| *recente != active);
             self.recentes.insert(0, active);
         }
-        let but = self.but();
+        let but = self.view_target();
         if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
             self.camera[0].cible = but.x;
             self.camera[1].cible = but.y;
             self.derniere_image = None;
         }
-        self.raconter();
-        self.redessiner();
+        self.report_changes();
+        self.redraw();
     }
 
-    /// Le clavier va à la fenêtre active, au verrou ou à une couche qui le
-    /// veut avant, sauf si un menu ouvert le tient. Une couche interactive
-    /// qui l'a pris d'elle-même (à la demande, cliquée) le garde : un
-    /// réarrangement n'est pas une activation ; seule une activation
-    /// délibérée d'ailleurs — une fenêtre activée, sa fin — le lui reprend.
-    pub fn accorder_le_clavier(&mut self) {
-        let exclusive = self.couche_qui_veut_le_clavier();
+    /// The keyboard goes to the active window, to the lock or to a layer that
+    /// wants it before, unless an open menu holds it. An interactive layer
+    /// that took it by itself (on demand, clicked) keeps it: a rearrangement
+    /// is not an activation; only a deliberate activation from elsewhere — a
+    /// window being activated, its end — takes it back from it.
+    pub fn grant_keyboard(&mut self) {
+        let exclusive = self.keyboard_layer();
         if exclusive.is_none()
             && let Some((surface, active)) = &self.clavier_de_couche
         {
@@ -826,10 +835,10 @@ impl Kinesis {
             }
             self.clavier_de_couche = None;
         }
-        let surface = self
-            .surface_verrou()
-            .or(exclusive)
-            .or_else(|| self.active().and_then(|suivie| suivie.surface().cloned()));
+        let surface = self.locked_surface().or(exclusive).or_else(|| {
+            self.active_window()
+                .and_then(|suivie| suivie.surface().cloned())
+        });
         if let Some(clavier) = self.siege.get_keyboard()
             && !clavier.is_grabbed()
             && clavier.current_focus() != surface
@@ -838,33 +847,34 @@ impl Kinesis {
         }
     }
 
-    /// Ce que montrera la vue une fois posée devant cette fenêtre.
-    pub fn cadre_de(&self, suivie: &Suivie) -> Rectangle<i32, Logical> {
-        let vue = self.taille_vue();
+    /// What the view will show once placed in front of this window.
+    pub fn view_frame(&self, suivie: &Suivie) -> Rectangle<i32, Logical> {
+        let vue = self.view_size();
         let case = self
             .monde
-            .ou(suivie.numero)
-            .and_then(|numero| self.monde.case(numero));
+            .screen_of(suivie.numero)
+            .and_then(|numero| self.monde.cell_of(numero));
         let coin = case.map_or_else(
-            || self.vue().to_i32_round(),
+            || self.view().to_i32_round(),
             |case| {
-                let coin = self.monde.plan().cadrer(case, vue.to_f64().into());
+                let coin = self.monde.plan().frame_of(case, vue.to_f64().into());
                 Point::<f64, Logical>::from((coin.x, coin.y)).to_i32_round()
             },
         );
         Rectangle::new(coin, vue)
     }
 
-    /// Pose les fenêtres là où le plan les veut.
-    pub fn poser(&mut self) {
-        // Au pixel logique : une épinglée garde ainsi sa distance à la vue.
-        let vue = self.vue().to_i32_round::<i32>().to_f64();
-        let marge = self.monde.plan().marge(self.taille_vue().to_f64().into());
+    /// Places the windows where the plan wants them.
+    pub fn place(&mut self) {
+        // At the logical pixel: a pinned one keeps this way its distance to
+        // the view.
+        let vue = self.view().to_i32_round::<i32>().to_f64();
+        let marge = self.monde.plan().margin(self.view_size().to_f64().into());
         let vue = PointDuPlan {
             x: vue.x - marge.x,
             y: vue.y - marge.y,
         };
-        let poses = self.monde.poses(vue);
+        let poses = self.monde.placements(vue);
         let active = self.monde.active();
         let teintes = self.configuration.reglages.fenetres.clone();
         for suivie in &mut self.fenetres {
@@ -873,8 +883,8 @@ impl Kinesis {
                 self.espace.unmap_elem(&suivie.fenetre);
             }
         }
-        // De la plus basse à la plus haute : l'ordre où on les pose est celui
-        // de la pile.
+        // From the lowest to the highest: the order in which we place them is
+        // the one of the pile.
         for posee in &poses {
             let pose = &posee.pose;
             let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == pose.fenetre) else {
@@ -882,35 +892,35 @@ impl Kinesis {
             };
             let commune = posee
                 .ecran
-                .map_or(self.monde.regles(), |n| self.monde.regles_de(n));
+                .map_or(self.monde.rules(), |n| self.monde.rules_for(n));
             let commune = commune.bordure;
-            let bord = suivie.jugement.bordure().unwrap_or(commune);
+            let bord = suivie.jugement.border().unwrap_or(commune);
             suivie.bord = bord.round() as i32;
             let boite = match pose.etat {
                 Etat::Rangee => {
                     if suivie.pseudo == Some((0.0, 0.0)) {
-                        // Assez plus petite pour que cela se voie.
+                        // Small enough for it to be seen.
                         let marge = 2.0 * commune - 10.0;
                         suivie.pseudo = Some((pose.boite.l + marge, pose.boite.h + marge));
                     }
-                    ajuster(&pose.boite, commune, bord, suivie.pseudo)
+                    adjusted_box(&pose.boite, commune, bord, suivie.pseudo)
                 }
-                Etat::Pleine(Plein::Maximise) => ajuster(&pose.boite, commune, bord, None),
+                Etat::Pleine(Plein::Maximise) => adjusted_box(&pose.boite, commune, bord, None),
                 _ => pose.boite,
             };
             let place = Place {
-                boite: rectangle(&boite),
+                boite: to_rectangle(&boite),
                 etat: pose.etat,
                 cachee: pose.cachee,
                 epinglee: posee.ecran.is_none(),
             };
             let avant = suivie.place.replace(place);
             if avant.is_some_and(|avant| avant.etat != place.etat) {
-                // Elle flotte à la taille qu'on lui choisit.
+                // It floats at the size we chose for it.
                 suivie.imposee = true;
             }
             let libre = place.etat == Etat::Flottante && !suivie.imposee;
-            suivie.dire(place.etat, (!libre).then_some(place.boite.size));
+            suivie.tell_state(place.etat, (!libre).then_some(place.boite.size));
             let (jugement, est_active) = (&suivie.jugement, Some(suivie.numero) == active);
             let teinte = match (est_active, &jugement.teintes[..]) {
                 (true, [active, ..]) => *active,
@@ -929,7 +939,7 @@ impl Kinesis {
                     }
                 }
             };
-            suivie.cadre.peindre(teinte, suivie.opacite);
+            suivie.cadre.paint(teinte, suivie.opacite);
             if place.cachee {
                 self.espace.unmap_elem(&suivie.fenetre);
             } else {
@@ -939,44 +949,47 @@ impl Kinesis {
         }
     }
 
-    /// Là où la vue se pose : l'écran actif y est centré.
-    pub fn but(&self) -> PointDuPlan {
+    /// Where the view settles: the active screen is centered in it.
+    pub fn view_target(&self) -> PointDuPlan {
         self.monde
             .plan()
-            .cadrer(self.case(), self.taille_vue().to_f64().into())
+            .frame_of(self.active_cell(), self.view_size().to_f64().into())
     }
 
-    /// La case de l'écran actif.
-    pub fn case(&self) -> Case {
-        self.monde.case(self.monde.actif()).unwrap_or_default()
+    /// The cell of the active screen.
+    pub fn active_cell(&self) -> Case {
+        self.monde
+            .cell_of(self.monde.active_screen())
+            .unwrap_or_default()
     }
 
-    /// Fait flotter l'active, ou la range. Une fenêtre qui n'a jamais flotté
-    /// prend une taille confortable, pas celle de sa tuile.
-    pub fn flotter(&mut self) {
+    /// Makes the active one float, or tiles it. A window that never floated
+    /// takes a comfortable size, not the one of its tile.
+    pub fn toggle_float(&mut self) {
         let plan = self.monde.plan();
         let taille = ((plan.largeur * 0.6).round(), (plan.hauteur * 0.65).round());
-        self.monde.flotter(taille, self.souris_dans_l_ecran());
-        self.arranger();
+        self.monde.toggle_float(taille, self.mouse_on_screen());
+        self.arrange();
     }
 
-    /// L'active flotte désormais à la taille qu'on lui donne, plus à la sienne.
-    pub fn imposer_la_taille(&mut self) {
+    /// The active one now floats at the size we give it, no longer its own.
+    pub fn impose_size(&mut self) {
         if let Some(active) = self.monde.active()
-            && let Some(suivie) = self.par_numero(active)
+            && let Some(suivie) = self.by_number(active)
         {
             suivie.imposee = true;
         }
     }
 
-    /// Le coin haut gauche de la vue, une fois posée devant l'écran actif.
-    pub fn vue_posee(&self) -> Point<i32, Logical> {
-        let but = self.but();
+    /// The top left corner of the view, once placed in front of the active
+    /// screen.
+    pub fn view_origin(&self) -> Point<i32, Logical> {
+        let but = self.view_target();
         Point::<f64, Logical>::from((but.x, but.y)).to_i32_round()
     }
 
-    /// Un client demande à couvrir l'écran, ou à ne plus le faire.
-    pub fn couvrir(&mut self, surface: &WlSurface, plein: Option<Plein>) {
+    /// A client asks to cover the screen, or to stop doing it.
+    pub fn request_fullscreen(&mut self, surface: &WlSurface, plein: Option<Plein>) {
         let Some(suivie) = self
             .fenetres
             .iter_mut()
@@ -986,22 +999,22 @@ impl Kinesis {
         };
         if suivie.place.is_none() {
             suivie.demande = plein;
-        } else if !plein.is_some_and(|plein| suivie.jugement.refuse(plein)) {
+        } else if !plein.is_some_and(|plein| suivie.jugement.rejects(plein)) {
             let numero = suivie.numero;
-            self.monde.couvrir(numero, plein);
-            self.arranger();
+            self.monde.cover(numero, plein);
+            self.arrange();
         }
     }
 
-    pub fn visibles(&self) -> impl Iterator<Item = (&Suivie, Place)> {
-        visibles(&self.espace, &self.fenetres)
+    pub fn visible_windows(&self) -> impl Iterator<Item = (&Suivie, Place)> {
+        visible_windows(&self.espace, &self.fenetres)
     }
 
-    /// Ce que la souris touche en ce point du plan : une fenêtre, et la surface
-    /// qui reçoit le geste, avec sa position. Hors de sa place, une fenêtre ne
-    /// reçoit rien ; ses menus, si.
-    pub fn dessous(&self, point: Point<f64, Logical>) -> Option<Dessous> {
-        self.visibles().find_map(|(suivie, place)| {
+    /// What the mouse touches at this point of the plane: a window, and the
+    /// surface that receives the gesture, with its position. Out of its place,
+    /// a window receives nothing; its menus, yes.
+    pub fn beneath(&self, point: Point<f64, Logical>) -> Option<Dessous> {
+        self.visible_windows().find_map(|(suivie, place)| {
             let bord = suivie.bord;
             let origine = place.boite.loc - suivie.fenetre.geometry().loc;
             let relatif = point - origine.to_f64();
@@ -1022,9 +1035,9 @@ impl Kinesis {
         })
     }
 
-    /// Vrai si la première configuration de cette fenêtre reste à envoyer.
-    pub fn attend_une_place(&self, surface: &WlSurface) -> bool {
-        self.suivie(surface).is_some()
+    /// True if the first configure of this window remains to be sent.
+    pub fn awaits_configure(&self, surface: &WlSurface) -> bool {
+        self.by_surface(surface).is_some()
             && !with_states(surface, |etats| {
                 let donnees = etats.data_map.get::<XdgToplevelSurfaceData>()?;
                 Some(donnees.lock().ok()?.initial_configure_sent)
@@ -1032,11 +1045,11 @@ impl Kinesis {
             .unwrap_or(true)
     }
 
-    /// Ce que la souris touche en ce point, couches comprises : celles du
-    /// dessus (barre, assistant) d'abord, puis les fenêtres, puis celles du
-    /// dessous — comme chez Hyprland. Une couche qui ne veut rien sous ce
-    /// point (sa région d'entrée y est vide) laisse passer.
-    pub fn viser(&self, point: Point<f64, Logical>) -> Option<Viser> {
+    /// What the mouse touches at this point, layers included: those of the
+    /// top (bar, assistant) first, then the windows, then those of the bottom
+    /// — like in Hyprland. A layer that wants nothing under this point (its
+    /// input region is empty there) lets through.
+    pub fn pick_at(&self, point: Point<f64, Logical>) -> Option<Viser> {
         let carte = layer_map_for_output(&self.sortie);
         for niveau in [WlrLayer::Overlay, WlrLayer::Top] {
             if let Some(couche) = carte.layer_under(niveau, point) {
@@ -1052,7 +1065,7 @@ impl Kinesis {
                 }
             }
         }
-        if let Some(dessous) = self.dessous(point) {
+        if let Some(dessous) = self.beneath(point) {
             return Some(Viser::Fenetre(dessous));
         }
         for niveau in [WlrLayer::Bottom, WlrLayer::Background] {
@@ -1073,16 +1086,16 @@ impl Kinesis {
     }
 }
 
-/// Ce que la souris peut toucher sous un point : une couche du bureau, ou une
-/// fenêtre.
+/// What the mouse can touch under a point: a desktop layer, or a window.
 pub enum Viser {
-    /// Une couche : sa surface qui reçoit le geste, et sa position à l'écran.
+    /// A layer: its surface that receives the gesture, and its position on
+    /// the screen.
     Couche(WlSurface, Point<f64, Logical>),
-    /// Une fenêtre, avec ce qu'elle touche.
+    /// A window, with what it touches.
     Fenetre(Dessous),
 }
 
-/// Ce qui se trouve sous un point.
+/// What lies under a point.
 pub struct Dessous {
     pub numero: Numero,
     pub surface: Option<(WlSurface, Point<f64, Logical>)>,

@@ -1,4 +1,4 @@
-//! Kinesis et Hyprland côte à côte, dans deux fenêtres, sur le même scénario.
+//! Kinesis and Hyprland side by side, in two windows, on the same scenario.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,42 +11,44 @@ use kinesis_banc::{Action, Fenetre, Oracle, Scenario, Taille};
 use kinesis_ipc::{Demande, Reponse};
 use serde_json::Value;
 
-use crate::bac::{Bac, Options, session_hote};
+use crate::bac::{Bac, Options, host_session_socket};
 
-/// Joue le scénario, puis laisse les deux ouverts jusqu'à ce qu'on en ferme un.
-pub fn comparer(racine: &Path, scenario: &str, pause: Duration) -> Result<()> {
-    if !Oracle::disponible() {
+/// Plays the scenario, then leaves both running until one window is closed.
+pub fn compare(racine: &Path, scenario: &str, pause: Duration) -> Result<()> {
+    if !Oracle::available() {
         bail!("il faut Hyprland et bwrap");
     }
     let fichier = racine.join(format!("essais/scenarios/{scenario}.txt"));
     let texte = fs::read_to_string(&fichier)
         .with_context(|| format!("scénario « {scenario} » ({})", fichier.display()))?;
-    let scenario = Scenario::lire(&texte)?;
+    let scenario = Scenario::parse(&texte)?;
 
     let options = Options {
         vide: true,
         ..Options::default()
     };
     let bac = Bac::new(racine)?;
-    let (mut kinesis, socket) = bac.demarrer(&options)?;
-    let resultat = derouler(&bac, &mut kinesis, &socket, &scenario, pause);
-    let _ = kinesis_ipc::demander(&socket, &Demande::Quitter);
+    let (mut kinesis, socket) = bac.start(&options)?;
+    let resultat = run_scenario(&bac, &mut kinesis, &socket, &scenario, pause);
+    let _ = kinesis_ipc::request(&socket, &Demande::Quitter);
     kinesis.wait()?;
     resultat
 }
 
-fn derouler(
+/// Plays each scenario action in both compositors and prints where each
+/// window ends up.
+fn run_scenario(
     bac: &Bac,
     kinesis: &mut Child,
     socket: &Path,
     scenario: &Scenario,
     pause: Duration,
 ) -> Result<()> {
-    let mut oracle = Oracle::lancer(&session_hote()?, &bac.dossier().join("oracle"), "")?;
+    let mut oracle = Oracle::launch(&host_session_socket()?, &bac.directory().join("oracle"), "")?;
     let mut fenetres = BTreeMap::new();
     for (ligne, action) in &scenario.actions {
         println!("\n{ligne}");
-        let etape = oracle.jouer(ligne, action)?;
+        let etape = oracle.play(ligne, action)?;
         if !matches!(etape.reponse.as_str(), "" | "ok") {
             println!("  Hyprland répond : {}", etape.reponse);
         }
@@ -58,7 +60,7 @@ fn derouler(
                     _ => Taille::Suivie(400, 300),
                 };
                 let fenetre =
-                    Fenetre::ouvrir(&bac.dossier().join("session/wayland-1"), nom, voulue)?;
+                    Fenetre::open(&bac.directory().join("session/wayland-1"), nom, voulue)?;
                 fenetres.insert(nom, fenetre);
             }
             Action::Fermer(nom) => drop(fenetres.remove(nom)),
@@ -69,7 +71,7 @@ fn derouler(
             }
         }
         std::thread::sleep(pause);
-        if let Reponse::Etat(etat) = kinesis_ipc::demander(socket, &Demande::Etat)? {
+        if let Reponse::Etat(etat) = kinesis_ipc::request(socket, &Demande::Etat)? {
             let fenetres = etat.fenetres.iter();
             let places: Vec<_> = fenetres
                 .map(|f| place(&f.application, f.position, f.taille))
@@ -78,7 +80,7 @@ fn derouler(
         }
     }
     println!("\nScénario joué. Fermez l'une des deux fenêtres pour finir.");
-    while kinesis.try_wait()?.is_none() && oracle.vivant() {
+    while kinesis.try_wait()?.is_none() && oracle.is_alive() {
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())

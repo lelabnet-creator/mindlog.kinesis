@@ -1,4 +1,4 @@
-//! Le banc d'essai : un vrai Kinesis, sans fenêtre, et un vrai client Wayland.
+//! The test bench: a real Kinesis, windowless, and a real Wayland client.
 
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
@@ -7,15 +7,15 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use kinesis_banc::{Fenetre, Taille, enfermer};
+use kinesis_banc::{Fenetre, Taille, confine};
 use kinesis_ipc::{Demande, Etat, Fenetre as EtatDeFenetre, Reponse};
 
-/// La taille de la vue pendant les essais.
+/// The size of the view during the tests.
 pub const VUE: (i32, i32) = (1280, 800);
 
 static RANG: AtomicU32 = AtomicU32::new(0);
 
-/// Un Kinesis lancé pour un essai, arrêté et effacé à la fin.
+/// A Kinesis launched for one test, stopped and wiped out at the end.
 pub struct Banc {
     pub dossier: PathBuf,
     kinesis: Child,
@@ -24,21 +24,21 @@ pub struct Banc {
 
 impl Banc {
     pub fn new() -> Self {
-        Self::regle(&format!("{}x{}", VUE.0, VUE.1), "")
+        Self::sized(&format!("{}x{}", VUE.0, VUE.1), "")
     }
 
-    /// Un banc de cette taille (`1920x1080@1.5`), avec ces réglages en plus
-    /// dans `espace`.
-    pub fn regle(taille: &str, espace: &str) -> Self {
-        Self::avec(
+    /// A bench of this size (`1920x1080@1.5`), with these extra settings
+    /// in `espace`.
+    pub fn sized(taille: &str, espace: &str) -> Self {
+        Self::with_config(
             taille,
             &include_str!("../../../../kinesis.lua")
                 .replace("espace = {", &format!("espace = {{\n{espace}")),
         )
     }
 
-    /// Un banc de cette taille, avec cette configuration et rien d'autre.
-    pub fn avec(taille: &str, configuration: &str) -> Self {
+    /// A bench of this size, with this configuration and nothing else.
+    pub fn with_config(taille: &str, configuration: &str) -> Self {
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
         let dossier =
             std::env::temp_dir().join(format!("kinesis-banc-{}-{rang}", std::process::id()));
@@ -58,90 +58,90 @@ impl Banc {
             dossier,
             kinesis,
         };
-        attendre("Kinesis répond", || {
+        wait_for("Kinesis répond", || {
             if let Some(statut) = banc.kinesis.try_wait().unwrap() {
                 panic!("Kinesis s'est arrêté au démarrage : {statut}");
             }
-            kinesis_ipc::demander(&banc.socket, &Demande::Etat).is_ok()
+            kinesis_ipc::request(&banc.socket, &Demande::Etat).is_ok()
         });
         banc
     }
 
-    pub fn demander(&self, demande: &Demande) -> Reponse {
-        kinesis_ipc::demander(&self.socket, demande).unwrap()
+    pub fn request(&self, demande: &Demande) -> Reponse {
+        kinesis_ipc::request(&self.socket, demande).unwrap()
     }
 
-    pub fn etat(&self) -> Etat {
-        match self.demander(&Demande::Etat) {
+    pub fn state(&self) -> Etat {
+        match self.request(&Demande::Etat) {
             Reponse::Etat(etat) => etat,
             autre => panic!("état attendu, reçu {autre:?}"),
         }
     }
 
-    /// Ouvre une fenêtre rangée en tuile, qui prend la taille qu'on lui donne.
-    pub fn tuile(&self, nom: &str) -> Fenetre {
+    /// Opens a window tiled away, which takes the size it is given.
+    pub fn tile(&self, nom: &str) -> Fenetre {
         let socket = self.dossier.join("wayland-1");
-        let fenetre = Fenetre::ouvrir(&socket, nom, Taille::Suivie(400, 300)).unwrap();
-        attendre("la tuile est affichée", || {
-            self.etat().fenetres.iter().any(|f| f.application == nom)
+        let fenetre = Fenetre::open(&socket, nom, Taille::Suivie(400, 300)).unwrap();
+        wait_for("la tuile est affichée", || {
+            self.state().fenetres.iter().any(|f| f.application == nom)
         });
         fenetre
     }
 
-    /// Joue un raccourci : `Alt`, puis ces touches.
+    /// Plays a shortcut: `Alt`, then these keys.
     pub fn alt(&self, touches: &[u32]) {
         let raccourci = [&[56], touches].concat();
-        assert_eq!(self.demander(&Demande::Touches(raccourci)), Reponse::Fait);
+        assert_eq!(self.request(&Demande::Touches(raccourci)), Reponse::Fait);
     }
 
-    /// Enfonce ces touches dans l'ordre, puis les relâche.
-    pub fn touches(&self, touches: &[u32]) {
+    /// Presses these keys down in order, then releases them.
+    pub fn press_keys(&self, touches: &[u32]) {
         let demande = Demande::Touches(touches.to_vec());
-        assert_eq!(self.demander(&demande), Reponse::Fait);
+        assert_eq!(self.request(&demande), Reponse::Fait);
     }
 
-    pub fn touche(&self, code: u32, enfoncee: bool) {
+    pub fn key(&self, code: u32, enfoncee: bool) {
         let demande = Demande::Touche { code, enfoncee };
-        assert_eq!(self.demander(&demande), Reponse::Fait);
+        assert_eq!(self.request(&demande), Reponse::Fait);
     }
 
-    /// Mène la souris à ce point de la vue.
-    pub fn souris(&self, x: f64, y: f64) {
+    /// Moves the mouse to this point of the view.
+    pub fn move_mouse(&self, x: f64, y: f64) {
         let demande = Demande::Souris { x, y, bouton: None };
-        assert_eq!(self.demander(&demande), Reponse::Fait);
+        assert_eq!(self.request(&demande), Reponse::Fait);
     }
 
-    pub fn bouton(&self, code: u32, enfonce: bool) {
+    pub fn button(&self, code: u32, enfonce: bool) {
         let demande = Demande::Bouton { code, enfonce };
-        assert_eq!(self.demander(&demande), Reponse::Fait);
+        assert_eq!(self.request(&demande), Reponse::Fait);
     }
 
-    /// La place d'une fenêtre : position, puis taille.
+    /// A window's place: position, then size.
     pub fn place(&self, nom: &str) -> [i32; 4] {
-        let etat = self.etat();
+        let etat = self.state();
         let fenetre = etat.fenetres.iter().find(|f| f.application == nom);
         let f = fenetre.unwrap_or_else(|| panic!("pas de fenêtre « {nom} »"));
         [f.position.0, f.position.1, f.taille.0, f.taille.1]
     }
 
     pub fn active(&self) -> Option<String> {
-        let fenetres = self.etat().fenetres;
+        let fenetres = self.state().fenetres;
         fenetres
             .into_iter()
             .find(|f| f.active)
             .map(|f| f.application)
     }
 
-    /// Ouvre une fenêtre flottante de cette taille et attend qu'elle soit là.
-    pub fn fenetre(&self, nom: &str, taille: (i32, i32)) -> Fenetre {
-        let fenetre = Fenetre::ouvrir(
+    /// Opens a floating window of this size and waits for it to show up.
+    pub fn window(&self, nom: &str, taille: (i32, i32)) -> Fenetre {
+        let fenetre = Fenetre::open(
             &self.dossier.join("wayland-1"),
             nom,
             Taille::Bornee(taille.0, taille.1),
         )
         .unwrap();
-        attendre("la fenêtre est affichée", || {
-            self.etat()
+        wait_for("la fenêtre est affichée", || {
+            self.state()
                 .fenetres
                 .iter()
                 .any(|f| f.application == nom && f.taille == taille)
@@ -149,14 +149,14 @@ impl Banc {
         fenetre
     }
 
-    /// Capture la vue : largeur, hauteur, pixels RGBA.
+    /// Captures the view: width, height, RGBA pixels.
     pub fn capture(&self) -> Image {
         let fichier = self.dossier.join("capture.png");
         assert_eq!(
-            self.demander(&Demande::Capture(fichier.clone())),
+            self.request(&Demande::Capture(fichier.clone())),
             Reponse::Fait
         );
-        Image::lire(&fichier)
+        Image::load(&fichier)
     }
 }
 
@@ -168,7 +168,7 @@ impl Drop for Banc {
     }
 }
 
-/// Une vraie application, enfermée, cliente de ce banc.
+/// A real, confined application, a client of this bench.
 pub struct Application<'a> {
     banc: &'a Banc,
     programme: Child,
@@ -176,8 +176,8 @@ pub struct Application<'a> {
 }
 
 impl<'a> Application<'a> {
-    /// Rien si le programme ou `bwrap` manque sur cette machine.
-    pub fn lancer(banc: &'a Banc, nom: &str, programme: &[&str]) -> Option<Self> {
+    /// Nothing if the program or `bwrap` is missing on this machine.
+    pub fn launch(banc: &'a Banc, nom: &str, programme: &[&str]) -> Option<Self> {
         let premier = Path::new("/usr/bin").join(programme[0]);
         if !Path::new("/usr/bin/bwrap").exists() || !premier.exists() {
             eprintln!("{nom} non essayé : {} ou bwrap absent", premier.display());
@@ -192,7 +192,7 @@ impl<'a> Application<'a> {
         }
         let journal = dossier.join("journal");
         let sortie = File::create(&journal).unwrap();
-        let programme = enfermer(&banc.dossier.join("wayland-1"), &dossier)
+        let programme = confine(&banc.dossier.join("wayland-1"), &dossier)
             .args(programme)
             .stdout(sortie.try_clone().unwrap())
             .stderr(sortie)
@@ -205,11 +205,11 @@ impl<'a> Application<'a> {
         })
     }
 
-    /// Attend une fenêtre qui remplit cette condition.
-    pub fn fenetre(&self, quoi: &str, condition: &dyn Fn(&EtatDeFenetre) -> bool) -> EtatDeFenetre {
+    /// Waits for a window that fills this condition.
+    pub fn window(&self, quoi: &str, condition: &dyn Fn(&EtatDeFenetre) -> bool) -> EtatDeFenetre {
         let limite = Instant::now() + Duration::from_secs(20);
         loop {
-            let fenetres = self.banc.etat().fenetres;
+            let fenetres = self.banc.state().fenetres;
             if let Some(fenetre) = fenetres.iter().find(|f| condition(f)) {
                 return fenetre.clone();
             }
@@ -227,8 +227,8 @@ impl Drop for Application<'_> {
     }
 }
 
-/// Attend qu'une condition devienne vraie, cinq secondes au plus.
-pub fn attendre(quoi: &str, mut condition: impl FnMut() -> bool) {
+/// Waits for a condition to become true, five seconds at most.
+pub fn wait_for(quoi: &str, mut condition: impl FnMut() -> bool) {
     let limite = Instant::now() + Duration::from_secs(5);
     while !condition() {
         assert!(Instant::now() < limite, "trop long : {quoi}");
@@ -243,7 +243,7 @@ pub struct Image {
 }
 
 impl Image {
-    pub fn lire(fichier: &Path) -> Self {
+    pub fn load(fichier: &Path) -> Self {
         let source = std::io::BufReader::new(File::open(fichier).unwrap());
         let mut lecteur = png::Decoder::new(source).read_info().unwrap();
         let mut pixels = vec![0; lecteur.output_buffer_size().unwrap()];
@@ -260,19 +260,19 @@ impl Image {
         self.pixels[debut..debut + 3].try_into().unwrap()
     }
 
-    /// Compare à l'image de référence `tests/references/<nom>.png`.
+    /// Compares against the reference image `tests/references/<nom>.png`.
     ///
-    /// Une carte graphique n'arrondit pas comme une autre : on tolère trois
-    /// niveaux par couleur, et un pixel sur mille au-delà. Pour accepter une
-    /// nouvelle image : `KINESIS_ACCEPTER=1 cargo test`.
-    pub fn comparer(&self, nom: &str, capture: &Path) {
+    /// One graphics card does not round like another: we tolerate three
+    /// levels per color, and one pixel in a thousand beyond that. To accept a
+    /// new image: `KINESIS_ACCEPTER=1 cargo test`.
+    pub fn compare(&self, nom: &str, capture: &Path) {
         let reference =
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/references/{nom}.png"));
         if std::env::var_os("KINESIS_ACCEPTER").is_some() {
             fs::copy(capture, &reference).unwrap();
             return;
         }
-        let attendue = Self::lire(&reference);
+        let attendue = Self::load(&reference);
         assert_eq!(
             (self.largeur, self.hauteur),
             (attendue.largeur, attendue.hauteur)

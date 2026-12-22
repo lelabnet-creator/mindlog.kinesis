@@ -1,10 +1,10 @@
-//! Les protocoles du bureau que Smithay ne sert pas : servis ici à la main,
-//! avec les mêmes liaisons que leurs clients. Chacun a son client dans
+//! The desktop protocols Smithay does not serve: served here by hand, with
+//! the same bindings as their clients. Each has its client in
 //! `tests/essais/protocoles.rs`.
 //!
-//! Pour l'instant : la mise en veille de l'écran (`output-power`). Les autres
-//! — foreign-toplevel wlr, ext-workspace, gamma et la gestion des écrans —
-//! arrivent ici au fil du lot.
+//! For now: the standby of the screen (`output-power`). The others — foreign
+//! toplevel wlr, ext-workspace, gamma and the output management — arrive here
+//! along the batch.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
@@ -35,18 +35,18 @@ use smithay::wayland::{Dispatch2, GlobalDispatch2};
 
 use crate::etat::Kinesis;
 
-/// La mise en veille demandée, écran par écran. Sa vraie application — éteindre
-/// les écrans — attend la session DRM (AFF-1) ; dans le bac, elle ne se voit
-/// pas, mais elle se lit et se répond.
+/// The standby asked for, screen by screen. Its real application — turning
+/// the screens off — waits for the DRM session (AFF-1); in the sandbox, it is
+/// not seen, but it is read and answered.
 #[derive(Default)]
 pub struct Veilles {
     pub modes: BTreeMap<String, zwlr_output_power_v1::Mode>,
 }
 
-/// Les données du global du gestionnaire de mise en veille.
+/// The data of the global of the standby manager.
 pub struct GestionVeille;
 
-/// Celles d'un objet de mise en veille : le nom de son écran.
+/// Those of a standby object: the name of its screen.
 pub struct Veille {
     sortie: String,
 }
@@ -124,25 +124,24 @@ impl Dispatch2<zwlr_output_power_v1::ZwlrOutputPowerV1, Kinesis> for Veille {
     }
 }
 
-/// Les données du global du gestionnaire de gamma.
+/// The data of the global of the gamma manager.
 pub struct GestionGamma;
 
-/// Celles d'une table de gamma : le nom de son écran et la taille qu'on lui
-/// a dite.
+/// Those of a gamma table: the name of its screen and the size we told it.
 pub struct Gamma {
     nom: String,
     taille: u32,
 }
 
-/// Ce qu'une table de gamma a posé, écran par écran. Son application aux
-/// couleurs de l'écran attend la session réelle ; ici, elle se garde et se
-/// relit.
+/// What a gamma table laid down, screen by screen. Its application to the
+/// colors of the screen waits for the real session; here, it is kept and read
+/// back.
 #[derive(Default)]
 pub struct Gammas {
     pub rampes: BTreeMap<String, Vec<u16>>,
 }
 
-/// La taille des tables qu'on annonce : celle d'un écran ordinaire.
+/// The size of the tables we announce: the one of an ordinary screen.
 const TAILLE_GAMMA: u32 = 1024;
 
 impl GlobalDispatch2<zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1, Kinesis>
@@ -207,7 +206,7 @@ impl Dispatch2<zwlr_gamma_control_v1::ZwlrGammaControlV1, Kinesis> for Gamma {
     ) {
         match request {
             zwlr_gamma_control_v1::Request::SetGamma { fd } => {
-                // Trois tables de u16, une par canal, à la taille annoncée.
+                // Three tables of u16, one per channel, at the announced size.
                 let mut rampe = vec![0u16; 3 * self.taille as usize];
                 let mut octets = vec![0u8; rampe.len() * 2];
                 let mut fichier = std::fs::File::from(fd);
@@ -228,38 +227,38 @@ impl Dispatch2<zwlr_gamma_control_v1::ZwlrGammaControlV1, Kinesis> for Gamma {
     }
 }
 
-/// Le global du gamma se pose avec les autres.
-pub fn poser_le_gamma(affichage: &DisplayHandle) -> GlobalId {
+/// The gamma global is laid down with the others.
+pub fn create_gamma_global(affichage: &DisplayHandle) -> GlobalId {
     affichage.create_global::<Kinesis, zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1, GestionGamma>(
         1,
         GestionGamma,
     )
 }
 
-/// Les gestes qu'un client de la liste étrangère peut demander : dits par le
-/// protocole comme une liste de nombres, un état par ligne.
+/// The gestures a client of the foreign list can ask: told by the protocol as
+/// a list of numbers, one state per line.
 mod etats_etranges {
     pub const ACTIVE: u32 = 1;
 
-    /// Un état, tel que le protocole le porte : des nombres en paquets d'octets.
-    pub fn en_octets(etats: &[u32]) -> Vec<u8> {
+    /// A state, the way the protocol carries it: numbers in packets of bytes.
+    pub fn to_bytes(etats: &[u32]) -> Vec<u8> {
         etats.iter().flat_map(|etat| etat.to_ne_bytes()).collect()
     }
 }
 
-/// Ce que les clients de la liste étrangère (wlr) voient de nos fenêtres : un
-/// gestionnaire par client, une poignée par fenêtre chez lui.
+/// What the clients of the (wlr) foreign list see of our windows: a manager
+/// per client, a handle per window at its place.
 #[derive(Default)]
 pub struct Etranges {
     managers: Vec<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1>,
     poignees: BTreeMap<u64, Vec<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1>>,
-    /// Le display, à chaque envoi d'une poignée neuve.
+    /// The display, at each send of a brand new handle.
     affichage: Option<DisplayHandle>,
 }
 
 impl Etranges {
-    /// Une fenêtre de plus, dite à tous.
-    pub(crate) fn ouvrir(
+    /// One window more, told to everyone.
+    pub(crate) fn add_window(
         &mut self,
         affichage: &DisplayHandle,
         numero: Numero,
@@ -282,29 +281,35 @@ impl Etranges {
             poignee.title(titre.to_owned());
             poignee.app_id(classe.to_owned());
             if active {
-                poignee.state(etats_etranges::en_octets(&[etats_etranges::ACTIVE]));
+                poignee.state(etats_etranges::to_bytes(&[etats_etranges::ACTIVE]));
             }
             poignee.done();
             self.poignees.entry(numero.0).or_default().push(poignee);
         }
     }
 
-    /// Son titre a changé, ou son état.
-    pub(crate) fn renommer(&mut self, numero: Numero, classe: &str, titre: &str, active: bool) {
+    /// Its title changed, or its state.
+    pub(crate) fn update_window(
+        &mut self,
+        numero: Numero,
+        classe: &str,
+        titre: &str,
+        active: bool,
+    ) {
         if let Some(poignees) = self.poignees.get(&numero.0) {
             for poignee in poignees {
                 poignee.title(titre.to_owned());
                 poignee.app_id(classe.to_owned());
                 if active {
-                    poignee.state(etats_etranges::en_octets(&[etats_etranges::ACTIVE]));
+                    poignee.state(etats_etranges::to_bytes(&[etats_etranges::ACTIVE]));
                 }
                 poignee.done();
             }
         }
     }
 
-    /// Une fenêtre de moins.
-    pub(crate) fn fermer(&mut self, numero: Numero) {
+    /// One window less.
+    pub(crate) fn remove_window(&mut self, numero: Numero) {
         if let Some(poignees) = self.poignees.remove(&numero.0) {
             for poignee in poignees {
                 poignee.closed();
@@ -313,11 +318,11 @@ impl Etranges {
     }
 }
 
-/// Ce qu'une poignée étrangère retient : la fenêtre qu'elle montre.
+/// What a foreign handle keeps: the window it shows.
 #[derive(Clone)]
 pub struct PoigneeEtrangere(pub Numero);
 
-/// Les données du global de la liste étrangère.
+/// The data of the global of the foreign list.
 pub struct GestionEtranges;
 
 impl GlobalDispatch2<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, Kinesis>
@@ -332,7 +337,7 @@ impl GlobalDispatch2<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManage
         data_init: &mut DataInit<'_, Kinesis>,
     ) {
         let manager = data_init.init(resource, GestionEtranges);
-        // Ses poignées partent d'ici : toutes les fenêtres posées.
+        // Its handles leave from here: all the placed windows.
         etat.etranges_wlr.managers.push(manager);
         etat.etranges_wlr.affichage = Some(affichage.clone());
         let active = etat.monde.active();
@@ -340,8 +345,8 @@ impl GlobalDispatch2<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManage
             if suivie.place.is_none() {
                 continue;
             }
-            let (classe, titre) = suivie.noms();
-            etat.etranges_wlr.ouvrir(
+            let (classe, titre) = suivie.names();
+            etat.etranges_wlr.add_window(
                 affichage,
                 suivie.numero,
                 &classe,
@@ -369,7 +374,7 @@ impl Dispatch2<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, K
         _: &mut DataInit<'_, Kinesis>,
     ) {
         match request {
-            // Après `stop`, plus rien ne part à ce client.
+            // After `stop`, nothing leaves to this client anymore.
             zwlr_foreign_toplevel_manager_v1::Request::Stop => {
                 etat.etranges_wlr.managers.retain(|sien| sien != manager);
                 etat.etranges_wlr
@@ -401,8 +406,8 @@ impl Dispatch2<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, Kin
         match request {
             zwlr_foreign_toplevel_handle_v1::Request::Activate { seat } => {
                 let _ = seat;
-                etat.monde.activer(numero);
-                etat.arranger();
+                etat.monde.focus(numero);
+                etat.arrange();
             }
             zwlr_foreign_toplevel_handle_v1::Request::Close => {
                 if let Some(toplevel) = etat
@@ -416,18 +421,17 @@ impl Dispatch2<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, Kin
             }
             zwlr_foreign_toplevel_handle_v1::Request::SetMaximized => {
                 etat.monde
-                    .couvrir(numero, Some(kinesis_core::Plein::Maximise));
-                etat.arranger();
+                    .cover(numero, Some(kinesis_core::Plein::Maximise));
+                etat.arrange();
             }
             zwlr_foreign_toplevel_handle_v1::Request::UnsetMaximized
             | zwlr_foreign_toplevel_handle_v1::Request::UnsetFullscreen => {
-                etat.monde.couvrir(numero, None);
-                etat.arranger();
+                etat.monde.cover(numero, None);
+                etat.arrange();
             }
             zwlr_foreign_toplevel_handle_v1::Request::SetFullscreen { .. } => {
-                etat.monde
-                    .couvrir(numero, Some(kinesis_core::Plein::Entier));
-                etat.arranger();
+                etat.monde.cover(numero, Some(kinesis_core::Plein::Entier));
+                etat.arrange();
             }
             _ => {}
         }
@@ -445,31 +449,32 @@ impl Dispatch2<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, Kin
     }
 }
 
-/// Ce que les clients d'ext-workspace voient de nos écrans : un groupe, et un
-/// espace par écran virtuel, avec l'actif marqué.
+/// What the clients of ext-workspace see of our screens: a group, and a
+/// space per virtual screen, with the active one marked.
 #[derive(Default)]
 pub struct Espaces {
     managers: Vec<ext_workspace_manager_v1::ExtWorkspaceManagerV1>,
-    /// Le groupe, annoncé à chaque client.
+    /// The group, announced to each client.
     groupes: Vec<ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1>,
-    /// Un espace par écran, chez chaque client.
+    /// A space per screen, at each client.
     espaces: BTreeMap<u32, Vec<ext_workspace_handle_v1::ExtWorkspaceHandleV1>>,
-    /// Les écrans qui existaient au dernier tour : pour dire les nouveaux.
+    /// The screens that existed at the last turn: to tell the new ones.
     connus: BTreeSet<u32>,
     affichage: Option<DisplayHandle>,
 }
 
 impl Espaces {
-    /// Les écrans que Kinesis montre, tels que le protocole les compte.
-    fn ecrans(etat: &crate::etat::Kinesis) -> BTreeSet<u32> {
-        etat.ficher_les_ecrans()
+    /// The screens Kinesis shows, the way the protocol counts them.
+    fn current_screens(etat: &crate::etat::Kinesis) -> BTreeSet<u32> {
+        etat.describe_screens()
             .filter_map(|fiche| fiche.numero)
             .collect()
     }
 
-    /// Tout se redit : le groupe s'il n'existe pas chez ce client, les écrans
-    /// nés depuis la dernière fois, l'actif. Dit si quelque chose est né.
-    pub(crate) fn redire(&mut self, present: &BTreeSet<u32>, actif: u32) -> bool {
+    /// Everything is said again: the group if it does not exist at this
+    /// client, the screens born since the last time, the active one. True if
+    /// something was born.
+    pub(crate) fn reannounce(&mut self, present: &BTreeSet<u32>, actif: u32) -> bool {
         let Some(affichage) = &self.affichage else {
             return false;
         };
@@ -479,7 +484,7 @@ impl Espaces {
                 let Ok(client) = affichage.get_client(manager.id()) else {
                     continue;
                 };
-                // Le groupe n'arrive qu'une fois par client.
+                // The group arrives only once per client.
                 let deja = self
                     .groupes
                     .iter()
@@ -520,8 +525,8 @@ impl Espaces {
         a_change
     }
 
-    /// Un espace s'active : à tous, l'état actif change de place.
-    fn dire_le_actif(&mut self, actif: u32) {
+    /// A space becomes active: to everyone, the active state changes place.
+    fn announce_active(&mut self, actif: u32) {
         for (numero, poignees) in &mut self.espaces {
             let etat = if *numero == actif {
                 ext_workspace_handle_v1::State::Active
@@ -535,7 +540,7 @@ impl Espaces {
     }
 }
 
-/// Les données du global ext-workspace.
+/// The data of the ext-workspace global.
 pub struct GestionEspaces;
 
 impl GlobalDispatch2<ext_workspace_manager_v1::ExtWorkspaceManagerV1, Kinesis> for GestionEspaces {
@@ -550,9 +555,9 @@ impl GlobalDispatch2<ext_workspace_manager_v1::ExtWorkspaceManagerV1, Kinesis> f
         let manager = data_init.init(resource, GestionEspaces);
         etat.espaces_wlr.managers.push(manager);
         etat.espaces_wlr.affichage = Some(affichage.clone());
-        let ecrans = Espaces::ecrans(etat);
-        let actif = etat.monde.actif();
-        etat.espaces_wlr.redire(&ecrans, actif);
+        let ecrans = Espaces::current_screens(etat);
+        let actif = etat.monde.active_screen();
+        etat.espaces_wlr.reannounce(&ecrans, actif);
     }
 
     fn can_view(&self, _: &Client) -> bool {
@@ -572,7 +577,7 @@ impl Dispatch2<ext_workspace_manager_v1::ExtWorkspaceManagerV1, Kinesis> for Ges
     ) {
         match request {
             ext_workspace_manager_v1::Request::Commit => {
-                etat.espaces_wlr.dire_le_actif(etat.monde.actif());
+                etat.espaces_wlr.announce_active(etat.monde.active_screen());
                 manager.done();
             }
             ext_workspace_manager_v1::Request::Stop => {
@@ -584,7 +589,7 @@ impl Dispatch2<ext_workspace_manager_v1::ExtWorkspaceManagerV1, Kinesis> for Ges
     }
 }
 
-/// Le groupe d'un client, sans état propre.
+/// The group of a client, without a state of its own.
 pub struct GroupeEtranger;
 
 impl Dispatch2<ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1, Kinesis>
@@ -602,10 +607,10 @@ impl Dispatch2<ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1, Kinesis
         match request {
             ext_workspace_group_handle_v1::Request::Destroy => {}
             ext_workspace_group_handle_v1::Request::CreateWorkspace { workspace: _ } => {
-                // Un client veut un écran neuf : Kinesis le crée dans la
-                // première case libre, comme un aller.
-                etat.monde.creer(kinesis_core::Case::default());
-                etat.arranger();
+                // A client wants a new screen: Kinesis creates it in the first
+                // free cell, like a goto.
+                etat.monde.create(kinesis_core::Case::default());
+                etat.arrange();
             }
             _ => unreachable!(),
         }
@@ -620,7 +625,7 @@ impl Dispatch2<ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1, Kinesis
     }
 }
 
-/// Un espace d'un client : l'écran qu'il montre.
+/// A space of a client: the screen it shows.
 #[derive(Clone)]
 pub struct EspaceEtranger(pub u32);
 
@@ -635,14 +640,14 @@ impl Dispatch2<ext_workspace_handle_v1::ExtWorkspaceHandleV1, Kinesis> for Espac
         _: &mut DataInit<'_, Kinesis>,
     ) {
         if let ext_workspace_handle_v1::Request::Activate = request {
-            etat.monde.aller(self.0);
-            etat.arranger();
+            etat.monde.goto(self.0);
+            etat.arrange();
         }
     }
 }
 
-/// Le global ext-workspace se pose avec les autres.
-pub fn poser_les_espaces(affichage: &DisplayHandle) -> GlobalId {
+/// The ext-workspace global is laid down with the others.
+pub fn create_workspace_global(affichage: &DisplayHandle) -> GlobalId {
     affichage
         .create_global::<Kinesis, ext_workspace_manager_v1::ExtWorkspaceManagerV1, GestionEspaces>(
             1,
@@ -650,16 +655,16 @@ pub fn poser_les_espaces(affichage: &DisplayHandle) -> GlobalId {
         )
 }
 
-/// Ce que les clients de la gestion d'écrans (wlr) voient : une tête par
-/// écran, son mode courant. Une configuration reçue passe : l'écran prend le
-/// mode demandé si l'on sait, sinon elle échoue.
+/// What the clients of the (wlr) output management see: a head per screen,
+/// its current mode. A received configuration goes through: the screen takes
+/// the asked mode if we know how, else it fails.
 #[derive(Default)]
 pub struct Germecran {
     managers: Vec<zwlr_output_manager_v1::ZwlrOutputManagerV1>,
     affichage: Option<DisplayHandle>,
 }
 
-/// Les données du global de gestion d'écrans.
+/// The data of the output management global.
 pub struct GestionEcran;
 
 impl GlobalDispatch2<zwlr_output_manager_v1::ZwlrOutputManagerV1, Kinesis> for GestionEcran {
@@ -674,7 +679,7 @@ impl GlobalDispatch2<zwlr_output_manager_v1::ZwlrOutputManagerV1, Kinesis> for G
         let manager = data_init.init(resource, GestionEcran);
         etat.gestion_ecran.managers.push(manager.clone());
         etat.gestion_ecran.affichage = Some(affichage.clone());
-        // Sa tête : le seul écran que Kinesis montre ici.
+        // Its head: the only screen Kinesis shows here.
         let sortie = etat.sortie.clone();
         let Ok(head) = client
             .create_resource::<zwlr_output_head_v1::ZwlrOutputHeadV1, _, crate::etat::Kinesis>(
@@ -740,7 +745,7 @@ impl Dispatch2<zwlr_output_manager_v1::ZwlrOutputManagerV1, Kinesis> for Gestion
     }
 }
 
-/// La tête d'un écran, telle qu'un client la voit.
+/// The head of a screen, the way a client sees it.
 pub struct TeteEcran;
 
 impl Dispatch2<zwlr_output_head_v1::ZwlrOutputHeadV1, Kinesis> for TeteEcran {
@@ -760,7 +765,7 @@ impl Dispatch2<zwlr_output_head_v1::ZwlrOutputHeadV1, Kinesis> for TeteEcran {
     }
 }
 
-/// Un mode d'écran annoncé.
+/// An announced screen mode.
 pub struct ModeEcran;
 
 impl Dispatch2<zwlr_output_mode_v1::ZwlrOutputModeV1, Kinesis> for ModeEcran {
@@ -780,7 +785,7 @@ impl Dispatch2<zwlr_output_mode_v1::ZwlrOutputModeV1, Kinesis> for ModeEcran {
     }
 }
 
-/// Une configuration en cours chez un client.
+/// A configuration being served at a client.
 pub struct ConfigurationEcran;
 
 impl Dispatch2<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1, Kinesis>
@@ -803,8 +808,9 @@ impl Dispatch2<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1, Kinesis>
             zwlr_output_configuration_v1::Request::DisableHead { head } => {
                 let _ = head;
             }
-            // Le bac a un seul écran fixe : toute configuration passe, ses
-            // modes ne changent rien ici (AFF-2 fera le reste).
+            // The sandbox has a single fixed screen: any configuration goes
+            // through, its modes change nothing here (AFF-2 will do the
+            // rest).
             zwlr_output_configuration_v1::Request::Apply
             | zwlr_output_configuration_v1::Request::Test => configuration.succeeded(),
             zwlr_output_configuration_v1::Request::Destroy => {}
@@ -813,7 +819,7 @@ impl Dispatch2<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1, Kinesis>
     }
 }
 
-/// La configuration d'une tête chez un client.
+/// The configuration of a head at a client.
 pub struct ConfigurationTete;
 
 impl Dispatch2<zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1, Kinesis>
@@ -840,16 +846,16 @@ impl Dispatch2<zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1,
     }
 }
 
-/// Le global de gestion d'écrans se pose avec les autres.
-pub fn poser_la_gestion_ecran(affichage: &DisplayHandle) -> GlobalId {
+/// The output management global is laid down with the others.
+pub fn create_output_manager_global(affichage: &DisplayHandle) -> GlobalId {
     affichage.create_global::<Kinesis, zwlr_output_manager_v1::ZwlrOutputManagerV1, GestionEcran>(
         4,
         GestionEcran,
     )
 }
 
-/// Le global ext-workspace se pose avec les autres.
-pub fn poser_les_etranges(affichage: &DisplayHandle) -> GlobalId {
+/// The foreign toplevel global is laid down with the others.
+pub fn create_foreign_toplevel_global(affichage: &DisplayHandle) -> GlobalId {
     affichage.create_global::<
         Kinesis,
         zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1,
@@ -857,8 +863,8 @@ pub fn poser_les_etranges(affichage: &DisplayHandle) -> GlobalId {
     >(3, GestionEtranges)
 }
 
-/// Le global de mise en veille se pose avec les autres.
-pub fn poser_la_veille(affichage: &DisplayHandle) -> GlobalId {
+/// The output power global is laid down with the others.
+pub fn create_output_power_global(affichage: &DisplayHandle) -> GlobalId {
     affichage
         .create_global::<Kinesis, zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1, GestionVeille>(
             1,

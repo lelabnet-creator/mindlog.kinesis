@@ -1,5 +1,5 @@
-//! Les règles de fenêtres et d'écrans : celles tirées au sort, contre
-//! Hyprland, avec les mêmes clients ; puis ce que lui seul ne montre pas.
+//! The rules of windows and screens: those drawn at random, against
+//! Hyprland, with the same clients; then what only it does not show.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -8,16 +8,16 @@ use std::time::{Duration, Instant};
 use kinesis_banc::{Fenetre, Oracle, Taille};
 use kinesis_ipc::EtatFenetre;
 
-use crate::banc::{Banc, VUE, attendre};
-use crate::rangement::{Hasard, tirages};
+use crate::banc::{Banc, VUE, wait_for};
+use crate::rangement::{Hasard, draws};
 
 const COMMUN: &str = "hl.config({ input = { follow_mouse = 0 }, \
                       animations = { enabled = false }, dwindle = { force_split = 2 } })\n";
-/// L'écart entre deux écrans du plan, propre à Kinesis.
+/// The gap between two screens of the plane, specific to Kinesis.
 const ECART: i32 = 200;
 const NOMS: [&str; 5] = ["fa", "fb", "ga", "gb", "h"];
 
-/// Une fenêtre, dite de la même façon par les deux.
+/// A window, told the same way by both.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Vue {
     place: [i32; 4],
@@ -27,8 +27,8 @@ struct Vue {
     epinglee: bool,
 }
 
-/// Une tuile cachée ne compte pas : Hyprland la laisse où elle était.
-fn oublier_les_cachees(fenetres: &mut BTreeMap<String, Vue>) {
+/// A hidden tile does not count: Hyprland leaves it where it was.
+fn forget_the_hidden(fenetres: &mut BTreeMap<String, Vue>) {
     let couverts: Vec<_> = fenetres
         .values()
         .filter(|vue| vue.plein != 0)
@@ -48,7 +48,7 @@ struct Tableau {
     fenetres: BTreeMap<String, Vue>,
 }
 
-fn chez_hyprland(oracle: &Oracle) -> Tableau {
+fn at_hyprland(oracle: &Oracle) -> Tableau {
     let nombre = |valeur: &serde_json::Value| valeur.as_i64().unwrap_or(0) as i32;
     let clients = oracle.json("clients").unwrap();
     let fenetres = clients.as_array().unwrap().iter().map(|c| {
@@ -59,7 +59,7 @@ fn chez_hyprland(oracle: &Oracle) -> Tableau {
             } else {
                 nombre(&c["workspace"]["id"]) as u32
             },
-            // Sous un plein écran, Kinesis ne dit pas si elle flotte.
+            // Under a fullscreen, Kinesis does not tell whether it floats.
             flotte: c["floating"] == true && c["fullscreen"] == 0,
             plein: nombre(&c["fullscreen"]) as u8,
             epinglee: c["pinned"] == true,
@@ -67,7 +67,7 @@ fn chez_hyprland(oracle: &Oracle) -> Tableau {
         (c["class"].as_str().unwrap().to_owned(), vue)
     });
     let mut fenetres = fenetres.collect();
-    oublier_les_cachees(&mut fenetres);
+    forget_the_hidden(&mut fenetres);
     let active = oracle.json("activewindow").unwrap();
     Tableau {
         actif: nombre(&oracle.json("activeworkspace").unwrap()["id"]) as u32,
@@ -76,13 +76,13 @@ fn chez_hyprland(oracle: &Oracle) -> Tableau {
     }
 }
 
-fn chez_kinesis(banc: &Banc) -> Tableau {
-    let etat = banc.etat();
+fn at_kinesis(banc: &Banc) -> Tableau {
+    let etat = banc.state();
     let fenetres = etat.fenetres.iter().map(|f| {
         let pas = 1280 + ECART;
         let (mut x, y) = f.position;
         match f.ecran {
-            // Les écrans se suivent sur une ligne : on retire le sien.
+            // The screens follow one another on a line: we take its own away.
             Some(_) => {
                 let milieu = f64::from(x + f.taille.0 / 2 - 640);
                 x -= (milieu / f64::from(pas)).round() as i32 * pas;
@@ -104,7 +104,7 @@ fn chez_kinesis(banc: &Banc) -> Tableau {
         (f.application.clone(), vue)
     });
     let mut fenetres = fenetres.collect();
-    oublier_les_cachees(&mut fenetres);
+    forget_the_hidden(&mut fenetres);
     Tableau {
         actif: etat.numero,
         active: etat
@@ -116,25 +116,25 @@ fn chez_kinesis(banc: &Banc) -> Tableau {
     }
 }
 
-/// Une règle de fenêtres au hasard. Les effets que Kinesis ne rend pas comme
-/// Hyprland, à dessein, n'y sont pas : `pseudo` sans taille.
-fn regle(hasard: &mut Hasard, rang: usize) -> String {
-    let critere = match hasard.sous(9) {
-        0..4 => format!("class = \"{}\"", hasard.parmi(&NOMS)),
+/// A window rule at random. The effects that Kinesis does not render like
+/// Hyprland, on purpose, are not there: `pseudo` without a size.
+fn random_rule(hasard: &mut Hasard, rang: usize) -> String {
+    let critere = match hasard.under(9) {
+        0..4 => format!("class = \"{}\"", hasard.among(&NOMS)),
         4 => "class = \"f.*\"".into(),
         5 => "class = \"negative:f.*\"".into(),
         6 => "initial_title = \"g.\", float = false".into(),
         7 => "workspace = \"w[t1]\"".into(),
         _ => "class = \".*a|h\"".into(),
     };
-    // Une taille ne se donne qu'avec ce qui la fait servir.
+    // A size is only given along with what makes it served.
     let statique = !critere.contains("float") && !critere.contains("workspace");
     let mut effets = Vec::new();
-    for _ in 0..=hasard.sous(2) {
+    for _ in 0..=hasard.under(2) {
         let choix = if statique {
-            hasard.sous(15)
+            hasard.under(15)
         } else {
-            13 + hasard.sous(2)
+            13 + hasard.under(2)
         };
         effets.push(match choix {
             0 => "float = true",
@@ -154,12 +154,12 @@ fn regle(hasard: &mut Hasard, rang: usize) -> String {
             _ => "decorate = false",
         });
     }
-    // Entre `float` et `tile` d'une même règle, Hyprland ne choisit pas
-    // toujours le même.
+    // Between `float` and `tile` of the same rule, Hyprland does not always
+    // choose the same.
     if effets.contains(&"tile = true") {
         effets = vec!["tile = true"];
     }
-    let nom = match hasard.sous(4) {
+    let nom = match hasard.under(4) {
         0 if effets != ["tile = true"] => format!("name = \"r{}\", ", rang % 2),
         _ => String::new(),
     };
@@ -169,9 +169,9 @@ fn regle(hasard: &mut Hasard, rang: usize) -> String {
     )
 }
 
-fn regle_d_ecran(hasard: &mut Hasard) -> String {
-    let ecran = hasard.parmi(&["1", "2", "w[tv1]", "f[1]", "r[2-3]", "w[t2-3]"]);
-    let effet = hasard.parmi(&[
+fn random_screen_rule(hasard: &mut Hasard) -> String {
+    let ecran = hasard.among(&["1", "2", "w[tv1]", "f[1]", "r[2-3]", "w[t2-3]"]);
+    let effet = hasard.among(&[
         "gaps_out = 0",
         "gaps_in = 9, border_size = 6",
         "gaps_out = { top = 60, left = 10 }",
@@ -179,7 +179,8 @@ fn regle_d_ecran(hasard: &mut Hasard) -> String {
         "layout = \"master\"",
         "layout = \"master\", layout_opts = { orientation = \"right\" }",
     ]);
-    // Un rangement qui va et vient avec le nombre de fenêtres dépend du moment.
+    // A layout that comes and goes with the number of windows depends on
+    // the moment.
     let ecran = if effet.contains("layout") && ecran.contains(['w', 'f']) {
         "1"
     } else {
@@ -188,7 +189,7 @@ fn regle_d_ecran(hasard: &mut Hasard) -> String {
     format!("hl.workspace_rule({{ workspace = \"{ecran}\", {effet} }})")
 }
 
-/// Les gestes joués par les deux, chacun sur une touche de F1 à F8.
+/// The gestures played by both, each on a key from F1 to F8.
 const GESTES: [&str; 8] = [
     "hl.dsp.focus({ workspace = 1 })",
     "hl.dsp.focus({ workspace = 2 })",
@@ -203,19 +204,19 @@ const GESTES: [&str; 8] = [
 fn duel(graine: u64) {
     let hasard = &mut Hasard::new(graine);
     let mut lua = COMMUN.to_owned();
-    let (bord, dedans, dehors) = (hasard.parmi(&[0, 2, 3]), hasard.parmi(&[0, 5]), 20);
+    let (bord, dedans, dehors) = (hasard.among(&[0, 2, 3]), hasard.among(&[0, 5]), 20);
     let _ = writeln!(
         lua,
         "hl.config({{ general = {{ border_size = {bord}, gaps_in = {dedans}, gaps_out = {dehors} }} }})"
     );
-    for rang in 0..2 + hasard.sous(4) {
-        let _ = writeln!(lua, "{}", regle(hasard, rang as usize));
+    for rang in 0..2 + hasard.under(4) {
+        let _ = writeln!(lua, "{}", random_rule(hasard, rang as usize));
     }
-    for _ in 0..hasard.sous(3) {
-        let _ = writeln!(lua, "{}", regle_d_ecran(hasard));
+    for _ in 0..hasard.under(3) {
+        let _ = writeln!(lua, "{}", random_screen_rule(hasard));
     }
-    // La dernière : une étiquette mise après coup refait passer ses règles
-    // devant les autres chez Hyprland, quelle que soit leur place.
+    // The last one: a tag put afterwards pushes its rules ahead of the
+    // others at Hyprland's, whatever their place.
     let _ = writeln!(
         lua,
         "hl.window_rule({{ match = {{ tag = \"z\" }}, border_size = 8 }})"
@@ -224,11 +225,11 @@ fn duel(graine: u64) {
     for (rang, geste) in GESTES.iter().enumerate() {
         let _ = writeln!(kinesis, "hl.bind(\"F{}\", {geste})", rang + 1);
     }
-    let banc = Banc::avec("1280x800", &kinesis);
-    assert_eq!(banc.etat().erreur, None, "graine {graine}\n{lua}");
-    // L'hôte d'Hyprland est un autre Kinesis : le duel ne s'y mêle pas.
+    let banc = Banc::with_config("1280x800", &kinesis);
+    assert_eq!(banc.state().erreur, None, "graine {graine}\n{lua}");
+    // Hyprland's host is another Kinesis: the duel does not mingle in it.
     let hote = Banc::new();
-    let oracle = Oracle::lancer(
+    let oracle = Oracle::launch(
         &hote.dossier.join("wayland-1"),
         &hote.dossier.join("oracle"),
         &lua,
@@ -242,41 +243,43 @@ fn duel(graine: u64) {
             .iter()
             .filter(|n| !ouvertes.contains_key(**n))
             .collect();
-        if !absentes.is_empty() && (ouvertes.len() < 2 || hasard.sous(2) == 0) {
-            let nom = hasard.parmi(&absentes);
-            let (l, h) = hasard.parmi(&[(400, 300), (640, 480), (300, 700)]);
-            // Hyprland élargit une fenêtre à taille fixe autour de sa place : son
-            // coin n'est alors plus là où `move` le voulait.
-            let taille = match hasard.sous(6) {
+        if !absentes.is_empty() && (ouvertes.len() < 2 || hasard.under(2) == 0) {
+            let nom = hasard.among(&absentes);
+            let (l, h) = hasard.among(&[(400, 300), (640, 480), (300, 700)]);
+            // Hyprland widens a fixed-size window around its place: its
+            // corner is then no longer where `move` wanted it.
+            let taille = match hasard.under(6) {
                 0 if !lua.contains("move") => Taille::Bornee(l, h),
                 1 if !lua.contains("move") => Taille::Plafonnee(l, h),
                 _ => Taille::Suivie(l, h),
             };
             journal.push(format!("ouvrir {nom} {taille:?}"));
-            let ouvrir = |socket: &std::path::Path| Fenetre::ouvrir(socket, nom, taille).unwrap();
+            let ouvrir = |socket: &std::path::Path| Fenetre::open(socket, nom, taille).unwrap();
             let chez_nous = ouvrir(&banc.dossier.join("wayland-1"));
             ouvertes.insert(nom, [chez_nous, ouvrir(&oracle.socket())]);
         } else {
-            let mut geste = hasard.sous(GESTES.len() as u64) as usize;
-            // Hyprland échange aussi une tuile et une flottante, qui changent
-            // alors d'état ; Kinesis reste entre pareilles.
+            let mut geste = hasard.under(GESTES.len() as u64) as usize;
+            // Hyprland also swaps a tile and a floating one, which then
+            // change state; Kinesis stays among the alike.
             if GESTES[geste].contains("swap")
-                && chez_kinesis(&banc)
+                && at_kinesis(&banc)
                     .fenetres
                     .values()
                     .any(|f| f.flotte || f.plein != 0)
             {
                 geste = 0;
             }
-            // Hyprland ne refait la place d'une maximisée qu'au geste suivant.
+            // Hyprland only redoes the place of a maximized one at the next
+            // gesture.
             if GESTES[geste].contains("tag") || GESTES[geste].contains("set_prop") {
-                let vus = chez_kinesis(&banc).fenetres;
+                let vus = at_kinesis(&banc).fenetres;
                 if vus.values().any(|f| f.plein != 0) {
                     geste = 0;
                 }
             }
-            // Une épinglée est de tous les écrans de Kinesis ; chez Hyprland,
-            // elle reste de celui de sa règle, et `cycle_next` l'y laisse.
+            // A pinned one belongs to every screen of Kinesis; at Hyprland's,
+            // it stays on the one of its rule, and `cycle_next` leaves it
+            // there.
             if GESTES[geste].contains("cycle")
                 && lua.contains("pin = true")
                 && lua.contains("workspace = \"2")
@@ -284,21 +287,22 @@ fn duel(graine: u64) {
                 geste = 0;
             }
             journal.push(GESTES[geste].into());
-            // F1 porte le numéro 59, et les suivantes le suivent jusqu'à F10.
-            banc.touches(&[59 + geste as u32]);
+            // F1 carries number 59, and the following ones follow it up to
+            // F10.
+            banc.press_keys(&[59 + geste as u32]);
             oracle
-                .demander(&format!("eval hl.dispatch({})", GESTES[geste]))
+                .request(&format!("eval hl.dispatch({})", GESTES[geste]))
                 .unwrap();
         }
         let limite = Instant::now() + Duration::from_secs(3);
         loop {
-            let (nous, eux) = (chez_kinesis(&banc), chez_hyprland(&oracle));
-            if nous == eux && nous.fenetres.len() == ouvertes.len() && !banc.etat().en_mouvement {
+            let (nous, eux) = (at_kinesis(&banc), at_hyprland(&oracle));
+            if nous == eux && nous.fenetres.len() == ouvertes.len() && !banc.state().en_mouvement {
                 break;
             }
-            // Un écran où tout s'est ouvert en silence : Hyprland y active la
-            // fenêtre d'en haut à gauche, Kinesis la première ouverte. Et parmi
-            // plusieurs épinglées, son choix n'a pas de règle claire.
+            // A screen where everything opened silently: Hyprland activates
+            // the window at the top left, Kinesis the first opened. And
+            // among several pinned ones, its choice has no clear rule.
             let ambigu = lua.contains("silent") || lua.contains("pin = true");
             let vise = journal.last().is_some_and(|geste| geste.contains("focus"));
             if Instant::now() > limite && vise && ambigu && nous.fenetres == eux.fenetres {
@@ -315,37 +319,37 @@ fn duel(graine: u64) {
 }
 
 #[test]
-fn les_regles_font_comme_chez_hyprland() {
-    if !Oracle::disponible() {
+fn the_rules_match_hyprland() {
+    if !Oracle::available() {
         return;
     }
-    tirages(4, duel);
+    draws(4, duel);
 }
 
-/// Ce que répond la configuration vivante à F12, dans un fichier.
-fn demander(banc: &Banc) -> String {
+/// What the live configuration answers at F12, into a file.
+fn ask_live_config(banc: &Banc) -> String {
     let fichier = banc.dossier.join("reponse");
     let _ = std::fs::remove_file(&fichier);
-    banc.touches(&[88]);
-    attendre("la réponse", || fichier.exists());
+    banc.press_keys(&[88]);
+    wait_for("la réponse", || fichier.exists());
     std::fs::read_to_string(&fichier).unwrap()
 }
 
-/// Un client dans son propre programme, que lancent les essais ci-dessous.
+/// A client in its own program, that the tests below launch.
 #[test]
 #[ignore = "lancé par Kinesis, pas à la main"]
-fn client_lance() {
+fn launched_client() {
     let dossier = std::env::var("XDG_RUNTIME_DIR").unwrap();
     let socket = std::path::Path::new(&dossier).join(std::env::var("WAYLAND_DISPLAY").unwrap());
-    let _fenetre = Fenetre::ouvrir(&socket, "lancee", Taille::Suivie(400, 300)).unwrap();
+    let _fenetre = Fenetre::open(&socket, "lancee", Taille::Suivie(400, 300)).unwrap();
     std::thread::sleep(Duration::from_secs(20));
 }
 
 #[test]
-fn les_regles_d_un_lancement_ne_vont_qu_a_ses_fenetres() {
+fn the_rules_of_a_launch_only_go_to_its_windows() {
     let programme = std::env::current_exe().unwrap();
-    let commande = format!("{} --ignored regles::client_lance", programme.display());
-    let banc = Banc::avec(
+    let commande = format!("{} --ignored regles::launched_client", programme.display());
+    let banc = Banc::with_config(
         "1280x800",
         &format!(
             r#"
@@ -354,20 +358,20 @@ fn les_regles_d_un_lancement_ne_vont_qu_a_ses_fenetres() {
             "#
         ),
     );
-    let _tuile = banc.tuile("a");
-    banc.touches(&[59]);
-    let ouverte = |nom: &str| banc.etat().fenetres.iter().any(|f| f.application == nom);
-    attendre("le programme s'affiche", || ouverte("lancee"));
-    attendre("à sa place", || banc.place("lancee") == [10, 20, 500, 260]);
+    let _tuile = banc.tile("a");
+    banc.press_keys(&[59]);
+    let ouverte = |nom: &str| banc.state().fenetres.iter().any(|f| f.application == nom);
+    wait_for("le programme s'affiche", || ouverte("lancee"));
+    wait_for("à sa place", || banc.place("lancee") == [10, 20, 500, 260]);
     assert!(banc.place("a")[2] > 1000);
-    banc.touches(&[60]);
-    attendre("le programme est arrêté", || !ouverte("lancee"));
+    banc.press_keys(&[60]);
+    wait_for("le programme est arrêté", || !ouverte("lancee"));
     assert!(ouverte("a"));
 }
 
 #[test]
-fn une_regle_change_l_aspect_et_s_eteint() {
-    let banc = Banc::avec(
+fn a_rule_changes_the_look_and_switches_off() {
+    let banc = Banc::with_config(
         "1280x800",
         r##"
         hl.config({ general = { border_size = 4, gaps_out = 20 } })
@@ -378,15 +382,15 @@ fn une_regle_change_l_aspect_et_s_eteint() {
         hl.bind("F1", function() r:set_enabled(not r:is_enabled()) end)
         "##,
     );
-    let _a = banc.tuile("a");
-    // Dans la bordure, puis dans la fenêtre.
+    let _a = banc.tile("a");
+    // In the border, then in the window.
     let points = || {
         let image = banc.capture();
         (image.pixel(21, 400), image.pixel(200, 400))
     };
     let (bord, dedans) = points();
     assert_eq!(bord, [255, 0, 0]);
-    let _b = banc.tuile("b");
+    let _b = banc.tile("b");
     let (bord, pale) = points();
     assert_eq!(bord[0], 0);
     let moitie = |c: u8| (120..=135).contains(&c);
@@ -394,15 +398,15 @@ fn une_regle_change_l_aspect_et_s_eteint() {
     for (pale, dedans) in pale.iter().zip(dedans) {
         assert!(pale.abs_diff(dedans / 2) <= 2, "{pale} pour {dedans}");
     }
-    banc.touches(&[59]);
+    banc.press_keys(&[59]);
     let (bord, plein) = points();
     assert_eq!(plein, dedans);
     assert_ne!(bord, [0, 128, 0]);
 }
 
 #[test]
-fn les_ecrans_permanents_et_ce_qu_ils_lancent() {
-    let banc = Banc::avec(
+fn the_persistent_screens_and_what_they_launch() {
+    let banc = Banc::with_config(
         "1280x800",
         r#"
         hl.workspace_rule({ workspace = 5, persistent = true })
@@ -417,46 +421,46 @@ fn les_ecrans_permanents_et_ce_qu_ils_lancent() {
         end)
         "#,
     );
-    assert_eq!(demander(&banc), "1 5");
+    assert_eq!(ask_live_config(&banc), "1 5");
     let cree = banc.dossier.join("cree");
     assert!(!cree.exists());
-    banc.touches(&[59]);
-    attendre("la commande de l'écran 3", || cree.exists());
-    banc.touches(&[60]);
-    banc.touches(&[59]);
-    // Quitté vide, l'écran 1 n'est plus compté, comme chez Hyprland.
-    assert_eq!(demander(&banc), "3 5");
+    banc.press_keys(&[59]);
+    wait_for("la commande de l'écran 3", || cree.exists());
+    banc.press_keys(&[60]);
+    banc.press_keys(&[59]);
+    // Left empty, screen 1 is no longer counted, as at Hyprland's.
+    assert_eq!(ask_live_config(&banc), "3 5");
     assert_eq!(std::fs::read_to_string(&cree).unwrap(), "x\n");
 }
 
 #[test]
-fn un_client_qui_veut_tout_l_ecran_peut_etre_ignore() {
-    let banc = Banc::avec(
+fn a_client_that_wants_the_whole_screen_can_be_ignored() {
+    let banc = Banc::with_config(
         "1280x800",
         r#"hl.window_rule({ match = { class = "sage" }, suppress_event = "fullscreen maximize" })"#,
     );
     let socket = banc.dossier.join("wayland-1");
     let etat = |nom: &str| {
-        let fenetres = banc.etat().fenetres;
+        let fenetres = banc.state().fenetres;
         fenetres
             .iter()
             .find(|f| f.application == nom)
             .map(|f| f.etat)
     };
-    let _sage = Fenetre::ouvrir(&socket, "sage", Taille::Couvrante(400, 300)).unwrap();
-    attendre("elle est rangée", || {
+    let _sage = Fenetre::open(&socket, "sage", Taille::Couvrante(400, 300)).unwrap();
+    wait_for("elle est rangée", || {
         etat("sage") == Some(EtatFenetre::Rangee)
     });
-    let _libre = Fenetre::ouvrir(&socket, "libre", Taille::Couvrante(400, 300)).unwrap();
-    attendre("elle couvre", || {
+    let _libre = Fenetre::open(&socket, "libre", Taille::Couvrante(400, 300)).unwrap();
+    wait_for("elle couvre", || {
         etat("libre") == Some(EtatFenetre::PleinEcran)
     });
     assert_eq!(banc.place("libre"), [0, 0, VUE.0, VUE.1]);
 }
 
 #[test]
-fn une_fenetre_dit_ses_etiquettes_et_se_garde_de_fermer() {
-    let banc = Banc::avec(
+fn a_window_tells_its_tags_and_keeps_itself_from_closing() {
+    let banc = Banc::with_config(
         "1280x800",
         r#"
         hl.window_rule({ match = { class = "a" }, tag = "+regle", no_close_for = 1500 })
@@ -472,14 +476,14 @@ fn une_fenetre_dit_ses_etiquettes_et_se_garde_de_fermer() {
         end)
         "#,
     );
-    let _a = banc.tuile("a");
+    let _a = banc.tile("a");
     let ouverte = Instant::now();
-    banc.touches(&[60]);
-    assert_eq!(demander(&banc), "regle a 0 0");
-    banc.touches(&[59]);
-    banc.touches(&[61]);
-    assert_eq!(demander(&banc), "geste regle a 0 2");
+    banc.press_keys(&[60]);
+    assert_eq!(ask_live_config(&banc), "regle a 0 0");
+    banc.press_keys(&[59]);
+    banc.press_keys(&[61]);
+    assert_eq!(ask_live_config(&banc), "geste regle a 0 2");
     std::thread::sleep(Duration::from_millis(1600).saturating_sub(ouverte.elapsed()));
-    banc.touches(&[60]);
-    attendre("elle se ferme enfin", || banc.etat().fenetres.is_empty());
+    banc.press_keys(&[60]);
+    wait_for("elle se ferme enfin", || banc.state().fenetres.is_empty());
 }
