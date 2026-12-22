@@ -13,10 +13,10 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Reprise
 
-**Le lot 2 est fini** (le 2026-12-21, par zcode) : tous ses tickets sont faits, HYP-1 compris — hyprdesk non modifié se dessine entièrement dans Kinesis (fond, coin, barre, assistant) et reçoit la souris et le clavier. Tout est committé sur `lot-2`, ce fichier, Plane et `CONTEXT.md` sont à jour, et le lot 3 n'est pas ouvert — il attend l'utilisateur.
+**Le lot 3 est ouvert** (le 2026-12-22, par zcode, sur feu vert de l'utilisateur) : branche `lot-3` partie de `lot-2`, les douze tickets sont créés dans Plane, la boucle tourne — un ticket par commit, en autonomie complète, l'utilisateur n'étant plus devant l'écran. Avant d'ouvrir : la passe d'anglais du code est terminée et committée sur `lot-2` (`857766a`, ~940 fonctions, porte verte), et `cargo deny` est installé — l'écart de BAS-1 est fermé, la porte vérifie désormais licences, failles, doublons et sources.
 
-- **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp`.
-- **Porte :** `scripts/verifier.sh`, moins d'une minute une fois compilé. Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
+- **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp` — `cargo install` aussi (il prend un dossier dans `TMPDIR`).
+- **Porte :** `scripts/verifier.sh` — fmt, clippy `-D warnings`, tous les essais, purity, et `cargo deny` (advisories, bans, licenses, sources). Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
 - **Sources d'Hyprland 0.57.2 :** tout le dépôt est cloné en shallow dans `$TMPDIR/hyprland-git` (commit de la 0.57.2) ; les extraits lus par Claude sont dans `$TMPDIR/ipc-src/`.
 
 ## Limites
@@ -29,7 +29,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Ce qui attend l'utilisateur
 
-- **Lot 3 :** tout y passe — session DRM quotidienne, plusieurs écrans, XWayland, capture. Il attend ton feu vert.
+- **AFF-1, verdict final :** `Ctrl + Alt + F3`, se connecter, `cargo xtask session` sur la vraie carte NVIDIA. Tout le reste d'AFF-1 se vérifie dans la machine virtuelle sans toi.
 - **HYP-1, au-delà de la démonstration :** hyprdesk démarre et dessine sa barre dans Kinesis, mais son plein usage (lanceur, notifications, réglages) suppose les portails et le bus de session du lot 3 (PRO-2, SEC-1) ; dans le banc, ce qui lui manque se dégrade dans son journal.
 - **P1 (MLG-751) :** Ctrl + Alt + F3, se connecter, `cargo xtask session`. L'essai s'arrête seul après 30 secondes ; le journal est dans `target/session.log`.
 - **P5 (MLG-755) :** des mesures sur la vraie session, dont la mise en veille.
@@ -39,6 +39,25 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **`luna-core`, quatre expressions mal traduites (MLG-772) :** à signaler en amont, corrigées dans `crates/luna-core`. Voir le journal.
 - **`Hyprland --verify-config` (MLG-772) :** la version 0.57.2 s'arrête sur une erreur de segmentation pour toute configuration Lua, même vide. À signaler en amont.
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
+
+## File du lot 3
+
+Branche `lot-3`, partie de `lot-2`. Démonstration : une journée de travail complète dans Kinesis. Les dépendances à Hyprland restantes s'éteignent ce lot (`docs/DEPENDANCES-HYPRLAND.md`) : le binaire `hyprctl` fourni par Kinesis, les portails sans `xdg-desktop-portal-hyprland`. L'ordre de la boucle suit la file, du moins dépendant au plus.
+
+| Ticket | Attendu | État |
+|---|---|---|
+| OBS-1 | diagnostic en une commande (`kinesis doctor`) | à faire |
+| AFF-2 | moniteurs multiples, échelle fractionnaire, rotation, hot-plug | à faire |
+| IPC-4 | binaire `hyprctl` compatible — hyprdesk tourne sans celui d'Hyprland | à faire |
+| ENT-1 | entrées : evdev, dispositions, pavé tactile, gestes (dépend d'AFF-1) | à faire |
+| SEC-1 | verrouillage sûr : plantage = écran masqué | à faire |
+| PRO-2 | capture (`screencopy`, `image-copy-capture`) et portails wlr/gtk | à faire |
+| ENT-2 | saisie de texte (`text-input`, `input-method`, fcitx5) | à faire |
+| SÛR-1 | secours : surveillance, trace, retour Hyprland (dépend d'AFF-1) | à faire |
+| AFF-1 | session DRM : veille, consoles, écran de connexion ; verdict NVIDIA réel à l'utilisateur | à faire |
+| AFF-3 | `drm-syncobj`, sans scintillement (dépend d'AFF-1) | à faire |
+| AFF-4 | affichage direct du plein écran (dépend d'AFF-1) | à faire |
+| X11-1 | XWayland : Steam, Java, presse-papiers (dépend d'AFF-1) | à faire |
 
 ## File du lot 2
 
