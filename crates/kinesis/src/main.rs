@@ -9,6 +9,7 @@ mod base;
 mod configuration;
 mod couches;
 mod curseur;
+mod doctor;
 mod ecran;
 mod entrees;
 mod etat;
@@ -46,6 +47,7 @@ use crate::surface::Surface;
 const USAGE: &str = "\
 usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE]] [--lancer PROGRAMME]...
         kinesis check [CONFIGURATION.lua]
+        kinesis doctor
         kinesis --types
         kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...";
 
@@ -64,6 +66,7 @@ fn main() -> Result<()> {
                 ou = Ou::Memoire(taille, echelle.parse()?);
             }
             "check" => return run_check(arguments.next()),
+            "doctor" => return doctor::run(),
             "--types" => {
                 print!("{}", include_str!("../../../types/kinesis.meta.lua"));
                 return Ok(());
@@ -127,14 +130,30 @@ enum Ou {
     Memoire(Size<i32, Physical>, f64),
 }
 
-/// Runs the compositor until it closes.
-fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
+/// The journal: on the error output, filtered by `RUST_LOG` (default
+/// `warn,kinesis=info`), or one JSON line per event with
+/// `KINESIS_LOG_FORMAT=json`.
+fn init_journal() {
     let filtre = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,kinesis=info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filtre)
-        .with_writer(std::io::stderr)
-        .init();
+    let format_json = std::env::var_os("KINESIS_LOG_FORMAT").is_some_and(|valeur| valeur == "json");
+    if format_json {
+        tracing_subscriber::fmt()
+            .with_env_filter(filtre)
+            .with_writer(std::io::stderr)
+            .json()
+            .init();
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(filtre)
+            .with_writer(std::io::stderr)
+            .init();
+    }
+}
+
+/// Runs the compositor until it closes.
+fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
+    init_journal();
 
     let mut boucle: EventLoop<etat::Kinesis> = EventLoop::try_new()?;
     let affichage: Display<etat::Kinesis> = Display::new()?;

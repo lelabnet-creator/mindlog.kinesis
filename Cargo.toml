@@ -47,7 +47,8 @@ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstab
 # Les protocoles wlr et le clavier virtuel : servis à la main ou par leurs clients.
 wayland-protocols-wlr = { version = "0.3", features = ["client", "server"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# `json` : `KINESIS_LOG_FORMAT=json`, le journal des rapports de bug.
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Smithay suit `master`, figé sur un commit : la version publiée 0.7.1 n'a ni
 # image-copy-capture ni virtual-pointer. Ce commit sera remplacé par notre

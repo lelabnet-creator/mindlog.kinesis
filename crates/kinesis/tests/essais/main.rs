@@ -5,6 +5,7 @@ mod applications;
 mod banc;
 mod configuration;
 mod dialogues;
+mod doctor;
 mod espace;
 mod evenements;
 mod hyprctl;
