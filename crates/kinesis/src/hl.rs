@@ -83,6 +83,30 @@ pub enum Action {
     Centrer,
     /// A message to the tiling.
     Ranger(String),
+    /// Opens a group around the designated one, or closes its own.
+    Grouper,
+    /// Shows the next or the previous tab of its group.
+    OngletGroupe(bool),
+    /// Shows the tab at this rank, counted from 1; none, the last one.
+    RangGroupe(usize),
+    /// Swaps the visible tab with the next or the previous one.
+    OrdreGroupe(bool),
+    /// Locks its group, or all of them: none takes a window in.
+    VerrouillerGroupe {
+        tous: bool,
+        voulu: Bascule,
+    },
+    /// Denies its group: no window moves into it.
+    RefuserGroupe,
+    /// Moves it into the group on this side; asked, creates one there.
+    DansGroupe {
+        sens: Sens,
+        creer: bool,
+    },
+    /// Takes it out of its group, on this side if one is given.
+    HorsGroupe(Option<Sens>),
+    /// Shows or hides this named special workspace of the active screen.
+    Special(String),
     /// A command line, for `sh`, and what applies to its windows.
     Lancer(String, Vec<(String, Effet)>),
     /// The sub-mode of shortcuts; empty, we leave it.
@@ -137,6 +161,8 @@ pub enum Lieu {
     /// The first one without a window.
     Vide,
     Nomme(String),
+    /// The special workspace of this name: `magic` for `special:magic`.
+    Special(String),
 }
 
 pub fn fault<T>(message: impl Into<String>) -> Lu<T> {
@@ -158,6 +184,21 @@ fn is_true(table: &Valeur, nom: &str) -> Option<bool> {
     match table.field(nom)? {
         Valeur::Logique(logique) => Some(*logique),
         _ => None,
+    }
+}
+
+/// A direction from a field that may hold the direction or be true: the
+/// `out_of_group = true` form.
+fn direction_value(valeur: &Valeur) -> Option<Sens> {
+    match valeur {
+        Valeur::Logique(true) => None,
+        _ => valeur.as_text().and_then(|texte| match texte {
+            "left" | "l" => Some(Sens::Gauche),
+            "right" | "r" => Some(Sens::Droite),
+            "up" | "u" | "t" => Some(Sens::Haut),
+            "down" | "d" | "b" => Some(Sens::Bas),
+            _ => None,
+        }),
     }
 }
 
@@ -239,8 +280,11 @@ impl Lieu {
             Valeur::Texte(texte) => texte.clone(),
             _ => return fault("workspace : un numéro ou un nom est attendu"),
         };
-        if texte.starts_with("special") {
-            return Err(Refus::PlusTard("FEN-3"));
+        if let Some(nom) = texte
+            .strip_prefix("special:")
+            .or_else(|| (texte == "special").then_some("special"))
+        {
+            return Ok(Self::Special(nom.to_owned()));
         }
         let ecart = |texte: &str| {
             let signe = texte.starts_with(['+', '-']);
@@ -304,7 +348,15 @@ impl Action {
             | Self::Flotter(_)
             | Self::Couvrir(..)
             | Self::Epingler(_)
-            | Self::Centrer => match Cible::parse(premier)? {
+            | Self::Centrer
+            | Self::Grouper
+            | Self::OngletGroupe(_)
+            | Self::RangGroupe(_)
+            | Self::OrdreGroupe(_)
+            | Self::VerrouillerGroupe { .. }
+            | Self::RefuserGroupe
+            | Self::DansGroupe { .. }
+            | Self::HorsGroupe(_) => match Cible::parse(premier)? {
                 Cible::Active => action,
                 cible => Self::Sur(cible, Box::new(action)),
             },
@@ -387,11 +439,15 @@ impl Action {
                     Self::Placer { x, y, relatif }
                 } else if premier.field("monitor").is_some() {
                     return Err(Refus::PlusTard("AFF-2"));
-                } else if ["into_group", "out_of_group", "into_or_create_group"]
-                    .iter()
-                    .any(|n| premier.field(n).is_some())
+                } else if let Some(sens) = premier.field("into_group").and_then(direction_value) {
+                    Self::DansGroupe { sens, creer: false }
+                } else if let Some(sens) = premier
+                    .field("into_or_create_group")
+                    .and_then(direction_value)
                 {
-                    return Err(Refus::PlusTard("FEN-3"));
+                    Self::DansGroupe { sens, creer: true }
+                } else if let Some(hors) = premier.field("out_of_group") {
+                    Self::HorsGroupe(direction_value(hors))
                 } else {
                     return fault(
                         "un de ces champs est attendu : direction, x et y, workspace, monitor, \
@@ -461,6 +517,27 @@ impl Action {
                 };
                 Self::EtatPlein(montre as u8, dit as u8, bascule)
             }
+            "group.toggle" => Self::Grouper,
+            "group.next" => Self::OngletGroupe(true),
+            "group.prev" => Self::OngletGroupe(false),
+            "group.active" => match number(premier.field("index")) {
+                Some(index) if index.is_sign_negative() => Self::RangGroupe(0),
+                Some(index) if index.fract() == 0.0 && index <= 1e9 => {
+                    Self::RangGroupe(index as usize)
+                }
+                _ => return fault("index : un numéro de tab est attendu"),
+            },
+            "group.move_window" => Self::OrdreGroupe(is_true(premier, "forward") != Some(false)),
+            "group.lock" | "group.lock_active" => Self::VerrouillerGroupe {
+                tous: is_true(premier, "all") == Some(true) || nom == "group.lock_active",
+                voulu: toggle(premier),
+            },
+            "window.deny_from_group" => Self::RefuserGroupe,
+            "workspace.toggle_special" => Self::Special(match premier {
+                Valeur::Texte(nom) => nom.clone(),
+                Valeur::Rien => String::new(),
+                _ => return fault("un nom de special est attendu"),
+            }),
             "window.bring_to_top" => Self::Lever,
             "window.fullscreen" => Self::Couvrir(fullscreen(premier)?, toggle(premier)),
             "window.float" => Self::Flotter(toggle(premier)),
@@ -495,11 +572,9 @@ fn ticket_for(nom: &str, tickets: &[(&str, &'static str)]) -> &'static str {
 }
 
 const ACTIONS: &[(&str, &str)] = &[
-    ("group", "FEN-3"),
-    ("workspace.toggle_special", "FEN-3"),
+    ("group", "PAR-1"),
     ("workspace.swap_monitors", "AFF-2"),
     ("workspace.move", "AFF-2"),
-    ("window.deny_from_group", "FEN-3"),
     ("window", "PAR-1"),
     ("cursor", "ENT-1"),
     ("dpms", "AFF-1"),
@@ -722,7 +797,7 @@ const CLES: &[(&str, &str)] = &[
     ("gestures.", "ENT-1"),
     ("cursor.", "ENT-1"),
     ("binds.", "ENT-1"),
-    ("group.", "FEN-3"),
+    ("group.", "PAR-1"),
     ("scrolling.", "RAN-2"),
     ("xwayland.", "X11-1"),
 ];
@@ -1005,7 +1080,8 @@ mod tests {
             ("e+1", Ok(Lieu::Occupe(1))),
             ("previous", Ok(Lieu::Precedent)),
             ("empty", Ok(Lieu::Vide)),
-            ("special:magic", Err(Refus::PlusTard("FEN-3"))),
+            ("special:magic", Ok(Lieu::Special("magic".into()))),
+            ("special", Ok(Lieu::Special("special".into()))),
             ("name:web", Ok(Lieu::Nomme("web".into()))),
             ("web", Ok(Lieu::Nomme("web".into()))),
         ] {

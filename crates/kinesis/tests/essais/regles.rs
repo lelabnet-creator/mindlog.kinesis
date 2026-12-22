@@ -428,8 +428,10 @@ fn the_persistent_screens_and_what_they_launch() {
     wait_for("la commande de l'écran 3", || cree.exists());
     banc.press_keys(&[60]);
     banc.press_keys(&[59]);
-    // Left empty, screen 1 is no longer counted, as at Hyprland's.
-    assert_eq!(ask_live_config(&banc), "3 5");
+    // Left empty, screen 1 is no longer counted, as at Hyprland's; and the
+    // list follows the order of birth, not the numbers: Hyprland keeps its
+    // workspaces in the vector they were born in, 5 before 3.
+    assert_eq!(ask_live_config(&banc), "5 3");
     assert_eq!(std::fs::read_to_string(&cree).unwrap(), "x\n");
 }
 

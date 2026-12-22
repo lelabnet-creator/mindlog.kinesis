@@ -113,13 +113,39 @@ fn wait_until_quiet(lui: &Sujet, nous: &Sujet, banc: &Banc) -> (Vec<String>, Vec
     }
 }
 
-/// The sequences, told with the same window names, must be equal.
+/// The sequences, told with the same window names, must be equal. The
+/// monitors do not carry the same name in the two compositors: told the
+/// same way, like the addresses.
 fn compare(quand: &str, siennes: Vec<String>, notres: Vec<String>) {
     let mut pour_lui = Adresses::default();
     let mut pour_nous = Adresses::default();
-    let siennes: Vec<_> = siennes.iter().map(|ligne| pour_lui.event(ligne)).collect();
-    let notres: Vec<_> = notres.iter().map(|ligne| pour_nous.event(ligne)).collect();
+    let siennes: Vec<_> = siennes
+        .iter()
+        .map(|ligne| pour_lui.event(&normalize(ligne, "WAYLAND-1")))
+        .collect();
+    let notres: Vec<_> = notres
+        .iter()
+        .map(|ligne| pour_nous.event(&normalize(ligne, "KINESIS-0")))
+        .collect();
     assert_eq!(siennes, notres, "{quand} : les suites diffèrent");
+}
+
+/// The name of a monitor becomes the same word on both sides: the events
+/// tell it, and the two compositors do not call theirs the same. Kinesis
+/// nested in the bench answers to the output the bench lent it; Hyprland
+/// named its own WAYLAND-1.
+fn normalize(ligne: &str, moniteur: &str) -> String {
+    ligne
+        .split(',')
+        .map(|valeur| {
+            if valeur == moniteur || valeur.starts_with("KINESIS-") {
+                "MONITEUR"
+            } else {
+                valeur
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 #[test]
@@ -128,6 +154,21 @@ fn same_sequences_as_the_oracle() {
         eprintln!("Hyprland ou bwrap absent : événements non comparés");
         return;
     }
+    // One pair of compositors per scenario: the addresses of a closed
+    // window may serve again at Hyprland's, and would color the next one.
+    for nom in ["evenements", "tuiles", "espaces", "groupes"] {
+        duel(nom);
+    }
+}
+
+/// Plays this scenario in both compositors at once, and compares what they
+/// said after each gesture.
+fn duel(nom: &str) {
+    let texte = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../essais/scenarios/{nom}.txt")),
+    )
+    .unwrap();
+    let scenario = Scenario::parse(&texte).unwrap();
     let hote = Banc::new();
     let mut oracle = Oracle::launch(
         &hote.dossier.join("wayland-1"),
@@ -146,82 +187,72 @@ fn same_sequences_as_the_oracle() {
     oracle.drain_events();
     ecoute_nous.drain();
 
-    // The dedicated scenario, then the tiles of lot 1: everything both
-    // know how to do. The special screens wait for FEN-3: "espaces" does
-    // not enter there.
-    for nom in ["evenements", "tuiles"] {
-        let texte = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../essais/scenarios/{nom}.txt")),
-        )
-        .unwrap();
-        let scenario = Scenario::parse(&texte).unwrap();
-        let mut siennes = Vec::new();
-        let mut notres_fenetres = Vec::new();
-        for (ligne, action) in &scenario.actions {
-            match action {
-                Action::Ouvrir(nom) | Action::OuvrirFixe(nom) => {
-                    let sienne =
-                        Fenetre::open(&oracle.socket(), nom, Taille::Suivie(400, 300)).unwrap();
-                    let notre = Fenetre::open(
-                        &banc.dossier.join("wayland-1"),
-                        nom,
-                        Taille::Suivie(400, 300),
-                    )
-                    .unwrap();
-                    siennes.push((nom.clone(), sienne));
-                    notres_fenetres.push((nom.clone(), notre));
-                    wait_for("la fenêtre est là", || {
-                        oracle
-                            .request("clients")
-                            .unwrap()
-                            .matches("Window ")
-                            .count()
-                            == siennes.len()
-                    });
-                    wait_for("la fenêtre est là", || {
-                        nous.request("clients").matches("Window ").count() == siennes.len()
-                    });
-                }
-                Action::Fermer(nom) => {
-                    let rang = siennes.iter().position(|(autre, _)| autre == nom).unwrap();
-                    drop(siennes.remove(rang).1);
-                    let rang = notres_fenetres
-                        .iter()
-                        .position(|(autre, _)| autre == nom)
-                        .unwrap();
-                    drop(notres_fenetres.remove(rang).1);
-                    wait_for("la fenêtre est partie", || {
-                        oracle
-                            .request("clients")
-                            .unwrap()
-                            .matches("Window ")
-                            .count()
-                            == siennes.len()
-                    });
-                    wait_for("la fenêtre est partie", || {
-                        nous.request("clients").matches("Window ").count() == siennes.len()
-                    });
-                }
-                Action::Faire(commande) => {
-                    assert_eq!(
-                        oracle.request(&format!("dispatch {commande}")).unwrap(),
-                        "ok",
-                        "{commande}"
-                    );
-                    assert_eq!(
-                        nous.request(&format!("dispatch {commande}")),
-                        "ok",
-                        "{commande}"
-                    );
-                }
-                Action::Regler(lua) => {
-                    oracle.request(&format!("eval {lua}")).unwrap();
-                    nous.request(&format!("eval {lua}"));
-                }
+    let mut siennes = Vec::new();
+    let mut notres_fenetres = Vec::new();
+    for (ligne, action) in &scenario.actions {
+        match action {
+            Action::Ouvrir(nom) | Action::OuvrirFixe(nom) => {
+                let sienne =
+                    Fenetre::open(&oracle.socket(), nom, Taille::Suivie(400, 300)).unwrap();
+                let notre = Fenetre::open(
+                    &banc.dossier.join("wayland-1"),
+                    nom,
+                    Taille::Suivie(400, 300),
+                )
+                .unwrap();
+                siennes.push((nom.clone(), sienne));
+                notres_fenetres.push((nom.clone(), notre));
+                wait_for("la fenêtre est là", || {
+                    oracle
+                        .request("clients")
+                        .unwrap()
+                        .matches("Window ")
+                        .count()
+                        == siennes.len()
+                });
+                wait_for("la fenêtre est là", || {
+                    nous.request("clients").matches("Window ").count() == siennes.len()
+                });
             }
-            let (siennes_dites, notres_dites) = wait_until_quiet(&ecoute_lui, &ecoute_nous, &banc);
-            compare(ligne, siennes_dites, notres_dites);
+            Action::Fermer(nom) => {
+                let rang = siennes.iter().position(|(autre, _)| autre == nom).unwrap();
+                drop(siennes.remove(rang).1);
+                let rang = notres_fenetres
+                    .iter()
+                    .position(|(autre, _)| autre == nom)
+                    .unwrap();
+                drop(notres_fenetres.remove(rang).1);
+                wait_for("la fenêtre est partie", || {
+                    oracle
+                        .request("clients")
+                        .unwrap()
+                        .matches("Window ")
+                        .count()
+                        == siennes.len()
+                });
+                wait_for("la fenêtre est partie", || {
+                    nous.request("clients").matches("Window ").count() == siennes.len()
+                });
+            }
+            Action::Faire(commande) => {
+                assert_eq!(
+                    oracle.request(&format!("dispatch {commande}")).unwrap(),
+                    "ok",
+                    "{commande}"
+                );
+                assert_eq!(
+                    nous.request(&format!("dispatch {commande}")),
+                    "ok",
+                    "{commande}"
+                );
+            }
+            Action::Regler(lua) => {
+                oracle.request(&format!("eval {lua}")).unwrap();
+                nous.request(&format!("eval {lua}"));
+            }
         }
+        let (siennes_dites, notres_dites) = wait_until_quiet(&ecoute_lui, &ecoute_nous, &banc);
+        compare(ligne, siennes_dites, notres_dites);
     }
     assert!(oracle.is_alive());
 }

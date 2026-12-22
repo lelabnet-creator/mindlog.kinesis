@@ -262,6 +262,15 @@ impl Maitre {
         self.redistribute(zone, regles);
     }
 
+    /// Changes which window stands on this place, without moving anything.
+    pub(super) fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        for place in &mut self.places {
+            if place.fenetre == ancienne {
+                place.fenetre = nouvelle;
+            }
+        }
+    }
+
     pub(super) fn close(&mut self, fenetre: Fenetre, zone: &Zone, regles: &ReglesMaitre) {
         let Some(rang) = self.rank_of(fenetre) else {
             return;

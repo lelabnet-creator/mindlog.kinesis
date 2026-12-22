@@ -192,7 +192,7 @@ impl Duel {
                 self.prochain += 1;
                 let nom = format!("f{}", self.prochain);
                 let fenetre = Fenetre(self.prochain);
-                self.ecran.open(fenetre, souris, &regles);
+                self.ecran.open(fenetre, souris, &regles, true);
                 self.noms.insert(nom.clone(), fenetre);
                 if self.etats {
                     Action::OuvrirFixe(nom)

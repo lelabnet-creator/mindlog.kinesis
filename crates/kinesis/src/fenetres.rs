@@ -32,8 +32,12 @@ use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
 pub struct Place {
     pub boite: Rectangle<i32, Logical>,
     pub etat: Etat,
-    /// Under a full screen: neither drawn, nor clickable.
+    /// Under a full screen, or behind the visible tab of its group: neither
+    /// drawn, nor clickable, and told not visible.
     pub cachee: bool,
+    /// Behind a special workspace that covers its screen: drawn nothing, but
+    /// the client is still told visible.
+    pub masquee: bool,
     /// Held to the view, and not to the plane.
     pub epinglee: bool,
 }
@@ -463,6 +467,7 @@ impl Kinesis {
             dit: etat.map_or(0, |etat| suivie.reported(etat)),
             etiquettes: suivie.etiquettes.clone(),
             ecran: self.screen_view(ecran),
+            groupee: !self.monde.group_of_anywhere(suivie.numero).is_empty(),
         };
         self.configuration.regles.judge(&profil, &suivie.propres)
     }
@@ -722,9 +727,13 @@ impl Kinesis {
         let reglage = self.upcoming_rules(ecran, flotte);
         let sien = (reglage != *self.monde.rules()).then_some(reglage);
         self.monde.customize(ecran, sien);
+        let barree = jugement
+            .groupe
+            .iter()
+            .any(|regle| matches!(regle, regles::GroupeRegle::Refusee));
         let gestes = |monde: &mut Monde| {
             match parent {
-                _ if !flotte => monde.open(numero, souris),
+                _ if !flotte => monde.open(numero, souris, !barree),
                 Some(parent) => monde.open_dialog(numero, parent, finale),
                 None => monde.open_floating(numero, finale),
             }
@@ -773,6 +782,20 @@ impl Kinesis {
             None if flotte => Etat::Flottante,
             None => Etat::Rangee,
         };
+        if jugement.groupe.contains(&regles::GroupeRegle::Poser)
+            && !flotte
+            && self.monde.group_of_anywhere(numero).is_empty()
+        {
+            // A `group` rule: it opens as a group of its own, locked if the
+            // rule says so.
+            if self.monde.toggle_group(numero) {
+                let adresse = self.adresse_de(numero);
+                self.emit_event("togglegroup", &format!("1,{adresse}"));
+            }
+            if jugement.groupe.contains(&regles::GroupeRegle::Verrouillee) {
+                self.monde.lock_group(numero, true);
+            }
+        }
         let dits = {
             let suivie = &mut self.fenetres[rang];
             suivie.imposee = imposee;
@@ -791,13 +814,25 @@ impl Kinesis {
             }
         };
         self.recentes.push(numero);
-        if let Some((adresse, classe, titre)) = dits
-            && let Some(ecran) = self.monde.screen_of(numero)
-        {
-            let nom = self.describe_screen(ecran).address();
+        if let Some((adresse, classe, titre)) = dits {
+            let nom = match self.monde.workspace_of(numero) {
+                Some(Ok(n)) => self.describe_screen(n).address(),
+                Some(Err(nom)) => nom,
+                None => self.describe_screen(ecran).address(),
+            };
             self.emit_event("windowtitle", &adresse);
             self.emit_event("windowtitlev2", &format!("{adresse},{titre}"));
             self.emit_event("openwindow", &format!("{adresse},{nom},{classe},{titre}"));
+        }
+        if self
+            .monde
+            .groups_of(self.monde.screen_of(numero).unwrap_or(ecran))
+            .iter()
+            .any(|(_, membres, ..)| membres.contains(&numero) && membres.len() > 1)
+        {
+            // It opened into the group of the focused one: the tab shown
+            // until now leaves the keyboard, then the newcomer takes it.
+            self.dire_active_partie();
         }
         self.sync_foreign_window(numero);
         self.arrange();
@@ -1019,6 +1054,7 @@ impl Kinesis {
                 boite: to_rectangle(&boite),
                 etat: pose.etat,
                 cachee: pose.cachee,
+                masquee: pose.masquee,
                 epinglee: posee.ecran.is_none(),
             };
             let avant = suivie.place.replace(place);
@@ -1047,7 +1083,7 @@ impl Kinesis {
                 }
             };
             suivie.cadre.paint(teinte, suivie.opacite);
-            if place.cachee {
+            if place.cachee || place.masquee {
                 self.espace.unmap_elem(&suivie.fenetre);
             } else {
                 self.espace

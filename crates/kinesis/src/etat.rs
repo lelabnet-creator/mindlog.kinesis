@@ -56,7 +56,7 @@ use tracing::{info, warn};
 use crate::annonce::Annonce;
 use crate::configuration::{Configuration, Guet};
 use crate::curseur::Curseur;
-use crate::evenements::{Instantane, Public};
+use crate::evenements::{Instantane, Public, Siege};
 use crate::fenetres::Suivie;
 use crate::hl::Prise;
 use crate::hyprctl::{Echange, Maison};
@@ -161,6 +161,12 @@ pub struct Kinesis {
     pub(crate) dernier_instantane: Instantane,
     /// The moved window whose focus followed: to be told apart.
     pub(crate) refocus: Option<kinesis_core::Fenetre>,
+    /// The events that Hyprland tells at their own place, not with the diff:
+    /// a special shown, a window in or out of a group. They wait for their
+    /// place in the telling, and go in order within it.
+    pub(crate) a_dire: Vec<(Siege, String, String)>,
+    /// The groups of every screen are locked: none takes a window in.
+    pub groupes_verrouilles: bool,
     /// The requests waiting for the end of a re-read.
     pub en_attente: Vec<Echange>,
     /// The next click stops a program.
@@ -427,6 +433,8 @@ impl Kinesis {
             public: None,
             dernier_instantane: Instantane::default(),
             refocus: None,
+            a_dire: Vec::new(),
+            groupes_verrouilles: false,
             en_attente: Vec::new(),
             a_tuer: false,
             peripheriques: Vec::new(),

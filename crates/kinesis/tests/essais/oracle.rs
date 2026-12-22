@@ -63,6 +63,12 @@ fn screens() {
     verify("espaces");
 }
 
+/// The tabbed groups, told the way Hyprland plays them.
+#[test]
+fn groups() {
+    verify("groupes");
+}
+
 /// The names that `kinesis-config` accepts are those of Hyprland's `hl`.
 #[test]
 fn the_names_of_the_api() {

@@ -11,6 +11,7 @@ use smithay::reexports::wayland_server::Resource;
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
+use crate::evenements::Siege;
 use crate::fenetres::{Place, Suivie, fullscreen_level};
 use crate::hl::{Action, Bascule, Cible, Lieu};
 use crate::regles::{self, Motif, NOMMES};
@@ -94,7 +95,17 @@ impl Kinesis {
                 return Ok(());
             }
             Action::Naviguer(sens) => self.monde.navigate(*sens),
+            Action::Aller(Lieu::Special(nom)) => {
+                // The special workspace of the active screen: shown if it was
+                // not, and left alone if it was, like `changeWorkspace`.
+                if self.monde.shown_special(self.monde.active_screen()) != Some(nom.as_str()) {
+                    self.montre_special(nom, Siege::ApresFocus);
+                }
+            }
             Action::Aller(lieu) => {
+                // A change of workspace hides the special first: its own
+                // windows make room behind the one one goes to.
+                self.cache_special_dit();
                 let numero = self.screen_number(lieu);
                 self.monde.goto(numero);
             }
@@ -192,14 +203,54 @@ impl Kinesis {
                 lieu,
                 suivre,
             } => {
-                let numero = self.screen_number(lieu);
                 if let Some(fenetre) = self.target_window(cible)? {
-                    self.monde.send_to(fenetre, numero);
-                    if *suivre {
-                        self.monde.focus(fenetre);
-                        // The focus follows it: Hyprland says it again apart,
-                        // between the move and the screen change.
-                        self.refocus = Some(fenetre);
+                    match lieu {
+                        Lieu::Special(nom) => {
+                            // It opens the special it moves the window into,
+                            // unless one already looks at it.
+                            let montree = self.monde.shown_special(self.monde.active_screen())
+                                == Some(nom.as_str());
+                            self.monde.send_to_special(fenetre, nom);
+                            if *suivre {
+                                if !montree {
+                                    self.montre_special(nom, Siege::ApresFenetres);
+                                }
+                                self.monde.focus(fenetre);
+                                // The focus follows it: said apart, after the
+                                // special it opened.
+                                let adresse = self.adresse_de(fenetre);
+                                let (classe, titre) = self.noms_de(fenetre).unwrap_or_default();
+                                self.dit_apres_fenetres(
+                                    "activewindow",
+                                    &format!("{classe},{titre}"),
+                                );
+                                self.dit_apres_fenetres("activewindowv2", &adresse);
+                            }
+                        }
+                        _ => {
+                            // Leaving a shown special hides it, the way
+                            // Hyprland does when its target empties it.
+                            let montree = self.monde.special_of(fenetre).is_some_and(|special| {
+                                self.monde.shown_special(self.monde.active_screen())
+                                    == Some(special)
+                            });
+                            let numero = self.screen_number(lieu);
+                            self.monde.send_to(fenetre, numero);
+                            if montree {
+                                let moniteur = self.sortie().name();
+                                self.dit_apres_fenetres("activespecial", &format!(",{moniteur}"));
+                                self.dit_apres_fenetres(
+                                    "activespecialv2",
+                                    &format!(",,{moniteur}"),
+                                );
+                            }
+                            if *suivre {
+                                self.monde.focus(fenetre);
+                                // The focus follows it: Hyprland says it again
+                                // apart, between the move and the screen change.
+                                self.refocus = Some(fenetre);
+                            }
+                        }
                     }
                 }
             }
@@ -276,6 +327,115 @@ impl Kinesis {
                 }
             }
             Action::Centrer => self.monde.recenter(),
+            Action::Grouper => {
+                let Some(active) = self.monde.active() else {
+                    return Ok(());
+                };
+                let creee = self.monde.toggle_group(active);
+                let adresse = self.adresse_de(active);
+                self.emit_event("togglegroup", &format!("{},{}", u8::from(creee), adresse));
+            }
+            Action::OngletGroupe(avant) => {
+                let Some(active) = self.monde.active() else {
+                    return Ok(());
+                };
+                if self.monde.cycle_group(active, *avant).is_some()
+                    && self.dernier_instantane.active == Some(active)
+                {
+                    // The tab shown until now leaves the keyboard before the
+                    // next one takes it: Hyprland says both apart.
+                    self.dire_active_partie();
+                }
+            }
+            Action::RangGroupe(rang) => {
+                if let Some(active) = self.monde.active() {
+                    self.monde.set_group_active(active, *rang);
+                }
+            }
+            Action::OrdreGroupe(avant) => {
+                if let Some(active) = self.monde.active() {
+                    let eclair = self.dernier_instantane.active == Some(active);
+                    self.monde.swap_group_tab(active, *avant);
+                    // The visible tab keeps the keyboard, and Hyprland says
+                    // the focus again, changed tab or not.
+                    if eclair {
+                        let adresse = self.adresse_de(active);
+                        let (classe, titre) = self.noms_de(active).unwrap_or_default();
+                        self.emit_event("activewindow", &format!("{classe},{titre}"));
+                        self.emit_event("activewindowv2", &adresse);
+                    }
+                }
+            }
+            Action::VerrouillerGroupe { tous, voulu } => {
+                let voulu = *voulu;
+                if *tous {
+                    let verrou = match voulu {
+                        Bascule::Inverser => !self.groupes_verrouilles,
+                        Bascule::Mettre => true,
+                        Bascule::Oter => false,
+                    };
+                    self.groupes_verrouilles = verrou;
+                    self.monde.lock_all_groups(verrou);
+                    // Hyprland says it every time, changed or not.
+                    self.emit_event("lockgroups", &u8::from(verrou).to_string());
+                } else if let Some(active) = self.monde.active() {
+                    let ici = self.monde.active_screen();
+                    let actuel = self
+                        .monde
+                        .groups_of(ici)
+                        .iter()
+                        .find(|(_, membres, ..)| membres.contains(&active))
+                        .is_some_and(|(.., verrou)| *verrou);
+                    if voulu.should_change(actuel) {
+                        self.monde.lock_group(active, !actuel);
+                    }
+                }
+            }
+            Action::RefuserGroupe => {
+                if let Some(active) = self.monde.active() {
+                    self.monde.deny_group(active);
+                }
+            }
+            Action::DansGroupe { sens, creer } => {
+                let Some(active) = self.monde.active() else {
+                    return Ok(());
+                };
+                if self.monde.move_into_group(active, *sens) {
+                    self.dit_en_groupe(active, "moveintogroup");
+                } else if *creer {
+                    // No group this way: one opens around the window there,
+                    // then the active one joins it.
+                    let Some(voisine) = self.monde.neighbor_of(active, *sens) else {
+                        return Ok(());
+                    };
+                    if !self.monde.toggle_group(voisine) {
+                        return Ok(());
+                    }
+                    let adresse = self.adresse_de(voisine);
+                    self.emit_event("togglegroup", &format!("1,{adresse}"));
+                    if !self.monde.move_into_group(active, *sens) {
+                        return Ok(());
+                    }
+                    self.dit_en_groupe(active, "moveintogroup");
+                }
+            }
+            Action::HorsGroupe(sens) => {
+                let Some(active) = self.monde.active() else {
+                    return Ok(());
+                };
+                if self.monde.move_out_of_group(active, *sens) {
+                    self.dit_en_groupe(active, "moveoutofgroup");
+                }
+            }
+            Action::Special(nom) => {
+                let ici = self.monde.active_screen();
+                if self.monde.shown_special(ici) == Some(nom.as_str()) {
+                    // Open here: it closes, and the screen refocuses its own.
+                    self.cache_special_dit();
+                } else {
+                    self.montre_special(nom, Siege::ApresFocus);
+                }
+            }
             Action::Ranger(message) => {
                 if let Err(refus) = self.monde.handle_message(message) {
                     info!("{message} : {refus}");
@@ -463,6 +623,14 @@ impl Kinesis {
                         .is_none_or(|ecran| ecran.is_empty())
                 })
                 .unwrap_or(actif),
+            Lieu::Special(nom) => {
+                let montree = self.monde.shown_special(actif);
+                if montree == Some(nom.as_str()) {
+                    actif
+                } else {
+                    self.monde.active_screen()
+                }
+            }
         })
     }
 
@@ -494,6 +662,18 @@ impl Kinesis {
             });
             minuterie.jeton = jeton.ok();
         }
+    }
+
+    /// The window went into, or out of, its group: it keeps the keyboard,
+    /// and Hyprland says the group change apart, after the focus.
+    fn dit_en_groupe(&mut self, fenetre: kinesis_core::Fenetre, nom: &str) {
+        let adresse = self.adresse_de(fenetre);
+        if self.dernier_instantane.active == Some(fenetre) {
+            let (classe, titre) = self.noms_de(fenetre).unwrap_or_default();
+            self.emit_event("activewindow", &format!("{classe},{titre}"));
+            self.emit_event("activewindowv2", &adresse);
+        }
+        self.dit_apres_focus(nom, &adresse);
     }
 
     /// A timer comes to its end. Returns the time until the next time.

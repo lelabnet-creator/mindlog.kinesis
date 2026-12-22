@@ -12,6 +12,7 @@ use crate::fenetres::{Suivie, fullscreen_level};
 use crate::hl::{Cible, Lieu};
 use crate::regles::{Motif, NOMMES};
 use crate::sortie::Sortie;
+use kinesis_core::Venue;
 
 /// A shown window.
 pub struct FicheFenetre {
@@ -37,6 +38,8 @@ pub struct FicheFenetre {
     pub etiquettes: Vec<String>,
     /// True when it came through Xwayland.
     pub x11: bool,
+    /// The addresses of its group, in tab order; empty, it has none.
+    pub groupe: Vec<String>,
     pub pid: i32,
     /// Its rank among the last actives; 0, it is the one.
     pub rang: usize,
@@ -49,6 +52,8 @@ pub struct FicheEcran {
     /// None, if it only has a name.
     pub numero: Option<u32>,
     pub nom: String,
+    /// True for a special workspace: `special:magic`, shown on demand.
+    pub special: bool,
     /// The name of the monitor that shows it.
     pub moniteur: String,
     pub actif: bool,
@@ -72,6 +77,8 @@ impl FicheEcran {
 pub struct FicheMoniteur {
     pub id: usize,
     pub nom: String,
+    /// The special workspace it shows, if any.
+    pub special: Option<String>,
     pub description: String,
     pub fabricant: String,
     pub modele: String,
@@ -121,6 +128,21 @@ impl Kinesis {
         let origine = self.view_frame(suivie).loc;
         let actif = self.monde.active_screen();
         let numero = self.monde.screen_of(suivie.numero).unwrap_or(actif);
+        // Its workspace: a screen, or the special it stands in.
+        let ecran = match self.monde.workspace_of(suivie.numero) {
+            Some(Ok(n)) => self.describe_screen(n),
+            Some(Err(nom)) => self
+                .describe_special(nom.strip_prefix("special:").unwrap_or(&nom))
+                .unwrap_or_else(|| self.describe_screen(numero)),
+            None => self.describe_screen(numero),
+        };
+        let groupe: Vec<String> = self
+            .monde
+            .groups_of(numero)
+            .iter()
+            .find(|(_, membres, ..)| membres.contains(&suivie.numero))
+            .map(|(_, membres, ..)| membres.iter().map(|m| Cible::address(m.0)).collect())
+            .unwrap_or_default();
         let toutes = suivie.etiquettes.union(&suivie.jugement.etiquettes);
         let mut recentes = self.recentes.iter();
         Some(FicheFenetre {
@@ -128,7 +150,7 @@ impl Kinesis {
             classe,
             titre,
             initiale: suivie.initiale.clone(),
-            ecran: self.describe_screen(numero),
+            ecran,
             moniteur: self.monitor_rank_of(numero),
             place: (place.boite.loc - origine).into(),
             taille: place.boite.size.into(),
@@ -143,6 +165,7 @@ impl Kinesis {
             dit: suivie.reported(place.etat),
             etiquettes: toutes.cloned().collect(),
             x11: suivie.fenetre.is_x11(),
+            groupe,
             pid: self.pid(suivie),
             rang: recentes
                 .position(|n| *n == suivie.numero)
@@ -156,7 +179,6 @@ impl Kinesis {
     }
 
     pub fn describe_screen(&self, numero: u32) -> FicheEcran {
-        let dedans = |f: &&Suivie| self.monde.screen_of(f.numero) == Some(numero);
         let ecran = self.monde.screen(numero);
         let derniere = ecran.and_then(kinesis_core::Ecran::active);
         let derniere = self.fenetres.iter().find(|f| Some(f.numero) == derniere);
@@ -166,9 +188,11 @@ impl Kinesis {
             nom: self
                 .screen_name(numero)
                 .map_or_else(|| numero.to_string(), str::to_owned),
+            special: false,
             moniteur: self.monitor_name_of(numero),
             actif: numero == self.monde.active_screen(),
-            fenetres: self.fenetres.iter().filter(dedans).count(),
+            // A group of five counts for one, the way the layout sees them.
+            fenetres: self.monde.occupants_of(numero),
             plein: ecran
                 .and_then(kinesis_core::Ecran::fullscreen)
                 .map_or(0, |(_, comment)| fullscreen_level(Etat::Pleine(comment))),
@@ -181,13 +205,44 @@ impl Kinesis {
         }
     }
 
-    /// The screens Hyprland would count. Kinesis also keeps the cell of those
-    /// we emptied, but a bar does not have to show them.
+    /// A special workspace, as Hyprland says it: no number, its name.
+    pub fn describe_special(&self, nom: &str) -> Option<FicheEcran> {
+        let ecran = self.monde.special(nom)?;
+        let numero = self.monde.special_screen(nom)?;
+        let derniere = ecran.active();
+        let derniere = self.fenetres.iter().find(|f| Some(f.numero) == derniere);
+        let montre = self.monde.shown_special(self.monde.active_screen()) == Some(nom);
+        Some(FicheEcran {
+            numero: None,
+            nom: format!("special:{nom}"),
+            special: true,
+            moniteur: self.monitor_name_of(numero),
+            actif: montre,
+            fenetres: ecran.occupants(),
+            plein: ecran
+                .fullscreen()
+                .map_or(0, |(_, comment)| fullscreen_level(Etat::Pleine(comment))),
+            derniere: derniere.map(|f| (Cible::address(f.numero.0), f.names().1)),
+            permanent: false,
+            rangement: match self.monde.rules_for(numero).rangement {
+                Rangement::Dwindle => "dwindle",
+                Rangement::Maitre => "master",
+            },
+        })
+    }
+
+    /// The screens Hyprland would count, in the order it was born: a screen
+    /// that emptied is not counted, but its cell stays; a special workspace
+    /// lives until its last window closes, empty and hidden or not.
     pub fn describe_screens(&self) -> impl Iterator<Item = FicheEcran> {
-        let ecrans = self.monde.screens().map(|(numero, ..)| numero);
-        ecrans
-            .map(|numero| self.describe_screen(numero))
-            .filter(|fiche| fiche.actif || fiche.permanent || fiche.fenetres > 0)
+        let venues = self.monde.venues().to_vec();
+        venues.into_iter().filter_map(move |venue| match venue {
+            Venue::Ecran(numero) => {
+                let fiche = self.describe_screen(numero);
+                (fiche.actif || fiche.permanent || fiche.fenetres > 0).then_some(fiche)
+            }
+            Venue::Special(nom) => self.describe_special(&nom),
+        })
     }
 
     /// Every monitor: an output, with the screen it shows as its own
@@ -217,6 +272,10 @@ impl Kinesis {
                 FicheMoniteur {
                     id,
                     nom: une.nom(),
+                    special: self
+                        .monde
+                        .shown_special(une.numero)
+                        .map(|nom| format!("special:{nom}")),
                     description: format!("{make} {model} {}", proprietes.serial_number),
                     fabricant: make,
                     modele: model,
@@ -330,7 +389,14 @@ impl Kinesis {
             "hl.get_last_workspace" if ici => {
                 ecran(Some(self.precedent).filter(|n| *n != self.monde.active_screen()))
             }
-            "hl.get_workspace" => ecran(designe(premier)),
+            "hl.get_workspace" => match Lieu::parse(premier) {
+                // A special workspace answers with its own record.
+                Ok(Lieu::Special(nom)) => match self.describe_special(&nom) {
+                    Some(fiche) => self.screen_value(&fiche),
+                    None => Valeur::Rien,
+                },
+                _ => ecran(designe(premier)),
+            },
             "hl.get_workspaces" => {
                 let fiches = self.describe_screens();
                 Valeur::list(fiches.map(|fiche| self.screen_value(&fiche)))
@@ -352,10 +418,20 @@ impl Kinesis {
                 let fiches = self.describe_monitors();
                 Valeur::list((0..fiches.len()).map(|rang| self.monitor_value(rang)))
             }
-            // Neither drawer (FEN-3), nor urgent window (PRO-1).
-            "hl.get_active_special_workspace"
+            "hl.get_active_special_workspace" => {
+                let ici = self.monde.active_screen();
+                match self.monde.shown_special(ici) {
+                    Some(nom) => match self.describe_special(nom) {
+                        Some(fiche) => self.screen_value(&fiche),
+                        None => Valeur::Rien,
+                    },
+                    None => Valeur::Rien,
+                }
+            }
+            // Another monitor than ours: nothing of it is seen from here.
+            "hl.get_active_workspace"
+            // No urgent window yet (PRO-1).
             | "hl.get_urgent_window"
-            | "hl.get_active_workspace"
             | "hl.get_last_workspace" => Valeur::Rien,
             "hl.get_loaded_plugins" => Valeur::list([]),
             "hl.get_devices" => self.devices_value(),
@@ -474,6 +550,10 @@ impl Kinesis {
                 "tags",
                 Valeur::list(etiquettes.map(|mot| mot.clone().into())),
             ),
+            (
+                "grouped",
+                Valeur::list(fiche.groupe.iter().map(|adresse| adresse.clone().into())),
+            ),
             ("mapped", true.into()),
             ("hidden", false.into()),
             ("visible", fiche.visible.into()),
@@ -504,7 +584,7 @@ impl Kinesis {
             ("addressable_name", fiche.address().into()),
             ("active", fiche.actif.into()),
             ("visible", fiche.actif.into()),
-            ("special", false.into()),
+            ("special", fiche.special.into()),
             ("windows", nombre.into()),
             ("is_empty", (nombre == 0).into()),
             ("is_persistent", fiche.permanent.into()),

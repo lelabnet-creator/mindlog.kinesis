@@ -48,6 +48,23 @@ pub enum Effet {
     Taire(Vec<String>),
     Garder(Duration),
     Etiqueter(String),
+    /// What a `group` rule asks: open grouped, locked, barred…
+    Groupe(Vec<GroupeRegle>),
+}
+
+/// What a `group` windowrule asks of a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupeRegle {
+    /// Open as a group of its own.
+    Poser,
+    /// The group it opens in is locked: none joins it.
+    Verrouillee,
+    /// It never joins a group on opening, by `deny`, `barred` or `new`.
+    Refusee,
+    /// It ignores the locks, the way `invade` does.
+    Envahit,
+    /// No other group rule counts, like `unset` and `override` leave it.
+    Sans,
 }
 
 /// What all the rules together make of a window.
@@ -77,6 +94,7 @@ pub struct Jugement {
     tus: Vec<String>,
     pub garde: Duration,
     pub etiquettes: BTreeSet<String>,
+    pub groupe: Vec<GroupeRegle>,
 }
 
 impl Jugement {
@@ -104,6 +122,13 @@ impl Jugement {
             Effet::Taire(demandes) => self.tus = demandes,
             Effet::Garder(delai) => self.garde = delai,
             Effet::Etiqueter(mot) => apply_tag(&mut self.etiquettes, &mot),
+            Effet::Groupe(regles) => {
+                if regles.contains(&GroupeRegle::Sans) {
+                    self.groupe.clear();
+                } else {
+                    self.groupe.extend(regles);
+                }
+            }
         }
     }
 
@@ -166,6 +191,8 @@ pub struct Profil {
     pub dit: u8,
     pub etiquettes: BTreeSet<String>,
     pub ecran: EcranVu,
+    /// In a group, tabbed with others.
+    pub groupee: bool,
 }
 
 /// A virtual screen, seen by the rules.
@@ -401,8 +428,10 @@ impl Critere {
             "focus" => est(|p| p.active),
             "fullscreen" => est(|p| p.plein != 0),
             "xwayland" => est(|p| p.xwayland),
-            // Kinesis has neither group, nor modal dialog yet.
-            "group" | "modal" => est(|_| false),
+            // A grouped one, behind its tab or not.
+            "group" => est(|p| p.groupee),
+            // Kinesis has no modal dialog yet.
+            "modal" => est(|_| false),
             "fullscreen_state_internal" => entier(|p| p.plein),
             "fullscreen_state_client" => entier(|p| p.dit),
             "workspace" => Self::Ecran(Selecteur::parse(&texte)),
@@ -785,7 +814,6 @@ const A_VENIR: &[(&str, &str)] = &[
     ("scroll_mouse", "ENT-1"),
     ("scroll_touchpad", "ENT-1"),
     ("monitor", "AFF-2"),
-    ("group", "FEN-3"),
     ("content", "AFF-5"),
     ("animation", "REN-1"),
     ("idle_inhibit", "PRO-1"),
@@ -875,6 +903,28 @@ fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
                 } else {
                     Ok(None)
                 };
+            }
+            if nom == "group" {
+                let texte = as_string(valeur).unwrap_or_default();
+                let mut demandes = Vec::new();
+                let mut mot_precedent = String::new();
+                for mot in texte.split_whitespace() {
+                    match mot {
+                        "group" => {}
+                        "set" => demandes.push(GroupeRegle::Poser),
+                        "new" => demandes.extend([GroupeRegle::Poser, GroupeRegle::Refusee]),
+                        "lock" => demandes.push(GroupeRegle::Verrouillee),
+                        "invade" => demandes.push(GroupeRegle::Envahit),
+                        "barred" | "deny" => demandes.push(GroupeRegle::Refusee),
+                        "override" | "unset" => demandes.push(GroupeRegle::Sans),
+                        "always" if mot_precedent == "set" => demandes.push(GroupeRegle::Poser),
+                        // What it does not know, it leaves alone, like
+                        // Hyprland does in `parseGroupRules`.
+                        _ => {}
+                    }
+                    mot_precedent = mot.to_owned();
+                }
+                return Ok(Some(Effet::Groupe(demandes)));
             }
             return match A_VENIR.iter().find(|(connu, _)| *connu == nom) {
                 Some(_) if nom == "rounding" && nombre()? == 0.0 => Ok(None),

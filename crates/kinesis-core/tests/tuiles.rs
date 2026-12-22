@@ -78,7 +78,7 @@ fn shake(rangement: Rangement, graine: u64) {
         match geste {
             0..3 if ouvertes.len() < 9 => {
                 ouvertes.push(Fenetre(tour));
-                ecran.open(Fenetre(tour), souris, &regles);
+                ecran.open(Fenetre(tour), souris, &regles, true);
             }
             3 if !ouvertes.is_empty() => {
                 let rang = hasard.below(ouvertes.len() as u64) as usize;
@@ -128,7 +128,7 @@ fn box_of(ecran: &Ecran, regles: &Regles, fenetre: u64) -> Rect {
 fn three_windows(regles: &Regles) -> Ecran {
     let mut ecran = Ecran::new(ZONE, Marges::default(), regles);
     for fenetre in 1..=3 {
-        ecran.open(Fenetre(fenetre), ZONE.center(), regles);
+        ecran.open(Fenetre(fenetre), ZONE.center(), regles, true);
     }
     ecran
 }

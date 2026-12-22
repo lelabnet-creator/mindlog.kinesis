@@ -51,7 +51,7 @@ fn nothing_automatic_moves_a_screen() {
             match hasard.below(16) {
                 0..4 => {
                     ouvertes.push(Fenetre(tour));
-                    monde.open(Fenetre(tour), MILIEU);
+                    monde.open(Fenetre(tour), MILIEU, true);
                 }
                 4 => {
                     ouvertes.push(Fenetre(tour));
@@ -121,7 +121,7 @@ fn three_screens() -> Monde {
     // An empty screen is not a neighbor: each has its window.
     for numero in 1..=3 {
         monde.goto(numero);
-        monde.open(Fenetre(100 + u64::from(numero)), MILIEU);
+        monde.open(Fenetre(100 + u64::from(numero)), MILIEU, true);
     }
     monde.goto(1);
     monde
@@ -164,7 +164,7 @@ fn arrow_keys_move_from_window_to_window_then_to_the_neighbor_screen() {
         monde.goto(numero);
         monde.close(Fenetre(100 + u64::from(numero)));
         for fenetre in fenetres {
-            monde.open(Fenetre(fenetre), MILIEU);
+            monde.open(Fenetre(fenetre), MILIEU, true);
         }
     }
     monde.focus(Fenetre(1));
@@ -185,7 +185,7 @@ fn arrow_keys_move_from_window_to_window_then_to_the_neighbor_screen() {
 fn a_window_at_the_edge_moves_into_the_neighbor_screen() {
     for flotte in [false, true] {
         let mut monde = three_screens();
-        monde.open(Fenetre(1), MILIEU);
+        monde.open(Fenetre(1), MILIEU, true);
         if flotte {
             monde.toggle_float((400.0, 300.0), MILIEU);
             // First against the edge, then beyond.
@@ -259,6 +259,7 @@ fn a_dialog_opens_over_its_parent() {
             x: 1000.0,
             y: 400.0,
         },
+        true,
     );
     monde.open_dialog(Fenetre(11), Fenetre(10), (900.0, 700.0));
     assert_eq!(box_of(&monde, 11, Point::default()).right(), 1280.0 - BORD);
@@ -271,7 +272,7 @@ fn a_dialog_opens_over_its_parent() {
 #[test]
 fn a_dialog_stays_visible_over_a_fullscreen_window() {
     let mut monde = Monde::new(PLAN, Regles::default());
-    monde.open(Fenetre(1), MILIEU);
+    monde.open(Fenetre(1), MILIEU, true);
     monde.open_floating(Fenetre(2), (300.0, 200.0));
     monde.focus(Fenetre(1));
     monde.toggle_fullscreen(Plein::Entier);
@@ -293,10 +294,10 @@ fn a_dialog_stays_visible_over_a_fullscreen_window() {
 #[test]
 fn aiming_at_a_window_does_not_move_the_keyboard() {
     let mut monde = Monde::new(PLAN, Regles::default());
-    monde.open(Fenetre(1), MILIEU);
-    monde.open(Fenetre(2), MILIEU);
+    monde.open(Fenetre(1), MILIEU, true);
+    monde.open(Fenetre(2), MILIEU, true);
     monde.goto(2);
-    monde.open(Fenetre(3), MILIEU);
+    monde.open(Fenetre(3), MILIEU, true);
     let avant = (monde.active_screen(), monde.active());
     let visee = monde.aim_at(Fenetre(1)).unwrap();
     assert_eq!(monde.active(), Some(Fenetre(1)));
@@ -310,9 +311,9 @@ fn aiming_at_a_window_does_not_move_the_keyboard() {
 #[test]
 fn a_screen_changes_number_with_its_windows() {
     let mut monde = Monde::new(PLAN, Regles::default());
-    monde.open(Fenetre(1), MILIEU);
+    monde.open(Fenetre(1), MILIEU, true);
     monde.goto(2);
-    monde.open(Fenetre(2), MILIEU);
+    monde.open(Fenetre(2), MILIEU, true);
     assert!(!monde.renumber(2, 1));
     assert!(!monde.renumber(7, 8));
     assert!(monde.renumber(2, 5));
@@ -321,4 +322,37 @@ fn a_screen_changes_number_with_its_windows() {
         (5, Some(5))
     );
     assert_eq!(monde.screen_of(Fenetre(1)), Some(1));
+}
+
+#[test]
+fn un_groupe_se_ouvre_et_se_referme() {
+    let mut monde = Monde::new(PLAN, Regles::default());
+    monde.open(Fenetre(1), MILIEU, true);
+    monde.open(Fenetre(2), MILIEU, true);
+    assert_eq!(monde.groups_of(1).len(), 0);
+    assert!(monde.toggle_group(Fenetre(1)));
+    let groupes = monde.groups_of(1);
+    assert_eq!(groupes.len(), 1, "un groupe autour de 1");
+    let (_, membres, actif, _) = groupes[0].clone();
+    assert_eq!(membres, vec![Fenetre(1)]);
+    assert_eq!(actif, Fenetre(1));
+    // 2 joins the group of 1: one tile, two tabs.
+    assert!(monde.move_into_group(Fenetre(2), Sens::Gauche));
+    let (_, membres, actif, _) = monde.groups_of(1)[0].clone();
+    assert_eq!(membres, vec![Fenetre(1), Fenetre(2)]);
+    assert_eq!(actif, Fenetre(2), "la nouvelle se voit");
+    assert_eq!(monde.screen(1).unwrap().occupants(), 1, "une tuile");
+    // The cycle shows the other one.
+    assert_eq!(monde.cycle_group(Fenetre(2), true), Some(Fenetre(1)));
+    assert_eq!(monde.active(), Some(Fenetre(1)));
+    // 2 leaves: it tiles again next to the group.
+    assert!(monde.move_out_of_group(Fenetre(2), Some(Sens::Droite)));
+    assert_eq!(monde.groups_of(1).len(), 1);
+    assert_eq!(monde.screen(1).unwrap().occupants(), 2);
+    assert_eq!(monde.screen_of(Fenetre(2)), Some(1));
+    // Closing does not lose anyone.
+    monde.close(Fenetre(1));
+    assert!(monde.screen(1).unwrap().contains(Fenetre(2)));
+    monde.close(Fenetre(2));
+    assert!(monde.screen(1).unwrap().is_empty());
 }

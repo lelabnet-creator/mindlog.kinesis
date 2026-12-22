@@ -51,6 +51,8 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
     if json {
         let etiquettes = f.etiquettes.iter().map(|mot| json_string(mot));
         let etiquettes = etiquettes.collect::<Vec<_>>().join(", ");
+        let groupe = f.groupe.iter().map(|adresse| json_string(adresse));
+        let groupe = groupe.collect::<Vec<_>>().join(", ");
         return format!(
             r#"{{
     "address": "{}",
@@ -75,7 +77,7 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
     "fullscreenClient": {},
     "fullscreenHandler": "default",
     "allowedOverFullscreen": {},
-    "grouped": [],
+    "grouped": [{groupe}],
     "tags": [{etiquettes}],
     "swallowing": "0x0",
     "focusHistoryID": {},
@@ -160,10 +162,11 @@ pub fn screen_text(e: &FicheEcran, json: bool) -> String {
         let numero = e
             .numero
             .map_or(String::new(), |n| format!("\n    \"id\": {n},"));
+        let genre = if e.special { "special" } else { "normal" };
         return format!(
             r#"{{
     "address": {},{numero}
-    "type": "normal",
+    "type": "{genre}",
     "name": {},
     "monitor": {},
     "monitorID": 0,
@@ -313,6 +316,14 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
     let oui = |vrai: bool| if vrai { "yes" } else { "no" };
     if json {
         let modes = m.modes.iter().map(|mode| json_string(mode));
+        let special = match &m.special {
+            Some(nom) => format!(
+                r#"{{ "address": {}, "type": "special", "name": {} }}"#,
+                json_string(nom),
+                json_string(nom)
+            ),
+            None => r#"{ "address": "", "type": "", "name": "" }"#.to_owned(),
+        };
         return format!(
             r#"{{
     "id": {id},
@@ -329,11 +340,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
     "x": {x},
     "y": {y},
     "activeWorkspace": {},
-    "specialWorkspace": {{
-        "address": "",
-        "type": "",
-        "name": ""
-    }},
+    "specialWorkspace": {special},
     "reserved": [0, 0, 0, 0],
     "scale": {},
     "transform": {},
@@ -383,7 +390,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
     format!(
         "Monitor {} (ID {id}):\n\t{l}x{h}@{:.5} at {x}x{y}\n\tdescription: {}\n\tmake: {}\n\t\
          model: {}\n\tphysical size (mm): {large}x{haut}\n\tserial: {}\n\t\
-         active workspace: {} ({})\n\tspecial workspace:  ()\n\treserved: 0 0 0 0\n\t\
+         active workspace: {} ({})\n\tspecial workspace: {} ({})\n\treserved: 0 0 0 0\n\t\
          scale: {}\n\ttransform: {}\n\tfocused: {}\n\tdpmsStatus: 1\n\tvrr: false\n\t\
          solitary: 0\n\tsolitaryBlockedBy: null\n\tactivelyTearing: false\n\t\
          tearingBlockedBy: next frame is not torn,user settings,not supported by monitor,\
@@ -402,6 +409,8 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
         m.serie,
         m.actif.address(),
         m.actif.nom,
+        m.special.clone().unwrap_or_default(),
+        m.special.clone().unwrap_or_default(),
         m.echelle,
         m.transform,
         oui(m.focused),

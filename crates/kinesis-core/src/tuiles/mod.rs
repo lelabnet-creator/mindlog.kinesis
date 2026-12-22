@@ -217,6 +217,15 @@ impl Tuiles {
         }
     }
 
+    /// Changes which window carries this tile, without moving anything: the
+    /// first window of a group replaced by the next one.
+    pub fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        match self {
+            Self::Dwindle(d) => d.replace(ancienne, nouvelle),
+            Self::Maitre(m) => m.replace(ancienne, nouvelle),
+        }
+    }
+
     /// Redoes the split, after a change of zone or settings.
     pub fn redistribute(&mut self, zone: &Zone, regles: &Regles) {
         match self {

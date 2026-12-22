@@ -10,6 +10,7 @@ mod dialogues;
 mod doctor;
 mod espace;
 mod evenements;
+mod groupes;
 mod hyprctl;
 mod hyprctlbinaire;
 mod hyprdesk;

@@ -20,12 +20,30 @@ pub struct Posee {
     pub pose: Pose,
 }
 
+/// A special workspace of one screen: hidden until shown, it takes the
+/// place of the screen when it is.
+#[derive(Debug, Clone)]
+pub struct Special {
+    /// The screen it belongs to, and borrows its place and settings from.
+    pub moniteur: Numero,
+    /// Its own layout, like any screen's.
+    pub ecran: Ecran,
+}
+
 #[derive(Debug, Clone)]
 struct Lieu {
     case: Case,
     ecran: Ecran,
     /// Its own settings, if any beyond those of all.
     regles: Option<Regles>,
+}
+
+/// What came to life, in the order Hyprland tells its workspaces: a screen,
+/// or a special workspace by its name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Venue {
+    Ecran(Numero),
+    Special(String),
 }
 
 /// What must be put back after a gesture on a window that is not the active
@@ -47,6 +65,14 @@ pub struct Monde {
     regles: Regles,
     lieux: BTreeMap<Numero, Lieu>,
     actif: Numero,
+    /// The special workspaces, by their name: `magic` for `special:magic`.
+    speciaux: BTreeMap<String, Special>,
+    /// The special workspace each screen shows, if any.
+    montrees: BTreeMap<Numero, String>,
+    /// What exists, in the order it was born: the order of `workspaces`.
+    venues: Vec<Venue>,
+    /// A shown special emptied itself: the compositor will say so.
+    videe: bool,
     /// The floating windows pinned to the view, in its coordinates.
     epinglees: Vec<(Fenetre, Rect)>,
     /// The pinned ones that never have the keyboard.
@@ -66,6 +92,10 @@ impl Monde {
             regles,
             lieux: BTreeMap::new(),
             actif: 1,
+            speciaux: BTreeMap::new(),
+            montrees: BTreeMap::new(),
+            venues: Vec::new(),
+            videe: false,
             epinglees: Vec::new(),
             muettes: BTreeSet::new(),
             epinglee_active: None,
@@ -81,6 +111,7 @@ impl Monde {
             ecran,
             regles: None,
         };
+        self.venues.push(Venue::Ecran(numero));
         self.lieux.insert(numero, lieu);
     }
 
@@ -116,16 +147,35 @@ impl Monde {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
             lieu.ecran.relayout(cadre, reserve, regles);
         }
+        let siennes = self.rules_for(numero).clone();
+        for special in self.speciaux.values_mut().filter(|s| s.moniteur == numero) {
+            special.ecran.relayout(cadre, reserve, &siennes);
+        }
     }
 
     /// Changes the size of the cells, the place of the bars or the settings.
-    /// Screens keep their cell.
+    /// Screens keep their cell, their special workspaces their own layout.
     pub fn configure(&mut self, plan: Plan, reserve: Marges, regles: Regles) {
         (self.plan, self.reserve, self.regles) = (plan, reserve, regles);
         let cadre = self.screen_rect();
         for lieu in self.lieux.values_mut() {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
             lieu.ecran.relayout(cadre, reserve, regles);
+        }
+        let leurs: Vec<_> = self
+            .speciaux
+            .keys()
+            .cloned()
+            .map(|nom| {
+                let moniteur = self.speciaux[&nom].moniteur;
+                let siennes = self.rules_for(moniteur).clone();
+                (nom, siennes)
+            })
+            .collect();
+        for (nom, siennes) in leurs {
+            if let Some(special) = self.speciaux.get_mut(&nom) {
+                special.ecran.relayout(cadre, reserve, &siennes);
+            }
         }
     }
 
@@ -157,30 +207,185 @@ impl Monde {
         self.screens().find(|e| e.1 == case).map(|e| e.0)
     }
 
-    /// The screen where a window is, unless it is pinned.
+    /// The screen where a window is, unless it is pinned. A window of a
+    /// special workspace answers with the screen that special belongs to.
     #[must_use]
     pub fn screen_of(&self, fenetre: Fenetre) -> Option<Numero> {
-        self.screens().find(|e| e.2.contains(fenetre)).map(|e| e.0)
+        if let Some(numero) = self.screens().find(|e| e.2.contains(fenetre)).map(|e| e.0) {
+            return Some(numero);
+        }
+        self.speciaux
+            .values()
+            .find(|special| special.ecran.contains(fenetre))
+            .map(|special| special.moniteur)
     }
 
-    /// The window that has the keyboard.
+    /// What designates the workspace a window is on: a screen number, or
+    /// the address of its special workspace, `special:magic`.
+    #[must_use]
+    pub fn workspace_of(&self, fenetre: Fenetre) -> Option<Result<Numero, String>> {
+        if let Some(numero) = self.screens().find(|e| e.2.contains(fenetre)).map(|e| e.0) {
+            return Some(Ok(numero));
+        }
+        self.speciaux
+            .iter()
+            .find(|(_, special)| special.ecran.contains(fenetre))
+            .map(|(nom, _)| Err(format!("special:{nom}")))
+    }
+
+    /// The name of the special workspace this screen shows, if any.
+    #[must_use]
+    pub fn shown_special(&self, numero: Numero) -> Option<&str> {
+        self.montrees.get(&numero).map(String::as_str)
+    }
+
+    /// The special workspaces and their screen, by name.
+    pub fn specials(&self) -> impl Iterator<Item = (&str, Numero, &Ecran)> {
+        self.speciaux
+            .iter()
+            .map(|(nom, special)| (nom.as_str(), special.moniteur, &special.ecran))
+    }
+
+    /// Shows this named special workspace on this screen: it leaves the
+    /// screen that showed it, and the screen's own special hides. True when
+    /// the special had to be created; the screen that lost it, if any.
+    pub fn show_special(&mut self, numero: Numero, nom: &str) -> (bool, Option<Numero>) {
+        self.prepare(numero);
+        let cree = !self.speciaux.contains_key(nom);
+        if cree {
+            self.venues.push(Venue::Special(nom.to_owned()));
+            let ecran = Ecran::new(self.screen_rect(), self.reserve, self.rules_for(numero));
+            self.speciaux.insert(
+                nom.to_owned(),
+                Special {
+                    moniteur: numero,
+                    ecran,
+                },
+            );
+        }
+        // It cannot show on two screens at once, nor share its screen with
+        // another one.
+        let mut ailleurs = None;
+        self.montrees.retain(|ecran, montre| {
+            if montre == nom && *ecran != numero {
+                ailleurs = Some(*ecran);
+            }
+            montre != nom
+        });
+        self.montrees.insert(numero, nom.to_owned());
+        let regles = self.rules_for(numero).clone();
+        let cadre = self.screen_rect();
+        let reserve = self.reserve;
+        if let Some(special) = self.speciaux.get_mut(nom) {
+            special.moniteur = numero;
+            special.ecran.relayout(cadre, reserve, &regles);
+        }
+        (cree, ailleurs)
+    }
+
+    /// Hides the special workspace this screen shows, if any. Its name. An
+    /// empty one survives, like at Hyprland's: only the closing of its last
+    /// window ends it.
+    pub fn hide_special(&mut self, numero: Numero) -> Option<String> {
+        let montree = self.montrees.remove(&numero)?;
+        Some(montree)
+    }
+
+    /// A special workspace, by its bare name.
+    #[must_use]
+    pub fn special(&self, nom: &str) -> Option<&Ecran> {
+        self.speciaux.get(nom).map(|special| &special.ecran)
+    }
+
+    /// The screen this special workspace belongs to.
+    #[must_use]
+    pub fn special_screen(&self, nom: &str) -> Option<Numero> {
+        self.speciaux.get(nom).map(|special| special.moniteur)
+    }
+
+    /// How many windows this screen holds as the layout counts them: a
+    /// group of five is one, its specials included.
+    #[must_use]
+    pub fn occupants_of(&self, numero: Numero) -> usize {
+        self.screen(numero).map_or(0, Ecran::occupants)
+            + self
+                .speciaux
+                .values()
+                .filter(|special| special.moniteur == numero)
+                .map(|special| special.ecran.occupants())
+                .sum::<usize>()
+    }
+
+    /// True if the last close emptied a shown special workspace; the flag
+    /// waits for whoever reads it.
+    #[must_use]
+    pub fn special_emptied(&self) -> bool {
+        self.videe
+    }
+
+    /// The flag has been read: nothing more to say about it.
+    pub fn clear_special_emptied(&mut self) {
+        self.videe = false;
+    }
+
+    /// What exists, in the order it was born.
+    #[must_use]
+    pub fn venues(&self) -> &[Venue] {
+        &self.venues
+    }
+
+    /// The special workspace this window belongs to, if any.
+    #[must_use]
+    pub fn special_of(&self, fenetre: Fenetre) -> Option<&str> {
+        self.speciaux
+            .iter()
+            .find(|(_, special)| special.ecran.contains(fenetre))
+            .map(|(nom, _)| nom.as_str())
+    }
+
+    /// The window that has the keyboard. A shown special owns it: empty, it
+    /// holds it for itself, and no window of the screen behind has it, the
+    /// way Hyprland's `refocus` leaves it.
     #[must_use]
     pub fn active(&self) -> Option<Fenetre> {
+        if let Some(nom) = self.montrees.get(&self.actif)
+            && self.speciaux.contains_key(nom)
+        {
+            return self.speciaux[nom].ecran.active();
+        }
         self.epinglee_active
             .or_else(|| self.screen(self.actif)?.active())
     }
 
-    fn current(&mut self) -> (&mut Ecran, &Regles) {
+    fn current(&mut self) -> (&mut Ecran, Regles) {
         // The active screen always exists: no removal targets it.
         let lieu = self.lieux.entry(self.actif).or_insert_with(|| Lieu {
             case: Case::default(),
             ecran: Ecran::default(),
             regles: None,
         });
-        (
-            &mut lieu.ecran,
-            lieu.regles.as_ref().unwrap_or(&self.regles),
-        )
+        let regles = lieu.regles.clone().unwrap_or_else(|| self.regles.clone());
+        (&mut lieu.ecran, regles)
+    }
+
+    /// The screen one sees and acts on: what the active screen shows, its
+    /// special workspace if one is shown, else its own windows.
+    fn visible(&mut self) -> (&mut Ecran, Regles) {
+        let nom = self.montrees.get(&self.actif).cloned();
+        if self
+            .speciaux
+            .contains_key(nom.as_deref().unwrap_or_default())
+        {
+            let nom = nom.unwrap_or_default();
+            let regles = self.rules_for(self.actif).clone();
+            let ecran = &mut self
+                .speciaux
+                .get_mut(&nom)
+                .unwrap_or_else(|| unreachable!())
+                .ecran;
+            return (ecran, regles);
+        }
+        self.current()
     }
 
     /// Goes to a screen, creating it if it does not exist: to the right of
@@ -266,6 +471,11 @@ impl Monde {
             return false;
         };
         self.lieux.insert(voulu, lieu);
+        for venue in &mut self.venues {
+            if *venue == Venue::Ecran(numero) {
+                *venue = Venue::Ecran(voulu);
+            }
+        }
         if self.actif == numero {
             self.actif = voulu;
         }
@@ -286,12 +496,22 @@ impl Monde {
         if let Some(lieu) = self.lieux.values_mut().find(|l| l.ecran.contains(fenetre)) {
             lieu.ecran.silence(fenetre, a_jamais);
         }
+        if let Some(special) = self
+            .speciaux
+            .values_mut()
+            .find(|special| special.ecran.contains(fenetre))
+        {
+            special.ecran.silence(fenetre, a_jamais);
+        }
     }
 
     /// Gives a floating window its box, in the coordinates of its screen.
     pub fn set_floating_box(&mut self, fenetre: Fenetre, boite: Rect) {
         for lieu in self.lieux.values_mut() {
             lieu.ecran.set_floating_box(fenetre, boite);
+        }
+        for special in self.speciaux.values_mut() {
+            special.ecran.set_floating_box(fenetre, boite);
         }
     }
 
@@ -300,6 +520,11 @@ impl Monde {
     pub fn floating_box(&self, fenetre: Fenetre) -> Option<Rect> {
         self.screens()
             .find_map(|(.., ecran)| ecran.floating_box(fenetre))
+            .or_else(|| {
+                self.speciaux
+                    .values()
+                    .find_map(|special| special.ecran.floating_box(fenetre))
+            })
     }
 
     /// The middle of what the bars leave.
@@ -311,8 +536,8 @@ impl Monde {
     /// Swaps the places of the active one and this window, if both are tiled
     /// or float on the active screen.
     pub fn swap_with(&mut self, autre: Fenetre) {
-        let (ecran, regles) = self.current();
-        ecran.swap_with(autre, regles);
+        let (ecran, regles) = self.visible();
+        ecran.swap_with(autre, &regles);
     }
 
     /// Creates a screen in a free cell, without going there.
@@ -355,9 +580,17 @@ impl Monde {
     /// The windows this screen holds, without order.
     #[must_use]
     pub fn windows_of(&self, numero: Numero) -> Vec<Fenetre> {
-        self.screen(numero)
+        let siennes = self
+            .screen(numero)
             .map(|ecran| ecran.windows().to_vec())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let speciaux = self
+            .speciaux
+            .values()
+            .filter(|special| special.moniteur == numero)
+            .flat_map(|special| special.ecran.windows().to_vec())
+            .collect::<Vec<_>>();
+        siennes.into_iter().chain(speciaux).collect()
     }
 
     /// Moves every window of this screen into another one, at their place as
@@ -397,16 +630,16 @@ impl Monde {
     }
 
     /// Opens a window in the active screen. `souris` is relative to the view.
-    pub fn open(&mut self, fenetre: Fenetre, souris: Point) {
+    pub fn open(&mut self, fenetre: Fenetre, souris: Point, entre: bool) {
         self.epinglee_active = None;
-        let (ecran, regles) = self.current();
-        ecran.open(fenetre, souris, regles);
+        let (ecran, regles) = self.visible();
+        ecran.open(fenetre, souris, &regles, entre);
     }
 
     pub fn open_floating(&mut self, fenetre: Fenetre, taille: (f64, f64)) {
         self.epinglee_active = None;
-        let (ecran, regles) = self.current();
-        ecran.open_floating(fenetre, taille, regles);
+        let (ecran, regles) = self.visible();
+        ecran.open_floating(fenetre, taille, &regles);
     }
 
     /// Opens a dialog at the middle of its parent, in that parent's screen:
@@ -430,12 +663,54 @@ impl Monde {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
             lieu.ecran.close(fenetre, regles);
         }
+        let noms = self.speciaux.keys().cloned().collect::<Vec<_>>();
+        for nom in noms {
+            let Some(special) = self.speciaux.get(&nom) else {
+                continue;
+            };
+            let moniteur = special.moniteur;
+            let regles = self.rules_for(moniteur).clone();
+            let Some(special) = self.speciaux.get_mut(&nom) else {
+                continue;
+            };
+            let dedans = special.ecran.contains(fenetre);
+            special.ecran.close(fenetre, &regles);
+            if dedans && special.ecran.is_empty() {
+                // Its last window is gone: it dies, like at Hyprland's. If
+                // it was shown, whoever listens will hear about it.
+                let montree = self.montrees.values().any(|montre| *montre == nom);
+                self.videe |= montree;
+                if montree {
+                    self.montrees.retain(|_, montre| montre != &nom);
+                }
+                self.speciaux.remove(&nom);
+                self.venues
+                    .retain(|venue| *venue != Venue::Special(nom.clone()));
+            }
+        }
     }
 
-    /// Gives the keyboard to a window, and goes to its screen.
+    /// Gives the keyboard to a window, and goes to its screen. A window of a
+    /// hidden special workspace shows that special, like at Hyprland's.
     pub fn focus(&mut self, fenetre: Fenetre) {
         let parle = self.is_pinned(fenetre) && !self.muettes.contains(&fenetre);
         self.epinglee_active = parle.then_some(fenetre);
+        if let Some(nom) = self.special_of(fenetre).map(str::to_owned) {
+            let numero = self.speciaux[&nom].moniteur;
+            if self.montrees.get(&numero).map(String::as_str) != Some(nom.as_str()) {
+                self.show_special(numero, &nom);
+            }
+            self.actif = numero;
+            let ecran = &mut self
+                .speciaux
+                .get_mut(&nom)
+                .unwrap_or_else(|| unreachable!())
+                .ecran;
+            ecran.focus(fenetre);
+            ecran.reveal(fenetre);
+            ecran.raise(fenetre);
+            return;
+        }
         if let Some(numero) = self.screen_of(fenetre) {
             self.actif = numero;
             let ecran = self.current().0;
@@ -452,7 +727,7 @@ impl Monde {
             self.epinglee_active = Some(fenetre);
         } else if self.screen_of(fenetre) == Some(self.actif) {
             self.epinglee_active = None;
-            self.current().0.focus(fenetre);
+            self.visible().0.focus(fenetre);
         }
     }
 
@@ -461,7 +736,7 @@ impl Monde {
     /// four keys.
     pub fn navigate(&mut self, sens: Sens) {
         self.epinglee_active = None;
-        let ecran = self.current().0;
+        let ecran = self.visible().0;
         if let Some(voisine) = ecran.neighbor(sens) {
             ecran.focus(voisine);
         } else if let Some(voisin) = self.neighbor_screen(sens) {
@@ -482,11 +757,11 @@ impl Monde {
     /// screen if it is already at the edge.
     pub fn move_active(&mut self, sens: Sens) {
         let voisin = self.neighbor_screen(sens);
-        let (ecran, regles) = self.current();
+        let (ecran, regles) = self.visible();
         let Some(active) = ecran.active() else {
             return;
         };
-        let au_bord = ecran.at_edge(sens, regles);
+        let au_bord = ecran.at_edge(sens, &regles);
         match voisin {
             Some(voisin) if au_bord && ecran.fullscreen().is_none() => {
                 let seuil = ecran.entry_point(sens);
@@ -496,11 +771,11 @@ impl Monde {
                 if flotte {
                     // It enters by the edge it just crossed.
                     let (ecran, regles) = self.current();
-                    ecran.move_active(sens.opposite(), regles);
+                    ecran.move_active(sens.opposite(), &regles);
                 }
             }
             _ => {
-                ecran.move_active(sens, regles);
+                ecran.move_active(sens, &regles);
             }
         }
     }
@@ -511,6 +786,115 @@ impl Monde {
         self.prepare(numero);
         self.epinglee_active = None;
         self.carry(fenetre, numero, None);
+    }
+
+    /// Sends a window to this named special workspace, created if needed on
+    /// the active screen, without going there.
+    pub fn send_to_special(&mut self, fenetre: Fenetre, nom: &str) {
+        if !self.speciaux.contains_key(nom) {
+            self.venues.push(Venue::Special(nom.to_owned()));
+            let ecran = Ecran::new(self.screen_rect(), self.reserve, self.rules_for(self.actif));
+            self.speciaux.insert(
+                nom.to_owned(),
+                Special {
+                    moniteur: self.actif,
+                    ecran,
+                },
+            );
+        }
+        self.epinglee_active = None;
+        let centre = self.screen_rect().center();
+        // A grouped window crosses with its whole group.
+        let membres = self.group_members_anywhere(fenetre);
+        if membres.len() > 1 {
+            let actif = self
+                .group_actif_anywhere(fenetre)
+                .unwrap_or_else(|| unreachable!());
+            for membre in &membres {
+                self.detach_from_anywhere(*membre);
+            }
+            let numero = self.speciaux[nom].moniteur;
+            let regles = self.rules_for(numero).clone();
+            let ecran = &mut self
+                .speciaux
+                .get_mut(nom)
+                .unwrap_or_else(|| unreachable!())
+                .ecran;
+            ecran.receive(membres[0], None, centre, &regles);
+            ecran.add_group(&membres, actif);
+            return;
+        }
+        let boite = self.detach_from_anywhere(fenetre);
+        let regles = self.rules_for(self.actif).clone();
+        let ecran = &mut self
+            .speciaux
+            .get_mut(nom)
+            .unwrap_or_else(|| unreachable!())
+            .ecran;
+        ecran.receive(fenetre, boite, centre, &regles);
+    }
+
+    /// The tab order of this window's group, wherever its screen is;
+    /// without it if it has none.
+    #[must_use]
+    pub fn group_of_anywhere(&self, fenetre: Fenetre) -> Vec<Fenetre> {
+        if let Some(nom) = self.special_of(fenetre)
+            && let Some(special) = self.speciaux.get(nom)
+        {
+            return special.ecran.group_of_members(fenetre).to_vec();
+        }
+        self.screen_of(fenetre)
+            .and_then(|numero| self.screen(numero))
+            .map(|ecran| ecran.group_of_members(fenetre).to_vec())
+            .unwrap_or_default()
+    }
+
+    /// The tab order of this window's group, wherever its screen is.
+    fn group_members_anywhere(&self, fenetre: Fenetre) -> Vec<Fenetre> {
+        if let Some(nom) = self.special_of(fenetre)
+            && let Some(special) = self.speciaux.get(nom)
+        {
+            return special.ecran.group_of_members(fenetre).to_vec();
+        }
+        self.screen_of(fenetre)
+            .and_then(|numero| self.screen(numero))
+            .map(|ecran| ecran.group_of_members(fenetre).to_vec())
+            .unwrap_or_default()
+    }
+
+    /// The visible one of this window's group, wherever its screen is.
+    fn group_actif_anywhere(&self, fenetre: Fenetre) -> Option<Fenetre> {
+        if let Some(nom) = self.special_of(fenetre)
+            && let Some(special) = self.speciaux.get(nom)
+        {
+            return special.ecran.group_of(fenetre).map(|(_, g)| g.actif());
+        }
+        self.screen_of(fenetre)
+            .and_then(|numero| self.screen(numero))
+            .and_then(|ecran| ecran.group_of(fenetre).map(|(_, g)| g.actif()))
+    }
+
+    /// Removes a window from wherever it is, without giving its place to
+    /// another. Returns the box it floated at.
+    fn detach_from_anywhere(&mut self, fenetre: Fenetre) -> Option<Rect> {
+        if let Some(numero) = self.screen_of(fenetre)
+            && let Some(lieu) = self.lieux.get_mut(&numero)
+        {
+            let regles = lieu.regles.clone().unwrap_or_else(|| self.regles.clone());
+            return lieu.ecran.detach(fenetre, &regles);
+        }
+        let montree = self.special_of(fenetre).map(str::to_owned);
+        if let Some(nom) = montree {
+            let moniteur = self.speciaux.get(&nom)?.moniteur;
+            let regles = self.rules_for(moniteur).clone();
+            let ecran = &mut self
+                .speciaux
+                .get_mut(&nom)
+                .unwrap_or_else(|| unreachable!())
+                .ecran;
+            return ecran.detach(fenetre, &regles);
+        }
+        None
     }
 
     fn carry(&mut self, fenetre: Fenetre, vers: Numero, point: Option<Point>) {
@@ -536,15 +920,15 @@ impl Monde {
         if let Some(epinglee) = self.epinglee_active.take() {
             if let Some(rang) = self.epinglees.iter().position(|(f, _)| *f == epinglee) {
                 let (_, boite) = self.epinglees.remove(rang);
-                let (ecran, regles) = self.current();
-                ecran.receive(epinglee, Some(boite), boite.center(), regles);
+                let (ecran, regles) = self.visible();
+                ecran.receive(epinglee, Some(boite), boite.center(), &regles);
             }
             return;
         }
-        let (ecran, regles) = self.current();
+        let (ecran, regles) = self.visible();
         let active = ecran.active().filter(|active| ecran.is_floating(*active));
         if let Some(active) = active
-            && let Some(boite) = ecran.detach(active, regles)
+            && let Some(boite) = ecran.detach(active, &regles)
         {
             self.epinglees.push((active, boite));
             self.epinglee_active = Some(active);
@@ -564,13 +948,13 @@ impl Monde {
 
     /// Swaps the active one with its neighbor on this side.
     pub fn swap(&mut self, sens: Sens) {
-        let (ecran, regles) = self.current();
-        ecran.swap(sens, regles);
+        let (ecran, regles) = self.visible();
+        ecran.swap(sens, &regles);
     }
 
     pub fn resize(&mut self, delta: (f64, f64), coin: Option<Coin>) {
-        let (ecran, regles) = self.current();
-        ecran.resize(delta, coin, regles);
+        let (ecran, regles) = self.visible();
+        ecran.resize(delta, coin, &regles);
     }
 
     /// Pushes the active one, if it floats or if it is pinned.
@@ -578,20 +962,20 @@ impl Monde {
         let active = self.epinglee_active;
         match self.epinglees.iter_mut().find(|(f, _)| Some(*f) == active) {
             Some((_, boite)) => *boite = boite.translate(delta.0, delta.1),
-            None => self.current().0.push(delta),
+            None => self.visible().0.push(delta),
         }
     }
 
     pub fn toggle_float(&mut self, voulue: (f64, f64), souris: Point) {
-        let (ecran, regles) = self.current();
-        ecran.toggle_float(voulue, souris, regles);
+        let (ecran, regles) = self.visible();
+        ecran.toggle_float(voulue, souris, &regles);
     }
 
     pub fn toggle_fullscreen(&mut self, plein: Plein) {
         // A pinned one is already above everything: it covers nothing, but
         // ends what covers.
         let epinglee = self.epinglee_active.is_some();
-        let ecran = self.current().0;
+        let ecran = self.visible().0;
         match ecran.fullscreen() {
             Some((pleine, _)) if epinglee => ecran.cover(pleine, None),
             None if epinglee => {}
@@ -604,6 +988,9 @@ impl Monde {
         for lieu in self.lieux.values_mut() {
             lieu.ecran.cover(fenetre, plein);
         }
+        for special in self.speciaux.values_mut() {
+            special.ecran.cover(fenetre, plein);
+        }
     }
 
     /// Follows the size a floating window gave itself.
@@ -611,6 +998,10 @@ impl Monde {
         for lieu in self.lieux.values_mut() {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
             lieu.ecran.set_size(fenetre, (l, h), regles);
+        }
+        for special in self.speciaux.values_mut() {
+            let regles = self.regles.clone();
+            special.ecran.set_size(fenetre, (l, h), &regles);
         }
         if let Some((_, boite)) = self.epinglees.iter_mut().find(|(f, _)| *f == fenetre) {
             *boite = Rect::around(boite.center(), l, h);
@@ -644,20 +1035,20 @@ impl Monde {
     ) -> Option<Rect> {
         let mut essai = self.screen(numero).cloned().unwrap_or_default();
         essai.relayout(self.screen_rect(), self.reserve, regles);
-        essai.open(fenetre, souris, regles);
+        essai.open(fenetre, souris, regles, true);
         let poses = essai.placements(regles);
         let pose = poses.iter().find(|pose| pose.fenetre == fenetre)?;
         Some(pose.boite)
     }
 
     pub fn recenter(&mut self) {
-        self.current().0.recenter();
+        self.visible().0.recenter();
     }
 
     /// A `hl.dsp.layout` message for the active screen.
     pub fn handle_message(&mut self, message: &str) -> Result<(), Refus> {
-        let (ecran, regles) = self.current();
-        ecran.handle_message(message, regles)
+        let (ecran, regles) = self.visible();
+        ecran.handle_message(message, &regles)
     }
 
     /// All the windows at their place on the plan, from the lowest to the
@@ -667,14 +1058,57 @@ impl Monde {
         let mut poses = Vec::new();
         for (numero, case, ecran) in self.screens() {
             let origine = self.plan.origin(case);
+            let montree = self.montrees.get(&numero).cloned();
+            let siennes = ecran
+                .placements(self.rules_for(numero))
+                .into_iter()
+                .map(|mut pose| {
+                    pose.boite = pose.boite.translate(origine.x, origine.y);
+                    // A shown special covers its screen: its own windows take
+                    // its place, the screen's make room behind it.
+                    pose.masquee |= montree.is_some();
+                    Posee {
+                        ecran: Some(numero),
+                        pose,
+                    }
+                });
+            poses.extend(siennes);
+            if let Some(special) = montree.as_deref().and_then(|nom| self.speciaux.get(nom)) {
+                poses.extend(
+                    special
+                        .ecran
+                        .placements(self.rules_for(numero))
+                        .into_iter()
+                        .map(|mut pose| {
+                            pose.boite = pose.boite.translate(origine.x, origine.y);
+                            Posee {
+                                ecran: Some(numero),
+                                pose,
+                            }
+                        }),
+                );
+            }
+        }
+        // A special that no one sees keeps its windows at their place: they
+        // are told, but stay out of the render.
+        for (nom, special) in &self.speciaux {
+            if self.montrees.values().any(|montre| montre == nom) {
+                continue;
+            }
+            let origine = self
+                .cell_of(special.moniteur)
+                .map(|case| self.plan.origin(case))
+                .unwrap_or_default();
             poses.extend(
-                ecran
-                    .placements(self.rules_for(numero))
+                special
+                    .ecran
+                    .placements(self.rules_for(special.moniteur))
                     .into_iter()
                     .map(|mut pose| {
                         pose.boite = pose.boite.translate(origine.x, origine.y);
+                        pose.masquee = true;
                         Posee {
-                            ecran: Some(numero),
+                            ecran: Some(special.moniteur),
                             pose,
                         }
                     }),
@@ -687,8 +1121,141 @@ impl Monde {
                 boite: boite.translate(vue.x, vue.y).pixel_snapped(),
                 etat: Etat::Flottante,
                 cachee: false,
+                masquee: false,
             },
         }));
         poses
+    }
+
+    /// The tabbed groups of this screen, its specials included: each one as
+    /// (its first window, its tab order, its visible one, its lock).
+    #[must_use]
+    pub fn groups_of(&self, numero: Numero) -> Vec<(Fenetre, Vec<Fenetre>, Fenetre, bool)> {
+        let siens: Vec<(Fenetre, Vec<Fenetre>, Fenetre, bool)> =
+            self.screen(numero).map(Ecran::groups).unwrap_or_default();
+        let speciaux: Vec<(Fenetre, Vec<Fenetre>, Fenetre, bool)> = self
+            .speciaux
+            .values()
+            .filter(|special| special.moniteur == numero)
+            .flat_map(|special| special.ecran.groups())
+            .collect();
+        siens.into_iter().chain(speciaux).collect()
+    }
+
+    /// Opens or closes the group of this window, wherever it stands. True
+    /// when a group was created.
+    pub fn toggle_group(&mut self, fenetre: Fenetre) -> bool {
+        let (ecran, regles) = self.ecran_of(fenetre);
+        ecran.toggle_group(fenetre, &regles)
+    }
+
+    /// Shows the next or the previous tab of this window's group. The newly
+    /// visible one.
+    pub fn cycle_group(&mut self, fenetre: Fenetre, avant: bool) -> Option<Fenetre> {
+        let (ecran, _) = self.ecran_of(fenetre);
+        ecran.cycle_group(fenetre, avant)
+    }
+
+    /// Shows the tab at this rank, counted from 1.
+    pub fn set_group_active(&mut self, fenetre: Fenetre, index: usize) -> Option<Fenetre> {
+        let (ecran, _) = self.ecran_of(fenetre);
+        ecran.set_group_active(fenetre, index)
+    }
+
+    /// Locks or unlocks this window's group.
+    pub fn lock_group(&mut self, fenetre: Fenetre, verrou: bool) {
+        let (ecran, _) = self.ecran_of(fenetre);
+        ecran.lock_group(fenetre, verrou);
+    }
+
+    /// Denies this window's group: no window moves into it.
+    pub fn deny_group(&mut self, fenetre: Fenetre) {
+        let (ecran, _) = self.ecran_of(fenetre);
+        ecran.deny_group(fenetre);
+    }
+
+    /// Locks every group of every screen, and the ones to come.
+    pub fn lock_all_groups(&mut self, verrou: bool) {
+        for lieu in self.lieux.values_mut() {
+            lieu.ecran.lock_all_groups(verrou);
+        }
+        for special in self.speciaux.values_mut() {
+            special.ecran.lock_all_groups(verrou);
+        }
+    }
+
+    #[must_use]
+    pub fn groups_locked(&self) -> bool {
+        self.screen(self.actif).is_some_and(Ecran::groups_locked)
+    }
+
+    /// Moves this window into the group standing in this direction, on its
+    /// own screen. True when it moved.
+    pub fn move_into_group(&mut self, fenetre: Fenetre, sens: Sens) -> bool {
+        let (ecran, regles) = self.ecran_of(fenetre);
+        ecran.move_into_group(fenetre, sens, &regles)
+    }
+
+    /// Takes this window out of its group, and tiles it next to it.
+    pub fn move_out_of_group(&mut self, fenetre: Fenetre, sens: Option<Sens>) -> bool {
+        let (ecran, regles) = self.ecran_of(fenetre);
+        ecran.move_out_of_group(fenetre, sens, &regles)
+    }
+
+    /// Swaps the visible tab of this window's group with the next or the
+    /// previous one. The keyboard follows the visible tab.
+    pub fn swap_group_tab(&mut self, fenetre: Fenetre, avant: bool) {
+        let (ecran, _) = self.ecran_of(fenetre);
+        ecran.swap_group_tab(fenetre, avant);
+    }
+
+    /// The window one meets from this one in this direction, on its own
+    /// screen.
+    #[must_use]
+    pub fn neighbor_of(&self, fenetre: Fenetre, sens: Sens) -> Option<Fenetre> {
+        let ici = self.screen_of(fenetre)?;
+        if self.special_of(fenetre).is_some() {
+            return self
+                .speciaux
+                .values()
+                .find(|special| special.moniteur == ici)
+                .filter(|special| special.ecran.contains(fenetre))
+                .and_then(|special| special.ecran.neighbor_of(fenetre, sens));
+        }
+        self.screen(ici)?.neighbor_of(fenetre, sens)
+    }
+
+    /// The screen that holds this window, with its settings: the one that
+    /// shows it, else the one where it stands.
+    fn ecran_of(&mut self, fenetre: Fenetre) -> (&mut Ecran, Regles) {
+        let nom = self.special_of(fenetre).map(str::to_owned);
+        if self
+            .speciaux
+            .contains_key(nom.as_deref().unwrap_or_default())
+        {
+            let nom = nom.unwrap_or_default();
+            let numero = self.speciaux[&nom].moniteur;
+            let regles = self.rules_for(numero).clone();
+            let ecran = &mut self
+                .speciaux
+                .get_mut(&nom)
+                .unwrap_or_else(|| unreachable!())
+                .ecran;
+            return (ecran, regles);
+        }
+        match self
+            .screen_of(fenetre)
+            .filter(|numero| self.lieux.contains_key(numero))
+        {
+            Some(numero) => {
+                let lieu = self
+                    .lieux
+                    .get_mut(&numero)
+                    .unwrap_or_else(|| unreachable!());
+                let regles = lieu.regles.clone().unwrap_or_else(|| self.regles.clone());
+                (&mut lieu.ecran, regles)
+            }
+            None => self.visible(),
+        }
     }
 }

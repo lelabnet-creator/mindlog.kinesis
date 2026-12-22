@@ -1,0 +1,18 @@
+# Groupes en onglets : ouvrir, cycler, déplacer, verrouiller, refermer.
+ouvrir a
+ouvrir b
+faire hl.dsp.focus({ direction = "left" })
+faire hl.dsp.group.toggle()
+faire hl.dsp.focus({ direction = "right" })
+faire hl.dsp.window.move({ into_group = "left" })
+faire hl.dsp.group.next()
+faire hl.dsp.group.prev()
+faire hl.dsp.group.move_window({ forward = true })
+faire hl.dsp.group.move_window({ forward = false })
+faire hl.dsp.group.lock({ all = true })
+faire hl.dsp.group.lock({ all = true })
+faire hl.dsp.window.move({ out_of_group = "right" })
+faire hl.dsp.focus({ direction = "left" })
+faire hl.dsp.group.toggle()
+fermer b
+fermer a

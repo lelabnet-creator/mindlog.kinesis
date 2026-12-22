@@ -67,6 +67,19 @@ enum Noeud {
     Partage(Box<Partage>),
 }
 
+/// Renames the leaf of this window, wherever it stands in the tree.
+fn remplacer_feuille(noeud: &mut Noeud, ancienne: Fenetre, nouvelle: Fenetre) {
+    match noeud {
+        Noeud::Feuille(fenetre) if *fenetre == ancienne => *fenetre = nouvelle,
+        Noeud::Partage(partage) => {
+            for enfant in &mut partage.enfants {
+                remplacer_feuille(enfant, ancienne, nouvelle);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Partage {
     /// One above the other, instead of side by side.
@@ -256,6 +269,18 @@ impl Dwindle {
             },
         }));
         self.redistribute(zone, regles);
+    }
+
+    /// Changes which window stands on this leaf, without moving anything.
+    pub(super) fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        if let Some(racine) = &mut self.racine {
+            remplacer_feuille(racine, ancienne, nouvelle);
+        }
+        for tuile in &mut self.tuiles {
+            if tuile.0 == ancienne {
+                tuile.0 = nouvelle;
+            }
+        }
     }
 
     pub(super) fn close(&mut self, fenetre: Fenetre, zone: &Zone, regles: &ReglesDwindle) {
