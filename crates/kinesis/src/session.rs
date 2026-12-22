@@ -92,7 +92,14 @@ impl Logind {
         )?;
         let numero = std::env::var("XDG_SESSION_ID").context("XDG_SESSION_ID absent")?;
         let chemin: OwnedObjectPath = gestion.call("GetSession", &(numero,))?;
-        let session = Proxy::new(&bus, LOGIND, chemin, "org.freedesktop.login1.Session")?;
+        let session = Proxy::new(
+            &bus,
+            LOGIND,
+            chemin.clone(),
+            "org.freedesktop.login1.Session",
+        )?;
+        // Kept for the fall-back: the session path, of the session itself.
+        let chemin_de_seance = chemin.clone();
         let (siege, chemin): (String, OwnedObjectPath) = session.get_property("Seat")?;
         if siege.is_empty() {
             bail!("cette session n'a pas d'écran");
@@ -154,6 +161,10 @@ impl Logind {
         session
             .call::<_, _, ()>("TakeControl", &(false,))
             .context("un autre compositeur tient déjà la session")?;
+        // From here on, a crash may give the session back to `logind`: the
+        // fall-back will ask it through this very connection, the only one
+        // `logind` accepts for it.
+        crate::plantage::noter_seance(bus.clone(), chemin_de_seance);
         info!(siege = siege.path().as_str(), "session accordée par logind");
         Ok(Self {
             session,
@@ -171,6 +182,8 @@ impl Logind {
             warn!("{} est prêté endormi", chemin.display());
         }
         self.pretes.insert(numero, chemin.to_owned());
+        // The fall-back will release it if the compositor dies.
+        crate::plantage::noter_appareil(numero);
         Ok(acces.into())
     }
 }
@@ -179,6 +192,9 @@ impl Drop for Logind {
     fn drop(&mut self) {
         // logind puts the console back in order.
         let _ = self.session.call::<_, _, ()>("ReleaseControl", &());
+        // The clean give back: the fall-back ledger has nothing to release.
+        crate::plantage::oublier_appareils();
+        crate::plantage::oublier_seance();
     }
 }
 

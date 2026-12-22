@@ -163,21 +163,48 @@ fn systemd() -> Result<()> {
         format!(
             "[Unit]\n\
              After=systemd-logind.service dbus.socket systemd-udev-settle.service\n\
-             Wants=systemd-logind.service dbus.socket relais.service\n\
+             Wants=systemd-logind.service dbus.socket systemd-journald.service relais.service secours.service\n\
              Conflicts=getty@tty1.service\n\
-             SuccessAction=poweroff-force\nFailureAction=poweroff-force\n\
+             SuccessAction=poweroff-force\n\
+             StartLimitIntervalSec=15\n\
+             StartLimitBurst=3\n\
              [Service]\n\
              User=essai\nPAMName=kinesis\nWorkingDirectory=/home/essai\n\
              TTYPath=/dev/tty1\nStandardInput=tty-force\n\
              StandardOutput=append:/dev/ttyS0\nStandardError=append:/dev/ttyS0\n\
              Environment=XDG_SEAT=seat0 XDG_VTNR=1 XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user\n\
+             Environment=XDG_STATE_HOME=/home/essai/.local/state\n\
              {environnement}\
+             Restart=on-failure\n\
+             RestartSec=250ms\n\
              ExecStart=/kinesis/kinesis{arguments}\n"
         ),
     )?;
     fs::write(
         unites.join("relais.service"),
-        "[Service]\nStandardError=append:/dev/ttyS0\nExecStart=/init relais\n",
+        "[Unit]\n\
+         StartLimitIntervalSec=0\n\
+         [Service]\n\
+         StandardError=append:/dev/ttyS0\n\
+         Restart=always\n\
+         RestartSec=2s\n\
+         ExecStart=/init relais\n",
+    )?;
+    // La console de secours (SÛR-1) : un shell texte sur tty2, hors du
+    // chemin de Kinesis. Quand la limite de redémarrage arrête le service,
+    // la machine reste à lui : l'utilisateur bascule avec ctrl+alt+F2 et
+    // repart (journalctl, systemctl start kinesis…).
+    fs::write(
+        unites.join("secours.service"),
+        "[Unit]\n\
+         Description=console de secours sur tty2\n\
+         StartLimitIntervalSec=0\n\
+         [Service]\n\
+         Environment=HOME=/root SHELL=/usr/bin/bash\n\
+         StandardError=append:/dev/ttyS0\n\
+         ExecStart=-/usr/bin/agetty -n -l /usr/bin/bash --noclear tty2 38400,vt100\n\
+         Restart=always\n\
+         RestartSec=2s\n",
     )?;
     // Le bouton d'allumage ne fait rien : il sert à réveiller la machine de
     // sa veille, pas à l'éteindre.
@@ -222,6 +249,31 @@ fn attendre(chemin: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Rejoint Kinesis, ou répond une erreur explicite à la demande s'il reste
+/// muet — Kinesis plante, ou systemd ne l'a pas encore relancé (SÛR-1). Le
+/// relais ne meurt pas sur un service arrêté : chaque demande reçoit sa
+/// réponse, l'ordre des lignes entre l'hôte et la machine tient, et le
+/// diagnostic ne passe jamais sous silence.
+fn brancher(socket: &Path, mut port: &File) -> Option<UnixStream> {
+    for _ in 0..500 {
+        match UnixStream::connect(socket) {
+            Ok(flux) => return Some(flux),
+            // Le fichier existe un instant avant que Kinesis n'écoute.
+            Err(erreur) if erreur.kind() == ErrorKind::ConnectionRefused => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(erreur) => {
+                eprintln!("amorce : {erreur}");
+                return None;
+            }
+        }
+    }
+    // La même forme qu'une réponse de Kinesis : « Erreur ».
+    let erreur = "{\"erreur\":\"Kinesis ne répond pas\"}\n";
+    let _ = port.write_all(erreur.as_bytes());
+    None
+}
+
 /// Relaie les demandes de l'hôte, une par ligne, au socket de Kinesis.
 fn relayer(session: &str) -> Result<()> {
     // Le noyau numérote les ports à sa guise ; la machine n'en a qu'un.
@@ -242,16 +294,10 @@ fn relayer(session: &str) -> Result<()> {
             continue;
         }
         attendre(&socket)?;
-        // Le fichier existe un instant avant que Kinesis n'écoute.
-        let mut essais = 0;
-        let mut flux = loop {
-            match UnixStream::connect(&socket) {
-                Err(erreur) if erreur.kind() == ErrorKind::ConnectionRefused && essais < 500 => {
-                    essais += 1;
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                rendu => break rendu?,
-            }
+        let Some(mut flux) = brancher(&socket, &port) else {
+            // La demande a déjà reçu sa réponse (une erreur explicite) : la
+            // suivante sera pour un autre Kinesis.
+            continue;
         };
         flux.write_all(demande.as_bytes())?;
         let mut reponse = String::new();

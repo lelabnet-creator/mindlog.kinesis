@@ -82,6 +82,10 @@ pub enum Demande {
     /// Reserved for tests: reads the configuration again, as a save of its
     /// file does.
     Recharger,
+    /// Reserved for tests: provokes a deliberate panic at a safe point, once
+    /// the session is fully up, to exercise the fall-back (SÛR-1): the
+    /// report of the crash, the give back of the session, and the restart.
+    Plante,
     /// Lists the input devices Kinesis reads: their name, their kind, and
     /// the keymap a keyboard puts on the seat.
     Appareils,
@@ -211,6 +215,7 @@ mod tests {
             },
             Demande::Veille { allumee: false },
             Demande::Sommeil { dort: true },
+            Demande::Plante,
         ] {
             let texte = serde_json::to_string(&demande).unwrap();
             assert!(!texte.contains('\n'));

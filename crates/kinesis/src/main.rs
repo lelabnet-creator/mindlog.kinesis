@@ -24,6 +24,7 @@ mod hyprctl;
 mod partage;
 mod peripheriques;
 mod pilotage;
+mod plantage;
 mod protocoles;
 mod raccourcis;
 mod reglages;
@@ -51,7 +52,7 @@ usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE] [--ecrans 
         kinesis check [CONFIGURATION.lua]
         kinesis doctor
         kinesis --types
-        kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...
+        kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]... | plante
         kinesis msg ecran-ajouter | ecran-retirer N | ecran-regler N [ECHELLE] [TRANSFORM] | capture-ecran N FICHIER";
 
 fn main() -> Result<()> {
@@ -144,23 +145,29 @@ enum Ou {
 
 /// The journal: on the error output, filtered by `RUST_LOG` (default
 /// `warn,kinesis=info`), or one JSON line per event with
-/// `KINESIS_LOG_FORMAT=json`.
+/// `KINESIS_LOG_FORMAT=json`. A layer keeps the same lines in memory, for
+/// the report the panic hook will pour into the crash file; the hook comes
+/// with it.
 fn init_journal() {
+    use tracing_subscriber::Layer as _;
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
     let filtre = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,kinesis=info"));
     let format_json = std::env::var_os("KINESIS_LOG_FORMAT").is_some_and(|valeur| valeur == "json");
-    if format_json {
-        tracing_subscriber::fmt()
-            .with_env_filter(filtre)
-            .with_writer(std::io::stderr)
-            .json()
-            .init();
+    let sortie = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    let journal = if format_json {
+        sortie.json().boxed()
     } else {
-        tracing_subscriber::fmt()
-            .with_env_filter(filtre)
-            .with_writer(std::io::stderr)
-            .init();
-    }
+        sortie.boxed()
+    };
+    tracing_subscriber::registry()
+        .with(plantage::Anneau)
+        .with(filtre)
+        .with(journal)
+        .init();
+    plantage::installer();
 }
 
 /// Runs the compositor until it closes.
@@ -263,6 +270,7 @@ fn send_message(arguments: &[String]) -> Result<()> {
         ["appareils"] => Demande::Appareils,
         ["recharger"] => Demande::Recharger,
         ["quitter"] => Demande::Quitter,
+        ["plante"] => Demande::Plante,
         ["ecran", colonne, ligne] => Demande::Ecran {
             colonne: colonne.parse()?,
             ligne: ligne.parse()?,

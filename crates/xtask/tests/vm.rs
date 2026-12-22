@@ -28,9 +28,11 @@ fn appareils(machine: &Machine) -> Vec<Appareil> {
     }
 }
 
-/// Waits until `condition` holds, failing with the machine console after 8 s.
+/// Waits until `condition` holds, failing with the machine console after
+/// 12 s: the whole batch of machines runs in parallel, and a guest under
+/// the load of the others is slow, not wrong.
 fn wait_for(machine: &Machine, quoi: &str, condition: impl Fn() -> bool) {
-    let limite = Instant::now() + Duration::from_secs(8);
+    let limite = Instant::now() + Duration::from_secs(12);
     while !condition() {
         let journal = machine.console_log();
         assert!(Instant::now() < limite, "trop long : {quoi}\n{journal}");
@@ -93,6 +95,8 @@ fn type_text(machine: &Machine, texte: &str) {
             '/' => ("slash".to_owned(), false),
             '\n' => ("ret".to_owned(), false),
             '>' => ("dot".to_owned(), true),
+            '.' => ("dot".to_owned(), false),
+            '-' => ("minus".to_owned(), false),
             lettre if lettre.is_ascii_alphanumeric() => (lettre.to_string(), false),
             autre => panic!("caractère non prévu : {autre}"),
         };
@@ -102,6 +106,60 @@ fn type_text(machine: &Machine, texte: &str) {
             }
             machine.press_key(&nom, enfoncee).unwrap();
         }
+    }
+}
+
+/// True when a Kinesis answers in the machine and drew at least one frame:
+/// the way these tests know the service came back.
+fn pret(machine: &Machine) -> bool {
+    matches!(
+        kinesis_ipc::request_with_timeout(
+            &machine.socket(),
+            &Demande::Etat,
+            Duration::from_millis(700),
+        ),
+        Ok(Reponse::Etat(ref etat)) if etat.images > 0,
+    )
+}
+
+/// The turn of the crash tests: each drives a whole machine and crashes it
+/// several times, the heaviest guests of the batch. They take turns, so the
+/// machines running in parallel do not multiply.
+fn le_tour_des_plantages() -> std::sync::MutexGuard<'static, ()> {
+    static LE_TOUR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LE_TOUR
+        .lock()
+        .unwrap_or_else(|empoisonne| empoisonne.into_inner())
+}
+
+/// Switches the machine to another virtual console, with ctrl + alt + key.
+fn basculer(machine: &Machine, touche: &str) {
+    for (nom, enfoncee) in [
+        ("ctrl", true),
+        ("alt", true),
+        (touche, true),
+        (touche, false),
+        ("alt", false),
+        ("ctrl", false),
+    ] {
+        machine.press_key(nom, enfoncee).unwrap();
+    }
+}
+
+/// Reads a file the guest wrote into the exchange, once it is complete:
+/// two consecutive readings of the same content, and something in them.
+fn attend_fichier_stable(machine: &Machine, nom: &str) -> String {
+    let limite = Instant::now() + Duration::from_secs(12);
+    let mut texte = String::new();
+    loop {
+        let journal = machine.console_log();
+        assert!(Instant::now() < limite, "trop long : {nom}\n{journal}");
+        let suivant = fs::read_to_string(machine.exchange().join(nom)).unwrap_or_default();
+        if !suivant.is_empty() && suivant == texte {
+            return suivant;
+        }
+        texte = suivant;
+        std::thread::sleep(Duration::from_millis(150));
     }
 }
 
@@ -694,4 +752,171 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
         de(&machine) == au_depart
     });
     assert_eq!(appareils(&machine).len(), au_depart.len());
+}
+
+/// A provoked crash leaves an exploitable trace, and the session stays
+/// usable (SÛR-1). The crash is a request reserved for the tests
+/// (`Demande::Plante`), played once the session is fully up — the same
+/// parti pris as `Demande::Sommeil` for the sleep (AFF-1). The fall-back
+/// hook writes the dated report — the panic, its place, the backtrace, the
+/// last lines of the journal — into the state file of the user, gives the
+/// screen back to logind, and dies with a failing status; systemd then
+/// brings the service back, and the machine's journal tells the story too.
+#[test]
+fn a_crash_leaves_an_exploitable_trace() {
+    let _tour = le_tour_des_plantages();
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+    let dit = |phrase: &str| machine.console_log().matches(phrase).count();
+
+    // The crash.
+    let _ = machine.request(&Demande::Plante);
+
+    // systemd brings the service back: it answers and draws again, and its
+    // own last words went out on the console.
+    wait_for(&machine, "le service relancé", || pret(&machine));
+    assert!(
+        dit("plantage provoqué pour l'essai du secours") >= 1,
+        "{}",
+        machine.console_log()
+    );
+
+    // The fall-back's own lines, on the machine console.
+    for ligne in machine
+        .console_log()
+        .lines()
+        .filter(|ligne| ligne.contains("plantage : "))
+    {
+        println!("{ligne}");
+    }
+
+    // The session is usable again: a terminal opens, the keyboard types,
+    // and the report comes out through it.
+    open_terminal(&machine);
+    type_until_file(
+        &machine,
+        "cat /home/essai/.local/state/kinesis/plantages.log > /echange/rapport",
+        "rapport",
+    );
+    let rapport = attend_fichier_stable(&machine, "rapport");
+    println!(
+        "rapport de plantage (extrait) :\n{}",
+        rapport.lines().take(10).collect::<Vec<_>>().join("\n")
+    );
+    assert!(
+        rapport.contains("plantage provoqué pour l'essai du secours"),
+        "{rapport}"
+    );
+    assert!(rapport.contains("pilotage.rs"), "{rapport}");
+    assert!(rapport.contains("Kinesis 0.1.0"), "{rapport}");
+    assert!(rapport.contains("pile d'appels"), "{rapport}");
+    assert!(rapport.contains("session accordée par logind"), "{rapport}");
+    assert!(rapport.contains("UTC"), "{rapport}");
+
+    // The journal of the machine says the same: the process died of its own
+    // status, and systemd scheduled a restart. The system journal is root's
+    // to read: it comes out through the rescue console of tty2, and the
+    // session takes the screen back when the machine returns to it.
+    basculer(&machine, "f2");
+    std::thread::sleep(Duration::from_millis(300));
+    type_text(
+        &machine,
+        "journalctl -b -u kinesis > /echange/journal-crash\n",
+    );
+    let journal = attend_fichier_stable(&machine, "journal-crash");
+    assert!(journal.contains("Main process exited"), "{journal}");
+    assert!(journal.contains("Scheduled restart job"), "{journal}");
+    basculer(&machine, "f1");
+    wait_for(&machine, "le retour sur l'écran de la session", || {
+        dit("écran rendu") == 1
+    });
+}
+
+/// Crashing again and again: systemd restarts the service until its start
+/// limit stops the loop. The machine stays up, the text console of tty2
+/// keeps a shell that echoes what the keyboard types, the journal explains
+/// the stop, and `systemctl reset-failed` then a manual start bring the
+/// session back (SÛR-1).
+#[test]
+fn after_repeated_crashes_a_text_console_remains() {
+    let _tour = le_tour_des_plantages();
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+
+    let mut plantages = 0;
+    for tour in 1..=6 {
+        assert!(pret(&machine), "tour {tour} : le service devrait tourner");
+        let _ = machine.request(&Demande::Plante);
+        plantages = tour;
+        // The service comes back — until the limit decides the loop is a
+        // crash loop and leaves it down.
+        let mut revenu = false;
+        let limite = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < limite {
+            if pret(&machine) {
+                revenu = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !revenu {
+            break;
+        }
+    }
+    assert!(
+        plantages >= 2,
+        "au moins deux plantages provoqués : {plantages}"
+    );
+
+    // The guard held: no restart any more, while the machine runs on.
+    let limite = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < limite {
+        assert!(
+            !pret(&machine),
+            "le service ne devrait pas revenir de lui-même"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    // The screen went back to the machine's text console: tty2 holds a
+    // shell, and the keyboard echoes there.
+    basculer(&machine, "f2");
+    std::thread::sleep(Duration::from_millis(500));
+    let (largeur, avant) = photo(&machine, "console-avant.png");
+    type_text(&machine, "secours\n");
+    std::thread::sleep(Duration::from_millis(300));
+    let (_, apres) = photo(&machine, "console-apres.png");
+    assert!(
+        !images_egales_hors_curseur(&apres, &avant, largeur),
+        "la frappe devrait s'afficher sur la console de secours"
+    );
+
+    // The console drives the machine: the journal tells the crash loop and
+    // the stop by the start limit.
+    type_text(
+        &machine,
+        "journalctl -b -u kinesis > /echange/journal-limite\n",
+    );
+    let journal = attend_fichier_stable(&machine, "journal-limite");
+    assert!(journal.contains("Main process exited"), "{journal}");
+    assert!(journal.contains("Scheduled restart job"), "{journal}");
+    assert!(journal.contains("too quickly"), "{journal}");
+
+    // The unit is failed, and a human at the console brings the session
+    // back: the failure is cleared, Kinesis starts, and the screen draws
+    // whole again.
+    type_text(&machine, "systemctl is-failed kinesis > /echange/etat\n");
+    let etat = attend_fichier_stable(&machine, "etat");
+    assert_eq!(etat.trim(), "failed", "{etat}");
+
+    type_text(&machine, "systemctl reset-failed kinesis\n");
+    std::thread::sleep(Duration::from_millis(300));
+    type_text(&machine, "systemctl start kinesis\n");
+    basculer(&machine, "f1");
+    wait_for(&machine, "le service remis debout à la main", || {
+        pret(&machine)
+    });
+    assert_eq!(mismatches(&machine), 0);
 }

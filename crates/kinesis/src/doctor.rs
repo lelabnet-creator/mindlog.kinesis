@@ -273,6 +273,17 @@ fn journal_section() -> String {
     lignes.push(
         "  format structuré : KINESIS_LOG_FORMAT=json, une ligne JSON par événement".to_owned(),
     );
+    // SÛR-1: a crash leaves its dated report there — panic, backtrace, and
+    // the last lines of the journal — appended, one crash after another.
+    lignes.push(format!(
+        "  plantages : le rapport de chaque plantage s'ajoute à {}",
+        crate::plantage::fichier_rapport().display()
+    ));
+    lignes.push(
+        "    il porte la panique, son lieu, la pile d'appels et les dernières lignes du \
+         journal ; en session, le compositeur repart après (journalctl pour la suite)"
+            .to_owned(),
+    );
     // OBS-1 names Tracy: planned, not wired yet. Said, not hidden.
     lignes
         .push("  profilage Tracy : prévu en option, pas encore branché (écart honnête)".to_owned());

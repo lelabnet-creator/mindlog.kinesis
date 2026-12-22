@@ -521,8 +521,14 @@ impl Kinesis {
 
     /// Launches a program as a client of Kinesis, and of it alone.
     pub fn launch(&mut self, commande: &[String], regles: Vec<(String, Effet)>) -> Result<()> {
-        self.programmes
-            .retain_mut(|programme| matches!(programme.try_wait(), Ok(None)));
+        self.programmes.retain_mut(|programme| {
+            let vivant = matches!(programme.try_wait(), Ok(None));
+            if !vivant {
+                // Gone: the fall-back must not signal its pid again.
+                crate::plantage::oublier_enfant(programme.id());
+            }
+            vivant
+        });
         let vivants: Vec<_> = self.programmes.iter().map(Child::id).collect();
         self.lances.retain(|(pid, _)| vivants.contains(pid));
         let (programme, arguments) = commande.split_first().context("commande vide")?;
@@ -544,6 +550,9 @@ impl Kinesis {
             .spawn()
             .with_context(|| format!("lancement de {programme}"))?;
         info!(programme, pid = enfant.id(), "lancé");
+        // Registered for the fall-back: at a crash, the child is killed, so
+        // none keeps a socket or a device the next instance would need.
+        crate::plantage::noter_enfant(enfant.id());
         if !regles.is_empty() {
             self.lances.push((enfant.id(), regles));
         }

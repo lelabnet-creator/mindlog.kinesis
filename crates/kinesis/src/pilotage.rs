@@ -240,6 +240,14 @@ impl Kinesis {
                 self.reload_config();
                 Reponse::Fait
             }
+            Demande::Plante => {
+                // Reserved for tests: a crash provoked at a safe point, once
+                // the session runs, to exercise the fall-back (SÛR-1). The
+                // panic hook does the rest: the report, the give back of the
+                // session, and the dying that asks for a restart. No answer
+                // leaves there: the requester is left with a closed socket.
+                panic!("plantage provoqué pour l'essai du secours");
+            }
             Demande::Appareils => Reponse::Appareils(
                 self.peripheriques
                     .iter()
