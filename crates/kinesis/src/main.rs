@@ -45,16 +45,18 @@ use smithay::utils::{Physical, Size};
 use crate::surface::Surface;
 
 const USAGE: &str = "\
-usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE]] [--lancer PROGRAMME]...
+usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE] [--ecrans N]] [--lancer PROGRAMME]...
         kinesis check [CONFIGURATION.lua]
         kinesis doctor
         kinesis --types
-        kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...";
+        kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]...
+        kinesis msg ecran-ajouter | ecran-retirer N | ecran-regler N [ECHELLE] [TRANSFORM] | capture-ecran N FICHIER";
 
 fn main() -> Result<()> {
     let mut arguments = std::env::args().skip(1);
     let mut programmes = Vec::new();
     let mut ou = Ou::Fenetre;
+    let mut ecrans = 1;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "msg" => return send_message(&arguments.collect::<Vec<_>>()),
@@ -63,7 +65,14 @@ fn main() -> Result<()> {
                 let (taille, echelle) = texte.split_once('@').unwrap_or((&texte, "1"));
                 let (largeur, hauteur) = taille.split_once('x').context(USAGE)?;
                 let taille = (largeur.parse()?, hauteur.parse()?).into();
-                ou = Ou::Memoire(taille, echelle.parse()?);
+                ou = Ou::Memoire(taille, echelle.parse()?, ecrans);
+            }
+            "--ecrans" => {
+                let texte = arguments.next().context(USAGE)?;
+                ecrans = texte.parse()?;
+                if let Ou::Memoire(_, _, a_mettre) = &mut ou {
+                    *a_mettre = ecrans;
+                }
             }
             "check" => return run_check(arguments.next()),
             "doctor" => return doctor::run(),
@@ -126,8 +135,9 @@ enum Ou {
     Session,
     /// A window of the running session.
     Fenetre,
-    /// Memory, at this size and this scale: it is the mode of the tests.
-    Memoire(Size<i32, Physical>, f64),
+    /// Memory, at this size, this scale, and this many screens: it is the
+    /// mode of the tests.
+    Memoire(Size<i32, Physical>, f64, u32),
 }
 
 /// The journal: on the error output, filtered by `RUST_LOG` (default
@@ -163,10 +173,14 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     };
     let surface = match (&ou, &mut acces) {
         (Ou::Session, Some(acces)) => Surface::as_session(&boucle, acces)?,
-        (Ou::Memoire(taille, echelle), _) => Surface::in_memory(&boucle, *taille, *echelle)?,
+        (Ou::Memoire(taille, echelle, ..), _) => Surface::in_memory(&boucle, *taille, *echelle)?,
         _ => Surface::in_window(&boucle)?,
     };
-    let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface)?;
+    let ecrans = match ou {
+        Ou::Memoire(_, _, ecrans) => ecrans,
+        _ => 1,
+    };
+    let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface, ecrans)?;
     if let Some(mut acces) = acces {
         kinesis.curseur = Some(curseur::Curseur::new(kinesis.mouse_or_center()));
         kinesis.souris = Some(kinesis.mouse_or_center());
@@ -242,6 +256,33 @@ fn send_message(arguments: &[String]) -> Result<()> {
                 .collect::<Result<_>>()?,
         ),
         ["capture", fichier] => Demande::Capture(std::path::absolute(fichier)?),
+        ["ecran-ajouter"] => Demande::EcranAjouter,
+        ["ecran-retirer", ecran] => Demande::EcranRetirer {
+            ecran: ecran.parse()?,
+        },
+        ["ecran-miroir", ecran] => Demande::EcranMiroir {
+            ecran: ecran.parse()?,
+        },
+        ["ecran-regler", ecran, reste @ ..] => {
+            let (echelle, transform) = match reste {
+                [] => (None, None),
+                [echelle] => match echelle.parse::<f64>() {
+                    Ok(echelle) => (Some(echelle), None),
+                    Err(_) => (None, Some(echelle.parse()?)),
+                },
+                [echelle, transform] => (echelle.parse().ok(), Some(transform.parse()?)),
+                _ => bail!("{USAGE}"),
+            };
+            Demande::EcranRegler {
+                ecran: ecran.parse()?,
+                echelle,
+                transform,
+            }
+        }
+        ["capture-ecran", ecran, fichier] => Demande::CaptureEcran {
+            ecran: ecran.parse()?,
+            fichier: std::path::absolute(fichier)?,
+        },
         ["lancer", programme @ ..] if !programme.is_empty() => {
             Demande::Lancer(programme.iter().map(|&mot| mot.to_owned()).collect())
         }

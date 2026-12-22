@@ -22,7 +22,7 @@ use smithay::backend::renderer::gles::{
 };
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::desktop::{PopupManager, Space, Window};
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
 use crate::annonce::{self, Annonce};
 use crate::etat::Kinesis;
@@ -124,72 +124,96 @@ impl Fond {
 }
 
 impl Kinesis {
-    /// Aligns the view and the background on the camera.
-    fn frame_view(&mut self) {
+    /// Aligns the main view and its background on the camera.
+    fn frame_main(&mut self) {
         let vue = self.view().to_i32_round();
-        self.espace.map_output(&self.sortie, vue);
-        if self.monde.has_pinned() {
-            self.place();
-        }
-        let plan = self.monde.plan();
+        self.espace.map_output(&self.sorties[0].poignee, vue);
         let (largeur, echelle) = (self.surface.size().w, self.scale());
         if let Some(annonce) = self.annonce.as_mut().or(self.avis.as_mut()) {
             annonce.render(largeur, echelle);
         }
-        self.fond.follow(
-            self.view_at_pixel(),
-            self.view_size(),
-            self.scale(),
-            plan,
-            &self.configuration.reglages.fond,
-        );
     }
 
-    /// Renders and shows an image.
+    /// Stands this output at its place of the plane, and its background at
+    /// its own view.
+    fn frame_output(&mut self, rang: usize) {
+        let une = &self.sorties[rang];
+        let poignee = une.poignee.clone();
+        let echelle = une.echelle();
+        let vue = self.camera_of(rang);
+        let origine = vue.to_f64().to_logical(echelle).to_i32_round();
+        self.espace.map_output(&poignee, origine);
+        let plan = self.monde.plan();
+        let teintes = &self.configuration.reglages.fond;
+        self.fond[rang].follow(vue, une.vue(), echelle, plan, teintes);
+    }
+
+    /// Renders and shows an image: one per output, each one from its own
+    /// view, into its own buffer.
     pub fn render_frame(&mut self) -> Result<()> {
         let en_route = self.advance();
-        self.frame_view();
+        if self.monde.has_pinned() {
+            self.place();
+        }
+        self.frame_main();
+        let couches = self.layers();
 
-        // The whole image every time: the real session (DRM) will hold the age
-        // of its buffers.
-        let scene = Scene {
-            espace: &self.espace,
-            fenetres: &self.fenetres,
-            fond: &self.fond,
-            annonce: self
-                .annonce
-                .as_ref()
-                .or(self.avis.as_ref())
-                .and_then(Annonce::drawing),
-            couches: self.layers(),
-            vue: self.view_at_pixel(),
-            echelle: self.scale(),
-        };
-        let suivi = &mut self.degats;
-        let curseur = &mut self.curseur;
-        let echelle = scene.echelle;
-        let change = self.surface.draw(|moteur, tampon| {
-            let mut elements = scene.elements(moteur);
-            if let Some(curseur) = curseur {
-                let dessus = curseur.elements(moteur, echelle)?;
-                elements.splice(0..0, dessus.into_iter().map(Element::from));
-            }
-            let rendu = suivi
-                .render_output(moteur, tampon, 0, &elements, VIDE)
-                .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
-            Ok(rendu.damage.is_some().then_some(rendu.sync))
-        })?;
-        self.images += u64::from(change);
+        for rang in 0..self.sorties.len() {
+            self.frame_output(rang);
+            let principale = rang == 0;
+            let echelle = self.sorties[rang].echelle();
+            let vue = self.camera_of(rang);
+            // The whole image every time: the real session (DRM) will hold
+            // the age of its buffers.
+            let scene = Scene {
+                espace: &self.espace,
+                fenetres: &self.fenetres,
+                fond: &self.fond[rang],
+                annonce: if principale {
+                    self.annonce
+                        .as_ref()
+                        .or(self.avis.as_ref())
+                        .and_then(Annonce::drawing)
+                } else {
+                    None
+                },
+                couches: if principale {
+                    couches.clone()
+                } else {
+                    Vec::new()
+                },
+                vue,
+                echelle,
+            };
+            let suivi = &mut self.sorties[rang].degats;
+            let curseur = &mut self.curseur;
+            let change = self.surface.draw(rang, |moteur, tampon| {
+                let mut elements = scene.elements(moteur);
+                if principale && let Some(curseur) = curseur {
+                    let dessus = curseur.elements(moteur, echelle)?;
+                    elements.splice(0..0, dessus.into_iter().map(Element::from));
+                }
+                let rendu = suivi
+                    .render_output(moteur, tampon, 0, &elements, VIDE)
+                    .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+                Ok(rendu.damage.is_some().then_some(rendu.sync))
+            })?;
+            self.images += u64::from(change);
+        }
 
         let temps = self.demarrage.elapsed();
-        for fenetre in self.espace.elements() {
-            fenetre.send_frame(&self.sortie, temps, Some(Duration::ZERO), |_, _| {
-                Some(self.sortie.clone())
-            });
+        for une in &self.sorties {
+            let poignee = une.poignee.clone();
+            for fenetre in self.espace.elements() {
+                fenetre.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
+                    Some(poignee.clone())
+                });
+            }
         }
-        for (couche, _, _) in &scene.couches {
-            couche.send_frame(&self.sortie, temps, Some(Duration::ZERO), |_, _| {
-                Some(self.sortie.clone())
+        for (couche, _, _) in &couches {
+            let poignee = self.sorties[0].poignee.clone();
+            couche.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
+                Some(poignee.clone())
             });
         }
         if en_route {
@@ -204,31 +228,44 @@ impl Kinesis {
     /// Writes the view as a PNG. Rendered apart, outside of the host window:
     /// the capture works even when the latter is hidden.
     pub fn capture(&mut self, fichier: &Path) -> Result<()> {
+        self.capture_of(0, fichier)
+    }
+
+    /// Writes what this output shows as a PNG. Turned, the image has the
+    /// turned dimensions.
+    pub fn capture_of(&mut self, rang: usize, fichier: &Path) -> Result<()> {
         if self.advance() {
             self.redraw();
         }
-        self.frame_view();
-        let taille = self.surface.size();
-        let echelle = self.scale();
+        if rang == 0 {
+            self.frame_main();
+        }
+        self.frame_output(rang);
+        let une = &self.sorties[rang];
+        let (echelle, transform) = (une.echelle(), une.transform());
+        let taille = une.tampon();
         let tampon_taille = (taille.w, taille.h).into();
 
         let scene = Scene {
             espace: &self.espace,
             fenetres: &self.fenetres,
-            fond: &self.fond,
-            annonce: self
-                .annonce
-                .as_ref()
-                .or(self.avis.as_ref())
-                .and_then(Annonce::drawing),
-            couches: self.layers(),
-            vue: self.view_at_pixel(),
+            fond: &self.fond[rang],
+            annonce: (rang == 0)
+                .then(|| {
+                    self.annonce
+                        .as_ref()
+                        .or(self.avis.as_ref())
+                        .and_then(Annonce::drawing)
+                })
+                .flatten(),
+            couches: if rang == 0 { self.layers() } else { Vec::new() },
+            vue: self.camera_of(rang),
             echelle,
         };
         let moteur = self.surface.renderer();
         let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, tampon_taille)?;
         let elements = scene.elements(moteur);
-        let mut suivi = OutputDamageTracker::new(taille, echelle, Transform::Normal);
+        let mut suivi = OutputDamageTracker::new(taille, echelle, transform);
         let pixels = {
             let mut tampon = moteur.bind(&mut texture)?;
             suivi

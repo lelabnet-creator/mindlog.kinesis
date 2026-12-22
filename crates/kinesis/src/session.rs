@@ -204,9 +204,10 @@ impl Kinesis {
                 if let Err(erreur) = resultat {
                     warn!("{} : {erreur:#}", chemin.display());
                 }
-                self.degats = smithay::backend::renderer::damage::OutputDamageTracker::from_output(
-                    &self.sortie,
-                );
+                self.sorties[0].degats =
+                    smithay::backend::renderer::damage::OutputDamageTracker::from_output(
+                        self.sortie(),
+                    );
                 self.redraw();
                 // An image asked during the sleep is still waiting: no scan
                 // will come to wake it anymore.

@@ -11,6 +11,7 @@ use crate::etat::Kinesis;
 use crate::fenetres::{Suivie, fullscreen_level};
 use crate::hl::{Cible, Lieu};
 use crate::regles::{Motif, NOMMES};
+use crate::sortie::Sortie;
 
 /// A shown window.
 pub struct FicheFenetre {
@@ -19,6 +20,8 @@ pub struct FicheFenetre {
     pub titre: String,
     pub initiale: (String, String),
     pub ecran: FicheEcran,
+    /// The rank of the monitor that shows its screen.
+    pub moniteur: usize,
     /// Relative to its screen, like for Hyprland.
     pub place: (i32, i32),
     pub taille: (i32, i32),
@@ -44,6 +47,8 @@ pub struct FicheEcran {
     /// None, if it only has a name.
     pub numero: Option<u32>,
     pub nom: String,
+    /// The name of the monitor that shows it.
+    pub moniteur: String,
     pub actif: bool,
     pub fenetres: usize,
     pub plein: u8,
@@ -61,7 +66,9 @@ impl FicheEcran {
     }
 }
 
+/// A monitor: an output of Kinesis, and the screen it shows.
 pub struct FicheMoniteur {
+    pub id: usize,
     pub nom: String,
     pub description: String,
     pub fabricant: String,
@@ -71,7 +78,15 @@ pub struct FicheMoniteur {
     /// In millimeters.
     pub physique: (i32, i32),
     pub cadence: f64,
+    /// Its place in the layout.
+    pub place: (i32, i32),
     pub echelle: f64,
+    pub transform: u32,
+    /// Its own screen: the one it shows.
+    pub actif: FicheEcran,
+    /// The output mirrored, if it shows the same screen as another one.
+    pub miroir: String,
+    pub focused: bool,
     pub modes: Vec<String>,
     pub nature: &'static str,
 }
@@ -112,6 +127,7 @@ impl Kinesis {
             titre,
             initiale: suivie.initiale.clone(),
             ecran: self.describe_screen(numero),
+            moniteur: self.monitor_rank_of(numero),
             place: (place.boite.loc - origine).into(),
             taille: place.boite.size.into(),
             active: self.monde.active() == Some(suivie.numero),
@@ -147,6 +163,7 @@ impl Kinesis {
             nom: self
                 .screen_name(numero)
                 .map_or_else(|| numero.to_string(), str::to_owned),
+            moniteur: self.monitor_name_of(numero),
             actif: numero == self.monde.active_screen(),
             fenetres: self.fenetres.iter().filter(dedans).count(),
             plein: ecran
@@ -170,27 +187,63 @@ impl Kinesis {
             .filter(|fiche| fiche.actif || fiche.permanent || fiche.fenetres > 0)
     }
 
-    pub fn describe_monitor(&self) -> FicheMoniteur {
-        let mode = self.sortie.current_mode();
-        let proprietes = self.sortie.physical_properties();
-        let cadence = |mode: smithay::output::Mode| f64::from(mode.refresh) / 1000.0;
-        let (make, model) = (proprietes.make, proprietes.model);
-        let modes = self.sortie.modes().into_iter();
-        FicheMoniteur {
-            nom: self.sortie.name(),
-            description: format!("{make} {model} {}", proprietes.serial_number),
-            fabricant: make,
-            modele: model,
-            serie: proprietes.serial_number,
-            taille: mode.map_or((0, 0), |mode| mode.size.into()),
-            physique: proprietes.size.into(),
-            cadence: mode.map_or(0.0, cadence),
-            echelle: self.scale(),
-            modes: modes
-                .map(|m| format!("{}x{}@{:.2}Hz", m.size.w, m.size.h, cadence(m)))
-                .collect(),
-            nature: self.surface.backend_name(),
-        }
+    /// Every monitor: an output, with the screen it shows as its own
+    /// workspace.
+    pub fn describe_monitors(&self) -> Vec<FicheMoniteur> {
+        self.sorties
+            .iter()
+            .enumerate()
+            .map(|(id, une)| {
+                let mode = une.mode();
+                let proprietes = une.poignee.physical_properties();
+                let cadence = f64::from(mode.refresh) / 1000.0;
+                let (make, model) = (proprietes.make, proprietes.model);
+                let place = une.place();
+                // The oldest output showing the screen is the original: the
+                // others mirror it.
+                let originale = self
+                    .sorties
+                    .iter()
+                    .find(|autre| autre.numero == une.numero)
+                    .map(Sortie::nom);
+                let miroir = if originale.as_deref() == Some(&une.nom()) {
+                    "none".into()
+                } else {
+                    originale.unwrap_or_else(|| "none".into())
+                };
+                FicheMoniteur {
+                    id,
+                    nom: une.nom(),
+                    description: format!("{make} {model} {}", proprietes.serial_number),
+                    fabricant: make,
+                    modele: model,
+                    serie: proprietes.serial_number,
+                    taille: mode.size.into(),
+                    physique: proprietes.size.into(),
+                    cadence,
+                    place: (place.x, place.y),
+                    echelle: une.echelle(),
+                    transform: crate::sortie::write_transform(une.transform()),
+                    actif: self.describe_screen(une.numero),
+                    miroir,
+                    focused: id == 0,
+                    modes: une
+                        .poignee
+                        .modes()
+                        .into_iter()
+                        .map(|m| {
+                            format!(
+                                "{}x{}@{:.2}Hz",
+                                m.size.w,
+                                m.size.h,
+                                f64::from(m.refresh) / 1000.0
+                            )
+                        })
+                        .collect(),
+                    nature: self.surface.backend_name(),
+                }
+            })
+            .collect()
     }
 
     /// The mice then the keyboards. In a window, there are only those the
@@ -277,29 +330,28 @@ impl Kinesis {
                 let fiches = self.describe_screens();
                 Valeur::list(fiches.map(|fiche| self.screen_value(&fiche)))
             }
-            "hl.get_monitor" if self.is_our_monitor(premier) => self.monitor_value(),
+            "hl.get_monitor" => match self.designated_monitor(premier) {
+                Some(rang) => self.monitor_value(rang),
+                None => Valeur::Rien,
+            },
             "hl.get_monitor_at" => {
                 let x = crate::hl::number(premier.field("x").or(Some(premier)));
                 let y = crate::hl::number(premier.field("y").or(appel.arguments.get(1)));
-                let (l, h) = self.view_size().into();
-                match x.zip(y) {
-                    Some((x, y))
-                        if (0.0..f64::from(l)).contains(&x) && (0.0..f64::from(h)).contains(&y) =>
-                    {
-                        self.monitor_value()
-                    }
-                    _ => Valeur::Rien,
+                match x.zip(y).and_then(|(x, y)| self.monitor_at(x, y)) {
+                    Some(rang) => self.monitor_value(rang),
+                    None => Valeur::Rien,
                 }
             }
-            "hl.get_active_monitor" | "hl.get_monitor_at_cursor" => self.monitor_value(),
-            "hl.get_monitors" => Valeur::list([self.monitor_value()]),
-            // Neither drawer (FEN-3), nor urgent window (PRO-1), nor another
-            // monitor.
+            "hl.get_active_monitor" | "hl.get_monitor_at_cursor" => self.monitor_value(0),
+            "hl.get_monitors" => {
+                let fiches = self.describe_monitors();
+                Valeur::list((0..fiches.len()).map(|rang| self.monitor_value(rang)))
+            }
+            // Neither drawer (FEN-3), nor urgent window (PRO-1).
             "hl.get_active_special_workspace"
             | "hl.get_urgent_window"
             | "hl.get_active_workspace"
-            | "hl.get_last_workspace"
-            | "hl.get_monitor" => Valeur::Rien,
+            | "hl.get_last_workspace" => Valeur::Rien,
             "hl.get_loaded_plugins" => Valeur::list([]),
             "hl.get_devices" => self.devices_value(),
             "hl.get_cursor_pos" => {
@@ -311,23 +363,45 @@ impl Kinesis {
         })
     }
 
-    /// Do we designate our monitor this way, the only one for now?
-    fn is_our_monitor(&self, designe: &Valeur) -> bool {
+    /// Which of our monitors is designated this way, if any: by rank, by
+    /// name, or by its description (`desc:`).
+    fn designated_monitor(&self, designe: &Valeur) -> Option<usize> {
         let designe = designe.field("name").unwrap_or(designe);
+        let fiches = self.describe_monitors();
         match designe {
-            Valeur::Entier(0) => true,
+            Valeur::Entier(id) => usize::try_from(*id).ok().filter(|id| *id < fiches.len()),
             Valeur::Texte(texte) => {
-                let nom = self.sortie.name();
-                let decrit = texte.strip_prefix("desc:");
-                matches!(texte.as_str(), "current" | "0")
-                    || *texte == nom
-                    || decrit.is_some_and(|d| {
-                        let description = self.describe_monitor().description;
-                        description.starts_with(d.trim())
-                    })
+                if texte.as_str() == "current" {
+                    return Some(0);
+                }
+                fiches.iter().position(|fiche| {
+                    fiche.nom == *texte
+                        || texte
+                            .strip_prefix("desc:")
+                            .is_some_and(|d| fiche.description.starts_with(d.trim()))
+                })
             }
-            _ => false,
+            _ => None,
         }
+    }
+
+    /// Do we designate one of our monitors this way?
+    fn is_our_monitor(&self, designe: &Valeur) -> bool {
+        self.designated_monitor(designe).is_some()
+    }
+
+    /// The monitor that holds this point of the layout, if any.
+    fn monitor_at(&self, x: f64, y: f64) -> Option<usize> {
+        // The layout stands in logical pixels: the size that counts here is
+        // the one of the view, not the one of the panel.
+        self.sorties.iter().position(|une| {
+            let place = une.place();
+            let vue = une.vue();
+            f64::from(place.x) <= x
+                && x < f64::from(place.x + vue.w)
+                && f64::from(place.y) <= y
+                && y < f64::from(place.y + vue.h)
+        })
     }
 
     /// `hl.get_windows`: the windows that fulfill all these conditions.
@@ -348,9 +422,12 @@ impl Kinesis {
             let numero = Lieu::parse(lieu).map_or(None, |lieu| self.find_screen(&lieu));
             numero.map(|numero| self.describe_screen(numero).address())
         });
+        let moniteur = filtre
+            .field("monitor")
+            .and_then(|moniteur| self.designated_monitor(moniteur));
         let ailleurs = filtre
             .field("monitor")
-            .is_some_and(|moniteur| !self.is_our_monitor(moniteur))
+            .is_some_and(|moniteur| self.designated_monitor(moniteur).is_none())
             || logique("mapped") == Some(false);
         let fiches = self.describe_windows().filter(|fiche| {
             !ailleurs
@@ -360,6 +437,7 @@ impl Kinesis {
                     .as_ref()
                     .is_none_or(|m| fiche.etiquettes.iter().any(|mot| m.matches(mot)))
                 && logique("floating").is_none_or(|voulu| voulu == fiche.flotte)
+                && moniteur.as_ref().is_none_or(|rang| *rang == fiche.moniteur)
                 && ecran
                     .as_ref()
                     .is_none_or(|voulu| *voulu == Some(fiche.ecran.address()))
@@ -405,13 +483,16 @@ impl Kinesis {
             ("xdg_tag", "".into()),
             ("xdg_description", "".into()),
             ("workspace", self.screen_value(&fiche.ecran)),
-            ("monitor", self.monitor_value()),
+            ("monitor", self.monitor_value(fiche.moniteur)),
         ])
     }
 
     fn screen_value(&self, fiche: &FicheEcran) -> Valeur {
         let nombre = i64::try_from(fiche.fenetres).unwrap_or(i64::MAX);
         let numero = fiche.numero.map_or(Valeur::Rien, |n| i64::from(n).into());
+        let moniteur = fiche.numero.map_or(Valeur::Rien, |n| {
+            self.monitor_value(self.monitor_rank_of(n))
+        });
         let mut description = Valeur::from_fields([
             ("id", numero),
             ("name", fiche.nom.clone().into()),
@@ -426,7 +507,7 @@ impl Kinesis {
             ("has_fullscreen", (fiche.plein != 0).into()),
             ("fullscreen_mode", i64::from(fiche.plein).into()),
             ("tiled_layout", fiche.rangement.into()),
-            ("monitor", self.monitor_value()),
+            ("monitor", moniteur),
         ]);
         if let Valeur::Table(champs) = &mut description {
             champs.retain(|(_, valeur)| *valeur != Valeur::Rien);
@@ -434,17 +515,23 @@ impl Kinesis {
         description
     }
 
-    fn monitor_value(&self) -> Valeur {
-        let fiche = self.describe_monitor();
+    fn monitor_value(&self, rang: usize) -> Valeur {
+        let fiches = self.describe_monitors();
+        let Some(fiche) = fiches.get(rang) else {
+            return Valeur::Rien;
+        };
         let (l, h) = fiche.taille;
         Valeur::from_fields([
-            ("id", 0.into()),
-            ("name", fiche.nom.into()),
-            ("description", fiche.description.into()),
-            ("serial", fiche.serie.into()),
-            ("x", 0.into()),
-            ("y", 0.into()),
-            ("position", point_value(0.0, 0.0)),
+            ("id", i64::try_from(fiche.id).unwrap_or(0).into()),
+            ("name", fiche.nom.clone().into()),
+            ("description", fiche.description.clone().into()),
+            ("serial", fiche.serie.clone().into()),
+            ("x", i64::from(fiche.place.0).into()),
+            ("y", i64::from(fiche.place.1).into()),
+            (
+                "position",
+                point_value(f64::from(fiche.place.0), f64::from(fiche.place.1)),
+            ),
             ("width", i64::from(l).into()),
             ("height", i64::from(h).into()),
             ("size", point_value(l.into(), h.into())),
@@ -452,8 +539,8 @@ impl Kinesis {
             ("physical_height", i64::from(fiche.physique.1).into()),
             ("scale", fiche.echelle.into()),
             ("refresh_rate", fiche.cadence.into()),
-            ("transform", 0.into()),
-            ("focused", true.into()),
+            ("transform", i64::from(fiche.transform).into()),
+            ("focused", fiche.focused.into()),
             ("enabled", true.into()),
             ("dpms_status", true.into()),
             ("vrr_active", false.into()),

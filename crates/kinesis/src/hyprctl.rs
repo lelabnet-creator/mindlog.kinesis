@@ -338,21 +338,18 @@ impl Kinesis {
             }
             "workspaces" => {
                 let fiches: Vec<_> = self.describe_screens().collect();
-                reponses::screens_text(&fiches, &self.sortie.name(), json)
+                reponses::screens_text(&fiches, json)
             }
             "activeworkspace" => {
                 let fiche = self.describe_screen(self.monde.active_screen());
-                reponses::screen_text(&fiche, &self.sortie.name(), json)
+                reponses::screen_text(&fiche, json)
             }
             "workspacerules" => {
                 reponses::screen_rules_text(&self.configuration.regles.ecrans, json)
             }
             "monitors" if mots.len() > 2 => "too many args".into(),
-            "monitors" => {
-                let actif = self.describe_screen(self.monde.active_screen());
-                reponses::monitor_text(&self.describe_monitor(), &actif, json)
-            }
-            "layers" => reponses::layers_text(&self.sortie.name(), json, &self.describe_layers()),
+            "monitors" => reponses::monitors_text(&self.describe_monitors(), json),
+            "layers" => reponses::layers_text(&self.sortie().name(), json, &self.describe_layers()),
             "devices" => {
                 let (souris, claviers) = self.describe_devices();
                 let disposition = self.describe_layout();

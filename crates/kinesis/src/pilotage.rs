@@ -198,6 +198,25 @@ impl Kinesis {
                 Reponse::Fait
             }
             Demande::Capture(fichier) => fait(self.capture(&fichier)),
+            Demande::EcranAjouter => fait(self.connect_output().map(|_| ())),
+            Demande::EcranRetirer { ecran } => fait(self.disconnect_output(ecran)),
+            Demande::EcranMiroir { ecran } => fait(self.mirror_output(ecran).map(|_| ())),
+            Demande::EcranRegler {
+                ecran,
+                echelle,
+                transform,
+            } => fait(self.regler_ecran(ecran, echelle, transform)),
+            Demande::CaptureEcran { ecran, fichier } => {
+                match self
+                    .sorties
+                    .iter()
+                    .position(|une| une.rang == ecran)
+                    .context("écran inconnu")
+                {
+                    Ok(rang) => fait(self.capture_of(rang, &fichier)),
+                    Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
+                }
+            }
             Demande::Annuler => match crate::base::undo(self) {
                 Ok(dits) => Reponse::Erreur(format!("annulé : {dits}")),
                 Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),

@@ -352,6 +352,25 @@ impl Monde {
         vide && numero != self.actif && self.lieux.remove(&numero).is_some()
     }
 
+    /// The windows this screen holds, without order.
+    #[must_use]
+    pub fn windows_of(&self, numero: Numero) -> Vec<Fenetre> {
+        self.screen(numero)
+            .map(|ecran| ecran.windows().to_vec())
+            .unwrap_or_default()
+    }
+
+    /// Moves every window of this screen into another one, at their place as
+    /// much as the destination allows: the screen, once empty, can be
+    /// removed. Nothing is lost: tiled, floating and full-screen windows all
+    /// cross.
+    pub fn evacuate_screen(&mut self, numero: Numero, vers: Numero) {
+        let fenetres = self.windows_of(numero);
+        for fenetre in fenetres {
+            self.carry(fenetre, vers, None);
+        }
+    }
+
     /// The neighboring screen in this direction: the closest on the same row
     /// or column, or failing that the least off-course. Holes and empty
     /// screens are skipped: an empty screen keeps its cell, one goes there by

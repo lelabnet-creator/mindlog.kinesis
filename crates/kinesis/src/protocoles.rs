@@ -240,10 +240,35 @@ impl DmabufHandler for Kinesis {
 
 impl FractionalScaleHandler for Kinesis {
     fn new_fractional_scale(&mut self, surface: WlSurface) {
-        let echelle = self.sortie.current_scale().fractional_scale();
+        let echelle = self.sortie().current_scale().fractional_scale();
         with_states(&surface, |etats| {
             with_fractional_scale(etats, |fraction| fraction.set_preferred_scale(echelle));
         });
+    }
+}
+
+impl Kinesis {
+    /// Tells the clients of this screen of the plan the scale of the monitor
+    /// that shows it: they render themselves again at this density, and
+    /// their image falls on the pixels of the screen. A window that changes
+    /// screen or a scale that changes is as much to say again.
+    pub fn announce_scale(&mut self, numero: u32) {
+        let echelle = self
+            .sortie_de(numero)
+            .map(crate::sortie::Sortie::echelle)
+            .unwrap_or_else(|| self.scale());
+        let surfaces: Vec<_> = self
+            .fenetres
+            .iter()
+            .filter(|f| self.monde.screen_of(f.numero) == Some(numero))
+            .filter_map(crate::fenetres::Suivie::surface)
+            .cloned()
+            .collect();
+        for surface in surfaces {
+            with_states(&surface, |etats| {
+                with_fractional_scale(etats, |fraction| fraction.set_preferred_scale(echelle));
+            });
+        }
     }
 }
 

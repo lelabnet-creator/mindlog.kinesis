@@ -45,7 +45,7 @@ impl Kinesis {
             return;
         };
         let couche = self.couches_attendues.swap_remove(rang);
-        layer_map_for_output(&self.sortie).map_layer(&couche).ok();
+        layer_map_for_output(self.sortie()).map_layer(&couche).ok();
         self.arrange_layers();
         if !configure_sent(&couche) && couche.layer_surface().has_pending_changes() {
             couche.layer_surface().send_pending_configure();
@@ -58,7 +58,7 @@ impl Kinesis {
     /// exclusive zones change, the windows move aside on their own.
     pub fn arrange_layers(&mut self) {
         let changee = {
-            let mut carte = layer_map_for_output(&self.sortie);
+            let mut carte = layer_map_for_output(self.sortie());
             carte.cleanup();
             carte.arrange()
         };
@@ -76,7 +76,7 @@ impl Kinesis {
     /// The laid-out layers, with their level (0 background to 3 above
     /// everything) and their place on the screen.
     pub fn layers(&self) -> Vec<(CouchePosee, u8, Rectangle<i32, Logical>)> {
-        let carte = layer_map_for_output(&self.sortie);
+        let carte = layer_map_for_output(self.sortie());
         carte
             .layers()
             .filter_map(|couche| {
@@ -91,7 +91,7 @@ impl Kinesis {
 
     /// What `hyprctl layers` tells: namespace, level and place of each.
     pub fn describe_layers(&self) -> Vec<FicheCouche> {
-        let carte = layer_map_for_output(&self.sortie);
+        let carte = layer_map_for_output(self.sortie());
         carte
             .layers()
             .enumerate()
@@ -109,7 +109,7 @@ impl Kinesis {
     /// exclusive), if there is one. An *on demand* layer only has it after a
     /// click.
     pub fn keyboard_layer(&self) -> Option<WlSurface> {
-        let carte = layer_map_for_output(&self.sortie);
+        let carte = layer_map_for_output(self.sortie());
         carte
             .layers()
             .rev()
@@ -127,7 +127,7 @@ impl Kinesis {
     /// add up edge by edge.
     pub fn exclusive_zones(&self) -> Marges {
         let mut reserve = Marges::default();
-        for couche in layer_map_for_output(&self.sortie).layers() {
+        for couche in layer_map_for_output(self.sortie()).layers() {
             let etat = couche.cached_state();
             let ExclusiveZone::Exclusive(zone) = etat.exclusive_zone else {
                 continue;
@@ -175,7 +175,7 @@ impl Kinesis {
     /// Does a clicked layer want the keyboard? The interactive ones
     /// (exclusive or on demand) do; a background that wants nothing, no.
     pub fn layer_wants_keyboard(&self, surface: &WlSurface) -> bool {
-        layer_map_for_output(&self.sortie).layers().any(|couche| {
+        layer_map_for_output(self.sortie()).layers().any(|couche| {
             couche.wl_surface() == surface
                 && couche.cached_state().keyboard_interactivity != KeyboardInteractivity::None
         })

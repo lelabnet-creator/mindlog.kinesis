@@ -679,40 +679,46 @@ impl GlobalDispatch2<zwlr_output_manager_v1::ZwlrOutputManagerV1, Kinesis> for G
         let manager = data_init.init(resource, GestionEcran);
         etat.gestion_ecran.managers.push(manager.clone());
         etat.gestion_ecran.affichage = Some(affichage.clone());
-        // Its head: the only screen Kinesis shows here.
-        let sortie = etat.sortie.clone();
-        let Ok(head) = client
-            .create_resource::<zwlr_output_head_v1::ZwlrOutputHeadV1, _, crate::etat::Kinesis>(
-                affichage,
-                manager.version(),
-                TeteEcran,
-            )
-        else {
-            return;
-        };
-        manager.head(&head);
-        head.name(sortie.name());
-        let propos = sortie.current_mode();
-        head.physical_size(0, 0);
-        head.enabled(1);
-        if let Some(courant) = propos {
-            let Ok(annonce) = client
-                .create_resource::<zwlr_output_mode_v1::ZwlrOutputModeV1, _, crate::etat::Kinesis>(
+        // One head per output Kinesis shows.
+        for sortie in &etat.sorties {
+            let poignee = &sortie.poignee;
+            let Ok(head) = client
+                .create_resource::<zwlr_output_head_v1::ZwlrOutputHeadV1, _, crate::etat::Kinesis>(
+                    affichage,
+                    manager.version(),
+                    TeteEcran,
+                )
+            else {
+                continue;
+            };
+            manager.head(&head);
+            head.name(poignee.name());
+            let propos = poignee.current_mode();
+            head.physical_size(0, 0);
+            head.enabled(1);
+            if let Some(courant) = propos {
+                let Ok(annonce) = client.create_resource::<
+                    zwlr_output_mode_v1::ZwlrOutputModeV1,
+                    _,
+                    crate::etat::Kinesis,
+                >(
                     affichage,
                     manager.version(),
                     ModeEcran,
-                )
-            else {
-                return;
-            };
-            head.mode(&annonce);
-            annonce.size(courant.size.w, courant.size.h);
-            annonce.refresh(courant.refresh);
-            annonce.preferred();
-            head.current_mode(&annonce);
+                ) else {
+                    continue;
+                };
+                head.mode(&annonce);
+                annonce.size(courant.size.w, courant.size.h);
+                annonce.refresh(courant.refresh);
+                annonce.preferred();
+                head.current_mode(&annonce);
+            }
+            head.scale(sortie.echelle());
+            head.transform(poignee.current_transform().into());
+            let place = poignee.current_location();
+            head.position(place.x, place.y);
         }
-        head.scale(1.0);
-        head.position(0, 0);
         manager.done(0);
     }
 
@@ -808,9 +814,10 @@ impl Dispatch2<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1, Kinesis>
             zwlr_output_configuration_v1::Request::DisableHead { head } => {
                 let _ = head;
             }
-            // The sandbox has a single fixed screen: any configuration goes
-            // through, its modes change nothing here (AFF-2 will do the
-            // rest).
+            // A received configuration goes through without applying its
+            // modes, scales or transforms: the honest trigger is the control
+            // socket (`ecran-regler`), the output-management one stays to be
+            // written (AFF-2).
             zwlr_output_configuration_v1::Request::Apply
             | zwlr_output_configuration_v1::Request::Test => configuration.succeeded(),
             zwlr_output_configuration_v1::Request::Destroy => {}

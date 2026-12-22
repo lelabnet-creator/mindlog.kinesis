@@ -1,0 +1,472 @@
+//! The monitors (AFF-2): several outputs at once, each one standing for a
+//! screen of the plan; unplugging one loses no window; fractional scales and
+//! rotations are said by `hyprctl monitors` and really rendered.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use kinesis_banc::Fenetre;
+use kinesis_ipc::{Demande, Reponse};
+use serde_json::Value;
+
+use crate::banc::{Banc, Image, wait_for};
+
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Kinesis's request socket, the way `hyprctl` reaches it.
+struct Instance(PathBuf);
+
+impl Instance {
+    /// Kinesis's one, in the bench's folder.
+    fn from_bench(banc: &Banc) -> Self {
+        let mut instances = fs::read_dir(banc.dossier.join("hypr")).unwrap().flatten();
+        let instance = instances
+            .find(|instance| {
+                instance
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("kinesis")
+            })
+            .unwrap();
+        Self(instance.path())
+    }
+
+    /// A whole request, its whole answer.
+    fn request(&self, demande: &str) -> String {
+        let mut flux = UnixStream::connect(self.0.join(".socket.sock")).unwrap();
+        flux.write_all(demande.as_bytes()).unwrap();
+        flux.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut reponse = String::new();
+        flux.read_to_string(&mut reponse).unwrap();
+        reponse
+    }
+
+    /// `j/monitors`: the monitors, as JSON.
+    fn monitors(&self) -> Vec<Value> {
+        serde_json::from_str(&self.request("j/monitors")).unwrap()
+    }
+
+    /// `j/workspaces`: the counted screens, as JSON.
+    fn workspaces(&self) -> Vec<Value> {
+        serde_json::from_str(&self.request("j/workspaces")).unwrap()
+    }
+
+    /// `j/clients`: the shown windows, as JSON.
+    fn clients(&self) -> Vec<Value> {
+        serde_json::from_str(&self.request("j/clients")).unwrap()
+    }
+}
+
+/// The `(name, x, scale, transform)` of each monitor, told briefly.
+fn told(moniteurs: &[Value]) -> Vec<(String, i64, f64, i64)> {
+    moniteurs
+        .iter()
+        .map(|m| {
+            (
+                m["name"].as_str().unwrap().into(),
+                m["x"].as_i64().unwrap(),
+                m["scale"].as_f64().unwrap(),
+                m["transform"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// Captures one output of the bench: width, height, RGBA pixels.
+fn capture(banc: &Banc, ecran: u32) -> Image {
+    let fichier = banc.dossier.join(format!("capture-{ecran}.png"));
+    assert_eq!(
+        banc.request(&Demande::CaptureEcran {
+            ecran,
+            fichier: fichier.clone(),
+        }),
+        Reponse::Fait
+    );
+    Image::load(&fichier)
+}
+
+/// Looks for a client's image in a capture, to the pixel and with no
+/// tolerance, within one pixel around this spot.
+fn find_image(vue: &Image, client: &Image, autour: (i32, i32)) -> Option<(i32, i32)> {
+    let ligne = |image: &Image, x: i32, y: i32, largeur: u32| {
+        let debut = (y as usize * image.largeur as usize + x as usize) * 4;
+        image.pixels[debut..debut + largeur as usize * 4].to_vec()
+    };
+    (-1..=1)
+        .flat_map(|dy| (-1..=1).map(move |dx| (autour.0 + dx, autour.1 + dy)))
+        .find(|&(x, y)| {
+            (0..client.hauteur as i32).all(|j| {
+                ligne(vue, x, y + j, client.largeur) == ligne(client, 0, j, client.largeur)
+            })
+        })
+}
+
+/// A bench with two screens, a window on each one, and the view back on the
+/// first screen. The windows come back: they must outlive the helper.
+fn two_screens() -> (Banc, Instance, Fenetre, Fenetre) {
+    let banc = Banc::screens("1280x800", 2, "");
+    let a = banc.window("a", (300, 200));
+    // To the second screen of the plan, that the second output shows: an
+    // empty screen is reached by its number, not by the neighbor keys.
+    let to_second = Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    };
+    banc.request(&to_second);
+    wait_for("la vue est arrivée sur le second écran", || {
+        !banc.state().en_mouvement && banc.state().numero == 2
+    });
+    let b = banc.window("b", (400, 300));
+    banc.request(&Demande::Ecran {
+        colonne: 0,
+        ligne: 0,
+    });
+    wait_for("la vue est revenue", || !banc.state().en_mouvement);
+    let lui = Instance::from_bench(&banc);
+    (banc, lui, a, b)
+}
+
+#[test]
+fn two_screens_of_the_plan_stand_on_two_monitors() {
+    let (banc, lui, _a, _b) = two_screens();
+    let moniteurs = lui.monitors();
+    assert_eq!(
+        told(&moniteurs),
+        vec![
+            ("KINESIS-1".into(), 0, 1.0, 0),
+            ("KINESIS-2".into(), 1280, 1.0, 0),
+        ]
+    );
+    assert_eq!(moniteurs[0]["activeWorkspace"]["id"], 1);
+    assert_eq!(moniteurs[1]["activeWorkspace"]["id"], 2);
+    assert_eq!(moniteurs[0]["focused"], true);
+    assert_eq!(moniteurs[1]["focused"], false);
+    // Two windows, one per screen, and each one counted on its monitor.
+    let etat = banc.state();
+    assert_eq!(
+        etat.fenetres.iter().map(|f| f.ecran).collect::<Vec<_>>(),
+        vec![Some(1), Some(2)]
+    );
+    let clients = lui.clients();
+    assert_eq!(clients.len(), 2);
+    assert_eq!(clients[0]["monitor"], 0);
+    assert_eq!(clients[1]["monitor"], 1);
+    let workspaces: Vec<_> = lui
+        .workspaces()
+        .iter()
+        .map(|w| (w["id"].as_i64(), w["monitor"].as_str().map(str::to_owned)))
+        .collect();
+    assert_eq!(
+        workspaces,
+        vec![
+            (Some(1), Some("KINESIS-1".into())),
+            (Some(2), Some("KINESIS-2".into()))
+        ]
+    );
+}
+
+#[test]
+fn unplugging_a_monitor_loses_no_window() {
+    let (banc, lui, _a, _b) = two_screens();
+    // The view stays on the second screen: it is the one being unplugged.
+    banc.request(&Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    });
+    wait_for("la vue est de retour sur le second écran", || {
+        !banc.state().en_mouvement && banc.state().numero == 2
+    });
+    let avant = banc.state();
+    assert_eq!(avant.fenetres.len(), 2);
+    assert_eq!(
+        banc.request(&Demande::EcranRetirer { ecran: 2 }),
+        Reponse::Fait
+    );
+    wait_for("l'écran est retiré", || lui.monitors().len() == 1);
+    // Every window is still there, on the screen that remains.
+    let apres = banc.state();
+    assert_eq!(apres.fenetres.len(), 2, "aucune fenêtre perdue");
+    assert!(
+        apres.fenetres.iter().all(|f| f.ecran == Some(1)),
+        "les fenêtres ont repris leur place : {apres:#?}"
+    );
+    // Their sizes are unchanged: nothing was squashed into nothing.
+    for (avant, apres) in avant.fenetres.iter().zip(&apres.fenetres) {
+        assert_eq!(
+            (avant.application.as_str(), avant.taille),
+            (apres.application.as_str(), apres.taille),
+            "la fenêtre {} a gardé sa taille",
+            avant.application
+        );
+    }
+    // The focus went back to a living screen, on a living window.
+    assert_eq!(apres.numero, 1);
+    assert_eq!(apres.ecran, (0, 0));
+    assert!(
+        apres.fenetres.iter().any(|f| f.active),
+        "le focus est vivant"
+    );
+    // `hyprctl clients` says them all, on the monitor that remains.
+    let clients = lui.clients();
+    assert_eq!(clients.len(), 2);
+    assert!(clients.iter().all(|c| c["monitor"] == 0));
+    // The emptied screen is no longer counted (EVR).
+    let workspaces = lui.workspaces();
+    assert_eq!(workspaces.len(), 1);
+    assert_eq!(workspaces[0]["id"], 1);
+    // Plugging it back in: the screen of the plan returns, beside the first.
+    assert_eq!(banc.request(&Demande::EcranAjouter), Reponse::Fait);
+    wait_for("l'écran est revenu", || lui.monitors().len() == 2);
+    let moniteurs = lui.monitors();
+    assert_eq!(
+        told(&moniteurs),
+        vec![
+            ("KINESIS-1".into(), 0, 1.0, 0),
+            ("KINESIS-2".into(), 1280, 1.0, 0)
+        ]
+    );
+    assert_eq!(moniteurs[1]["activeWorkspace"]["id"], 2);
+    // The unplugged main one is refused, and so is a stranger.
+    assert!(matches!(
+        banc.request(&Demande::EcranRetirer { ecran: 1 }),
+        Reponse::Erreur(_)
+    ));
+    assert!(matches!(
+        banc.request(&Demande::EcranRetirer { ecran: 9 }),
+        Reponse::Erreur(_)
+    ));
+}
+
+/// The nested Kinesis of the bench: a real client, which knows how to say,
+/// to the pixel, the image it rendered.
+struct Nested<'a> {
+    banc: &'a Banc,
+    socket: PathBuf,
+    fichier: PathBuf,
+}
+
+impl<'a> Nested<'a> {
+    /// Launches one on the active screen.
+    fn launch(banc: &'a Banc) -> Self {
+        banc.request(&Demande::Lancer(vec![env!("CARGO_BIN_EXE_kinesis").into()]));
+        let socket = banc.dossier.join("kinesis-wayland-2.sock");
+        let fichier = banc.dossier.join("client.png");
+        wait_for("la fenêtre imbriquée est là", || {
+            banc.state().fenetres.len() == 3
+        });
+        Self {
+            banc,
+            socket,
+            fichier,
+        }
+    }
+
+    /// Its window: the one that is neither "a" nor "b".
+    fn place(&self) -> (i32, i32) {
+        let etat = self.banc.state();
+        let nested = etat
+            .fenetres
+            .iter()
+            .find(|f| f.application != "a" && f.application != "b")
+            .unwrap();
+        nested.position
+    }
+
+    /// The image it rendered itself, at its own scale.
+    fn image(&self) -> Image {
+        kinesis_ipc::request(&self.socket, &Demande::Capture(self.fichier.clone())).unwrap();
+        Image::load(&self.fichier)
+    }
+}
+
+#[test]
+fn a_fractional_scale_says_and_renders_on_the_second_monitor() {
+    const V: u32 = 47;
+    let (banc, lui, _a, _b) = two_screens();
+    // The client opens on the second screen, and floats: the view of this
+    // one is smaller than the cell, and the whole image must fit in it.
+    banc.request(&Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    });
+    wait_for("la vue est sur le second écran", || {
+        banc.state().numero == 2
+    });
+    let nested = Nested::launch(&banc);
+    banc.alt(&[V]);
+    wait_for("la fenêtre imbriquée flotte", || {
+        banc.state()
+            .fenetres
+            .iter()
+            .any(|f| f.application != "a" && f.application != "b" && f.taille == (768, 520))
+    });
+    // At scale 1.25, the second monitor sees 1024 × 640 of the plane: the
+    // cell (1, 0) stands centered in it, at (1400, 0).
+    assert_eq!(
+        banc.request(&Demande::EcranRegler {
+            ecran: 2,
+            echelle: Some(1.25),
+            transform: None,
+        }),
+        Reponse::Fait
+    );
+    wait_for("l'échelle est dite", || {
+        lui.monitors().iter().any(|m| m["scale"] == 1.25)
+    });
+    assert_eq!(lui.monitors()[1]["activeWorkspace"]["id"], 2);
+    // The client re-renders itself at the scale of its monitor: its own
+    // image grows by as much.
+    wait_for("la fenêtre imbriquée a suivi l'échelle", || {
+        nested.image().largeur == 960
+    });
+    // Its image falls on the pixels of the second monitor: each of its
+    // pixels on one of the screen, at the place the view puts it.
+    let vue = (1528, 80); // the corner of the 1024 × 640 view on the plane
+    let on_pixel = |(x, y): (i32, i32)| {
+        (
+            ((f64::from(x - vue.0)) * 1.25).round() as i32,
+            ((f64::from(y - vue.1)) * 1.25).round() as i32,
+        )
+    };
+    let around = on_pixel(nested.place());
+    let rendered = nested.image();
+    let seen = capture(&banc, 2);
+    assert_eq!((seen.largeur, seen.hauteur), (1280, 800));
+    let trouvee = find_image(&seen, &rendered, around);
+    assert!(trouvee.is_some(), "l'image du client est nette à 1.25");
+}
+
+#[test]
+fn a_rotation_says_and_renders_turned() {
+    let (banc, lui, _a, _b) = two_screens();
+    // Nothing else may change between the two captures: the same scene, seen
+    // turned.
+    let straight = capture(&banc, 2);
+    assert_eq!((straight.largeur, straight.hauteur), (1280, 800));
+    assert_eq!(
+        banc.request(&Demande::EcranRegler {
+            ecran: 2,
+            echelle: None,
+            transform: Some(1),
+        }),
+        Reponse::Fait
+    );
+    wait_for("la rotation est dite", || {
+        lui.monitors().iter().any(|m| m["transform"] == 1)
+    });
+    let turned = capture(&banc, 2);
+    // The buffer really holds the turned image: its sides are swapped, and
+    // each pixel stands where a quarter turn puts it.
+    assert_eq!((turned.largeur, turned.hauteur), (800, 1280));
+    // `Transform::_90`: a pixel of the plane at (x, y) shows at (y, l - x).
+    let largeur = i64::from(straight.largeur);
+    for y in (10..780).step_by(97) {
+        for x in (10..1260).step_by(97) {
+            let straight_pixel = straight.pixel(x as u32, y as u32);
+            let there = turned.pixel(y as u32, (largeur - x) as u32);
+            assert_eq!(
+                straight_pixel, there,
+                "le pixel ({x}, {y}) est tourné d'un quart"
+            );
+        }
+    }
+    // Back to normal: the same image as at the beginning.
+    assert_eq!(
+        banc.request(&Demande::EcranRegler {
+            ecran: 2,
+            echelle: None,
+            transform: Some(0),
+        }),
+        Reponse::Fait
+    );
+    let restored = capture(&banc, 2);
+    assert_eq!((restored.largeur, restored.hauteur), (1280, 800));
+    let wrong = straight
+        .pixels
+        .iter()
+        .zip(&restored.pixels)
+        .filter(|(a, b)| a.abs_diff(**b) > 3)
+        .count();
+    assert!(wrong < straight.pixels.len() / 1000, "l'image est revenue");
+    // The mirror of wl_output is said too.
+    assert_eq!(
+        banc.request(&Demande::EcranRegler {
+            ecran: 2,
+            echelle: None,
+            transform: Some(4),
+        }),
+        Reponse::Fait
+    );
+    wait_for("le miroir est dit", || {
+        lui.monitors().iter().any(|m| m["transform"] == 4)
+    });
+}
+
+#[test]
+fn a_mirror_shows_the_same_screen_on_two_outputs() {
+    let (banc, lui, _a, _b) = two_screens();
+    assert_eq!(
+        banc.request(&Demande::EcranMiroir { ecran: 2 }),
+        Reponse::Fait
+    );
+    wait_for("le miroir est branché", || lui.monitors().len() == 3);
+    let moniteurs = lui.monitors();
+    let noms = [
+        moniteurs[1]["name"].as_str().unwrap(),
+        moniteurs[2]["name"].as_str().unwrap(),
+    ];
+    assert_eq!(noms, ["KINESIS-2", "KINESIS-3"]);
+    // Both outputs show the same screen of the plan, and say it.
+    assert_eq!(moniteurs[1]["activeWorkspace"]["id"], 2);
+    assert_eq!(moniteurs[2]["activeWorkspace"]["id"], 2);
+    assert_eq!(moniteurs[2]["mirrorOf"], "KINESIS-2");
+    assert_eq!(moniteurs[1]["mirrorOf"], "none");
+    // Both render it: the same image, each one into its own buffer.
+    let straight = capture(&banc, 2);
+    let other = capture(&banc, 3);
+    assert_eq!(
+        (straight.largeur, straight.hauteur),
+        (other.largeur, other.hauteur)
+    );
+    let wrong = straight
+        .pixels
+        .iter()
+        .zip(&other.pixels)
+        .filter(|(a, b)| a.abs_diff(**b) > 3)
+        .count();
+    assert!(
+        wrong < straight.pixels.len() / 1000,
+        "les deux écrans montrent la même case"
+    );
+    // Unplugging the mirror keeps the screen and its windows.
+    banc.request(&Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    });
+    wait_for("la vue est sur le second écran", || {
+        banc.state().numero == 2
+    });
+    let _c = banc.window("c", (400, 300));
+    banc.request(&Demande::Ecran {
+        colonne: 0,
+        ligne: 0,
+    });
+    wait_for("la vue est revenue", || !banc.state().en_mouvement);
+    assert_eq!(
+        banc.request(&Demande::EcranRetirer { ecran: 3 }),
+        Reponse::Fait
+    );
+    wait_for("le miroir est débranché", || lui.monitors().len() == 2);
+    let etat = banc.state();
+    assert_eq!(etat.fenetres.len(), 3);
+    assert!(
+        etat.fenetres
+            .iter()
+            .any(|f| f.application == "c" && f.ecran == Some(2)),
+        "l'écran 2 vit encore"
+    );
+    assert!(lui.workspaces().iter().any(|w| w["id"] == 2));
+}

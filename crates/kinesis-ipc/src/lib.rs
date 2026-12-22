@@ -52,6 +52,26 @@ pub enum Demande {
     Molette(i32),
     /// Captures the next frame as a PNG, at this absolute path.
     Capture(PathBuf),
+    /// Adds a virtual output, bound to a new screen of the plan: plugging a
+    /// screen in.
+    EcranAjouter,
+    /// Unplugs this output (`KINESIS-<ecran>`): its windows join another
+    /// screen, and none is lost.
+    EcranRetirer { ecran: u32 },
+    /// Adds an output showing the same screen as `KINESIS-<ecran>`: a
+    /// mirror. It renders into its own buffer.
+    EcranMiroir { ecran: u32 },
+    /// Changes this output's scale and/or transform. The transform is the
+    /// `wl_output` one: 0 none, 1 90°, 2 180°, 3 270°, 4 flipped, and 5 to 7
+    /// the flipped ones.
+    EcranRegler {
+        ecran: u32,
+        echelle: Option<f64>,
+        transform: Option<u32>,
+    },
+    /// Captures this output's next frame as a PNG, at this absolute path.
+    /// Turned, the image has the turned dimensions.
+    CaptureEcran { ecran: u32, fichier: PathBuf },
     /// Stops the compositor.
     Quitter,
 }
@@ -151,6 +171,18 @@ mod tests {
                 ligne: 2,
             },
             Demande::Capture("/tmp/a.png".into()),
+            Demande::EcranAjouter,
+            Demande::EcranRetirer { ecran: 2 },
+            Demande::EcranMiroir { ecran: 2 },
+            Demande::EcranRegler {
+                ecran: 2,
+                echelle: Some(1.25),
+                transform: Some(1),
+            },
+            Demande::CaptureEcran {
+                ecran: 1,
+                fichier: "/tmp/b.png".into(),
+            },
         ] {
             let texte = serde_json::to_string(&demande).unwrap();
             assert!(!texte.contains('\n'));

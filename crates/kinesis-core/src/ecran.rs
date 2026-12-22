@@ -77,6 +77,12 @@ impl Ecran {
         self.recentes.is_empty()
     }
 
+    /// Every window it holds, tiled, floating or full screen, without order.
+    #[must_use]
+    pub fn windows(&self) -> &[Fenetre] {
+        &self.recentes
+    }
+
     /// How many windows are tiled, and how many float; all of them, or those
     /// a fullscreen window does not hide.
     #[must_use]

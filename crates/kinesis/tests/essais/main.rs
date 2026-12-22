@@ -10,6 +10,7 @@ mod espace;
 mod evenements;
 mod hyprctl;
 mod hyprdesk;
+mod moniteurs;
 mod navigation;
 mod nettete;
 mod oracle;

@@ -39,8 +39,9 @@ pub struct Surface {
 enum Cible {
     Ecran(Box<Ecran>),
     Fenetre(Box<Hote>),
+    /// One texture per output, in the order of the outputs.
     Memoire {
-        texture: GlesTexture,
+        textures: Vec<GlesTexture>,
         taille: Size<i32, Physical>,
         echelle: f64,
     },
@@ -63,7 +64,7 @@ impl Surface {
         Self::with_target(boucle, create_renderer(None)?, Cible::Fenetre(hote))
     }
 
-    /// A surface in memory, of this size.
+    /// A surface in memory, of this size: one texture per output.
     pub fn in_memory(
         boucle: &EventLoop<'static, Kinesis>,
         taille: Size<i32, Physical>,
@@ -72,7 +73,7 @@ impl Surface {
         let mut moteur = create_renderer(None)?;
         let texture = texture(&mut moteur, FORMAT, taille)?;
         let cible = Cible::Memoire {
-            texture,
+            textures: vec![texture],
             taille,
             echelle,
         };
@@ -137,6 +138,41 @@ impl Surface {
         }
     }
 
+    /// True while Kinesis draws into memory: the only mode where outputs come
+    /// and go.
+    pub fn en_memoire(&self) -> bool {
+        matches!(self.cible, Cible::Memoire { .. })
+    }
+
+    /// One more empty image, for one more output.
+    pub fn add_memory_texture(&mut self, taille: Size<i32, Physical>) -> Result<()> {
+        if let Cible::Memoire { textures, .. } = &mut self.cible {
+            let texture = texture(&mut self.moteur, FORMAT, taille)?;
+            textures.push(texture);
+        }
+        Ok(())
+    }
+
+    /// One image less: its output was unplugged.
+    pub fn remove_memory_texture(&mut self, rang: usize) {
+        if let Cible::Memoire { textures, .. } = &mut self.cible {
+            textures.remove(rang);
+        }
+    }
+
+    /// Replaces the image of this output: its sides were swapped by a
+    /// rotation.
+    pub fn replace_memory_texture(
+        &mut self,
+        rang: usize,
+        taille: Size<i32, Physical>,
+    ) -> Result<()> {
+        if let Cible::Memoire { textures, .. } = &mut self.cible {
+            textures[rang] = texture(&mut self.moteur, FORMAT, taille)?;
+        }
+        Ok(())
+    }
+
     /// The refresh rate of the screen, in millihertz.
     pub fn refresh_rate(&self) -> i32 {
         match &self.cible {
@@ -185,16 +221,20 @@ impl Surface {
         }
     }
 
-    /// Draws and shows an image. Drawing returns `None` if nothing changed.
-    /// True if an image left.
+    /// Draws and shows the image of this output. Drawing returns `None` if
+    /// nothing changed. True if an image left.
     pub fn draw(
         &mut self,
+        rang: usize,
         dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         match &mut self.cible {
             Cible::Ecran(ecran) => ecran.draw(&mut self.moteur, dessin),
             Cible::Fenetre(hote) => hote.draw(&mut self.moteur, dessin),
-            Cible::Memoire { texture, .. } => {
+            Cible::Memoire { textures, .. } => {
+                let texture = textures
+                    .get_mut(rang)
+                    .ok_or_else(|| anyhow::anyhow!("pas d'image pour la sortie {rang}"))?;
                 let mut tampon = self.moteur.bind(texture)?;
                 Ok(dessin(&mut self.moteur, &mut tampon)?.is_some())
             }

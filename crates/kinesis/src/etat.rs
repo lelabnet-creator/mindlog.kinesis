@@ -109,9 +109,11 @@ pub struct Kinesis {
 
     // Rendering.
     pub surface: Surface,
-    pub sortie: Output,
-    pub degats: OutputDamageTracker,
-    pub fond: Fond,
+    /// The outputs, in the order of their creation: the first one carries the
+    /// view, the others show their cell of the plan.
+    pub sorties: Vec<crate::sortie::Sortie>,
+    /// One background per output: each one looks elsewhere.
+    pub fond: Vec<Fond>,
     pub images: u64,
 
     // The space.
@@ -262,11 +264,28 @@ impl Kinesis {
         boucle: &EventLoop<'static, Self>,
         affichage: Display<Self>,
         mut surface: Surface,
+        ecrans: u32,
     ) -> Result<Self> {
         let poignee = affichage.handle();
-        let sortie = crate::sortie::create_output(&poignee, &surface);
+        let (sortie, global) = crate::sortie::create_output(&poignee, &surface, 1, (0, 0).into());
         let degats = OutputDamageTracker::from_output(&sortie);
-        let fond = Fond::new(surface.renderer())?;
+        // One background per output: each one looks elsewhere.
+        let sortie_principale = crate::sortie::Sortie {
+            rang: 1,
+            numero: 1,
+            poignee: sortie,
+            global,
+            degats,
+        };
+        let compte = if surface.en_memoire() {
+            ecrans.max(1)
+        } else {
+            1
+        };
+        let mut fond = Vec::with_capacity(usize::try_from(compte).unwrap_or(1));
+        for _ in 0..compte {
+            fond.push(Fond::new(surface.renderer())?);
+        }
         let (dmabuf, dmabuf_global) = crate::sortie::dmabuf(&poignee, &mut surface)?;
 
         let reglages = Reglages::default();
@@ -280,9 +299,8 @@ impl Kinesis {
         siege.add_pointer();
 
         let mut espace = Space::default();
-        espace.map_output(&sortie, (0, 0));
-        let vue = espace.output_geometry(&sortie).map(|vue| vue.size);
-        let vue = vue.unwrap_or_default();
+        espace.map_output(&sortie_principale.poignee, (0, 0));
+        let vue = sortie_principale.vue();
         let plan = plan_for(vue, &reglages);
         let monde = Monde::new(plan, reglages.rules());
 
@@ -301,7 +319,7 @@ impl Kinesis {
         let pointeurs_virtuels = VirtualPointerManagerState::new::<Self, _>(&poignee, |_| true);
         let activation = XdgActivationState::new::<Self>(&poignee);
 
-        Ok(Self {
+        let mut mut_kinesis = Self {
             demarrage: Instant::now(),
             arret: boucle.get_signal(),
             boucle: boucle.handle(),
@@ -315,8 +333,7 @@ impl Kinesis {
             recentes: Vec::new(),
             en_visee: false,
             surface,
-            sortie,
-            degats,
+            sorties: vec![sortie_principale],
             fond,
             images: 0,
             espace,
@@ -392,9 +409,17 @@ impl Kinesis {
             _vues: ViewporterState::new::<Self>(&poignee),
             _echelles: FractionalScaleManagerState::new::<Self>(&poignee),
             affichage: poignee,
-        })
+        };
+        // The screens asked for at startup, beside the first one.
+        if mut_kinesis.surface.en_memoire() {
+            for _ in 1..compte {
+                if let Err(erreur) = mut_kinesis.connect_output() {
+                    warn!("écran non branché : {erreur:#}");
+                }
+            }
+        }
+        Ok(mut_kinesis)
     }
-
     /// Asks for an image. Without a call, nothing is rendered.
     pub fn redraw(&self) {
         self.surface.request_redraw();
@@ -461,11 +486,15 @@ impl Kinesis {
         Vec::new()
     }
 
+    /// The main output: the one the camera follows, where the layers, the
+    /// cursor and the seat live.
+    pub fn sortie(&self) -> &Output {
+        &self.sorties[0].poignee
+    }
+
     /// The size of the view, in logical pixels.
     pub fn view_size(&self) -> Size<i32, Logical> {
-        self.espace
-            .output_geometry(&self.sortie)
-            .map_or_else(|| (1, 1).into(), |vue| vue.size)
+        self.sorties[0].vue()
     }
 
     /// The mouse on the view, at the center by default.
@@ -487,7 +516,7 @@ impl Kinesis {
     }
 
     pub fn scale(&self) -> f64 {
-        self.sortie.current_scale().fractional_scale()
+        self.sorties[0].echelle()
     }
 
     /// The top left corner of the view on the plane, snapped to the pixel of
@@ -504,13 +533,34 @@ impl Kinesis {
         self.view_at_pixel().to_f64().to_logical(self.scale())
     }
 
+    /// Where this output looks, snapped to its own pixel: the main one
+    /// follows the focus, the others keep their cell of the plan centered,
+    /// whatever the view does.
+    pub fn camera_of(&self, rang: usize) -> Point<i32, Physical> {
+        let une = &self.sorties[rang];
+        if rang == 0 {
+            return self.view_at_pixel();
+        }
+        let vue = une.vue();
+        let case = self.monde.cell_of(une.numero).unwrap_or_default();
+        let cadre = self
+            .monde
+            .plan()
+            .frame_of(case, (f64::from(vue.w), f64::from(vue.h)));
+        Point::<f64, Logical>::from((cadre.x, cadre.y))
+            .to_physical(une.echelle())
+            .to_i32_round()
+    }
+
     /// Applies the settings that just changed, without interrupting anything.
     pub fn apply_settings(&mut self, avant: &Reglages) {
         let reglages = &self.configuration.reglages;
         for ressort in &mut self.camera {
             ressort.raideur = reglages.mouvement.raideur;
         }
-        self.fond.invalidate();
+        for fond in &mut self.fond {
+            fond.invalidate();
+        }
         if reglages.clavier != avant.clavier {
             self.set_keyboard(&avant.clavier);
         }

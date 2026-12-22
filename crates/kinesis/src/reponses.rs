@@ -47,6 +47,7 @@ fn workspace_ref(ecran: &FicheEcran) -> String {
 fn window_text(f: &FicheFenetre, json: bool) -> String {
     let (x, y) = f.place;
     let (l, h) = f.taille;
+    let moniteur = i64::try_from(f.moniteur).unwrap_or(0);
     if json {
         let etiquettes = f.etiquettes.iter().map(|mot| json_string(mot));
         let etiquettes = etiquettes.collect::<Vec<_>>().join(", ");
@@ -61,7 +62,7 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
     "size": [{l}, {h}],
     "workspace": {},
     "floating": {},
-    "monitor": 0,
+    "monitor": {moniteur},
     "class": {},
     "title": {},
     "initialClass": {},
@@ -106,7 +107,7 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
     let un = |vrai: bool| i32::from(vrai);
     format!(
         "Window {} -> {}:\n\tmapped: 1\n\thidden: 0\n\tvisible: {}\n\tacceptsInput: {}\n\t\
-         at: {x},{y}\n\tsize: {l},{h}\n\tworkspace: {} ({})\n\tfloating: {}\n\tmonitor: 0\n\t\
+         at: {x},{y}\n\tsize: {l},{h}\n\tworkspace: {} ({})\n\tfloating: {}\n\tmonitor: {moniteur}\n\t\
          class: {}\n\ttitle: {}\n\tinitialClass: {}\n\tinitialTitle: {}\n\tpid: {}\n\t\
          xwayland: 0\n\tpinned: {}\n\tpinFullscreened: 0\n\tfullscreen: {}\n\t\
          fullscreenClient: {}\n\tfullscreenHandler: default\n\tallowedOverFullscreen: {}\n\t\
@@ -151,7 +152,7 @@ pub fn active_text(fiche: Option<&FicheFenetre>, json: bool) -> String {
     }
 }
 
-pub fn screen_text(e: &FicheEcran, moniteur: &str, json: bool) -> String {
+pub fn screen_text(e: &FicheEcran, json: bool) -> String {
     let (adresse, titre) = e.derniere.clone().unwrap_or(("0x0".into(), String::new()));
     if json {
         let numero = e
@@ -173,7 +174,7 @@ pub fn screen_text(e: &FicheEcran, moniteur: &str, json: bool) -> String {
 }}"#,
             json_string(&e.address()),
             json_string(&e.nom),
-            json_string(moniteur),
+            json_string(&e.moniteur),
             e.fenetres,
             e.plein != 0,
             json_string(&titre),
@@ -182,11 +183,12 @@ pub fn screen_text(e: &FicheEcran, moniteur: &str, json: bool) -> String {
         );
     }
     format!(
-        "workspace {} ({}) on monitor {moniteur}:\n\tmonitorID: 0\n\twindows: {}\n\t\
+        "workspace {} ({}) on monitor {}:\n\tmonitorID: 0\n\twindows: {}\n\t\
          hasfullscreen: {}\n\tlastwindow: {adresse}\n\tlastwindowtitle: {titre}\n\t\
          ispersistent: {}\n\ttiledLayout: {}\n\n",
         e.address(),
         e.nom,
+        e.moniteur,
         e.fenetres,
         i32::from(e.plein != 0),
         i32::from(e.permanent),
@@ -194,8 +196,8 @@ pub fn screen_text(e: &FicheEcran, moniteur: &str, json: bool) -> String {
     )
 }
 
-pub fn screens_text(fiches: &[FicheEcran], moniteur: &str, json: bool) -> String {
-    let dits = fiches.iter().map(|e| screen_text(e, moniteur, json));
+pub fn screens_text(fiches: &[FicheEcran], json: bool) -> String {
+    let dits = fiches.iter().map(|e| screen_text(e, json));
     if json {
         json_list(dits)
     } else {
@@ -292,14 +294,26 @@ pub fn screen_rules_text(regles: &[RegleEcran], json: bool) -> String {
     }
 }
 
-pub fn monitor_text(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String {
+pub fn monitors_text(fiches: &[FicheMoniteur], json: bool) -> String {
+    let dits = fiches.iter().map(|m| monitor_text(m, json));
+    if json {
+        json_list(dits)
+    } else {
+        dits.collect()
+    }
+}
+
+pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
     let (l, h) = m.taille;
     let (large, haut) = m.physique;
+    let (x, y) = m.place;
+    let id = i64::try_from(m.id).unwrap_or(0);
+    let oui = |vrai: bool| if vrai { "yes" } else { "no" };
     if json {
         let modes = m.modes.iter().map(|mode| json_string(mode));
         return format!(
-            r#"[{{
-    "id": 0,
+            r#"{{
+    "id": {id},
     "name": {},
     "description": {},
     "make": {},
@@ -310,8 +324,8 @@ pub fn monitor_text(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String
     "physicalWidth": {large},
     "physicalHeight": {haut},
     "refreshRate": {:.5},
-    "x": 0,
-    "y": 0,
+    "x": {x},
+    "y": {y},
     "activeWorkspace": {},
     "specialWorkspace": {{
         "address": "",
@@ -320,8 +334,8 @@ pub fn monitor_text(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String
     }},
     "reserved": [0, 0, 0, 0],
     "scale": {},
-    "transform": 0,
-    "focused": true,
+    "transform": {},
+    "focused": {},
     "dpmsStatus": true,
     "vrr": false,
     "solitary": "0",
@@ -332,7 +346,7 @@ pub fn monitor_text(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String
     "directScanoutBlockedBy": ["USER","CANDIDATE"],
     "disabled": false,
     "currentFormat": "XRGB8888",
-    "mirrorOf": "none",
+    "mirrorOf": {},
     "availableModes": {},
     "colorManagementPreset": "srgb",
     "sdrBrightness": 1,
@@ -347,30 +361,33 @@ pub fn monitor_text(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String
         "bt2020": false,
         "vrrCapable": false
     }}
-}}]"#,
+}}"#,
             json_string(&m.nom),
             json_string(&m.description),
             json_string(&m.fabricant),
             json_string(&m.modele),
             json_string(&m.serie),
             m.cadence,
-            workspace_ref(actif),
+            workspace_ref(&m.actif),
             m.echelle,
+            m.transform,
+            m.focused,
+            json_string(&m.miroir),
             json_list(modes),
             m.nature,
         );
     }
     let modes = m.modes.iter().map(|mode| format!("{mode} "));
     format!(
-        "Monitor {} (ID 0):\n\t{l}x{h}@{:.5} at 0x0\n\tdescription: {}\n\tmake: {}\n\t\
+        "Monitor {} (ID {id}):\n\t{l}x{h}@{:.5} at {x}x{y}\n\tdescription: {}\n\tmake: {}\n\t\
          model: {}\n\tphysical size (mm): {large}x{haut}\n\tserial: {}\n\t\
          active workspace: {} ({})\n\tspecial workspace:  ()\n\treserved: 0 0 0 0\n\t\
-         scale: {}\n\ttransform: 0\n\tfocused: yes\n\tdpmsStatus: 1\n\tvrr: false\n\t\
+         scale: {}\n\ttransform: {}\n\tfocused: {}\n\tdpmsStatus: 1\n\tvrr: false\n\t\
          solitary: 0\n\tsolitaryBlockedBy: null\n\tactivelyTearing: false\n\t\
          tearingBlockedBy: next frame is not torn,user settings,not supported by monitor,\
          missing candidate\n\tdirectScanoutTo: 0\n\t\
          directScanoutBlockedBy: user settings,missing candidate\n\tdisabled: false\n\t\
-         currentFormat: XRGB8888\n\tmirrorOf: none\n\tavailableModes: {}\n\t\
+         currentFormat: XRGB8888\n\tmirrorOf: {}\n\tavailableModes: {}\n\t\
          colorManagementPreset: srgb\n\tsdrBrightness: 1\n\tsdrSaturation: 1\n\t\
          sdrMinLuminance: 0.2\n\tsdrMaxLuminance: 80\n\thardwareCursorsInUse: false\n\t\
          hardwareDetails:\n\t\tbackend: {}\n\t\thdr: no\n\t\tchroma: no\n\t\tbt2020: no\n\t\t\
@@ -381,9 +398,12 @@ pub fn monitor_text(m: &FicheMoniteur, actif: &FicheEcran, json: bool) -> String
         m.fabricant,
         m.modele,
         m.serie,
-        actif.address(),
-        actif.nom,
+        m.actif.address(),
+        m.actif.nom,
         m.echelle,
+        m.transform,
+        oui(m.focused),
+        m.miroir,
         modes.collect::<String>(),
         m.nature,
     )

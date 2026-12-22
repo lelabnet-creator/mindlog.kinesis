@@ -339,7 +339,7 @@ impl Kinesis {
             plein: ecran
                 .and_then(|ecran| ecran.fullscreen())
                 .map(|(_, plein)| plein),
-            moniteur: self.sortie.name(),
+            moniteur: self.monitor_name_of(numero),
         }
     }
 
@@ -718,6 +718,10 @@ impl Kinesis {
         }
         self.sync_foreign_window(numero);
         self.arrange();
+        // Its monitor tells it its scale: it renders itself at the density
+        // of the screen it opened on.
+        let ecran = self.monde.screen_of(numero).unwrap_or(ecran);
+        self.announce_scale(ecran);
     }
 
     /// A window just changed its image: it opens at the first one, and closes
@@ -826,7 +830,7 @@ impl Kinesis {
         if exclusive.is_none()
             && let Some((surface, active)) = &self.clavier_de_couche
         {
-            let tenue = layer_map_for_output(&self.sortie).layers().any(|couche| {
+            let tenue = layer_map_for_output(self.sortie()).layers().any(|couche| {
                 couche.wl_surface() == surface
                     && couche.cached_state().keyboard_interactivity != KeyboardInteractivity::None
             }) && self.monde.active() == *active;
@@ -1050,7 +1054,7 @@ impl Kinesis {
     /// — like in Hyprland. A layer that wants nothing under this point (its
     /// input region is empty there) lets through.
     pub fn pick_at(&self, point: Point<f64, Logical>) -> Option<Viser> {
-        let carte = layer_map_for_output(&self.sortie);
+        let carte = layer_map_for_output(self.sortie());
         for niveau in [WlrLayer::Overlay, WlrLayer::Top] {
             if let Some(couche) = carte.layer_under(niveau, point) {
                 let Some(place) = carte.layer_geometry(couche) else {

@@ -30,8 +30,15 @@ impl Banc {
     /// A bench of this size (`1920x1080@1.5`), with these extra settings
     /// in `espace`.
     pub fn sized(taille: &str, espace: &str) -> Self {
-        Self::with_config(
+        Self::screens(taille, 1, espace)
+    }
+
+    /// A bench of this size, with this many screens, and these extra
+    /// settings in `espace`.
+    pub fn screens(taille: &str, ecrans: u32, espace: &str) -> Self {
+        Self::with_config_and_screens(
             taille,
+            ecrans,
             &include_str!("../../../../kinesis.lua")
                 .replace("espace = {", &format!("espace = {{\n{espace}")),
         )
@@ -39,6 +46,12 @@ impl Banc {
 
     /// A bench of this size, with this configuration and nothing else.
     pub fn with_config(taille: &str, configuration: &str) -> Self {
+        Self::with_config_and_screens(taille, 1, configuration)
+    }
+
+    /// A bench of this size, with this many screens, this configuration and
+    /// nothing else.
+    pub fn with_config_and_screens(taille: &str, ecrans: u32, configuration: &str) -> Self {
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
         let dossier =
             std::env::temp_dir().join(format!("kinesis-banc-{}-{rang}", std::process::id()));
@@ -46,7 +59,7 @@ impl Banc {
         fs::set_permissions(&dossier, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(dossier.join("kinesis.lua"), configuration).unwrap();
         let kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"))
-            .args(["--sans-fenetre", taille])
+            .args(["--sans-fenetre", taille, "--ecrans", &ecrans.to_string()])
             .env("XDG_RUNTIME_DIR", &dossier)
             .env("KINESIS_CONFIG", dossier.join("kinesis.lua"))
             .env_remove("WAYLAND_DISPLAY")
