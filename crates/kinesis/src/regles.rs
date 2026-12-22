@@ -159,6 +159,8 @@ pub struct Profil {
     pub flotte: bool,
     pub epinglee: bool,
     pub active: bool,
+    /// True for a window that came through Xwayland.
+    pub xwayland: bool,
     /// 0, 1 maximized, 2 full screen; then what is told to the client.
     pub plein: u8,
     pub dit: u8,
@@ -398,8 +400,9 @@ impl Critere {
             "pin" => est(|p| p.epinglee),
             "focus" => est(|p| p.active),
             "fullscreen" => est(|p| p.plein != 0),
-            // Kinesis has neither X11, nor group, nor modal dialog yet.
-            "xwayland" | "group" | "modal" => est(|_| false),
+            "xwayland" => est(|p| p.xwayland),
+            // Kinesis has neither group, nor modal dialog yet.
+            "group" | "modal" => est(|_| false),
             "fullscreen_state_internal" => entier(|p| p.plein),
             "fullscreen_state_client" => entier(|p| p.dit),
             "workspace" => Self::Ecran(Selecteur::parse(&texte)),

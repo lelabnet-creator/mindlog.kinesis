@@ -25,3 +25,4 @@ mod saisie;
 mod stockage;
 mod synco;
 mod verification;
+mod x11;

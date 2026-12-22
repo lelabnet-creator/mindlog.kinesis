@@ -1,0 +1,558 @@
+//! X11 applications, served through XWayland.
+//!
+//! XWayland is an external program of the system: Kinesis spawns it, hands it
+//! one of its own Wayland sockets, and plays the X11 window manager beside it
+//! (`X11Wm`). The X11 windows then come to us as ordinary `Window`s of the
+//! space, and the selections cross the bridge here.
+
+use std::process::Stdio;
+
+use kinesis_core::Plein;
+use kinesis_core::tuiles::Coin;
+use smithay::desktop::Window;
+use smithay::reexports::wayland_server::Client as ClientWayland;
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::wayland::selection::SelectionTarget;
+use smithay::wayland::selection::data_device::{
+    clear_data_device_selection, current_data_device_selection_userdata,
+    request_data_device_client_selection, set_data_device_selection,
+};
+use smithay::wayland::selection::primary_selection::{
+    clear_primary_selection, current_primary_selection_userdata, request_primary_client_selection,
+    set_primary_selection,
+};
+use smithay::wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState};
+use smithay::xwayland::xwm::{Reorder, ResizeEdge, XwmId};
+use smithay::xwayland::{
+    X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
+};
+use tracing::{info, warn};
+
+use crate::etat::Kinesis;
+use crate::fenetres::Suivie;
+use crate::hl::Prise;
+
+/// What Kinesis keeps of the X11 world while Xwayland lives.
+pub struct X11 {
+    /// The X11 window manager, playing beside Xwayland.
+    pub wm: X11Wm,
+    /// The Wayland client Xwayland itself is: the X11 windows are its
+    /// surfaces.
+    pub client: ClientWayland,
+    /// The X display number, for the clients to be given `DISPLAY`.
+    pub display: u32,
+}
+
+impl X11 {
+    /// The scale at which Xwayland draws its clients: 1 unless the
+    /// configuration asked for Xwayland's own scaling of the X11 pixels
+    /// (Hyprland's `force_zero_scaling = false`). Raw pixels stay sharp,
+    /// and Kinesis places the window on the pixel grid.
+    pub(crate) fn client_scale(kinesis: &Kinesis) -> f64 {
+        if kinesis.configuration.reglages.xwayland.pixels_bruts {
+            1.0
+        } else {
+            kinesis.scale()
+        }
+    }
+}
+
+/// Spawns Xwayland and installs its window manager. Without the `Xwayland`
+/// program on the machine, Kinesis serves Wayland only: a warning, no more.
+pub fn start(kinesis: &mut Kinesis) {
+    if !where_xwayland().exists() {
+        warn!("X11 indisponible : le programme Xwayland est absent");
+        return;
+    }
+    // `Xwayland` usually stands in `/usr/sbin`, often missing from the
+    // `PATH` of a user session: the spawn looks it up there too.
+    let dossier = where_xwayland()
+        .parent()
+        .map(|dossier| dossier.display().to_string())
+        .unwrap_or_default();
+    let chemin = std::env::var("PATH").unwrap_or_default();
+    if !chemin
+        .split(':')
+        .any(|un| std::path::Path::new(un) == dossier.as_str())
+    {
+        // SAFETY: at startup, before any client or program of ours is
+        // spawned, and while no other thread of this process runs.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::set_var("PATH", format!("{dossier}:{chemin}"));
+        }
+    }
+
+    let Ok((xwayland, client)) = XWayland::spawn(
+        &kinesis.affichage,
+        None,
+        std::iter::empty::<(String, String)>(),
+        std::iter::empty::<String>(),
+        true,
+        Stdio::null(),
+        Stdio::null(),
+        |_| (),
+    ) else {
+        warn!("X11 indisponible : Xwayland n'a pas pu être lancé");
+        return;
+    };
+    let affichage = kinesis.affichage.clone();
+    // The client goes to the state once only: Xwayland becomes ready once.
+    let mut client_a_venir = Some(client);
+    if let Err(erreur) = kinesis
+        .boucle
+        .insert_source(xwayland, move |evenement, (), kinesis| match evenement {
+            XWaylandEvent::Ready {
+                x11_socket,
+                display_number,
+            } => {
+                let Some(client) = client_a_venir.take() else {
+                    return;
+                };
+                let echelle = X11::client_scale(kinesis);
+                crate::protocoles::scale_of_client(kinesis, &client).set_client_scale(echelle);
+                let wm = X11Wm::start_wm(
+                    kinesis.boucle.clone(),
+                    &affichage,
+                    x11_socket,
+                    client.clone(),
+                );
+                let mut wm = match wm {
+                    Ok(wm) => wm,
+                    Err(erreur) => {
+                        warn!("X11 indisponible : pas de gestionnaire de fenêtres : {erreur}");
+                        return;
+                    }
+                };
+                if let Err(erreur) = install_default_cursor(&mut wm) {
+                    warn!("curseur X11 par défaut manquant : {erreur:#}");
+                }
+                info!("X11 servi sur le display :{display_number}");
+                kinesis.x11 = Some(X11 {
+                    wm,
+                    client,
+                    display: display_number,
+                });
+            }
+            XWaylandEvent::Error => warn!("X11 : Xwayland est mort au démarrage"),
+        })
+    {
+        warn!(%erreur, "X11 : la source de Xwayland ne sert pas");
+    }
+}
+
+/// Where the `Xwayland` program stands, if it stands anywhere.
+fn where_xwayland() -> std::path::PathBuf {
+    ["/usr/sbin/Xwayland", "/usr/bin/Xwayland"]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|chemin| chemin.exists())
+        .unwrap_or_else(|| "/usr/sbin/Xwayland".into())
+}
+
+/// Puts a real arrow cursor in front of the X11 clients, until they draw
+/// their own.
+fn install_default_cursor(wm: &mut X11Wm) -> Result<(), Box<dyn std::error::Error>> {
+    let theme = xcursor::CursorTheme::load(
+        &std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into()),
+    );
+    let Some(chemin) = theme.load_icon("left_ptr") else {
+        return Err("aucun thème de curseur".into());
+    };
+    let Some(image) = xcursor::parser::parse_xcursor(&std::fs::read(chemin)?) else {
+        return Err("curseur illisible".into());
+    };
+    let image = image
+        .iter()
+        .min_by_key(|image| image.size)
+        .ok_or("curseur vide")?;
+    wm.set_cursor(
+        &image.pixels_rgba,
+        Size::from((image.width as u16, image.height as u16)),
+        Point::from((image.xhot as u16, image.yhot as u16)),
+    )?;
+    Ok(())
+}
+
+/// The compositor state smithay gave Xwayland at the spawn, if this client
+/// is Xwayland.
+pub(crate) fn compositor_state_of(
+    client: &ClientWayland,
+) -> Option<&smithay::wayland::compositor::CompositorClientState> {
+    client
+        .get_data::<XWaylandClientData>()
+        .map(|donnees| &donnees.compositor_state)
+}
+
+impl Kinesis {
+    /// The tracked window of this X11 surface, if there is one.
+    pub fn by_x11(&self, surface: &X11Surface) -> Option<&Suivie> {
+        self.fenetres
+            .iter()
+            .find(|f| f.fenetre.x11_surface().is_some_and(|s| s == surface))
+    }
+
+    pub fn by_x11_mut(&mut self, surface: &X11Surface) -> Option<&mut Suivie> {
+        self.fenetres
+            .iter_mut()
+            .find(|f| f.fenetre.x11_surface().is_some_and(|s| s == surface))
+    }
+
+    /// The number of the tracked window of this X11 surface.
+    fn numero_of(&self, surface: &X11Surface) -> Option<kinesis_core::Fenetre> {
+        self.by_x11(surface).map(|suivie| suivie.numero)
+    }
+
+    /// A window asks to cover the screen, or to stop doing it.
+    fn x11_request_fullscreen(&mut self, surface: &X11Surface, plein: Option<Plein>) {
+        let Some(numero) = self.numero_of(surface) else {
+            return;
+        };
+        if self
+            .by_x11(surface)
+            .is_some_and(|suivie| suivie.place.is_none())
+        {
+            if let Some(suivie) = self.by_x11_mut(surface) {
+                suivie.demande = plein;
+            }
+        } else {
+            self.monde.cover(numero, plein);
+            self.arrange();
+        }
+    }
+
+    /// A window asks for the keyboard: the plan focuses it, like a click.
+    fn x11_activate(&mut self, surface: &X11Surface) {
+        let Some(numero) = self.numero_of(surface) else {
+            return;
+        };
+        self.monde.focus(numero);
+        self.arrange();
+    }
+
+    /// The client drags its window by its own decorations: the same take as
+    /// a gesture of ours, driven by the pointer we keep reading.
+    fn x11_grab(&mut self, surface: &X11Surface, bouton: u32, coin: bool) {
+        if self.siege.get_pointer().is_some_and(|p| p.is_grabbed()) {
+            return;
+        }
+        let Some(numero) = self.numero_of(surface) else {
+            return;
+        };
+        let souris = self.mouse_or_center();
+        self.monde.focus(numero);
+        self.arrange();
+        let Some(place) = self.active_window().and_then(|suivie| suivie.place) else {
+            return;
+        };
+        let milieu = place.boite.to_f64().loc + place.boite.size.to_f64().downscale(2.0).to_point();
+        self.impose_size();
+        self.prise = Some(crate::etat::FenetrePrise {
+            numero,
+            bouton,
+            sorte: if coin { Prise::Coin } else { Prise::Fenetre },
+            souris,
+            coin: Coin {
+                gauche: souris.x + self.view().x < milieu.x,
+                haut: souris.y + self.view().y < milieu.y,
+            },
+            rangee: place.etat == kinesis_core::Etat::Rangee,
+        });
+    }
+
+    /// True while an X11 window holds the keyboard: only then may an X11
+    /// client read the selections of the session.
+    fn x11_holds_keyboard(&self, xwm: XwmId) -> bool {
+        self.siege
+            .get_keyboard()
+            .and_then(|clavier| clavier.current_focus())
+            .and_then(|surface| self.by_surface(&surface))
+            .and_then(|suivie| suivie.fenetre.x11_surface().cloned())
+            .and_then(|surface| surface.xwm_id())
+            .is_some_and(|sien| sien == xwm)
+    }
+
+    /// Tells the bridge the mime types of a Wayland selection, or that it is
+    /// gone (`None`).
+    pub fn x11_new_selection(&mut self, cible: SelectionTarget, mimes: Option<Vec<String>>) {
+        let Some(x11) = &mut self.x11 else {
+            return;
+        };
+        let resultat = x11.wm.new_selection(cible, mimes);
+        // The requests of the X11 window manager are buffered on its
+        // connection, and `X11Wm::new_selection` does not flush it (a gap
+        // upstream, that our fork will close; see P6): without traffic, the
+        // ownership change would wait there forever. A reading on the root
+        // window is a roundtrip, and a roundtrip flushes.
+        let _ = x11.wm.get_randr_primary_output();
+        if let Err(erreur) = resultat {
+            warn!(%erreur, ?cible, "sélection X11 non servie");
+        }
+    }
+
+    /// The X11 selection is gone: the bridge gives it back only if the seat
+    /// still serves ours, and not a fresher Wayland one.
+    pub fn x11_cleared_selection(&mut self, cible: SelectionTarget) {
+        match cible {
+            SelectionTarget::Clipboard => {
+                if current_data_device_selection_userdata(&self.siege).is_some() {
+                    clear_data_device_selection(&self.affichage, &self.siege);
+                }
+            }
+            SelectionTarget::Primary => {
+                if current_primary_selection_userdata(&self.siege).is_some() {
+                    clear_primary_selection(&self.affichage, &self.siege);
+                }
+            }
+        }
+    }
+}
+
+impl XWaylandShellHandler for Kinesis {
+    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
+        &mut self.coquille_x11
+    }
+
+    /// Xwayland linked an X11 window to its surface. Its first image may
+    /// have landed before the link: the window opens now, like at a commit.
+    fn surface_associated(
+        &mut self,
+        _xwm: XwmId,
+        wl_surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+        _surface: X11Surface,
+    ) {
+        self.window_committed(&wl_surface);
+    }
+}
+
+impl XwmHandler for Kinesis {
+    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
+        self.x11
+            .as_mut()
+            .map(|x11| &mut x11.wm)
+            .expect("gestionnaire X11 parti avant ses événements")
+    }
+
+    fn new_window(&mut self, _xwm: XwmId, _surface: X11Surface) {}
+
+    fn new_override_redirect_window(&mut self, _xwm: XwmId, _surface: X11Surface) {}
+
+    fn map_window_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        let classe = surface.class();
+        let titre = surface.title();
+        if let Err(erreur) = surface.set_mapped(true) {
+            warn!(%erreur, classe = %classe, "fenêtre X11 non affichée");
+            return;
+        }
+        // The plan opens it at its first commit, like every other window; its
+        // names are known from the start, so the rules see them at once.
+        let fenetre = Window::new_x11_window(surface);
+        self.track(fenetre);
+        if let Some(suivie) = self.fenetres.last_mut() {
+            suivie.initiale = (classe, titre);
+        }
+    }
+
+    fn mapped_override_redirect_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        // Not managed: it stands where it asks, above everything.
+        let lieu = surface.last_configure().loc;
+        let fenetre = Window::new_x11_window(surface);
+        self.espace.map_element(fenetre, lieu, true);
+    }
+
+    fn unmapped_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        let (numero, ouverte) = match self.by_x11(&surface) {
+            Some(suivie) => (suivie.numero, suivie.ouverte.is_some()),
+            None => return,
+        };
+        if ouverte {
+            self.recentes.retain(|recente| *recente != numero);
+            self.monde.close(numero);
+        }
+        if let Some(suivie) = self.by_x11_mut(&surface) {
+            suivie.place = None;
+        }
+        let posee = self
+            .espace
+            .elements()
+            .find(|f| f.x11_surface().is_some_and(|s| s == &surface))
+            .cloned();
+        if let Some(fenetre) = posee {
+            self.espace.unmap_elem(&fenetre);
+        }
+        if !surface.is_override_redirect() {
+            let _ = surface.set_mapped(false);
+        }
+        self.arrange();
+    }
+
+    fn destroyed_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        let Some(rang) = self
+            .fenetres
+            .iter()
+            .position(|f| f.fenetre.x11_surface().is_some_and(|s| s == &surface))
+        else {
+            return;
+        };
+        let suivie = self.fenetres.remove(rang);
+        if suivie.ouverte.is_some() {
+            self.emit_event("closewindow", &suivie.identity());
+        }
+        self.forget_foreign_window(suivie.numero);
+        self.espace.unmap_elem(&suivie.fenetre);
+        self.monde.close(suivie.numero);
+        self.recentes.retain(|recente| *recente != suivie.numero);
+        self.arrange();
+    }
+
+    fn property_notify(
+        &mut self,
+        _xwm: XwmId,
+        surface: X11Surface,
+        propriete: smithay::xwayland::xwm::WmWindowProperty,
+    ) {
+        use smithay::xwayland::xwm::WmWindowProperty;
+        if matches!(propriete, WmWindowProperty::Title | WmWindowProperty::Class) {
+            self.rename_x11(&surface);
+        }
+    }
+
+    fn configure_request(
+        &mut self,
+        _xwm: XwmId,
+        surface: X11Surface,
+        x: Option<i32>,
+        y: Option<i32>,
+        l: Option<u32>,
+        h: Option<u32>,
+        _reorder: Option<Reorder>,
+    ) {
+        // The plan decides the place; the client gets its size wish only, the
+        // way a tiled window is answered.
+        let mut boite = surface.last_configure();
+        if let Some(x) = x {
+            boite.loc.x = x;
+        }
+        if let Some(y) = y {
+            boite.loc.y = y;
+        }
+        if let Some(l) = l {
+            boite.size.w = l as i32;
+        }
+        if let Some(h) = h {
+            boite.size.h = h as i32;
+        }
+        let _ = surface.configure(boite);
+    }
+
+    fn configure_notify(
+        &mut self,
+        _xwm: XwmId,
+        surface: X11Surface,
+        geometrie: Rectangle<i32, Logical>,
+        _above: Option<smithay::xwayland::xwm::X11Window>,
+    ) {
+        // An override-redirect window moved itself: it goes there.
+        let posee = self
+            .espace
+            .elements()
+            .find(|f| f.x11_surface().is_some_and(|s| s == &surface))
+            .cloned()
+            .filter(|_| surface.is_override_redirect());
+        if let Some(fenetre) = posee {
+            self.espace.map_element(fenetre, geometrie.loc, true);
+        }
+        self.redraw();
+    }
+
+    fn maximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        self.x11_request_fullscreen(&surface, Some(Plein::Maximise));
+    }
+
+    fn unmaximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        self.x11_request_fullscreen(&surface, None);
+    }
+
+    fn fullscreen_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        self.x11_request_fullscreen(&surface, Some(Plein::Entier));
+    }
+
+    fn unfullscreen_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        self.x11_request_fullscreen(&surface, None);
+    }
+
+    fn active_window_request(
+        &mut self,
+        _xwm: XwmId,
+        surface: X11Surface,
+        _timestamp: u32,
+        _deja_active: Option<X11Surface>,
+    ) {
+        self.x11_activate(&surface);
+    }
+
+    fn modal_request(&mut self, _xwm: XwmId, _surface: X11Surface) {
+        // A modal dialog floats onto its parent: this is already what
+        // `open_window` does for a window transient for another one.
+    }
+
+    fn move_request(&mut self, _xwm: XwmId, surface: X11Surface, bouton: u32) {
+        self.x11_grab(&surface, bouton, false);
+    }
+
+    fn resize_request(&mut self, _xwm: XwmId, surface: X11Surface, bouton: u32, bord: ResizeEdge) {
+        let _ = bord;
+        // The corner comes from where the pointer stands, like in a gesture.
+        self.x11_grab(&surface, bouton, true);
+    }
+
+    fn allow_selection_access(&mut self, xwm: XwmId, _cible: SelectionTarget) -> bool {
+        self.x11_holds_keyboard(xwm)
+    }
+
+    /// An X11 client reads a Wayland selection: the Wayland side writes it
+    /// into the descriptor Xwayland gave us.
+    fn send_selection(
+        &mut self,
+        _xwm: XwmId,
+        cible: SelectionTarget,
+        mime: String,
+        fd: std::os::fd::OwnedFd,
+    ) {
+        let erreur = match cible {
+            SelectionTarget::Clipboard => {
+                request_data_device_client_selection(&self.siege, mime, fd)
+                    .err()
+                    .map(|erreur| erreur.to_string())
+            }
+            SelectionTarget::Primary => request_primary_client_selection(&self.siege, mime, fd)
+                .err()
+                .map(|erreur| erreur.to_string()),
+        };
+        if let Some(erreur) = erreur {
+            warn!(%erreur, ?cible, "lecture du presse-papiers Wayland impossible");
+        }
+    }
+
+    /// An X11 client offers a selection: the Wayland clients see it at once.
+    fn new_selection(&mut self, _xwm: XwmId, cible: SelectionTarget, mimes: Vec<String>) {
+        match cible {
+            SelectionTarget::Clipboard => {
+                set_data_device_selection(&self.affichage, &self.siege, mimes, ())
+            }
+            SelectionTarget::Primary => {
+                set_primary_selection(&self.affichage, &self.siege, mimes, ())
+            }
+        }
+    }
+
+    /// The X11 selection is gone.
+    fn cleared_selection(&mut self, _xwm: XwmId, cible: SelectionTarget) {
+        self.x11_cleared_selection(cible);
+    }
+
+    fn disconnected(&mut self, _xwm: XwmId) {
+        info!("X11 : Xwayland est parti");
+        self.x11 = None;
+    }
+}

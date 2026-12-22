@@ -58,7 +58,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 git = "https://github.com/Smithay/smithay"
 rev = "0316804243e4a37f200b98dfc0c63cc0418fa28f"
 default-features = false
-features = ["backend_egl", "backend_drm", "renderer_gl", "wayland_frontend", "desktop"]
+features = ["backend_egl", "backend_drm", "renderer_gl", "wayland_frontend", "desktop", "xwayland"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"

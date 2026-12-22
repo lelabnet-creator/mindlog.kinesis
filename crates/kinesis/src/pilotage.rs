@@ -15,8 +15,6 @@ use smithay::input::pointer::AxisFrame;
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, generic::Generic,
 };
-use smithay::wayland::compositor::with_states;
-use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 use tracing::warn;
 
 use crate::entrees::BOUTON_GAUCHE;
@@ -291,19 +289,12 @@ impl Kinesis {
             .iter()
             .filter_map(|suivie| {
                 let place = suivie.place?;
-                let surface = suivie.surface()?.clone();
-                let (application, titre) = with_states(&surface, |etats| {
-                    let donnees = etats
-                        .data_map
-                        .get::<XdgToplevelSurfaceData>()?
-                        .lock()
-                        .ok()?;
-                    Some((donnees.app_id.clone(), donnees.title.clone()))
-                })?;
+                let surface = suivie.surface()?.into_owned();
+                let (application, titre) = suivie.names();
                 let menus: Vec<_> = PopupManager::popups_for_surface(&surface).collect();
                 Some(Fenetre {
-                    application: application.unwrap_or_default(),
-                    titre: titre.unwrap_or_default(),
+                    application,
+                    titre,
                     position: place.boite.loc.into(),
                     taille: place.boite.size.into(),
                     ecran: self.monde.screen_of(suivie.numero),

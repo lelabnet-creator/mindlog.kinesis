@@ -20,6 +20,16 @@
 # An exception is never silent: each one names its rule (`link_directive`,
 # `binary_linkage` or `known_native`), its reason and the date it was accepted
 # by the project owner.
+#
+# External programs, launched at run time and never linked, stay outside the
+# build graph and need no entry here:
+#   - `Xwayland` (X11-1): the compositor spawns the `Xwayland` binary of the
+#     system (xorg-xwayland) to serve X11 applications. It is a client of the
+#     Wayland socket, like any application — not a library of ours. The
+#     smithay `xwayland` feature it needs pulls only `x11rb`, `encoding_rs`
+#     and `scopeguard`, all pure Rust. Accepted as an external program by the
+#     rule « hors du graphe » of ATTENDUS.md section 4; noted here on
+#     2026-12-22, to be confirmed by the project owner (QUA-6).
 
 [native_build_tools]
 # Crates whose purpose is to compile or link native code. Their presence in

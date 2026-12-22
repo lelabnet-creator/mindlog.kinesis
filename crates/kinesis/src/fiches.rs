@@ -35,6 +35,8 @@ pub struct FicheFenetre {
     pub plein: u8,
     pub dit: u8,
     pub etiquettes: Vec<String>,
+    /// True when it came through Xwayland.
+    pub x11: bool,
     pub pid: i32,
     /// Its rank among the last actives; 0, it is the one.
     pub rang: usize,
@@ -108,7 +110,7 @@ pub struct FicheDisposition {
 impl Kinesis {
     /// The program of a window; 0, unknown.
     pub fn pid(&self, suivie: &Suivie) -> i32 {
-        let client = suivie.surface().and_then(Resource::client);
+        let client = suivie.surface().as_deref().and_then(Resource::client);
         let droits = client.and_then(|c| c.get_credentials(&self.affichage).ok());
         droits.map_or(0, |droits| droits.pid)
     }
@@ -140,6 +142,7 @@ impl Kinesis {
             plein: fullscreen_level(place.etat),
             dit: suivie.reported(place.etat),
             etiquettes: toutes.cloned().collect(),
+            x11: suivie.fenetre.is_x11(),
             pid: self.pid(suivie),
             rang: recentes
                 .position(|n| *n == suivie.numero)
@@ -475,7 +478,7 @@ impl Kinesis {
             ("hidden", false.into()),
             ("visible", fiche.visible.into()),
             ("accepts_input", fiche.accepte.into()),
-            ("xwayland", false.into()),
+            ("xwayland", fiche.x11.into()),
             ("pid", i64::from(fiche.pid).into()),
             ("focus_history_id", rang.into()),
             ("stable_id", fiche.identite.clone().into()),

@@ -38,6 +38,7 @@ mod session;
 mod sortie;
 mod surface;
 mod synchronisation;
+mod x11;
 
 use std::io::Write;
 use std::path::Path;
@@ -192,6 +193,14 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         _ => 1,
     };
     let mut kinesis = etat::Kinesis::new(&boucle, affichage, surface, ecrans)?;
+    // The X11 applications, through Xwayland — in every mode: the tests run
+    // without a window of their own and still serve them. The banc asks for
+    // silence (`KINESIS_SANS_X11`) when X11 is not the subject: the hundred
+    // benches of the suite would each hold an Xwayland, and the machine has
+    // only thirty-three X11 displays to give.
+    if std::env::var_os("KINESIS_SANS_X11").is_none() {
+        x11::start(&mut kinesis);
+    }
     if let Some(mut acces) = acces {
         kinesis.curseur = Some(curseur::Curseur::new(kinesis.mouse_or_center()));
         kinesis.souris = Some(kinesis.mouse_or_center());

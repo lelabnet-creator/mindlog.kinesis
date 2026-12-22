@@ -78,6 +78,11 @@ kinesis.config({
     axe_x_inverse = false,
     axe_y_inverse = false,
   },
+  xwayland = {
+    -- Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, nets.
+    -- Faux : Xwayland les met à l'échelle de l'écran lui-même.
+    pixels_bruts = true,
+  },
 })
 
 -- Les raccourcis. Dans le bac à sable, `Super` appartient à la session hôte :

@@ -44,6 +44,8 @@ zbus = { version = "5.19", default-features = false, features = ["async-io", "bl
 [dev-dependencies]
 kinesis-banc.workspace = true
 kinesis-config.workspace = true
+# The X11 client of the tests: pure Rust, it speaks to Xwayland alone.
+x11rb = "0.13"
 
 [lints]
 workspace = true

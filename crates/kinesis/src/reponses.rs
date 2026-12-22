@@ -68,7 +68,7 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
     "initialClass": {},
     "initialTitle": {},
     "pid": {},
-    "xwayland": false,
+    "xwayland": {},
     "pinned": {},
     "pinFullscreened": false,
     "fullscreen": {},
@@ -96,6 +96,7 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
             json_string(&f.initiale.0),
             json_string(&f.initiale.1),
             f.pid,
+            f.x11,
             f.epinglee,
             f.plein,
             f.dit,
@@ -109,7 +110,7 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
         "Window {} -> {}:\n\tmapped: 1\n\thidden: 0\n\tvisible: {}\n\tacceptsInput: {}\n\t\
          at: {x},{y}\n\tsize: {l},{h}\n\tworkspace: {} ({})\n\tfloating: {}\n\tmonitor: {moniteur}\n\t\
          class: {}\n\ttitle: {}\n\tinitialClass: {}\n\tinitialTitle: {}\n\tpid: {}\n\t\
-         xwayland: 0\n\tpinned: {}\n\tpinFullscreened: 0\n\tfullscreen: {}\n\t\
+         xwayland: {}\n\tpinned: {}\n\tpinFullscreened: 0\n\tfullscreen: {}\n\t\
          fullscreenClient: {}\n\tfullscreenHandler: default\n\tallowedOverFullscreen: {}\n\t\
          grouped: 0\n\ttags: {}\n\tswallowing: 0\n\tfocusHistoryID: {}\n\tinhibitingIdle: 0\n\t\
          xdgTag: \n\txdgDescription: \n\tcontentType: none\n\ttearingHint: 0\n\tstableID: {}\n\n",
@@ -125,6 +126,7 @@ fn window_text(f: &FicheFenetre, json: bool) -> String {
         f.initiale.0,
         f.initiale.1,
         f.pid,
+        un(f.x11),
         un(f.epinglee),
         f.plein,
         f.dit,

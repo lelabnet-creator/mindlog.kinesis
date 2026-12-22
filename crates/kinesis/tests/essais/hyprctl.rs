@@ -306,7 +306,10 @@ fn same_answers_as_hyprland() {
             // know how to tell a weight.
             let a_part = sien.starts_with("invalid type")
                 || sien.contains("set\": true") && notre.contains("set\": false")
-                || sien.ends_with("set: true") && notre.ends_with("set: false");
+                || sien.ends_with("set: true") && notre.ends_with("set: false")
+                // Kinesis answers `force_zero_scaling` with its own choice:
+                // the X11 pixels stay raw, and sharp (X11-1).
+                || demande.contains("xwayland.force_zero_scaling");
             if sien != notre && !a_part {
                 ecarts.push(format!("{demande} : {sien:?} contre {notre:?}"));
             }

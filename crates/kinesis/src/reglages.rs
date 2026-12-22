@@ -19,6 +19,17 @@ pub struct Reglages {
     pub clavier: Clavier,
     pub souris: Souris,
     pub pave: Pave,
+    pub xwayland: Xwayland,
+}
+
+/// The X11 windows, through Xwayland.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Xwayland {
+    /// True: the X11 windows keep their raw pixels, placed on the pixel grid
+    /// of the screen, and stay sharp (Hyprland's `force_zero_scaling`).
+    /// False: Xwayland scales them itself by the scale of the screen.
+    pub pixels_bruts: bool,
 }
 
 /// The keymap. Empty, a field leaves the choice to XKB.
@@ -188,6 +199,7 @@ impl Default for Reglages {
             clavier: Clavier::default(),
             souris: Souris::default(),
             pave: Pave::default(),
+            xwayland: Xwayland::default(),
         }
     }
 }
@@ -216,6 +228,16 @@ impl Default for Pave {
             axe_x_inverse: false,
             axe_y_inverse: false,
         }
+    }
+}
+
+impl Default for Xwayland {
+    fn default() -> Self {
+        // Unlike Hyprland, whose `force_zero_scaling` is false: the raw
+        // pixels of an X11 window fall on the pixels of the screen, and its
+        // text never blurs. Asking for the scaling of Xwayland itself is the
+        // exception, not the rule.
+        Self { pixels_bruts: true }
     }
 }
 

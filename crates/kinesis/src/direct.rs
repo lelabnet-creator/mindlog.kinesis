@@ -153,6 +153,7 @@ impl Kinesis {
         }
         let (suivie, place) = trouve?;
         let surface = suivie.surface()?;
+        let surface = surface.as_ref();
         // What floats above the window's own image would vanish from the
         // screen: its menus, and its subsurfaces, which a direct path does
         // not read.
@@ -258,7 +259,7 @@ pub(crate) fn fenetre_elements(
     vue: Point<i32, Physical>,
     echelle: f64,
 ) -> Vec<Element> {
-    let Some(surface) = suivie.surface() else {
+    let Some(surface) = suivie.surface().map(|surface| surface.into_owned()) else {
         return Vec::new();
     };
     let fois = Scale::from(echelle);
@@ -277,7 +278,7 @@ pub(crate) fn fenetre_elements(
     let origine = boite.loc - marge.to_physical_precise_round(fois);
 
     let mut elements = Vec::new();
-    for (menu, decalage) in PopupManager::popups_for_surface(surface) {
+    for (menu, decalage) in PopupManager::popups_for_surface(&surface) {
         let decalage = (marge + decalage - menu.geometry().loc).to_physical_precise_round(fois);
         elements.extend(render_elements_from_surface_tree::<_, Element>(
             moteur,
@@ -291,7 +292,7 @@ pub(crate) fn fenetre_elements(
     // A client bigger than its tile does not overflow onto its neighbors.
     let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(
         moteur,
-        surface,
+        &surface,
         origine,
         fois,
         suivie.opacite,

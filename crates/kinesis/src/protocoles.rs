@@ -34,7 +34,9 @@ use smithay::wayland::pointer_constraints::PointerConstraintsHandler;
 use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
 use smithay::wayland::selection::data_device::{
     DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
-    set_data_device_selection,
+};
+use smithay::wayland::selection::primary_selection::{
+    PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
 };
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::wayland::shell::xdg::{
@@ -50,7 +52,11 @@ impl CompositorHandler for Kinesis {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a ClientWayland) -> &'a CompositorClientState {
-        // Each client is inserted with a `Client`: see `etat::listen_wayland`.
+        // Xwayland was inserted with the data smithay gave it at the spawn;
+        // the other clients, with a `Client`: see `etat::listen_wayland`.
+        if let Some(x11) = crate::x11::compositor_state_of(client) {
+            return x11;
+        }
         &client
             .get_data::<Client>()
             .expect("client sans données")
@@ -256,6 +262,15 @@ impl FractionalScaleHandler for Kinesis {
     }
 }
 
+/// The compositor state of a client, through the `CompositorHandler` trait.
+pub(crate) fn scale_of_client<'a>(
+    kinesis: &'a mut Kinesis,
+    client: &'a ClientWayland,
+) -> &'a CompositorClientState {
+    use CompositorHandler as _;
+    kinesis.client_compositor_state(client)
+}
+
 impl Kinesis {
     /// Tells the clients of this screen of the plan the scale of the monitor
     /// that shows it: they render themselves again at this density, and
@@ -270,8 +285,7 @@ impl Kinesis {
             .fenetres
             .iter()
             .filter(|f| self.monde.screen_of(f.numero) == Some(numero))
-            .filter_map(crate::fenetres::Suivie::surface)
-            .cloned()
+            .filter_map(|f| f.surface().map(|s| s.into_owned()))
             .collect();
         for surface in surfaces {
             with_states(&surface, |etats| {
@@ -300,7 +314,8 @@ impl SeatHandler for Kinesis {
 
     fn focus_changed(&mut self, siege: &Seat<Self>, surface: Option<&WlSurface>) {
         let client = surface.and_then(|surface| self.affichage.get_client(surface.id()).ok());
-        set_data_device_focus(&self.affichage, siege, client);
+        set_data_device_focus(&self.affichage, siege, client.clone());
+        set_primary_focus(&self.affichage, siege, client);
     }
 }
 
@@ -375,33 +390,42 @@ impl ShmHandler for Kinesis {
 impl SelectionHandler for Kinesis {
     type SelectionUserData = ();
 
-    /// The selection of a client changes: it goes through us to reach everyone
-    /// who sees it. The content itself stays at its client: a read will come
-    /// back through `send_selection`.
+    /// The clipboard of a client changes: Xwayland learns of it, so the X11
+    /// windows may read it. The Wayland clients need nothing here: smithay
+    /// serves the offers itself. The primary selection is told by its own
+    /// handler.
     fn new_selection(
         &mut self,
         cible: SelectionTarget,
         source: Option<SelectionSource>,
         siege: Seat<Self>,
     ) {
-        // The primary selection is served by nobody here: only the clipboard
-        // goes through.
-        if cible != SelectionTarget::Clipboard {
-            return;
-        }
-        let mimes = source.map(|source| source.mime_types()).unwrap_or_default();
-        set_data_device_selection(&self.affichage, &siege, mimes, ());
+        let _ = siege;
+        let mimes = source.map(|source| source.mime_types());
+        self.x11_new_selection(cible, mimes);
     }
 
-    /// A client reads the selection: whom to ask it from, if we know.
+    /// A client reads a selection the seat serves for us: it may have come
+    /// from an X11 window, and Xwayland fetches it then.
     fn send_selection(
         &mut self,
-        _: SelectionTarget,
-        _: String,
-        _: OwnedFd,
+        cible: SelectionTarget,
+        mime: String,
+        fd: OwnedFd,
         _: Seat<Self>,
         _: &Self::SelectionUserData,
     ) {
+        if let Some(x11) = &mut self.x11
+            && let Err(erreur) = x11.wm.send_selection(cible, mime, fd)
+        {
+            tracing::warn!(%erreur, ?cible, "lecture du presse-papiers X11 impossible");
+        }
+    }
+}
+
+impl PrimarySelectionHandler for Kinesis {
+    fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
+        &mut self.selection_primaire
     }
 }
 

@@ -58,28 +58,47 @@ impl Banc {
         )
     }
 
+    /// A bench of this size that serves X11: for the tests of X11 itself.
+    pub fn sized_with_x11(taille: &str, espace: &str) -> Self {
+        Self::with_x11(
+            taille,
+            1,
+            &include_str!("../../../../kinesis.lua")
+                .replace("espace = {", &format!("espace = {{\n{espace}")),
+            true,
+        )
+    }
+
     /// A bench of this size, with this configuration and nothing else.
     pub fn with_config(taille: &str, configuration: &str) -> Self {
         Self::with_config_and_screens(taille, 1, configuration)
     }
 
     /// A bench of this size, with this many screens, this configuration and
-    /// nothing else.
+    /// nothing else. X11 stays silent: the tests that play it say so.
     pub fn with_config_and_screens(taille: &str, ecrans: u32, configuration: &str) -> Self {
+        Self::with_x11(taille, ecrans, configuration, false)
+    }
+
+    /// The same, with X11 served or silent.
+    pub fn with_x11(taille: &str, ecrans: u32, configuration: &str, x11: bool) -> Self {
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
         let dossier =
             std::env::temp_dir().join(format!("kinesis-banc-{}-{rang}", std::process::id()));
         fs::create_dir(&dossier).unwrap();
         fs::set_permissions(&dossier, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(dossier.join("kinesis.lua"), configuration).unwrap();
-        let kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"))
+        let mut kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"));
+        kinesis
             .args(["--sans-fenetre", taille, "--ecrans", &ecrans.to_string()])
             .env("XDG_RUNTIME_DIR", &dossier)
             .env("KINESIS_CONFIG", dossier.join("kinesis.lua"))
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DISPLAY")
-            .spawn()
-            .unwrap();
+            .env_remove("DISPLAY");
+        if !x11 {
+            kinesis.env("KINESIS_SANS_X11", "1");
+        }
+        let kinesis = kinesis.spawn().unwrap();
         let mut banc = Self {
             socket: dossier.join("kinesis-wayland-1.sock"),
             dossier,

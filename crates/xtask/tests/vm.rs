@@ -997,3 +997,20 @@ fn after_repeated_crashes_a_text_console_remains() {
     });
     assert_eq!(mismatches(&machine), 0);
 }
+
+/// X11-1 in the real session: Xwayland is served by the DRM session too,
+/// with the `Xwayland` program of the system mounted through `/usr`. The
+/// X11 clients in the machine stay an écart — no `xterm` on this machine,
+/// and `Steam` or a Java application are not playable here — the bench of
+/// the tests proves their windows, their keyboard and their clipboard.
+#[test]
+fn xwayland_serves_x11_in_a_session() {
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+    wait_for(&machine, "Xwayland servi par la session", || {
+        machine.console_log().contains("X11 servi sur le display")
+    });
+    // The session stays whole: the image of Kinesis, undisturbed.
+    assert_eq!(mismatches(&machine), 0);
+}

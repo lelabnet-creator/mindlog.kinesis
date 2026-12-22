@@ -37,6 +37,7 @@ use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::input_method::InputMethodManagerState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::selection::wlr_data_control::DataControlState;
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
@@ -49,6 +50,7 @@ use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::virtual_pointer::VirtualPointerManagerState;
 use smithay::wayland::xdg_activation::XdgActivationState;
+use smithay::wayland::xwayland_shell::XWaylandShellState;
 use tracing::{info, warn};
 
 use crate::annonce::Annonce;
@@ -225,6 +227,14 @@ pub struct Kinesis {
     pub sieges: SeatState<Self>,
     pub siege: Seat<Self>,
     pub presse_papiers: DataDeviceState,
+    /// The primary selection, that the X11 windows read and write too.
+    pub selection_primaire: PrimarySelectionState,
+    /// The X11 world: its window manager while Xwayland lives, and the
+    /// display it serves.
+    pub x11: Option<crate::x11::X11>,
+    /// The shell protocol Xwayland binds to attach its windows: kept alive so
+    /// its global stays advertised.
+    pub coquille_x11: XWaylandShellState,
     /// The text entry: the compose table of the keyboard, and the keys it
     /// ate while a field of the focused surface was enabled.
     pub saisie: Saisie,
@@ -368,7 +378,9 @@ impl Kinesis {
         let inhibes = IdleInhibitManagerState::new::<Self>(&poignee);
         let verrou = SessionLockManagerState::new::<Self, _>(&poignee, |_| true);
         let etrangers = ForeignToplevelListState::new::<Self>(&poignee);
-        let controles = DataControlState::new::<Self, _>(&poignee, None, |_| true);
+        let selection_primaire = PrimarySelectionState::new::<Self>(&poignee);
+        let controles =
+            DataControlState::new::<Self, _>(&poignee, Some(&selection_primaire), |_| true);
         let claviers_virtuels = VirtualKeyboardManagerState::new::<Self, _>(&poignee, |_| true);
         let pointeurs_virtuels = VirtualPointerManagerState::new::<Self, _>(&poignee, |_| true);
         let activation = XdgActivationState::new::<Self>(&poignee);
@@ -444,6 +456,9 @@ impl Kinesis {
             sieges,
             siege,
             presse_papiers: DataDeviceState::new::<Self>(&poignee),
+            selection_primaire,
+            x11: None,
+            coquille_x11: XWaylandShellState::new::<Self>(&poignee),
             saisie: Saisie::new(),
             popups_saisie: Vec::new(),
             repos,
@@ -567,11 +582,16 @@ impl Kinesis {
             .env("WAYLAND_DISPLAY", &self.socket_wayland)
             .env(kinesis_ipc::VARIABLE, &self.socket_ipc)
             .env("XDG_SESSION_TYPE", "wayland")
-            .env_remove("DISPLAY")
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
             .stdin(Stdio::null());
         if let Some(maison) = &self.maison {
             enfant.env("HYPRLAND_INSTANCE_SIGNATURE", maison.signature());
+        }
+        // The X11 programs go through Xwayland, when it serves.
+        if let Some(x11) = &self.x11 {
+            enfant.env("DISPLAY", format!(":{}", x11.display));
+        } else {
+            enfant.env_remove("DISPLAY");
         }
         let enfant = enfant
             .spawn()
@@ -691,10 +711,21 @@ impl Kinesis {
         for fond in &mut self.fond {
             fond.invalidate();
         }
-        if reglages.clavier != avant.clavier || self.clavier_en_place != reglages.clavier {
+        let clavier_change =
+            reglages.clavier != avant.clavier || self.clavier_en_place != reglages.clavier;
+        let echelle_x11_change = reglages.xwayland != avant.xwayland;
+        if clavier_change {
             // A device with a keymap of its own may have left the global one
             // on the seat: it comes back even if the settings did not move.
             self.set_keyboard();
+        }
+        if echelle_x11_change {
+            // The scale Xwayland draws its clients at follows the choice.
+            let echelle = crate::x11::X11::client_scale(self);
+            let client = self.x11.as_ref().map(|x11| x11.client.clone());
+            if let Some(client) = &client {
+                crate::protocoles::scale_of_client(self, client).set_client_scale(echelle);
+            }
         }
         self.remeasure();
     }

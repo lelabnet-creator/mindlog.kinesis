@@ -62,7 +62,10 @@ pub struct Suivie {
     /// The state we tell in this very state, if it is not the true one.
     pub feint: Option<(Etat, u8)>,
     /// What it asked before opening.
-    demande: Option<Plein>,
+    pub(crate) demande: Option<Plein>,
+    /// The box last told to the X11 client: a configure leaves only when it
+    /// changes.
+    x11_boite: Option<Rectangle<i32, Logical>>,
     /// What we told it the last time.
     dite: Option<Annonce>,
     /// The thickness of its border.
@@ -150,7 +153,11 @@ fn adjusted_box(boite: &Rect, commune: f64, bord: f64, pseudo: Option<(f64, f64)
 impl Suivie {
     /// Its class and its title of the moment.
     pub fn names(&self) -> (String, String) {
-        let noms = self.surface().and_then(|surface| {
+        // The X11 windows carry their names on the window itself.
+        if let Some(x11) = self.fenetre.x11_surface() {
+            return (x11.class(), x11.title());
+        }
+        let noms = self.surface().as_ref().and_then(|surface| {
             with_states(surface, |etats| {
                 let donnees = etats.data_map.get::<XdgToplevelSurfaceData>()?;
                 let donnees = donnees.lock().ok()?;
@@ -172,10 +179,10 @@ impl Suivie {
         feint.map_or_else(|| fullscreen_level(etat), |(_, dit)| dit)
     }
 
-    pub fn surface(&self) -> Option<&WlSurface> {
-        self.fenetre
-            .toplevel()
-            .map(|toplevel| toplevel.wl_surface())
+    /// The surface it draws on, Wayland client or X11 one.
+    pub fn surface(&self) -> Option<std::borrow::Cow<'_, WlSurface>> {
+        use smithay::wayland::seat::WaylandFocus as _;
+        self.fenetre.wl_surface()
     }
 
     /// A dialog, which opens onto its window.
@@ -183,14 +190,33 @@ impl Suivie {
         self.fenetre.toplevel()?.parent()
     }
 
+    /// True with a parent: it is a dialog, and floats onto it.
+    fn has_parent(&self) -> bool {
+        if self.parent_surface().is_some() {
+            return true;
+        }
+        self.fenetre
+            .x11_surface()
+            .and_then(|surface| surface.is_transient_for())
+            .is_some()
+    }
+
     /// The minimum and the maximum the client announces; zero, none.
     fn size_limits(&self) -> [Size<i32, Logical>; 2] {
-        self.surface().map_or_else(Default::default, |surface| {
-            with_states(surface, |etats| {
-                let mut etat = etats.cached_state.get::<SurfaceCachedState>();
-                [etat.current().min_size, etat.current().max_size]
+        if let Some(x11) = self.fenetre.x11_surface() {
+            return [
+                x11.min_size().unwrap_or_default(),
+                x11.max_size().unwrap_or_default(),
+            ];
+        }
+        self.surface()
+            .as_ref()
+            .map_or_else(Default::default, |surface| {
+                with_states(surface, |etats| {
+                    let mut etat = etats.cached_state.get::<SurfaceCachedState>();
+                    [etat.current().min_size, etat.current().max_size]
+                })
             })
-        })
     }
 
     /// Brings a size between its limits: those of the rules, else those of the
@@ -224,11 +250,11 @@ impl Suivie {
 
     fn will_float(&self) -> bool {
         let voulu = self.jugement.flotte;
-        voulu.unwrap_or_else(|| self.parent_surface().is_some() || self.has_fixed_size())
+        voulu.unwrap_or_else(|| self.has_parent() || self.has_fixed_size())
     }
 
     fn shows_content(&self) -> bool {
-        self.surface().is_some_and(|surface| {
+        self.surface().as_ref().is_some_and(|surface| {
             with_renderer_surface_state(surface, |etat| etat.buffer().is_some()).unwrap_or(false)
         })
     }
@@ -241,6 +267,18 @@ impl Suivie {
             return;
         }
         let Some(toplevel) = self.fenetre.toplevel() else {
+            // An X11 window learns the states by its atoms; the size follows
+            // at the next configure `place` sends.
+            if let Some(x11) = self.fenetre.x11_surface() {
+                let plein = dit & 2 != 0;
+                let maximise = dit & 1 != 0;
+                if x11.is_fullscreen() != plein {
+                    let _ = x11.set_fullscreen(plein);
+                }
+                if x11.is_maximized() != maximise {
+                    let _ = x11.set_maximized(maximise);
+                }
+            }
             return;
         };
         toplevel.with_pending_state(|attente| {
@@ -289,11 +327,31 @@ pub fn visible_windows<'a>(
 
 impl Kinesis {
     pub fn by_surface(&self, surface: &WlSurface) -> Option<&Suivie> {
-        self.fenetres.iter().find(|f| f.surface() == Some(surface))
+        self.fenetres
+            .iter()
+            .find(|f| f.surface().is_some_and(|s| s.as_ref() == surface))
     }
 
     pub fn by_number(&mut self, numero: Numero) -> Option<&mut Suivie> {
         self.fenetres.iter_mut().find(|f| f.numero == numero)
+    }
+
+    /// The parent of a dialog, whatever the shell: its number.
+    pub fn parent_of(&self, suivie: &Suivie) -> Option<Numero> {
+        if let Some(x11) = suivie.fenetre.x11_surface() {
+            let fenetre = x11.is_transient_for()?;
+            return self
+                .fenetres
+                .iter()
+                .find(|f| {
+                    f.fenetre
+                        .x11_surface()
+                        .is_some_and(|s| s.window_id() == fenetre)
+                })
+                .map(|f| f.numero);
+        }
+        let parent = suivie.parent_surface()?;
+        self.by_surface(&parent).map(|f| f.numero)
     }
 
     /// The active window, the one that has or will have the keyboard.
@@ -320,6 +378,7 @@ impl Kinesis {
             feint: None,
             demande: None,
             dite: None,
+            x11_boite: None,
             bord: 0,
             opacite: 1.0,
             ouverte: None,
@@ -399,6 +458,7 @@ impl Kinesis {
             },
             epinglee: self.monde.is_pinned(suivie.numero),
             active: self.monde.active() == Some(suivie.numero),
+            xwayland: suivie.fenetre.is_x11(),
             plein: etat.map_or(0, fullscreen_level),
             dit: etat.map_or(0, |etat| suivie.reported(etat)),
             etiquettes: suivie.etiquettes.clone(),
@@ -447,7 +507,7 @@ impl Kinesis {
             let Some(suivie) = self
                 .fenetres
                 .iter()
-                .find(|f| f.surface() == Some(surface))
+                .find(|f| f.surface().is_some_and(|s| s.as_ref() == surface))
                 .filter(|suivie| suivie.place.is_some())
             else {
                 return;
@@ -455,6 +515,29 @@ impl Kinesis {
             let noms = suivie.names();
             (noms != suivie.annonces).then_some((suivie.numero, suivie.identity(), noms))
         };
+        self.announce_rename(dite);
+    }
+
+    /// The same, for a window that came through Xwayland: its names live on
+    /// the X window itself.
+    pub fn rename_x11(&mut self, surface: &smithay::xwayland::X11Surface) {
+        let dite = {
+            let Some(suivie) = self
+                .fenetres
+                .iter()
+                .find(|f| f.fenetre.x11_surface().is_some_and(|s| s == surface))
+                .filter(|suivie| suivie.place.is_some())
+            else {
+                return;
+            };
+            let noms = suivie.names();
+            (noms != suivie.annonces).then_some((suivie.numero, suivie.identity(), noms))
+        };
+        self.announce_rename(dite);
+    }
+
+    /// Tells everyone of a rename, and lets the rules look at the new names.
+    fn announce_rename(&mut self, dite: Option<(Numero, String, (String, String))>) {
         let Some((numero, adresse, (classe, titre))) = dite else {
             if !self.configuration.regles.is_empty() {
                 self.arrange();
@@ -493,7 +576,7 @@ impl Kinesis {
         let Some(rang) = self
             .fenetres
             .iter()
-            .position(|f| f.surface() == Some(surface))
+            .position(|f| f.surface().is_some_and(|s| s.as_ref() == surface))
         else {
             return;
         };
@@ -608,8 +691,7 @@ impl Kinesis {
         let (ecran, ailleurs) = self.destination(&jugement);
         let suivie = &self.fenetres[rang];
         let numero = suivie.numero;
-        let parent = suivie.parent_surface().filter(|_| jugement.ecran.is_none());
-        let parent = parent.and_then(|parent| Some(self.by_surface(&parent)?.numero));
+        let parent = self.parent_of(suivie).filter(|_| jugement.ecran.is_none());
         let souris = self.mouse_on_screen();
         let plan = self.monde.plan();
         let mut flotte = self.fenetres[rang].will_float();
@@ -732,7 +814,16 @@ impl Kinesis {
             return;
         };
         suivie.fenetre.on_commit();
-        let (numero, montre) = (suivie.numero, suivie.shows_content());
+        // A window of X11 is opened by its map, not by its first image: the
+        // pixels of an X11 client may come later, one repaint at a time.
+        let (numero, montre) = (
+            suivie.numero,
+            suivie.shows_content()
+                || suivie
+                    .fenetre
+                    .x11_surface()
+                    .is_some_and(|surface| surface.is_mapped()),
+        );
         let taille = suivie.fenetre.geometry().size;
         let voulue = (f64::from(taille.w), f64::from(taille.h));
         match suivie.place {
@@ -764,7 +855,7 @@ impl Kinesis {
         let Some(rang) = self
             .fenetres
             .iter()
-            .position(|f| f.surface() == Some(surface))
+            .position(|f| f.surface().is_some_and(|s| s.as_ref() == surface))
         else {
             return;
         };
@@ -848,7 +939,7 @@ impl Kinesis {
         } else {
             exclusive.or_else(|| {
                 self.active_window()
-                    .and_then(|suivie| suivie.surface().cloned())
+                    .and_then(|suivie| suivie.surface().map(|s| s.into_owned()))
             })
         };
         if let Some(clavier) = self.siege.get_keyboard()
@@ -961,6 +1052,14 @@ impl Kinesis {
             } else {
                 self.espace
                     .map_element(suivie.fenetre.clone(), place.boite.loc, false);
+                // An X11 window is told its box itself: the plan drives its
+                // place, the client never moves itself.
+                if suivie.x11_boite != Some(place.boite)
+                    && let Some(x11) = suivie.fenetre.x11_surface().cloned()
+                    && x11.configure(place.boite).is_ok()
+                {
+                    suivie.x11_boite = Some(place.boite);
+                }
             }
         }
     }
@@ -1009,7 +1108,7 @@ impl Kinesis {
         let Some(suivie) = self
             .fenetres
             .iter_mut()
-            .find(|f| f.surface() == Some(surface))
+            .find(|f| f.surface().is_some_and(|s| s.as_ref() == surface))
         else {
             return;
         };

@@ -133,6 +133,11 @@
 ---@field axe_x_inverse? boolean
 ---@field axe_y_inverse? boolean
 
+---Les fenêtres X11, par Xwayland.
+---@class kinesis.Xwayland
+---Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, et nets.
+---@field pixels_bruts? boolean
+
 ---@class kinesis.Reglages
 ---@field mouvement? kinesis.Mouvement
 ---@field espace? kinesis.Espace
@@ -143,6 +148,7 @@
 ---@field clavier? kinesis.Clavier
 ---@field souris? kinesis.Souris
 ---@field pave? kinesis.Pave
+---@field xwayland? kinesis.Xwayland
 
 ---@class kinesis.API : HL.API
 kinesis = {}

@@ -248,6 +248,8 @@ impl Kinesis {
                 });
                 if let Some(surface) = suivie.and_then(|f| f.fenetre.toplevel()) {
                     surface.send_close();
+                } else if let Some(x11) = suivie.and_then(|f| f.fenetre.x11_surface().cloned()) {
+                    let _ = x11.close();
                 }
                 return Ok(());
             }

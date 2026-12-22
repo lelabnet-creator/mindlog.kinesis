@@ -682,6 +682,13 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         "pave.axe_y_inverse",
         Passage::Logique,
     ),
+    // Kinesis draws the X11 pixels raw by default, the way Hyprland does
+    // with `force_zero_scaling = true`.
+    (
+        "xwayland.force_zero_scaling",
+        "xwayland.pixels_bruts",
+        Passage::Logique,
+    ),
 ];
 
 /// What has no object: Kinesis has neither logo, nor news to announce, nor

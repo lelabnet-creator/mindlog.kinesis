@@ -458,13 +458,12 @@ impl Dispatch2<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, Kin
                 etat.arrange();
             }
             zwlr_foreign_toplevel_handle_v1::Request::Close => {
-                if let Some(toplevel) = etat
-                    .fenetres
-                    .iter()
-                    .find(|f| f.numero == numero)
-                    .and_then(|f| f.fenetre.toplevel())
-                {
-                    toplevel.send_close();
+                if let Some(suivie) = etat.fenetres.iter().find(|f| f.numero == numero) {
+                    if let Some(toplevel) = suivie.fenetre.toplevel() {
+                        toplevel.send_close();
+                    } else if let Some(x11) = suivie.fenetre.x11_surface() {
+                        let _ = x11.close();
+                    }
                 }
             }
             zwlr_foreign_toplevel_handle_v1::Request::SetMaximized => {
