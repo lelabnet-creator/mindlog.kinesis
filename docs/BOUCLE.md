@@ -21,7 +21,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 **Le lot 3 est clos et le lot 4 est ouvert** (le 2026-12-22, par zcode, en autonomie complète — l'utilisateur n'est plus devant l'écran, tout se décide et se note au journal). Le lot 3 : douze tickets faits sur `lot-3`, chacun committé avec sa porte verte (OBS-1, AFF-1 à 4, ENT-1/2, IPC-4, PRO-2, SEC-1, SÛR-1, X11-1). Restent écrits pour l'utilisateur : les verdicts NVIDIA réels (console physique), Steam/Java, l'exception purity de Xwayland (QUA-6), les notes amont P6. Le lot 4 : onze tickets dans Plane, file ci-dessous, même boucle.
 
-- **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/EXTERN16T/tmp/kinesis`, jamais `/tmp` — `cargo install` aussi (il prend un dossier dans `TMPDIR`).
+- **Fichiers temporaires :** `export TMPDIR=/run/media/jacques/Jacques_Files/tmp/kinesis` (NVMe, plus rapide — le 2026-12-25 ; l'ancien espace `EXTERN16T` reste valable si le NVMe est absent, `udisksctl mount -b /dev/sda1` le remonte ; sources d'Hyprland copiées dans les deux). Jamais `/tmp` — `cargo install` aussi (il prend un dossier dans `TMPDIR`).
 - **Porte :** `scripts/verifier.sh` — fmt, clippy `-D warnings`, tous les essais, purity, et `cargo deny` (advisories, bans, licenses, sources). Un seul groupe d'essais : `cargo test -p kinesis --test essais hyprctl`.
 - **Sources d'Hyprland 0.57.2 :** tout le dépôt est cloné en shallow dans `$TMPDIR/hyprland-git` (commit de la 0.57.2) ; les extraits lus par Claude sont dans `$TMPDIR/ipc-src/`.
 
