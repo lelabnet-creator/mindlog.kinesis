@@ -259,6 +259,29 @@ pub(crate) fn fenetre_elements(
     vue: Point<i32, Physical>,
     echelle: f64,
 ) -> Vec<Element> {
+    fenetre_elements_sous(
+        moteur,
+        suivie,
+        place,
+        vue,
+        echelle,
+        Point::from((0, 0)),
+        true,
+    )
+}
+
+/// The same, shifted under `sous` (the corner the decor renders the window
+/// at, from its own corner), and with the flat border left out when the
+/// decor draws the ring instead.
+pub(crate) fn fenetre_elements_sous(
+    moteur: &mut GlesRenderer,
+    suivie: &Suivie,
+    place: Place,
+    vue: Point<i32, Physical>,
+    echelle: f64,
+    sous: Point<i32, Physical>,
+    bord_plat: bool,
+) -> Vec<Element> {
     let Some(surface) = suivie.surface().map(|surface| surface.into_owned()) else {
         return Vec::new();
     };
@@ -283,7 +306,7 @@ pub(crate) fn fenetre_elements(
         elements.extend(render_elements_from_surface_tree::<_, Element>(
             moteur,
             menu.wl_surface(),
-            origine + decalage,
+            origine + decalage - sous,
             fois,
             suivie.opacite,
             Kind::Unspecified,
@@ -293,22 +316,24 @@ pub(crate) fn fenetre_elements(
     let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(
         moteur,
         &surface,
-        origine,
+        origine - sous,
         fois,
         suivie.opacite,
         Kind::Unspecified,
     );
+    let decoupe = Rectangle::new(boite.loc - sous, boite.size);
     elements.extend(
         arbre
             .into_iter()
-            .filter_map(|element| CropRenderElement::from_element(element, fois, boite))
+            .filter_map(|element| CropRenderElement::from_element(element, fois, decoupe))
             .map(Element::from),
     );
-    if suivie.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
+    if !bord_plat || suivie.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
         return elements;
     }
     // A border does not disappear under a pixel.
     let bord = (f64::from(suivie.bord) * echelle).round().max(1.0) as i32;
-    elements.extend(suivie.cadre.elements(boite, bord).map(Element::from));
+    let boite_bord = Rectangle::new(boite.loc - sous, boite.size);
+    elements.extend(suivie.cadre.elements(boite_bord, bord).map(Element::from));
     elements
 }

@@ -6,6 +6,7 @@ mod applications;
 mod banc;
 mod capture;
 mod configuration;
+mod decor;
 mod dialogues;
 mod doctor;
 mod espace;

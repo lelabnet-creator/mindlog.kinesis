@@ -20,7 +20,7 @@ use tracing::{info, warn};
 use crate::etat::Kinesis;
 use crate::hl::{self, Action, Refus, RegleAppareil};
 use crate::raccourcis::{self, Declencheur, Modificateurs, Options, Raccourci};
-use crate::reglages::Reglages;
+use crate::reglages::{Courbe, Feuille, Reglages};
 use crate::regles::{self, Attentes, Regles};
 
 /// Environment variable that names the configuration.
@@ -74,6 +74,20 @@ pub struct Configuration {
 }
 
 type Touches = (Modificateurs, Vec<Declencheur>);
+
+/// What a table holds, in order, as long as the indexes follow one another:
+/// `points = { {0, 0}, {1, 1} }`.
+fn liste(valeur: &Valeur) -> Vec<&Valeur> {
+    let Valeur::Table(paires) = valeur else {
+        return Vec::new();
+    };
+    (1..)
+        .map_while(|rang| {
+            let rang = Valeur::Entier(rang);
+            paires.iter().find(|(cle, _)| *cle == rang).map(|(_, v)| v)
+        })
+        .collect()
+}
 
 fn as_string(valeur: &Valeur) -> Option<String> {
     match valeur {
@@ -327,6 +341,8 @@ impl Configuration {
                 let attentes = self.regles.add_screen(appel.numero, argument(0))?;
                 self.defer_all(appel, attentes);
             }
+            "hl.curve" => self.curve(appel)?,
+            "hl.animation" => self.animation(appel)?,
             "hl.layer_rule" => {
                 regles::check_layer_rule(argument(0))?;
                 return Err(Refus::PlusTard("PRO-1"));
@@ -368,6 +384,79 @@ impl Configuration {
                 Err(Refus::Faute(message)) => self.record_notice(appel, &message),
             }
         }
+        Ok(())
+    }
+
+    /// `hl.curve("nom", { type = "bezier", points = ... })`: a curve, held
+    /// for the animations that name it. The shapes were checked already, the
+    /// way `kinesis check` does it.
+    fn curve(&mut self, appel: &Appel) -> hl::Lu<()> {
+        let nom = appel
+            .arguments
+            .first()
+            .and_then(Valeur::as_text)
+            .unwrap_or_default()
+            .to_owned();
+        let table = appel.arguments.get(1).unwrap_or(&Valeur::Rien);
+        let nombre =
+            |table: &Valeur, champ: &str| hl::number(table.field(champ)).unwrap_or_default();
+        let courbe = match table.field("type").and_then(Valeur::as_text) {
+            Some("spring") => Courbe::Ressort {
+                raideur: nombre(table, "stiffness") as f32,
+                frein: nombre(
+                    table,
+                    if table.field("damping").is_some() {
+                        "damping"
+                    } else {
+                        "dampening"
+                    },
+                ) as f32,
+                masse: nombre(table, "mass") as f32,
+            },
+            _ => {
+                let points = table.field("points").unwrap_or(&Valeur::Rien);
+                let point = |rang: usize| {
+                    liste(points)
+                        .get(rang)
+                        .map(|point| (nombre(point, "1"), nombre(point, "2")))
+                        .unwrap_or_default()
+                };
+                Courbe::Bezier([point(0), point(1)])
+            }
+        };
+        self.reglages.animations.courbes.insert(nom, courbe);
+        Ok(())
+    }
+
+    /// `hl.animation({ leaf = "windows", enabled = true, speed = 5,
+    /// bezier = "nom" })`: one leaf of the animation tree. Held: the windows
+    /// of Kinesis are not animated yet (REN-1).
+    fn animation(&mut self, appel: &Appel) -> hl::Lu<()> {
+        let table = appel.arguments.first().unwrap_or(&Valeur::Rien);
+        let feuille = table
+            .field("leaf")
+            .and_then(Valeur::as_text)
+            .unwrap_or_default()
+            .to_owned();
+        let texte = |champ: &str| {
+            table
+                .field(champ)
+                .and_then(Valeur::as_text)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        self.reglages.animations.feuilles.insert(
+            feuille,
+            Feuille {
+                actif: !matches!(table.field("enabled"), Some(Valeur::Logique(false))),
+                vitesse: hl::number(table.field("speed")).unwrap_or(1.0) as f32,
+                courbe: match table.field("bezier").or_else(|| table.field("spring")) {
+                    Some(Valeur::Texte(nom)) => nom.clone(),
+                    _ => String::new(),
+                },
+                style: texte("style"),
+            },
+        );
         Ok(())
     }
 
@@ -444,8 +533,10 @@ impl Configuration {
         };
         Some(match posee.filter(tient) {
             Some(posee) => rendue(posee),
-            // Empty, XKB chooses: it is the original value.
-            None if actuelle.as_text() == Some("") => origine,
+            // Empty, XKB chooses: it is the original value. Nothing either
+            // (an option left absent, like the inactive shadow color): the
+            // original value again, the one Hyprland answers with.
+            None if actuelle.as_text() == Some("") || actuelle == Valeur::Rien => origine,
             None => rendue(&hl::reverse_setting(&cle, &actuelle)),
         })
     }

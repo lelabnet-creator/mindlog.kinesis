@@ -132,6 +132,9 @@ pub struct Kinesis {
     pub sorties: Vec<crate::sortie::Sortie>,
     /// One background per output: each one looks elsewhere.
     pub fond: Vec<Fond>,
+    /// The programs of the decor (REN-1): absent, the windows stay square
+    /// and undressed, and say so.
+    pub habillage: Option<crate::decor::Habillage>,
     pub images: u64,
     /// The frames of each output, in the order of the outputs: those the
     /// card composed, and those the display read in a client's own buffer
@@ -345,6 +348,15 @@ impl Kinesis {
         for _ in 0..compte {
             fond.push(Fond::new(surface.renderer())?);
         }
+        // The decor may refuse to compile: the windows keep their plain
+        // path, and the reason is told once.
+        let habillage = match crate::decor::Habillage::new(surface.renderer()) {
+            Ok(habillage) => Some(habillage),
+            Err(erreur) => {
+                info!("décor indisponible : {erreur:#} ; fenêtres sans arrondis ni ombre");
+                None
+            }
+        };
         let (dmabuf, dmabuf_global) = crate::sortie::dmabuf(&poignee, &mut surface)?;
         // The explicit sync: its global lives on the card of the screen when
         // we hold it, on the first render node that can watch the points
@@ -414,6 +426,7 @@ impl Kinesis {
             surface,
             sorties: vec![sortie_principale],
             fond,
+            habillage,
             images: 0,
             rendus: vec![SortieRendus::default()],
             espace,

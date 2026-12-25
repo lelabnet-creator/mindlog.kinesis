@@ -376,7 +376,11 @@ fn a_rule_changes_the_look_and_switches_off() {
         r##"
         hl.config({ general = { border_size = 4, gaps_out = 20 } })
         kinesis.config({ fond = { haut = "#000000", bas = "#000000", points_lointains = "#000000",
-                                  points_proches = "#000000", force_contour = 0 } })
+                                  points_proches = "#000000", force_contour = 0 },
+                         -- The test is about the rule, not about the decor:
+                         -- the shadow of the default settings would stand
+                         -- under the translucent border.
+                         decor = { ombre = { actif = false } } })
         local r = hl.window_rule({ match = { class = "a" },
                                    border_color = "rgb(ff0000) rgb(00ff00)", opacity = "1.0 0.5" })
         hl.bind("F1", function() r:set_enabled(not r:is_enabled()) end)

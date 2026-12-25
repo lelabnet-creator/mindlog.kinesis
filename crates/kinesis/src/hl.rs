@@ -613,10 +613,14 @@ enum Passage {
     /// `0` and `1` are worth false and true.
     Logique,
     Couleur,
+    /// A color of a shadow, with its alpha: `aarrggbb`.
+    CouleurAlpha,
     Ecart,
     /// `dwindle.force_split`.
     Cote,
     Suivi,
+    /// A shadow offset: one number, or `x y`.
+    Decalage,
 }
 
 const REGLAGES: &[(&str, &str, Passage)] = &[
@@ -710,6 +714,69 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         "maitre.activer_maitre",
         Passage::Logique,
     ),
+    // The decor (REN-1): the windows render like Hyprland's.
+    ("decoration.rounding", "decor.arrondis", Passage::Tel),
+    (
+        "decoration.rounding_power",
+        "decor.puissance_arrondis",
+        Passage::Tel,
+    ),
+    (
+        "decoration.active_opacity",
+        "decor.opacite_active",
+        Passage::Tel,
+    ),
+    (
+        "decoration.inactive_opacity",
+        "decor.opacite_inactive",
+        Passage::Tel,
+    ),
+    (
+        "decoration.fullscreen_opacity",
+        "decor.opacite_pleine",
+        Passage::Tel,
+    ),
+    (
+        "decoration.shadow.enabled",
+        "decor.ombre.actif",
+        Passage::Logique,
+    ),
+    (
+        "decoration.shadow.range",
+        "decor.ombre.portee",
+        Passage::Tel,
+    ),
+    (
+        "decoration.shadow.render_power",
+        "decor.ombre.puissance",
+        Passage::Tel,
+    ),
+    (
+        "decoration.shadow.offset",
+        "decor.ombre.decalage",
+        Passage::Decalage,
+    ),
+    (
+        "decoration.shadow.scale",
+        "decor.ombre.echelle",
+        Passage::Tel,
+    ),
+    (
+        "decoration.shadow.color",
+        "decor.ombre.couleur",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "decoration.shadow.color_inactive",
+        "decor.ombre.couleur_inactive",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "decoration.shadow.sharp",
+        "decor.ombre.brut",
+        Passage::Logique,
+    ),
+    ("animations.enabled", "animations.actives", Passage::Logique),
     ("input.kb_layout", "clavier.disposition", Passage::Tel),
     ("input.kb_variant", "clavier.variante", Passage::Tel),
     ("input.kb_model", "clavier.modele", Passage::Tel),
@@ -842,6 +909,8 @@ pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)
         (Passage::Suivi, Valeur::Entier(_)) => return Err(Refus::PlusTard("ENT-1")),
         (Passage::Ecart, _) => gap(cle, valeur)?,
         (Passage::Couleur, _) => color(cle, valeur)?,
+        (Passage::CouleurAlpha, _) => color_alpha(cle, valeur)?,
+        (Passage::Decalage, _) => offset(cle, valeur)?,
         _ => return fault(format!("{cle} : valeur inattendue")),
     };
     Ok(Some((reglage, json)))
@@ -1001,6 +1070,24 @@ fn gap(cle: &str, valeur: &Valeur) -> Lu<Json> {
 
 /// A color of Hyprland, without its transparency; of a gradient, the first.
 pub fn color(cle: &str, valeur: &Valeur) -> Lu<Json> {
+    color_and_alpha(cle, valeur).map(|(rvb, _)| json!(format!("#{rvb}")))
+}
+
+/// A color of Hyprland, keeping its transparency: Hyprland writes the alpha
+/// first (`aarrggbb`), Kinesis keeps it last (`#rrggbbaa`). None, the alpha
+/// is full.
+fn color_alpha(cle: &str, valeur: &Valeur) -> Lu<Json> {
+    let (rvb, alpha) = color_and_alpha(cle, valeur)?;
+    let alpha = alpha.unwrap_or(*b"ff");
+    Ok(json!(format!(
+        "#{rvb}{}",
+        std::str::from_utf8(&alpha).unwrap_or("ff")
+    )))
+}
+
+/// The digits of a color of Hyprland, in the order `rrggbb`, and its alpha
+/// when it carried one.
+fn color_and_alpha(cle: &str, valeur: &Valeur) -> Lu<(String, Option<[u8; 2]>)> {
     let premiere = match valeur.field("colors") {
         Some(couleurs) => match couleurs {
             Valeur::Table(paires) => paires.first().map(|(_, couleur)| couleur),
@@ -1017,31 +1104,112 @@ pub fn color(cle: &str, valeur: &Valeur) -> Lu<Json> {
         _ => String::new(),
     };
     let dans = |nom: &str| texte.strip_prefix(nom)?.strip_suffix(')');
-    let chiffres = if let Some(contenu) = dans("rgba(").or_else(|| dans("rgb(")) {
-        if contenu.contains(',') {
-            let nombres = contenu.split(',').take(3);
-            let nombres: Option<Vec<u8>> = nombres.map(|n| n.trim().parse().ok()).collect();
-            nombres.map(|n| n.iter().map(|n| format!("{n:02x}")).collect::<String>())
+    let dans_une = dans("rgba(")
+        .map(|contenu| (contenu, true))
+        .or_else(|| dans("rgb(").map(|contenu| (contenu, false)));
+    let couleur = if let Some((contenu, avec_alpha)) = dans_une {
+        let parts: Vec<&str> = contenu.split(',').collect();
+        if parts.len() > 1 {
+            // `rgba(255, 0, 128, 0.5)`.
+            let nombres: Option<Vec<u8>> = parts
+                .iter()
+                .take(3)
+                .map(|n| n.trim().parse().ok())
+                .collect();
+            let alpha = parts.get(3).and_then(|n| alpha_byte(n.trim()));
+            let Some(nombres) = nombres else {
+                return fault(format!("{cle} : couleur invalide « {texte} »"));
+            };
+            Some((
+                nombres
+                    .iter()
+                    .map(|n| format!("{n:02x}"))
+                    .collect::<String>(),
+                alpha,
+            ))
         } else {
-            contenu.get(..6).map(str::to_owned)
+            // `rgba(ffb86cff)` : the alpha comes last, with `rgba()` only.
+            let (rvb, alpha) = if avec_alpha {
+                contenu.split_at(contenu.len().saturating_sub(2))
+            } else {
+                (contenu, "")
+            };
+            let alpha = alpha_byte_hex(alpha);
+            hex_double(rvb).map(|rvb| (rvb, alpha))
         }
     } else if let Some(rvb) = texte.strip_prefix('#') {
         // `#f00` is worth `#ff0000`.
         match rvb.len() {
-            3 => Some(rvb.chars().flat_map(|c| [c, c]).collect()),
-            _ => rvb.get(..6).map(str::to_owned),
+            3 => Some((rvb.chars().flat_map(|c| [c, c]).collect::<String>(), None)),
+            6 => Some((rvb.to_owned(), None)),
+            8 => Some((rvb[..6].to_owned(), alpha_byte_hex(&rvb[6..]))),
+            _ => None,
         }
     } else if let Some(argb) = texte.strip_prefix("0x") {
         let argb = format!("{argb:0>8}");
-        argb.get(argb.len() - 6..).map(str::to_owned)
+        argb.get(..2)
+            .zip(argb.get(2..))
+            .map(|(alpha, rvb)| (rvb.to_owned(), alpha_byte_hex(alpha)))
     } else {
         None
     };
-    match chiffres {
-        Some(chiffres) if chiffres.chars().all(|c| c.is_ascii_hexdigit()) => {
-            Ok(json!(format!("#{chiffres}")))
-        }
-        _ => fault(format!("{cle} : couleur invalide « {texte} »")),
+    let Some((rvb, alpha)) = couleur else {
+        return fault(format!("{cle} : couleur invalide « {texte} »"));
+    };
+    if !rvb.chars().all(|c| c.is_ascii_hexdigit()) {
+        return fault(format!("{cle} : couleur invalide « {texte} »"));
+    }
+    Ok((rvb, alpha))
+}
+
+/// Two hexadecimal digits, the alpha of a color.
+fn alpha_byte_hex(texte: &str) -> Option<[u8; 2]> {
+    let octets = texte.as_bytes();
+    (texte.len() == 2 && octets.iter().all(|c| c.is_ascii_hexdigit()))
+        .then(|| [octets[0], octets[1]])
+}
+
+/// An alpha written as a number from 0 to 1.
+fn alpha_byte(texte: &str) -> Option<[u8; 2]> {
+    let reel = texte.parse::<f64>().ok()?;
+    let byte = (reel.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let ecrit = format!("{byte:02x}");
+    let octets = ecrit.as_bytes();
+    Some([octets[0], octets[1]])
+}
+
+/// A hexa string of odd length is not one: doubled digits only.
+fn hex_double(texte: &str) -> Option<String> {
+    match texte.len() {
+        3 => Some(texte.chars().flat_map(|c| [c, c]).collect()),
+        6 => Some(texte.to_owned()),
+        _ => None,
+    }
+}
+
+/// A shadow offset: one number, or `x y`.
+fn offset(cle: &str, valeur: &Valeur) -> Lu<Json> {
+    let cotes: Vec<i64> = match valeur {
+        Valeur::Texte(texte) => texte
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect(),
+        Valeur::Table(_) => ["x", "y"]
+            .map(|cote| {
+                number(valeur.field(cote))
+                    .map(|n| n.round() as i64)
+                    .unwrap_or(0)
+            })
+            .to_vec(),
+        _ => number(Some(valeur))
+            .map(|n| n.round() as i64)
+            .into_iter()
+            .collect(),
+    };
+    match cotes[..] {
+        [un] => Ok(json!([un, 0])),
+        [x, y] => Ok(json!([x, y])),
+        _ => fault(format!("{cle} : un décalage `x y` est attendu")),
     }
 }
 
@@ -1069,6 +1237,40 @@ mod tests {
         assert_eq!(color("c", &degrade), Ok(json!("#010203")));
         assert!(color("c", &"rouge".into()).is_err());
         assert!(color("c", &"rgb(éé12)".into()).is_err());
+    }
+
+    /// The colors of the shadows: the alpha survives, Hyprland writes it
+    /// last (`rrggbbaa`), Kinesis keeps it last.
+    #[test]
+    fn les_couleurs_avec_alpha() {
+        for (ecrite, attendue) in [
+            ("rgba(1a1a1aee)", "#1a1a1aee"),
+            ("rgb(1a1a1a)", "#1a1a1aff"),
+            ("#1a1a1aee", "#1a1a1aee"),
+            ("#1a1a1a", "#1a1a1aff"),
+            ("rgba(26, 26, 26, 0.93)", "#1a1a1aed"),
+            ("0xee1a1a1a", "#1a1a1aee"),
+        ] {
+            assert_eq!(
+                color_alpha("c", &ecrite.into()),
+                Ok(json!(attendue)),
+                "{ecrite}"
+            );
+        }
+        let pose = setting_for("decoration.shadow.color", &"rgba(1a1a1aee)".into()).unwrap();
+        assert_eq!(pose, Some(("decor.ombre.couleur", json!("#1a1a1aee"))));
+    }
+
+    /// The offset of a shadow: one number, or `x y`.
+    #[test]
+    fn les_decalages_d_ombre() {
+        for (ecrit, attendu) in [("3", json!([3, 0])), ("2 -2", json!([2, -2]))] {
+            assert_eq!(
+                setting_for("decoration.shadow.offset", &ecrit.into()),
+                Ok(Some(("decor.ombre.decalage", attendu))),
+                "{ecrit}"
+            );
+        }
     }
 
     #[test]

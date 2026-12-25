@@ -53,6 +53,48 @@ kinesis.config({
     force_contour = 0.30,
     parallaxe = 0.45, -- vitesse de la couche lointaine (1 = comme la proche)
   },
+  decor = {
+    arrondis = 0, -- rayon des coins arrondis des fenêtres (pixels logiques)
+    puissance_arrondis = 2.0, -- courbure des coins (2 : un cercle)
+    opacite_active = 1.0, -- fenêtre active ; une règle passe devant
+    opacite_inactive = 1.0, -- les autres
+    opacite_pleine = 1.0, -- une fenêtre en plein écran
+    ombre = {
+      actif = true, -- ombre portée derrière chaque fenêtre, tuilée ou flottante
+      portee = 4, -- jusqu'où l'ombre dépasse (pixels logiques)
+      puissance = 3.0, -- vitesse du fondu avec la distance
+      decalage = { 0, 0 }, -- où elle se tient, `x y`
+      echelle = 1.0, -- sa taille, comparée à celle de la fenêtre
+      couleur = "#1a1a1aee", -- de la fenêtre active ; l'alpha parle
+      couleur_inactive = nil, -- des autres ; nil : la même
+      brut = false, -- vrai : un bord net, sans fondu
+    },
+    flou = {
+      actif = false, -- flou derrière les fenêtres translucides ; à venir (REN-1)
+      taille = 8,
+      passes = 1,
+      luminosite = 1.0,
+      contraste = 1.0,
+      bruit = 0.0,
+      vibrance = 0.0,
+      vibrance_sombre = 0.0,
+      special = false,
+      nouvelles_optimisations = true,
+      ignore_opacite = true,
+      xray = false,
+      popups = false,
+      popups_ignorealpha = 0.2,
+      saisie = false,
+      saisie_ignorealpha = 0.2,
+    },
+  },
+  animations = {
+    actives = true,
+    -- Les courbes de hl.curve, et les feuilles de hl.animation, tenues ici.
+    -- Les fenêtres ne sont pas animées encore (REN-1).
+    courbes = {},
+    feuilles = {},
+  },
   clavier = {
     disposition = "", -- comme "fr" ; vide, celle du système
     variante = "",

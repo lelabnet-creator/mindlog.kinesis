@@ -75,6 +75,9 @@ pub struct Suivie {
     /// The thickness of its border.
     pub bord: i32,
     pub opacite: f32,
+    /// True while it carries the keyboard: the decor renders it active
+    /// (REN-1).
+    pub actif: bool,
     pub ouverte: Option<Instant>,
 }
 
@@ -129,6 +132,16 @@ impl Cadre {
             let genre = Kind::Unspecified;
             SolidColorRenderElement::new(id.clone(), place, self.version, self.couleur, genre)
         })
+    }
+
+    /// The color it paints, without its alpha: what the ring of the decor
+    /// takes over when the corners are rounded.
+    pub fn teinte(&self) -> Option<[f32; 3]> {
+        let teinte = self.couleur;
+        if teinte.a() <= 0.0 {
+            return None;
+        }
+        Some([teinte.r(), teinte.g(), teinte.b()])
     }
 }
 
@@ -385,6 +398,7 @@ impl Kinesis {
             x11_boite: None,
             bord: 0,
             opacite: 1.0,
+            actif: false,
             ouverte: None,
         });
     }
@@ -1071,8 +1085,10 @@ impl Kinesis {
                 (true, _) => teintes.active,
                 (false, _) => teintes.inactive,
             };
+            // The opacity of a rule wins; else the decor of the settings
+            // says so (REN-1), like Hyprland's active_opacity.
+            let decor = &self.configuration.reglages.decor;
             suivie.opacite = match (place.etat, jugement.opacite) {
-                (_, None) => 1.0,
                 (Etat::Pleine(_), Some([_, _, pleine])) => pleine,
                 (_, Some([active, inactive, _])) => {
                     if est_active {
@@ -1081,7 +1097,11 @@ impl Kinesis {
                         inactive
                     }
                 }
+                (Etat::Pleine(_), None) => decor.opacite_pleine,
+                _ if est_active => decor.opacite_active,
+                _ => decor.opacite_inactive,
             };
+            suivie.actif = est_active;
             suivie.cadre.paint(teinte, suivie.opacite);
             if place.cachee || place.masquee {
                 self.espace.unmap_elem(&suivie.fenetre);

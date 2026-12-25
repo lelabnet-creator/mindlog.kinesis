@@ -1,5 +1,6 @@
 //! The settings of Kinesis, and `kinesis.config` that changes them.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 
 use kinesis_config::Valeur;
@@ -16,6 +17,8 @@ pub struct Reglages {
     pub dwindle: ReglesDwindle,
     pub maitre: ReglesMaitre,
     pub fond: Fond,
+    pub decor: Decor,
+    pub animations: Animations,
     pub clavier: Clavier,
     pub souris: Souris,
     pub pave: Pave,
@@ -145,10 +148,111 @@ pub struct Fond {
     pub parallaxe: f32,
 }
 
+/// How the windows are dressed: rounded corners, opacity, shadow (REN-1).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decor {
+    /// The radius of the rounded corners of every window, in logical pixels.
+    pub arrondis: u32,
+    /// How the corners bend: 2 draws a circle, more a squarer one
+    /// (Hyprland's `rounding_power`).
+    pub puissance_arrondis: f32,
+    /// The opacity of the active window, of the others, and of one full
+    /// screen. A rule of a window takes over.
+    pub opacite_active: f32,
+    pub opacite_inactive: f32,
+    pub opacite_pleine: f32,
+    /// The shadow cast behind every window, floating or tiled.
+    pub ombre: Ombre,
+    /// The blur of what lies behind a translucent window. Held, not drawn
+    /// yet: the pass still waits (REN-1).
+    pub flou: Flou,
+}
+
+/// The shadow of a window, the way Hyprland draws it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ombre {
+    pub actif: bool,
+    /// How far the shadow reaches beyond the window, in logical pixels.
+    pub portee: u32,
+    /// How fast it fades away with the distance.
+    pub puissance: f32,
+    /// Where it stands, compared to right behind the window.
+    pub decalage: [i32; 2],
+    /// The size of the shadow, compared to the window's own.
+    pub echelle: f32,
+    /// Of the active window; the other one, absent, falls back to it.
+    pub couleur: CouleurAlpha,
+    pub couleur_inactive: Option<CouleurAlpha>,
+    /// True, the shadow keeps a hard edge instead of fading.
+    pub brut: bool,
+}
+
+/// The blur of what lies behind a translucent window.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flou {
+    pub actif: bool,
+    pub taille: u32,
+    pub passes: u32,
+    pub luminosite: f32,
+    pub contraste: f32,
+    pub bruit: f32,
+    pub vibrance: f32,
+    pub vibrance_sombre: f32,
+    pub special: bool,
+    pub nouvelles_optimisations: bool,
+    pub ignore_opacite: bool,
+    pub xray: bool,
+    pub popups: bool,
+    pub popups_ignorealpha: f32,
+    pub saisie: bool,
+    pub saisie_ignorealpha: f32,
+}
+
+/// The declared animations: the curves of `hl.curve`, and the leaves of
+/// `hl.animation` that name one. The windows are not animated yet (REN-1):
+/// the declarations are held here, ready for when they are.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Animations {
+    pub actives: bool,
+    pub courbes: BTreeMap<String, Courbe>,
+    pub feuilles: BTreeMap<String, Feuille>,
+}
+
+/// A curve: a bezier, told by its two control points, or a spring, told by
+/// its stiffness, its damping and its mass.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Courbe {
+    Bezier([(f64, f64); 2]),
+    Ressort {
+        raideur: f32,
+        frein: f32,
+        masse: f32,
+    },
+}
+
+/// One animation of Hyprland: a leaf of the tree, its curve and its speed.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct Feuille {
+    pub actif: bool,
+    pub vitesse: f32,
+    pub courbe: String,
+    pub style: String,
+}
+
 /// A color `#rrggbb`, in components from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Couleur(pub [f32; 3]);
+
+/// A color `#rrggbbaa`, with its opacity.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CouleurAlpha(pub [f32; 4]);
 
 impl From<Couleur> for String {
     fn from(Couleur(composantes): Couleur) -> Self {
@@ -166,6 +270,25 @@ impl TryFrom<String> for Couleur {
         let valeur = u32::from_str_radix(chiffres.ok_or_else(erreur)?, 16).map_err(|_| erreur())?;
         let [_, r, g, b] = valeur.to_be_bytes();
         Ok(Self([r, g, b].map(|c| f32::from(c) / 255.0)))
+    }
+}
+
+impl From<CouleurAlpha> for String {
+    fn from(CouleurAlpha(composantes): CouleurAlpha) -> Self {
+        let [r, g, b, a] = composantes.map(|c| (c * 255.0).round() as u8);
+        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
+}
+
+impl TryFrom<String> for CouleurAlpha {
+    type Error = String;
+
+    fn try_from(texte: String) -> Result<Self, String> {
+        let erreur = || format!("couleur attendue sous la forme #rrggbbaa, reçu « {texte} »");
+        let chiffres = texte.strip_prefix('#').filter(|c| c.len() == 8);
+        let valeur = u32::from_str_radix(chiffres.ok_or_else(erreur)?, 16).map_err(|_| erreur())?;
+        let [r, g, b, a] = valeur.to_be_bytes();
+        Ok(Self([r, g, b, a].map(|c| f32::from(c) / 255.0)))
     }
 }
 
@@ -196,6 +319,8 @@ impl Default for Reglages {
             },
             maitre: ReglesMaitre::default(),
             fond: Fond::default(),
+            decor: Decor::default(),
+            animations: Animations::default(),
             clavier: Clavier::default(),
             souris: Souris::default(),
             pave: Pave::default(),
@@ -301,9 +426,85 @@ impl Default for Fond {
     }
 }
 
+// The values of Hyprland 0.57.2, which Kinesis renders like (REN-1).
+impl Default for Decor {
+    fn default() -> Self {
+        Self {
+            arrondis: 0,
+            puissance_arrondis: 2.0,
+            opacite_active: 1.0,
+            opacite_inactive: 1.0,
+            opacite_pleine: 1.0,
+            ombre: Ombre::default(),
+            flou: Flou::default(),
+        }
+    }
+}
+
+impl Default for Ombre {
+    fn default() -> Self {
+        Self {
+            actif: true,
+            portee: 4,
+            puissance: 3.0,
+            decalage: [0, 0],
+            echelle: 1.0,
+            couleur: CouleurAlpha::argb(0xee, 0x1a, 0x1a, 0x1a),
+            couleur_inactive: None,
+            brut: false,
+        }
+    }
+}
+
+impl Default for Flou {
+    fn default() -> Self {
+        Self {
+            actif: false,
+            taille: 8,
+            passes: 1,
+            luminosite: 1.0,
+            contraste: 1.0,
+            bruit: 0.0,
+            vibrance: 0.0,
+            vibrance_sombre: 0.0,
+            special: false,
+            nouvelles_optimisations: true,
+            ignore_opacite: true,
+            xray: false,
+            popups: false,
+            popups_ignorealpha: 0.2,
+            saisie: false,
+            saisie_ignorealpha: 0.2,
+        }
+    }
+}
+
+impl Default for Animations {
+    fn default() -> Self {
+        let courbes = [
+            ("default", (0.25, 0.1, 0.25, 1.0)),
+            ("linear", (0.0, 0.0, 1.0, 1.0)),
+        ]
+        .into_iter()
+        .map(|(nom, (x1, y1, x2, y2))| (nom.to_owned(), Courbe::Bezier([(x1, y1), (x2, y2)])))
+        .collect();
+        Self {
+            actives: true,
+            courbes,
+            feuilles: BTreeMap::new(),
+        }
+    }
+}
+
 impl Couleur {
     fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self([r, g, b].map(|c| f32::from(c) / 255.0))
+    }
+}
+
+impl CouleurAlpha {
+    fn argb(a: u8, r: u8, g: u8, b: u8) -> Self {
+        Self([r, g, b, a].map(|c| f32::from(c) / 255.0))
     }
 }
 

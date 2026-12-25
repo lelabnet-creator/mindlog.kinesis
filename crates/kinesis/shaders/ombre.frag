@@ -1,0 +1,78 @@
+// L'ombre portée d'une fenêtre (REN-1) : le même fondu que Hyprland
+// (src/render/shaders/glsl/shadow.glsl), transcrit pour un carré posé sur la
+// vue. L'alpha tombe de 1 au bord de la fenêtre à 0 à `portee` de distance,
+// et les coins suivent l'arrondi de la fenêtre.
+precision highp float;
+
+varying vec2 v_coords;
+uniform float alpha;
+uniform vec2 taille;          // taille du carré de l'ombre, en pixels
+uniform vec2 haut_gauche;     // où se trouve la fenêtre dans le carré
+uniform vec2 bas_droite;
+uniform float rayon;          // arrondi de la fenêtre, en pixels
+uniform float puissance_arrondis;
+uniform float portee;
+uniform float puissance;
+uniform vec3 couleur;
+
+// La distance qui courbe les coins comme Hyprland (rounding.glsl).
+float distance_courbee(vec2 coords, float puissance) {
+    return pow(pow(coords.x, puissance) + pow(coords.y, puissance), 1.0 / puissance);
+}
+
+// Le fondu dans un coin : plein à `rayon - portee` du centre de l'arc, nul à
+// `rayon`.
+float fondu_coin(float distance_coin, float rayon, float portee, float puissance) {
+    if (distance_coin > rayon) {
+        return 0.0;
+    }
+    if (distance_coin > rayon - portee) {
+        return pow((portee - (distance_coin - rayon + portee)) / portee, puissance);
+    }
+    return 1.0;
+}
+
+void main() {
+    vec2 pixel = v_coords * taille;
+    float radius = portee + rayon;
+    float a = alpha;
+
+    bool coin_fait = false;
+    if (pixel.x < haut_gauche.x) {
+        if (pixel.y < haut_gauche.y) {
+            // La distance depuis le coin de la fenêtre : les deux écarts sont
+            // négatifs ici, et pow d'un négatif ne dit rien — on plie au
+            // positif.
+            a *= fondu_coin(distance_courbee(abs(pixel - haut_gauche), puissance_arrondis), radius, portee, puissance);
+            coin_fait = true;
+        } else if (pixel.y > bas_droite.y) {
+            a *= fondu_coin(distance_courbee(abs(pixel - vec2(haut_gauche.x, bas_droite.y)), puissance_arrondis), radius, portee, puissance);
+            coin_fait = true;
+        }
+    } else if (pixel.x > bas_droite.x) {
+        if (pixel.y < haut_gauche.y) {
+            a *= fondu_coin(distance_courbee(abs(pixel - vec2(bas_droite.x, haut_gauche.y)), puissance_arrondis), radius, portee, puissance);
+            coin_fait = true;
+        } else if (pixel.y > bas_droite.y) {
+            a *= fondu_coin(distance_courbee(abs(pixel - bas_droite), puissance_arrondis), radius, portee, puissance);
+            coin_fait = true;
+        }
+    }
+
+    if (!coin_fait) {
+        // Les bords droits : la distance au plus proche.
+        float distance_h = pixel.y;
+        float distance_b = taille.y - pixel.y;
+        float distance_g = pixel.x;
+        float distance_d = taille.x - pixel.x;
+        float la_plus_petite = min(min(distance_h, distance_b), min(distance_g, distance_d));
+        if (la_plus_petite < portee) {
+            a *= pow(la_plus_petite / portee, puissance);
+        }
+    }
+
+    if (a <= 0.0) {
+        discard;
+    }
+    gl_FragColor = vec4(couleur * a, a);
+}

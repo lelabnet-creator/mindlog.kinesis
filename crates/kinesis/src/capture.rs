@@ -597,6 +597,8 @@ impl Kinesis {
             &self.espace,
             &self.fenetres,
             &self.fond[rang],
+            self.habillage.as_ref(),
+            &self.configuration.reglages.decor,
             annonce,
             couches,
             self.verrouille,

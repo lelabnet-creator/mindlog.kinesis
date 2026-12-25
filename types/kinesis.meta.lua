@@ -138,6 +138,81 @@
 ---Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, et nets.
 ---@field pixels_bruts? boolean
 
+---L'habillage des fenêtres : arrondis, opacité, ombre.
+---@class kinesis.Decor
+---Rayon des coins arrondis, en pixels logiques.
+---@field arrondis? integer
+---Courbure des coins : 2 dessine un cercle, davantage un carré.
+---@field puissance_arrondis? number
+---Opacité de la fenêtre active ; une règle passe devant.
+---@field opacite_active? number
+---Opacité des autres.
+---@field opacite_inactive? number
+---Opacité d'une fenêtre en plein écran.
+---@field opacite_pleine? number
+---L'ombre portée derrière chaque fenêtre.
+---@field ombre? kinesis.Ombre
+---Le flou derrière les fenêtres translucides ; à venir (REN-1).
+---@field flou? kinesis.Flou
+
+---L'ombre d'une fenêtre, comme Hyprland la dessine.
+---@class kinesis.Ombre
+---@field actif? boolean
+---Jusqu'où l'ombre dépasse, en pixels logiques.
+---@field portee? integer
+---Vitesse du fondu avec la distance.
+---@field puissance? number
+---Où elle se tient, `{ x, y }`.
+---@field decalage? integer[]
+---Sa taille, comparée à celle de la fenêtre.
+---@field echelle? number
+---De la fenêtre active ; l'alpha parle (`#rrggbbaa`).
+---@field couleur? string
+---Des autres ; absent, la même.
+---@field couleur_inactive? string
+---Vrai : un bord net, sans fondu.
+---@field brut? boolean
+
+---Le flou de ce qui se trouve derrière une fenêtre translucide.
+---@class kinesis.Flou
+---@field actif? boolean
+---@field taille? integer
+---@field passes? integer
+---@field luminosite? number
+---@field contraste? number
+---@field bruit? number
+---@field vibrance? number
+---@field vibrance_sombre? number
+---@field special? boolean
+---@field nouvelles_optimisations? boolean
+---@field ignore_opacite? boolean
+---@field xray? boolean
+---@field popups? boolean
+---@field popups_ignorealpha? number
+---@field saisie? boolean
+---@field saisie_ignorealpha? number
+
+---Les animations déclarées : les courbes de `hl.curve`, les feuilles de
+---`hl.animation`. Les fenêtres ne sont pas animées encore (REN-1).
+---@class kinesis.Animations
+---@field actives? boolean
+---@field courbes? table<string, kinesis.Courbe>
+---@field feuilles? table<string, kinesis.Feuille>
+
+---Une courbe : une bézier, dite par ses deux points de contrôle, ou un
+---ressort, dit par sa raideur, son frein et sa masse.
+---@class kinesis.Courbe
+---`{ bezier = { { x, y }, { x, y } } }` ou `{ ressort = { raideur = ..., frein = ..., masse = ... } }`.
+---@field bezier? number[][]
+---@field ressort? { raideur: number, frein: number, masse: number }
+
+---Une feuille de l'arbre des animations de Hyprland.
+---@class kinesis.Feuille
+---@field actif? boolean
+---@field vitesse? number
+---@field courbe? string
+---@field style? string
+
 ---@class kinesis.Reglages
 ---@field mouvement? kinesis.Mouvement
 ---@field espace? kinesis.Espace
@@ -145,6 +220,8 @@
 ---@field dwindle? kinesis.Dwindle
 ---@field maitre? kinesis.Maitre
 ---@field fond? kinesis.Fond
+---@field decor? kinesis.Decor
+---@field animations? kinesis.Animations
 ---@field clavier? kinesis.Clavier
 ---@field souris? kinesis.Souris
 ---@field pave? kinesis.Pave

@@ -17,7 +17,7 @@ use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
 use smithay::backend::renderer::element::utils::CropRenderElement;
-use smithay::backend::renderer::gles::element::PixelShaderElement;
+use smithay::backend::renderer::gles::element::{PixelShaderElement, TextureShaderElement};
 use smithay::backend::renderer::gles::{
     GlesRenderer, GlesTarget, GlesTexture, Uniform, UniformName, UniformType,
 };
@@ -50,6 +50,10 @@ smithay::backend::renderer::element::render_elements! {
     Fenetre=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Bordure=SolidColorRenderElement,
     Fond=PixelShaderElement,
+    /// The quads of the decor (REN-1): a shadow, a border ring.
+    Ombre=crate::decor::Quad,
+    /// The contents of a window, with its corners cut.
+    Decore=TextureShaderElement,
     Curseur=curseur::Element,
     Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
@@ -221,6 +225,8 @@ impl Kinesis {
                 espace: &self.espace,
                 fenetres: &self.fenetres,
                 fond: &self.fond[rang],
+                habillage: self.habillage.as_ref(),
+                decor: &self.configuration.reglages.decor,
                 annonce: if principale {
                     self.annonce
                         .as_ref()
@@ -372,6 +378,8 @@ impl Kinesis {
             &self.espace,
             &self.fenetres,
             &self.fond[rang],
+            self.habillage.as_ref(),
+            &self.configuration.reglages.decor,
             annonce,
             couches,
             self.verrouille,
@@ -412,6 +420,10 @@ pub(crate) struct Scene<'a> {
     espace: &'a Space<Window>,
     fenetres: &'a [Suivie],
     fond: &'a Fond,
+    /// The programs of the decor, and its settings (REN-1). None, the
+    /// programs refused to compile: the plain path for every window.
+    habillage: Option<&'a crate::decor::Habillage>,
+    decor: &'a reglages::Decor,
     annonce: Option<&'a annonce::Dessin>,
     /// The desktop layers, fixed in front of the view.
     couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
@@ -435,6 +447,8 @@ impl<'a> Scene<'a> {
         espace: &'a Space<Window>,
         fenetres: &'a [Suivie],
         fond: &'a Fond,
+        habillage: Option<&'a crate::decor::Habillage>,
+        decor: &'a reglages::Decor,
         annonce: Option<&'a annonce::Dessin>,
         couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
         verrouille: bool,
@@ -447,6 +461,8 @@ impl<'a> Scene<'a> {
             espace,
             fenetres,
             fond,
+            habillage,
+            decor,
             annonce,
             couches,
             verrouille,
@@ -548,6 +564,20 @@ impl Scene<'_> {
         place: Place,
         elements: &mut Vec<Element>,
     ) {
+        // A dressed window brings its own shadow, its corners and its ring
+        // (REN-1); the others stay on the plain path.
+        if let Some(pieces) = crate::decor::fenetre_decoree(
+            moteur,
+            self.habillage,
+            self.decor,
+            suivie,
+            place,
+            self.vue,
+            self.echelle,
+        ) {
+            elements.extend(pieces);
+            return;
+        }
         elements.extend(crate::direct::fenetre_elements(
             moteur,
             suivie,
