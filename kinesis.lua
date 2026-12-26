@@ -13,7 +13,7 @@ kinesis.config({
     -- case = { 1920, 1080 }, -- taille d'un écran virtuel ; sans elle, celle de la vue
   },
   fenetres = {
-    rangement = "dwindle", -- ou "master", "scrolling"
+    rangement = "dwindle", -- ou "master", "scrolling", "libre"
     bordure = 2,
     entre = 5, -- vide autour de chaque tuile, là où elle a une voisine
     autour = 20, -- vide entre les tuiles et le bord de l'écran

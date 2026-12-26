@@ -361,3 +361,229 @@ fn a_close_keeps_the_other_widths() {
     ecran.close(Fenetre(1), &regles);
     assert_eq!(largeur(&ecran, 2), 640.0);
 }
+
+/// Every window at its box, by number.
+fn boxes(ecran: &Ecran, regles: &Regles) -> Vec<(Fenetre, Rect)> {
+    ecran
+        .placements(regles)
+        .into_iter()
+        .map(|pose| (pose.fenetre, pose.boite))
+        .collect()
+}
+
+/// What the current mode upholds: the tiles of dwindle and master cover the
+/// screen, the tape may run past its edges but stays one rectangle, and the
+/// free plan floats everything.
+fn assert_mode_upheld(ecran: &Ecran, regles: &Regles, quoi: &str) {
+    match regles.rangement {
+        Rangement::Defilant => assert_bande_continue(ecran, quoi),
+        Rangement::Libre => {
+            for pose in ecran.placements(regles) {
+                assert_eq!(pose.etat, Etat::Flottante, "{quoi}");
+            }
+        }
+        _ => assert_full_coverage(ecran, regles, quoi),
+    }
+}
+
+/// DRI-1: passing to the free plan keeps the box of every window to the
+/// pixel — the one it showed as a tile is the one it floats at. Coming
+/// back, the layout tiles again and loses nobody.
+#[test]
+fn the_free_plan_keeps_every_box() {
+    for depart in [Rangement::Dwindle, Rangement::Maitre, Rangement::Defilant] {
+        let regles = Regles {
+            rangement: depart,
+            autour: 0.0.into(),
+            ..Regles::default()
+        };
+        let mut ecran = three_windows(&regles);
+        let avant = boxes(&ecran, &regles);
+        let libre = Regles {
+            rangement: Rangement::Libre,
+            ..regles.clone()
+        };
+        ecran.relayout(ZONE, Marges::default(), &libre);
+        let apres = boxes(&ecran, &libre);
+        assert_eq!(apres.len(), 3, "{depart:?}");
+        for pose in ecran.placements(&libre) {
+            assert_eq!(pose.etat, Etat::Flottante, "{depart:?}");
+        }
+        for (fenetre, boite) in &avant {
+            let pose = apres.iter().find(|(f, _)| f == fenetre).unwrap();
+            assert_eq!(pose.1, *boite, "{depart:?} : f{}", fenetre.0);
+        }
+        // The free gestures: the active one resizes around its opposite
+        // corner, and goes against the edge.
+        ecran.resize((40.0, 0.0), None, &libre);
+        let grandie = box_of(&ecran, &libre, 3);
+        assert_eq!(grandie.l, avant[2].1.l + 40.0);
+        ecran.move_active(Sens::Gauche, &libre);
+        let poussee = box_of(&ecran, &libre, 3);
+        assert!(poussee.x < grandie.x);
+        // A close retiles nothing: the others keep their boxes.
+        let avant_close = boxes(&ecran, &libre);
+        ecran.close(Fenetre(2), &libre);
+        for (fenetre, boite) in &avant_close {
+            if *fenetre == Fenetre(2) {
+                continue;
+            }
+            let pose = boxes(&ecran, &libre)
+                .into_iter()
+                .find(|(f, _)| f == fenetre)
+                .unwrap();
+            assert_eq!(pose.1, *boite, "fermeture : f{}", fenetre.0);
+        }
+        // Coming back to tiling: everyone is there again, and the tiles
+        // obey the layout of the day.
+        ecran.relayout(ZONE, Marges::default(), &regles);
+        assert_eq!(ecran.placements(&regles).len(), 2, "{depart:?}");
+        assert_mode_upheld(&ecran, &regles, "retour du plan libre");
+        // And again, from the new tiles: the boxes follow once more.
+        let avant = boxes(&ecran, &regles);
+        ecran.relayout(ZONE, Marges::default(), &libre);
+        for (fenetre, boite) in &avant {
+            let pose = boxes(&ecran, &libre)
+                .into_iter()
+                .find(|(f, _)| f == fenetre)
+                .unwrap();
+            assert_eq!(pose.1, *boite, "retour : f{}", fenetre.0);
+        }
+    }
+}
+
+/// A tabbed group crosses the free plan whole: one box, the visible member
+/// on top, and the tile is one again on the way back.
+#[test]
+fn a_group_crosses_the_free_plan_whole() {
+    let regles = Regles::default();
+    let mut ecran = three_windows(&regles);
+    assert!(ecran.toggle_group(Fenetre(1), &regles));
+    assert!(ecran.move_into_group(Fenetre(2), Sens::Gauche, &regles));
+    let libre = Regles {
+        rangement: Rangement::Libre,
+        ..regles.clone()
+    };
+    ecran.relayout(ZONE, Marges::default(), &libre);
+    let poses = ecran.placements(&libre);
+    assert_eq!(poses.len(), 3);
+    let (une, deux) = (
+        poses.iter().find(|p| p.fenetre == Fenetre(1)).unwrap(),
+        poses.iter().find(|p| p.fenetre == Fenetre(2)).unwrap(),
+    );
+    assert_eq!(une.boite, deux.boite, "les deux membres à la même boîte");
+    assert!(une.cachee && !deux.cachee, "2 visible, 1 derrière");
+    assert_eq!(une.etat, Etat::Flottante);
+    ecran.relayout(ZONE, Marges::default(), &regles);
+    assert_eq!(ecran.brut_tuiles().len(), 2, "une tuile pour le groupe");
+    assert_eq!(ecran.placements(&regles).len(), 3);
+    assert_eq!(
+        ecran.group_of_members(Fenetre(1)),
+        [Fenetre(1), Fenetre(2)],
+        "l'ordre des onglets a suivi"
+    );
+}
+
+/// The same gestures as `shake`, with the mode changing under the windows:
+/// whatever the order of the changes, nobody is lost, and each passage to
+/// the free plan keeps every box to the pixel.
+fn secoue_les_modes(graine: u64) {
+    let mut hasard = Hasard(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut regles = Regles {
+        rangement: Rangement::Dwindle,
+        autour: 0.0.into(),
+        ..Regles::default()
+    };
+    regles.dwindle.garder_sens = graine.is_multiple_of(2);
+    regles.maitre.orientation = [
+        Orientation::Gauche,
+        Orientation::Haut,
+        Orientation::Droite,
+        Orientation::Bas,
+        Orientation::Centre,
+    ][graine as usize % 5];
+    regles.defilant.sens = [
+        SensBande::Droite,
+        SensBande::Gauche,
+        SensBande::Bas,
+        SensBande::Haut,
+    ][graine as usize % 4];
+    let modes = [
+        Rangement::Dwindle,
+        Rangement::Maitre,
+        Rangement::Defilant,
+        Rangement::Libre,
+    ];
+    let mut ecran = Ecran::new(ZONE, Marges::default(), &regles);
+    let mut ouvertes = Vec::new();
+    for tour in 0..300 {
+        let sens = [Sens::Gauche, Sens::Droite, Sens::Haut, Sens::Bas][hasard.below(4) as usize];
+        let souris = Point {
+            x: ZONE.x + hasard.real(ZONE.l),
+            y: ZONE.y + hasard.real(ZONE.h),
+        };
+        let geste = hasard.below(10);
+        match geste {
+            0..3 if ouvertes.len() < 9 => {
+                ouvertes.push(Fenetre(tour));
+                ecran.open(Fenetre(tour), souris, &regles, true);
+            }
+            3 if !ouvertes.is_empty() => {
+                let rang = hasard.below(ouvertes.len() as u64) as usize;
+                ecran.close(ouvertes.swap_remove(rang), &regles);
+            }
+            4 => {
+                ecran.move_active(sens, &regles);
+            }
+            5 => {
+                ecran.swap(sens, &regles);
+            }
+            6 | 7 => {
+                let coin = (geste == 7).then(|| Coin {
+                    gauche: hasard.below(2) == 0,
+                    haut: hasard.below(2) == 0,
+                });
+                let d = (hasard.real(400.0) - 200.0, hasard.real(400.0) - 200.0);
+                ecran.resize(d, coin, &regles);
+            }
+            8 => ecran.toggle_float((500.0, 400.0), souris, &regles),
+            _ => {
+                if let Some(voisine) = ecran.neighbor(sens) {
+                    ecran.focus_dispatch(voisine);
+                }
+            }
+        }
+        // From time to time, the mode changes under the windows.
+        if tour.is_multiple_of(9) {
+            let voulu = modes[hasard.below(4) as usize];
+            if voulu != regles.rangement && !ouvertes.is_empty() {
+                let avant = boxes(&ecran, &regles);
+                let quoi = format!(
+                    "graine {graine}, tour {tour} : {:?} vers {voulu:?}",
+                    regles.rangement
+                );
+                regles.rangement = voulu;
+                ecran.relayout(ZONE, Marges::default(), &regles);
+                let apres = boxes(&ecran, &regles);
+                assert_eq!(apres.len(), ouvertes.len(), "{quoi}");
+                if voulu == Rangement::Libre {
+                    for (fenetre, boite) in &avant {
+                        let pose = apres.iter().find(|(f, _)| f == fenetre).unwrap();
+                        assert_eq!(pose.1, *boite, "{quoi} : f{}", fenetre.0);
+                    }
+                }
+            }
+        }
+        let quoi = format!("graine {graine}, tour {tour} (geste {geste})");
+        assert_eq!(ecran.placements(&regles).len(), ouvertes.len(), "{quoi}");
+        assert_eq!(ecran.active().is_none(), ouvertes.is_empty(), "{quoi}");
+        assert_mode_upheld(&ecran, &regles, &quoi);
+    }
+}
+
+#[test]
+fn the_free_plan_survives_the_gestures_and_the_mode_changes() {
+    for graine in 1..=60 {
+        secoue_les_modes(graine);
+    }
+}

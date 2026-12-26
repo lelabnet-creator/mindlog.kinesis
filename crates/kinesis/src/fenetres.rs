@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use kinesis_core::tuiles::Regles as Reglage;
+use kinesis_core::tuiles::{Rangement, Regles as Reglage};
 use kinesis_core::{Case, Etat, Fenetre as Numero, Monde, Plein, Point as PointDuPlan, Rect};
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
@@ -547,7 +547,8 @@ impl Kinesis {
             classe_initiale: suivie.initiale.0.clone(),
             titre_initial: suivie.initiale.1.clone(),
             flotte: match etat {
-                None => suivie.will_float(),
+                // On the free plan, a window not placed yet will float.
+                None => suivie.will_float() || self.free_screen(ecran),
                 Some(_) => self.is_floating(suivie.numero),
             },
             epinglee: self.monde.is_pinned(suivie.numero),
@@ -565,6 +566,12 @@ impl Kinesis {
     /// True if this window floats, even under a full screen.
     pub fn is_floating(&self, numero: Numero) -> bool {
         self.monde.floating_box(numero).is_some() || self.monde.is_pinned(numero)
+    }
+
+    /// True when this screen serves the free plan (DRI-1): every window
+    /// opens floating there, at a box of its own.
+    fn free_screen(&self, numero: u32) -> bool {
+        self.monde.rules_for(numero).rangement == Rangement::Libre
     }
 
     /// Makes the windows follow their rules.
@@ -691,7 +698,9 @@ impl Kinesis {
         let souris = self.mouse_on_screen();
         // Its own size is not known yet.
         let calcul = |paire: &Option<regles::Paire>| self.compute_pair(paire.as_ref()?, None);
-        let flottera = suivie.will_float()
+        // On the free plan every window floats (DRI-1).
+        let flottera = self.free_screen(ecran)
+            || suivie.will_float()
             || self
                 .oversized(rang, ecran, calcul(&jugement.maxi))
                 .is_some();
@@ -815,7 +824,9 @@ impl Kinesis {
         let parent = self.parent_of(suivie).filter(|_| jugement.ecran.is_none());
         let souris = self.mouse_on_screen();
         let plan = self.monde.plan();
-        let mut flotte = self.fenetres[rang].will_float();
+        // On the free plan every window floats, at the size it asks for
+        // (DRI-1): there is no tile to share.
+        let mut flotte = self.fenetres[rang].will_float() || self.free_screen(ecran);
         let milieu = self.monde.center();
         let naturelle = Rect::around(milieu, voulue.0, voulue.1);
         let calcul =

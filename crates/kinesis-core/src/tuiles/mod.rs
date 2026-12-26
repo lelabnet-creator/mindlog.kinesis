@@ -22,6 +22,10 @@ pub enum Rangement {
     Dwindle,
     Maitre,
     Defilant,
+    /// The free plan (DRI-1): no tile, no cell — every window keeps an
+    /// absolute box of its own, and nothing moves it but a gesture. The
+    /// screen stands only for the frame of the view.
+    Libre,
 }
 
 /// The tiling settings, with Hyprland's defaults.
@@ -137,11 +141,17 @@ impl fmt::Display for Refus {
 impl std::error::Error for Refus {}
 
 /// The tiled windows of a screen.
+///
+/// The free plan ([`Rangement::Libre`]) holds nothing here: its windows
+/// float at a box of their own, kept by [`Ecran`](crate::Ecran) with the
+/// other floating ones — they are floating ones, in the model's sense. The
+/// variant exists so that a screen always says which layout it serves.
 #[derive(Debug, Clone)]
 pub enum Tuiles {
     Dwindle(Dwindle),
     Maitre(Maitre),
     Defilant(Defilant),
+    Libre,
 }
 
 impl Default for Tuiles {
@@ -157,6 +167,7 @@ impl Tuiles {
             Rangement::Dwindle => Self::Dwindle(Dwindle::default()),
             Rangement::Maitre => Self::Maitre(Maitre::default()),
             Rangement::Defilant => Self::Defilant(Defilant::default()),
+            Rangement::Libre => Self::Libre,
         }
     }
 
@@ -166,12 +177,17 @@ impl Tuiles {
             Self::Dwindle(_) => Rangement::Dwindle,
             Self::Maitre(_) => Rangement::Maitre,
             Self::Defilant(_) => Rangement::Defilant,
+            Self::Libre => Rangement::Libre,
         }
     }
 
     /// Changes layout without losing a window.
+    ///
+    /// The free plan is not reached here: [`Ecran::relayout`](crate::Ecran)
+    /// converts its windows first, since a layout of nothing would drop
+    /// them. Until then the tiles stand where they are.
     pub fn rearrange(&mut self, zone: &Zone, regles: &Regles) {
-        if self.layout_kind() != regles.rangement {
+        if regles.rangement != Rangement::Libre && self.layout_kind() != regles.rangement {
             let fenetres: Vec<_> = self.tiles().into_iter().map(|(f, _)| f).collect();
             *self = Self::new(regles.rangement);
             let mut precedente = None;
@@ -203,6 +219,8 @@ impl Tuiles {
                 &regles.defilant,
                 (regles.entre, regles.bordure),
             ),
+            // The free plan floats the window before coming here.
+            Self::Libre => {}
         }
     }
 
@@ -231,6 +249,8 @@ impl Tuiles {
                 zone,
                 (&regles.defilant, (regles.entre, regles.bordure)),
             ),
+            // The free plan floats the window before coming here.
+            Self::Libre => {}
         }
     }
 
@@ -239,6 +259,8 @@ impl Tuiles {
             Self::Dwindle(d) => d.close(fenetre, zone, &regles.dwindle),
             Self::Maitre(m) => m.close(fenetre, zone, &regles.maitre),
             Self::Defilant(d) => d.close(fenetre, zone, &regles.defilant),
+            // Nothing is tiled: a close retiles nothing.
+            Self::Libre => {}
         }
     }
 
@@ -249,6 +271,7 @@ impl Tuiles {
             Self::Dwindle(d) => d.replace(ancienne, nouvelle),
             Self::Maitre(m) => m.replace(ancienne, nouvelle),
             Self::Defilant(d) => d.replace(ancienne, nouvelle),
+            Self::Libre => {}
         }
     }
 
@@ -258,6 +281,8 @@ impl Tuiles {
             Self::Dwindle(d) => d.redistribute(zone, &regles.dwindle),
             Self::Maitre(m) => m.redistribute(zone, &regles.maitre),
             Self::Defilant(d) => d.redistribute(zone, &regles.defilant),
+            // Free boxes are absolute: a change of zone moves nothing.
+            Self::Libre => {}
         }
     }
 
@@ -268,6 +293,7 @@ impl Tuiles {
             Self::Dwindle(d) => d.tiles(),
             Self::Maitre(m) => m.tiles(),
             Self::Defilant(d) => d.tiles(),
+            Self::Libre => Vec::new(),
         }
     }
 
@@ -285,6 +311,9 @@ impl Tuiles {
     pub fn content(&self, regles: &Regles, fenetre: Fenetre, tuile: &Rect, zone: &Zone) -> Rect {
         match self {
             Self::Defilant(d) => d.content(regles.entre, regles.bordure, fenetre, tuile),
+            // The free plan has no tile: whoever calls it holds a box
+            // already, and it passes as it is.
+            Self::Libre => *tuile,
             _ => regles.content(tuile, zone),
         }
     }
@@ -310,6 +339,8 @@ impl Tuiles {
             Self::Dwindle(d) => d.swap(a, b),
             Self::Maitre(m) => m.swap(a, b),
             Self::Defilant(d) => d.swap(a, b),
+            // The floating ones exchange their boxes on their own.
+            Self::Libre => {}
         }
         self.redistribute(zone, regles);
     }
@@ -331,6 +362,8 @@ impl Tuiles {
                 }
             }
             Self::Defilant(d) => d.move_window(fenetre, sens, voisine, zone, &regles.defilant),
+            // A floating window goes against the edge on its own.
+            Self::Libre => {}
         }
     }
 
@@ -347,6 +380,8 @@ impl Tuiles {
             Self::Dwindle(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.dwindle),
             Self::Maitre(m) => m.resize(fenetre, (dx, dy), coin, zone, &regles.maitre),
             Self::Defilant(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.defilant),
+            // A floating window resizes alone, against its opposite corner.
+            Self::Libre => {}
         }
     }
 
@@ -374,6 +409,9 @@ impl Tuiles {
                 .map(|()| None),
             Self::Maitre(m) => m.handle_message(active, mot, arguments, zone, &regles.maitre),
             Self::Defilant(d) => d.handle_message(active, mot, arguments, zone, &regles.defilant),
+            // The messages of the layouts speak of tiles and columns: there
+            // are none on the free plan.
+            Self::Libre => Err(Refus::Etat("pas de tuile en plan libre")),
         }
     }
 }

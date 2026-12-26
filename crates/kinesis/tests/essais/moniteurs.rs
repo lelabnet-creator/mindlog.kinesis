@@ -470,3 +470,87 @@ fn a_mirror_shows_the_same_screen_on_two_outputs() {
     );
     assert!(lui.workspaces().iter().any(|w| w["id"] == 2));
 }
+
+/// The `hl.monitor` blocks of the configuration (AFF-2, LUA-4): the ones
+/// that name a screen of the bench decide it, the others stand in the
+/// state with what they ask — the way Hyprland keeps a monitor its rule
+/// disabled in `hyprctl monitors`.
+#[test]
+fn the_monitors_of_the_configuration_stand_in_the_state() {
+    let banc = Banc::with_config(
+        "1280x800",
+        r#"
+        hl.monitor({ output = "DP-5", mode = "2560x1440@59.95", position = "2560x-560", scale = 1.6, transform = 1, vrr = 2 })
+        hl.monitor({ output = "OFF", disabled = true })
+        hl.monitor({ output = "KINESIS-1", scale = 1.25, vrr = 1, bitdepth = 10, cm = "hdr" })"#,
+    );
+    assert_eq!(banc.state().erreur, None, "aucune faute de configuration");
+    let lui = Instance::from_bench(&banc);
+    // The rule that names an output of the bench applies: its scale is
+    // rendered, its vrr, its ten bits and its color mode ride the
+    // decisions of the image.
+    wait_for("l'échelle de la règle est rendue", || {
+        lui.monitors().iter().any(|m| m["scale"] == 1.25)
+    });
+    wait_for("les décisions disent la règle", || {
+        let rendus = &banc.state().rendus;
+        rendus[0].vrr_voulu && rendus[0].dix_bits_voulu && rendus[0].hdr_voulu
+    });
+    // The screens that are not there are said after the outputs, with what
+    // their rule asks.
+    let moniteurs = lui.monitors();
+    assert_eq!(moniteurs[0]["name"], "KINESIS-1");
+    let dp5 = moniteurs
+        .iter()
+        .find(|m| m["name"] == "DP-5")
+        .unwrap_or_else(|| panic!("le moniteur configuré est dit : {moniteurs:?}"));
+    assert_eq!(dp5["width"], 2560);
+    assert_eq!(dp5["height"], 1440);
+    assert_eq!(dp5["refreshRate"], 59.95);
+    assert_eq!(dp5["x"], 2560);
+    assert_eq!(dp5["y"], -560);
+    assert_eq!(dp5["scale"], 1.6);
+    assert_eq!(dp5["transform"], 1);
+    assert_eq!(dp5["disabled"], false);
+    let off = moniteurs
+        .iter()
+        .find(|m| m["name"] == "OFF")
+        .unwrap_or_else(|| panic!("le moniteur éteint est dit : {moniteurs:?}"));
+    assert_eq!(off["disabled"], true);
+    // The text says them the same way.
+    let dits = lui.request("monitors");
+    assert!(dits.contains("Monitor DP-5"), "{dits}");
+    assert!(dits.contains("disabled: true"), "{dits}");
+}
+
+/// `window.move` with a monitor: the window goes to the screen the named
+/// output shows (AFF-2), the way the binds of the user send it, and the
+/// focus follows. A monitor that is not there says so, and nothing moves.
+#[test]
+fn a_window_moves_to_the_monitor_its_bind_names() {
+    let banc = Banc::with_config_and_screens(
+        "1280x800",
+        2,
+        r#"
+        hl.bind('SUPER + SHIFT + 2', hl.dsp.window.move({ monitor = 'KINESIS-2' }))
+        hl.bind('SUPER + SHIFT + 9', hl.dsp.window.move({ monitor = 'DP-5' }))"#,
+    );
+    let _a = banc.tile("a");
+    let etat = || banc.state();
+    assert_eq!(etat().fenetres[0].ecran, Some(1));
+    // The codes: Shift is key 42, the keys of the digits are 2 and 3.
+    banc.press_keys(&[125, 42, 3]);
+    wait_for("la fenêtre est passée au second écran", || {
+        etat().fenetres[0].ecran == Some(2)
+    });
+    // The focus followed it, the way Hyprland's move does.
+    let apres = etat();
+    assert_eq!(apres.numero, 2);
+    assert!(apres.fenetres[0].active, "le focus a suivi la fenêtre");
+    // A monitor the session does not have: refused, nothing moves.
+    banc.press_keys(&[125, 42, 10]);
+    std::thread::sleep(Duration::from_millis(100));
+    let apres = etat();
+    assert_eq!(apres.fenetres[0].ecran, Some(2), "rien n'a bougé");
+    assert_eq!(apres.fenetres.len(), 1, "rien n'a disparu");
+}

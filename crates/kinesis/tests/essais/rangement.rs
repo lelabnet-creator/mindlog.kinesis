@@ -155,6 +155,8 @@ fn random_settings(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String
                 u8::from(d.boucle_echange)
             )
         }
+        // The free plan has no oracle (DRI-1): no duel plays it.
+        Rangement::Libre => unreachable!("le plan libre n'a pas de duel"),
     };
     (
         regles,
@@ -380,6 +382,8 @@ impl Duel {
                         "center",
                         "fit_into_view",
                     ],
+                    // The free plan has no oracle (DRI-1): no duel plays it.
+                    Rangement::Libre => unreachable!("le plan libre n'a pas de duel"),
                 };
                 let message = hasard.among(messages);
                 // A refusal changes nothing, here as in Hyprland.

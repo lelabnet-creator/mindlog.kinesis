@@ -183,13 +183,16 @@ pub struct Fenetres {
     pub inactive: Couleur,
 }
 
-/// The name of a layout, like in the configuration of Hyprland.
+/// The name of a layout, like in the configuration of Hyprland. `libre` is
+/// ours alone: the free plan of driftwm (DRI-1), which Hyprland does not
+/// know.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rangement {
     Dwindle,
     Master,
     Scrolling,
+    Libre,
 }
 
 impl Reglages {
@@ -200,6 +203,7 @@ impl Reglages {
                 Rangement::Dwindle => tuiles::Rangement::Dwindle,
                 Rangement::Master => tuiles::Rangement::Maitre,
                 Rangement::Scrolling => tuiles::Rangement::Defilant,
+                Rangement::Libre => tuiles::Rangement::Libre,
             },
             bordure: fenetres.bordure.into(),
             entre: f64::from(fenetres.entre).into(),
@@ -856,7 +860,7 @@ mod tests {
             (
                 r#"{"fenetres": {"rangement": "grille"}}"#,
                 "fenetres.rangement : \"grille\" ne convient pas, il faut `dwindle` ou `master` ou \
-                 `scrolling`",
+                 `scrolling` ou `libre`",
             ),
             (
                 r#"{"espace": {"case": [0, 5]}}"#,

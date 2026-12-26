@@ -20,6 +20,7 @@ mod groupes;
 mod hyprctl;
 mod hyprctlbinaire;
 mod hyprdesk;
+mod libre;
 mod moniteurs;
 mod navigation;
 mod nettete;

@@ -533,7 +533,8 @@ pub enum Cm {
 }
 
 impl Cm {
-    fn from_name(texte: &str) -> Option<Self> {
+    /// The mode this name carries, the way the monitor rule `cm` writes it.
+    pub fn from_name(texte: &str) -> Option<Self> {
         Some(match texte {
             "auto" => Self::Auto,
             "srgb" => Self::Srgb,
@@ -1157,6 +1158,8 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             Some("dwindle") => Rangement::Dwindle,
             Some("master") => Rangement::Maitre,
             Some("scrolling") => Rangement::Defilant,
+            // The free plan (DRI-1), ours alone: Hyprland has no such rule.
+            Some("libre") => Rangement::Libre,
             Some(_) => return Err(Refus::PlusTard("PAR-1")),
             None => return fault("un texte est attendu"),
         }),

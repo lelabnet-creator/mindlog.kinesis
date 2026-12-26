@@ -21,7 +21,7 @@
 
 ---@class kinesis.Fenetres
 ---Comment les tuiles se partagent l'écran.
----@field rangement? "dwindle"|"master"|"scrolling"
+---@field rangement? "dwindle"|"master"|"scrolling"|"libre"
 ---Épaisseur de la bordure, de 0 à 255 pixels.
 ---@field bordure? integer
 ---Vide autour de chaque tuile, là où elle a une voisine, de 0 à 255 pixels.
@@ -198,6 +198,11 @@
 ---La capture des entrées (`hyprland_input_capture`) : jamais servi, décision
 ---wlr/gtk ; "tout_droit" n'ouvre rien, chaque demande est refusée et dite.
 ---@field entrees? kinesis.Portee
+
+---Le rangement `libre` (DRI-1) : pas de tuile — chaque fenêtre garde une boîte
+---absolue sur le plan, posée où elle est créée ou déposée ; rien ne la replace,
+---et l'écran reste le cadre de la vue. Passer d'un rangement à l'autre ne perd
+---aucune position.
 
 ---L'habillage des fenêtres : arrondis, opacité, ombre.
 ---@class kinesis.Decor

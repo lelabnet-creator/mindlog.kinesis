@@ -504,16 +504,20 @@ impl Kinesis {
         }
     }
 
-    /// The vrr mode this screen runs at: the rule of the screen wins over
-    /// the global setting, and `-1` in a rule is Hyprland's “unset” — the
-    /// global setting alone says.
+    /// The vrr mode this screen runs at: the rule of its monitor (`hl.monitor`,
+    /// AFF-2) wins, then the rule of the screen, then the global setting; and
+    /// `-1` in a rule is Hyprland's “unset” — the setting alone says.
     fn vrr_mode(&self, numero: u32) -> i8 {
         let commun = self.configuration.reglages.affichage.vrr.min(3) as i8;
         let vu = self.screen_view(numero);
-        self.configuration
-            .regles
-            .vrr_of(&vu)
-            .filter(|&mode| mode >= 0)
+        self.regle_moniteur(numero)
+            .and_then(|regle| regle.vrr)
+            .or_else(|| {
+                self.configuration
+                    .regles
+                    .vrr_of(&vu)
+                    .filter(|&mode| mode >= 0)
+            })
             .unwrap_or(commun)
     }
 
@@ -533,9 +537,23 @@ impl Kinesis {
                     .is_some_and(|suivie| image_hdr(suivie) == Some(true)))
     }
 
+    /// The rule of the configuration for this output (AFF-2): `hl.monitor`
+    /// named it, or names none and this one reads the fallback. The rank is
+    /// the one of the outputs, the way the decisions walk them.
+    fn regle_moniteur(&self, rang: u32) -> Option<&crate::hl::RegleMoniteur> {
+        let nom = self.sortie_de_rang(rang).map(crate::sortie::Sortie::nom)?;
+        self.configuration.regle_moniteur(&nom)
+    }
+
     /// The color mode this screen runs at (AFF-6), Hyprland's monitor rule
-    /// `cm`: `auto` — the behavior without any rule — says nothing.
+    /// `cm`: the rule of its monitor first, then the rule of the screen;
+    /// `auto` — the behavior without any rule — says nothing.
     fn cm_mode(&self, numero: u32) -> Option<Cm> {
+        if let Some(mode) = self.regle_moniteur(numero).and_then(|regle| regle.couleur)
+            && mode != Cm::Auto
+        {
+            return Some(mode);
+        }
         let vu = self.screen_view(numero);
         self.configuration
             .regles
@@ -544,8 +562,12 @@ impl Kinesis {
     }
 
     /// True when the decision asks ten bits per channel of this screen
-    /// (AFF-6), Hyprland's `bitdepth = 10` monitor rule.
+    /// (AFF-6), Hyprland's `bitdepth = 10`: the rule of its monitor
+    /// (`hl.monitor`) first, then the rule of the screen.
     fn dix_bits_voulu(&self, numero: u32) -> bool {
+        if let Some(dix) = self.regle_moniteur(numero).and_then(|regle| regle.dix_bits) {
+            return dix;
+        }
         let vu = self.screen_view(numero);
         self.configuration.regles.dix_bits_of(&vu) == Some(true)
     }

@@ -368,6 +368,35 @@ impl Kinesis {
         }
         (x, 0).into()
     }
+
+    /// Puts the monitor rules of the configuration in place (AFF-2): the
+    /// one that names an output decides its scale and its rotation, and —
+    /// in a session — its variable refresh rate, its color mode and its bit
+    /// depth ride the decisions of the image. The rules of screens that are
+    /// not there wait: `hyprctl monitors` says what was asked of them.
+    pub fn apply_monitor_rules(&mut self) {
+        // What each output reads of its rule, decided before anything moves:
+        // the scale follows the place of every output, and a rotation swaps
+        // its buffer.
+        let demandes: Vec<(u32, Option<f64>, Option<u32>)> = self
+            .sorties
+            .iter()
+            .filter_map(|une| {
+                let regle = self.configuration.regle_moniteur(&une.nom())?;
+                let echelle = match regle.echelle {
+                    // `auto` leaves the choice to the screen.
+                    None | Some(None) => None,
+                    Some(Some(echelle)) => Some(echelle),
+                };
+                Some((une.rang, echelle, regle.transform))
+            })
+            .collect();
+        for (rang, echelle, transform) in demandes {
+            if let Err(erreur) = self.regler_ecran(rang, echelle, transform) {
+                warn!("règle d'écran non appliquée : {erreur:#}");
+            }
+        }
+    }
 }
 
 /// The `wl_output` number of a rotation or a mirror.

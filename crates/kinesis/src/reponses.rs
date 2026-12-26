@@ -353,7 +353,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
     "tearingBlockedBy": ["NOT_TORN","USER","SUPPORT","CANDIDATE"],
     "directScanoutTo": "0",
     "directScanoutBlockedBy": ["USER","CANDIDATE"],
-    "disabled": false,
+    "disabled": {},
     "currentFormat": "XRGB8888",
     "mirrorOf": {},
     "availableModes": {},
@@ -381,6 +381,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
             m.echelle,
             m.transform,
             m.focused,
+            m.desactive,
             json_string(&m.miroir),
             json_list(modes),
             m.nature,
@@ -395,7 +396,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
          solitary: 0\n\tsolitaryBlockedBy: null\n\tactivelyTearing: false\n\t\
          tearingBlockedBy: next frame is not torn,user settings,not supported by monitor,\
          missing candidate\n\tdirectScanoutTo: 0\n\t\
-         directScanoutBlockedBy: user settings,missing candidate\n\tdisabled: false\n\t\
+         directScanoutBlockedBy: user settings,missing candidate\n\tdisabled: {}\n\t\
          currentFormat: XRGB8888\n\tmirrorOf: {}\n\tavailableModes: {}\n\t\
          colorManagementPreset: srgb\n\tsdrBrightness: 1\n\tsdrSaturation: 1\n\t\
          sdrMinLuminance: 0.2\n\tsdrMaxLuminance: 80\n\thardwareCursorsInUse: false\n\t\
@@ -414,6 +415,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
         m.echelle,
         m.transform,
         oui(m.focused),
+        m.desactive,
         m.miroir,
         modes.collect::<String>(),
         m.nature,

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kinesis_core::tuiles::Regles;
+use kinesis_core::tuiles::{Rangement, Regles};
 use kinesis_core::{Case, Fenetre, Marges, Monde, Numero, Plan, Plein, Point, Rect, Sens};
 
 const PLAN: Plan = Plan {
@@ -355,4 +355,81 @@ fn un_groupe_se_ouvre_et_se_referme() {
     assert!(monde.screen(1).unwrap().contains(Fenetre(2)));
     monde.close(Fenetre(2));
     assert!(monde.screen(1).unwrap().is_empty());
+}
+
+/// DRI-1: the mode changes under the windows of the plan — to the free one,
+/// from it, and from one tiling to another. Nobody is lost, the free plan
+/// keeps the box of each window to the pixel, and the pinned one stays held
+/// to the view.
+#[test]
+fn a_mode_change_keeps_every_window_and_the_pinned_one() {
+    let mut monde = Monde::new(PLAN, Regles::default());
+    for fenetre in 1..=3 {
+        monde.open(Fenetre(fenetre), MILIEU, true);
+    }
+    monde.open_floating(Fenetre(9), (300.0, 200.0));
+    monde.toggle_pin();
+    assert!(monde.is_pinned(Fenetre(9)));
+
+    let poses = |monde: &Monde| -> BTreeMap<Fenetre, Rect> {
+        monde
+            .placements(Point::default())
+            .into_iter()
+            .map(|posee| (posee.pose.fenetre, posee.pose.boite))
+            .collect()
+    };
+    let modes = [
+        Rangement::Libre,
+        Rangement::Maitre,
+        Rangement::Defilant,
+        Rangement::Libre,
+        Rangement::Dwindle,
+    ];
+    for mode in modes {
+        let avant = poses(&monde);
+        let tout_le_monde = avant.keys().copied().collect::<BTreeSet<_>>();
+        monde.configure(
+            PLAN,
+            Marges::default(),
+            Regles {
+                rangement: mode,
+                ..Regles::default()
+            },
+        );
+        let apres = poses(&monde);
+        let reste = apres.keys().copied().collect::<BTreeSet<_>>();
+        assert_eq!(reste, tout_le_monde, "{mode:?} : une fenêtre a disparu");
+        if mode == Rangement::Libre {
+            for (fenetre, boite) in &avant {
+                assert_eq!(&apres[fenetre], boite, "{mode:?} : f{}", fenetre.0);
+            }
+        }
+        assert!(
+            monde.is_pinned(Fenetre(9)),
+            "{mode:?} : l'épinglée s'est perdue"
+        );
+        assert_eq!(
+            monde.active(),
+            Some(Fenetre(9)),
+            "{mode:?} : le clavier s'est perdu"
+        );
+    }
+    // The windows of the free plan close without retiling the others.
+    monde.configure(
+        PLAN,
+        Marges::default(),
+        Regles {
+            rangement: Rangement::Libre,
+            ..Regles::default()
+        },
+    );
+    let avant = poses(&monde);
+    monde.close(Fenetre(2));
+    for (fenetre, boite) in &avant {
+        if *fenetre == Fenetre(2) {
+            continue;
+        }
+        let apres = poses(&monde);
+        assert_eq!(&apres[fenetre], boite, "fermeture : f{}", fenetre.0);
+    }
 }

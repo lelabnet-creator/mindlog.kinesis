@@ -13,7 +13,7 @@ use tracing::{info, warn};
 use crate::etat::Kinesis;
 use crate::evenements::Siege;
 use crate::fenetres::{Place, Suivie, fullscreen_level};
-use crate::hl::{Action, Bascule, Cible, Lieu};
+use crate::hl::{Action, Bascule, Cible, Lieu, Moniteur};
 use crate::regles::{self, Motif, NOMMES};
 
 impl Kinesis {
@@ -271,6 +271,36 @@ impl Kinesis {
                             }
                         }
                     }
+                }
+            }
+            Action::EnvoyerMoniteur {
+                cible,
+                moniteur,
+                suivre,
+            } => {
+                let Some(fenetre) = self.target_window(cible)? else {
+                    return Ok(());
+                };
+                // The screen of the plan the monitor shows receives the
+                // window (AFF-2): a monitor absent says so, the way Hyprland
+                // refuses an unknown one.
+                let numero = self.screen_of_monitor(moniteur)?;
+                // Leaving a shown special hides it, the way Hyprland does
+                // when its target empties it.
+                let montree = self.monde.special_of(fenetre).is_some_and(|special| {
+                    self.monde.shown_special(self.monde.active_screen()) == Some(special)
+                });
+                self.monde.send_to(fenetre, numero);
+                if montree {
+                    let moniteur = self.sortie().name();
+                    self.dit_apres_fenetres("activespecial", &format!(",{moniteur}"));
+                    self.dit_apres_fenetres("activespecialv2", &format!(",,{moniteur}"));
+                }
+                if *suivre {
+                    self.monde.focus(fenetre);
+                    // The focus follows it: Hyprland says it again apart,
+                    // between the move and the screen change.
+                    self.refocus = Some(fenetre);
                 }
             }
             Action::Placer { x, y, relatif } => {
@@ -607,6 +637,40 @@ impl Kinesis {
         let numero = self.find_screen(lieu);
         let numero = numero.filter(|numero| self.monde.screen(*numero).is_some());
         numero.context("workspace not found")
+    }
+
+    /// The screen of the plan the designated monitor shows (AFF-2): by its
+    /// name, its number the way `hyprctl monitors` says it, `current`, a
+    /// side, or so many monitors further.
+    fn screen_of_monitor(&self, moniteur: &Moniteur) -> Result<u32> {
+        let absent = || "Invalid monitor / monitor doesn't exist";
+        Ok(match moniteur {
+            Moniteur::Actuel => self.monde.active_screen(),
+            Moniteur::Cote(sens) => self.monde.neighbor_screen(*sens).context(absent())?,
+            Moniteur::Relatif(ecart) => {
+                let ici = self.monde.active_screen();
+                let ici = self
+                    .sorties
+                    .iter()
+                    .position(|une| une.numero == ici)
+                    .unwrap_or(0);
+                let compte = self.sorties.len();
+                let rang = i64::from(*ecart) + i64::try_from(ici).unwrap_or(0);
+                let rang = rang.rem_euclid(i64::try_from(compte).unwrap_or(1));
+                self.sorties[usize::try_from(rang).unwrap_or(0)].numero
+            }
+            Moniteur::Numero(numero) => self
+                .sorties
+                .get(usize::try_from(*numero).unwrap_or(usize::MAX))
+                .map(|une| une.numero)
+                .context(absent())?,
+            Moniteur::Nomme(nom) => self
+                .sorties
+                .iter()
+                .find(|une| une.nom() == *nom)
+                .map(|une| une.numero)
+                .context(absent())?,
+        })
     }
 
     /// The name of a screen, if it has one other than its number.

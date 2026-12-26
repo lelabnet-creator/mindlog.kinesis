@@ -51,6 +51,10 @@ pub struct Configuration {
     /// What `hl.device` laid down, device by device; the others read the
     /// global settings.
     pub appareils: Vec<RegleAppareil>,
+    /// What `hl.monitor` laid down, output by output (AFF-2). The ones that
+    /// name an output of the session decide it; the others wait, and
+    /// `hyprctl monitors` says what was asked of them.
+    pub moniteurs: Vec<hl::RegleMoniteur>,
     /// The sub-modes, and the one we go to after a shortcut.
     pub sous_modes: HashMap<String, Option<String>>,
     /// The variables of the launched programs.
@@ -186,6 +190,16 @@ impl Configuration {
         let (fichier, ligne, nom) = (appel.fichier.display(), appel.ligne, &appel.nom);
         self.avis
             .push(format!("{fichier}:{ligne}: {nom} : {message}"));
+    }
+
+    /// The rule of this output (AFF-2): the one that names it, else the one
+    /// that names none — Hyprland's fallback, which any screen without a
+    /// rule of its own reads.
+    pub fn regle_moniteur(&self, nom: &str) -> Option<&hl::RegleMoniteur> {
+        self.moniteurs
+            .iter()
+            .find(|regle| regle.nom == nom)
+            .or_else(|| self.moniteurs.iter().find(|regle| regle.nom.is_empty()))
     }
 
     /// The keys of a `hl.bind`.
@@ -336,6 +350,17 @@ impl Configuration {
                 // The rule of this device replaces the one of before.
                 self.appareils.retain(|ancienne| ancienne.nom != regle.nom);
                 self.appareils.push(regle);
+            }
+            "hl.monitor" => {
+                let mut regle = hl::monitor_for(appel)?;
+                for champ in &regle.sans_effet {
+                    self.record_notice(appel, &format!("hl.monitor {champ} : sans effet"));
+                }
+                regle.sans_effet.clear();
+                // The rule of this output replaces the one of before, the way
+                // Hyprland keeps one rule per name (AFF-2).
+                self.moniteurs.retain(|ancienne| ancienne.nom != regle.nom);
+                self.moniteurs.push(regle);
             }
             "hl.workspace_rule" => {
                 let attentes = self.regles.add_screen(appel.numero, argument(0))?;
@@ -1032,6 +1057,8 @@ impl Kinesis {
         // The rules of the devices may have moved, or their settings: each
         // one reads with what its rule says now.
         self.apply_device_settings();
+        // The rules of the monitors too (AFF-2): each output reads its own.
+        self.apply_monitor_rules();
         if std::mem::take(&mut self.configuration.regles.changees) {
             for lieu in self.configuration.regles.persistent().collect::<Vec<_>>() {
                 let numero = self.screen_number(&lieu);

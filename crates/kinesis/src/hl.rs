@@ -7,7 +7,7 @@ use kinesis_config::{Appel, Valeur};
 use kinesis_core::{Plein, Sens};
 use serde_json::{Value as Json, json};
 
-use crate::regles::{self, Attentes, Effet};
+use crate::regles::{self, Attentes, Cm, Effet};
 
 /// Why a call is not applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,14 @@ pub enum Action {
     Envoyer {
         cible: Cible,
         lieu: Lieu,
+        suivre: bool,
+    },
+    /// Sends it to the screen the monitor named shows, Hyprland's `monitor`
+    /// field of `window.move` (AFF-2). The focus follows it, unless `follow`
+    /// says no.
+    EnvoyerMoniteur {
+        cible: Cible,
+        moniteur: Moniteur,
         suivre: bool,
     },
     /// Moves a floating one, by so much or up to there.
@@ -351,6 +359,7 @@ impl Action {
         let premier = appel.arguments.first().unwrap_or(&Valeur::Rien);
         Ok(match action {
             Self::Deplacer(_)
+            | Self::EnvoyerMoniteur { .. }
             | Self::Echanger(_)
             | Self::EchangerLaSuivante(_)
             | Self::EchangerAvec(_)
@@ -403,15 +412,18 @@ impl Action {
             "layout" => {
                 // `hl.dsp.layout { name = "scrolling" }`: the layout of the
                 // screen changes, keeping its windows, the way
-                // `hl.config({ general = { layout = nom } })` does.
+                // `hl.config({ general = { layout = nom } })` does. `libre`
+                // is ours alone (DRI-1): the free plan of driftwm, which
+                // Hyprland does not know.
                 if let Some(nom) = premier.field("name").and_then(|nom| nom.as_text()) {
                     match nom {
                         "dwindle" => Self::RangerEcran(crate::reglages::Rangement::Dwindle),
                         "master" => Self::RangerEcran(crate::reglages::Rangement::Master),
                         "scrolling" => Self::RangerEcran(crate::reglages::Rangement::Scrolling),
+                        "libre" => Self::RangerEcran(crate::reglages::Rangement::Libre),
                         autre => {
                             return fault(format!(
-                                "layout : dwindle, master ou scrolling est attendu ({autre})"
+                                "layout : dwindle, master, scrolling ou libre est attendu ({autre})"
                             ));
                         }
                     }
@@ -479,8 +491,15 @@ impl Action {
                 } else if let Some((x, y)) = coordonnees() {
                     let relatif = is_true(premier, "relative") == Some(true);
                     Self::Placer { x, y, relatif }
-                } else if premier.field("monitor").is_some() {
-                    return Err(Refus::PlusTard("AFF-2"));
+                } else if let Some(moniteur) = premier.field("monitor") {
+                    // The screen the monitor named shows receives the
+                    // window, the way Hyprland's `movetoworkspace` reads the
+                    // active workspace of its monitor (AFF-2).
+                    Self::EnvoyerMoniteur {
+                        cible: Cible::parse(premier)?,
+                        moniteur: Moniteur::parse(moniteur)?,
+                        suivre: is_true(premier, "follow") != Some(false),
+                    }
                 } else if let Some(sens) = premier.field("into_group").and_then(direction_value) {
                     Self::DansGroupe { sens, creer: false }
                 } else if let Some(sens) = premier
@@ -632,7 +651,6 @@ pub fn call_ticket(nom: &str) -> &'static str {
         nom,
         &[
             ("hl.get_layers", "PRO-1"),
-            ("hl.monitor", "AFF-2"),
             ("hl.gesture", "ENT-1"),
             ("hl.device", "ENT-1"),
             ("hl.is_key_down", "ENT-1"),
@@ -1065,7 +1083,7 @@ pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)
     let tel = || Json::try_from(valeur).map_err(|erreur| Refus::Faute(format!("{cle} : {erreur}")));
     let json = match (passage, valeur) {
         (Passage::Tel, _) if *reglage == "fenetres.rangement" => match valeur.as_text() {
-            Some("dwindle" | "master" | "scrolling") => tel()?,
+            Some("dwindle" | "master" | "scrolling" | "libre") => tel()?,
             _ => return Err(Refus::PlusTard("PAR-1")),
         },
         (Passage::Tel, _) => tel()?,
@@ -1212,6 +1230,234 @@ pub fn device_for(appel: &Appel) -> Lu<RegleAppareil> {
             .into_iter()
             .map(|(cle, _)| cle)
             .filter(|cle| !CHAMPS_FAITS.contains(&cle.as_str()))
+            .collect(),
+    })
+}
+
+/// A monitor of the session, the way the actions name it. The resolution —
+/// which screen of the plan it shows — happens when the action plays: a
+/// monitor absent now may be plugged then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moniteur {
+    /// The one we are on.
+    Actuel,
+    /// The neighbor on this side.
+    Cote(Sens),
+    /// So many monitors further, among the ones there are.
+    Relatif(i32),
+    /// The one that carries this number, the one `hyprctl monitors` says.
+    Numero(u32),
+    /// The one that carries this name.
+    Nomme(String),
+}
+
+impl Moniteur {
+    /// What a monitor field names, the way Hyprland reads it: `current`, a
+    /// side, so many further (`+1`), a number, or a name.
+    pub fn parse(valeur: &Valeur) -> Lu<Self> {
+        let texte = match valeur {
+            Valeur::Texte(texte) => texte.trim().to_owned(),
+            Valeur::Entier(entier) => entier.to_string(),
+            _ => return fault("monitor : un nom, un numéro ou un côté est attendu"),
+        };
+        if texte.is_empty() {
+            return fault("monitor : un nom, un numéro ou un côté est attendu");
+        }
+        let relatif = |texte: &str| {
+            texte
+                .strip_prefix(['+', '-'])
+                .and_then(|chiffres| chiffres.parse::<i32>().ok())
+                .map(|ecart| {
+                    if texte.starts_with('-') {
+                        -ecart
+                    } else {
+                        ecart
+                    }
+                })
+                .map(Self::Relatif)
+        };
+        Ok(match texte.as_str() {
+            "current" => Self::Actuel,
+            "left" | "l" => Self::Cote(Sens::Gauche),
+            "right" | "r" => Self::Cote(Sens::Droite),
+            "up" | "u" | "t" => Self::Cote(Sens::Haut),
+            "down" | "d" | "b" => Self::Cote(Sens::Bas),
+            _ if texte.starts_with(['+', '-']) => match relatif(&texte) {
+                Some(moniteur) => moniteur,
+                None => return fault(format!("monitor : « {texte} » n'est pas un écart")),
+            },
+            _ => match texte.parse() {
+                Ok(numero) => Self::Numero(numero),
+                _ => Self::Nomme(texte),
+            },
+        })
+    }
+}
+
+/// What one `hl.monitor` block asks, translated. The fields nothing reads
+/// yet are told like the ones of `hl.device`: the rule still stands, and
+/// `hyprctl monitors` says what was asked of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RegleMoniteur {
+    /// The output it names; empty, the rule of the screens without one of
+    /// their own.
+    pub nom: String,
+    /// The mode asked: a size with its refresh, or a named request.
+    pub mode: Option<ModeEcran>,
+    /// Where it stands, in pixels; none, placed automatically.
+    pub place: Option<(i32, i32)>,
+    /// Its scale; none inside, `auto`.
+    pub echelle: Option<Option<f64>>,
+    /// Its rotation or mirror, the `wl_output` number.
+    pub transform: Option<u32>,
+    /// The variable refresh rate: 0 off, 1 always, 2 or 3 on a fullscreen
+    /// window. None, the global setting says.
+    pub vrr: Option<i8>,
+    /// Ten bits per channel, Hyprland's `bitdepth = 10`.
+    pub dix_bits: Option<bool>,
+    /// The color mode, Hyprland's `cm`.
+    pub couleur: Option<Cm>,
+    /// True, the screen stays dark.
+    pub desactive: Option<bool>,
+    /// The output it mirrors, if one is named.
+    pub miroir: Option<String>,
+    /// The area kept free around the image: top, right, bottom, left.
+    pub reserve: Option<[i32; 4]>,
+    /// The fields Hyprland accepts here that nothing reads yet: told at the
+    /// reading (AFF-6).
+    pub sans_effet: Vec<String>,
+}
+
+/// The mode a monitor rule asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModeEcran {
+    /// `preferred`, `highres`, `highrr` or `maxwidth`: the screen decides.
+    Demande(&'static str),
+    /// So many pixels wide and high, at this refresh in hertz.
+    Fixe {
+        taille: (i32, i32),
+        cadence: Option<f64>,
+    },
+    /// A raw modeline, kept as written.
+    Ligne(String),
+}
+
+impl ModeEcran {
+    fn parse(texte: &str) -> Lu<Self> {
+        Ok(match texte {
+            "" | "preferred" => Self::Demande("preferred"),
+            "highres" => Self::Demande("highres"),
+            "highrr" => Self::Demande("highrr"),
+            "maxwidth" => Self::Demande("maxwidth"),
+            ligne if ligne.starts_with("modeline ") => Self::Ligne(ligne.to_owned()),
+            texte => {
+                let (taille, cadence) = texte.split_once('@').unwrap_or((texte, ""));
+                let taille = taille
+                    .split_once('x')
+                    .and_then(|(l, h)| Some((l.trim().parse().ok()?, h.trim().parse().ok()?)));
+                let Some((l, h)) = taille else {
+                    return fault(format!("mode : « {texte} » n'est pas compris"));
+                };
+                Self::Fixe {
+                    taille: (l, h),
+                    cadence: cadence.trim().parse().ok().filter(|n| *n > 0.0),
+                }
+            }
+        })
+    }
+
+    /// The size and the refresh the mode asks, when it says them itself.
+    pub fn fixe(&self) -> Option<((i32, i32), Option<f64>)> {
+        match self {
+            Self::Fixe { taille, cadence } => Some((*taille, *cadence)),
+            _ => None,
+        }
+    }
+}
+
+/// The fields of `hl.monitor` Kinesis reads. The others of the same block
+/// are told as without effect.
+const CHAMPS_MONITEUR_LUS: &[&str] = &[
+    "output",
+    "mode",
+    "position",
+    "scale",
+    "transform",
+    "vrr",
+    "bitdepth",
+    "cm",
+    "disabled",
+    "mirror",
+    "reserved",
+    "reserved_area",
+];
+
+/// `hl.monitor({ output = "DP-5", ... })`: the rule of one screen. The
+/// shapes were checked already, the way `kinesis check` does it; the rule
+/// of an output replaces the one of before.
+pub fn monitor_for(appel: &Appel) -> Lu<RegleMoniteur> {
+    let table = appel.arguments.first().unwrap_or(&Valeur::Rien);
+    let texte = |champ: &str| {
+        table
+            .field(champ)
+            .and_then(Valeur::as_text)
+            .map(str::to_owned)
+    };
+    let place = match texte("position") {
+        None => None,
+        Some(place) if place.is_empty() || place.starts_with("auto") => None,
+        Some(place) => match place.split_once('x') {
+            Some((x, y)) => match (x.trim().parse(), y.trim().parse()) {
+                (Ok(x), Ok(y)) => Some((x, y)),
+                _ => return fault(format!("position : « {place} » n'est pas comprise")),
+            },
+            None => return fault(format!("position : « {place} » n'est pas comprise")),
+        },
+    };
+    let transform = number(table.field("transform")).map(|valeur| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let entier = valeur as u32;
+        entier
+    });
+    let reserve = table
+        .field("reserved")
+        .or_else(|| table.field("reserved_area"))
+        .map(|marges| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let cotes = ["top", "right", "bottom", "left"].map(|cote| {
+                number(marges.field(cote)).unwrap_or_else(|| number(Some(marges)).unwrap_or(0.0))
+                    as i32
+            });
+            cotes
+        });
+    Ok(RegleMoniteur {
+        nom: texte("output").unwrap_or_default(),
+        mode: texte("mode")
+            .map(|mode| ModeEcran::parse(&mode))
+            .transpose()?,
+        place,
+        echelle: table.field("scale").map(|echelle| match echelle.as_text() {
+            Some("auto" | "") => None,
+            _ => number(Some(echelle)),
+        }),
+        transform,
+        vrr: number(table.field("vrr")).and_then(|vrr| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let vrr = vrr as i8;
+            (vrr >= 0).then_some(vrr)
+        }),
+        dix_bits: number(table.field("bitdepth")).map(|bits| bits == 10.0),
+        couleur: table
+            .field("cm")
+            .and_then(Valeur::as_text)
+            .and_then(Cm::from_name),
+        desactive: is_true(table, "disabled"),
+        miroir: texte("mirror").filter(|nom| !nom.is_empty()),
+        reserve,
+        sans_effet: kinesis_config::flat_keys(table)
+            .into_iter()
+            .map(|(cle, _)| cle)
+            .filter(|cle| !CHAMPS_MONITEUR_LUS.contains(&cle.as_str()))
             .collect(),
     })
 }
@@ -1474,6 +1720,104 @@ mod tests {
             let connue = kinesis_config::settings().any(|(cle, _)| cle.starts_with(prefixe));
             assert!(connue, "{prefixe}");
         }
+    }
+
+    /// An `hl.monitor` call: the fields of the real configuration read,
+    /// the named requests understood, and what nothing reads yet told.
+    #[test]
+    fn les_regles_de_moniteur_se_lisent() {
+        let appel = |table: Valeur| Appel {
+            numero: 1,
+            nom: "hl.monitor".into(),
+            sur: None,
+            arguments: vec![table],
+            fichier: "test.lua".into(),
+            ligne: 1,
+        };
+        let regle = monitor_for(&appel(Valeur::from_fields([
+            ("output", "DP-5".into()),
+            ("mode", "2560x1440@59.95".into()),
+            ("position", "2560x-560".into()),
+            ("scale", 1.6.into()),
+            ("transform", 1.into()),
+            ("vrr", 2.into()),
+        ])))
+        .unwrap();
+        assert_eq!(regle.nom, "DP-5");
+        assert_eq!(
+            regle.mode,
+            Some(ModeEcran::Fixe {
+                taille: (2560, 1440),
+                cadence: Some(59.95),
+            })
+        );
+        assert_eq!(regle.place, Some((2560, -560)));
+        assert_eq!(regle.echelle, Some(Some(1.6)));
+        assert_eq!(regle.transform, Some(1));
+        assert_eq!(regle.vrr, Some(2));
+        assert!(regle.sans_effet.is_empty(), "{:?}", regle.sans_effet);
+
+        // The named requests, and the fields nothing reads yet: told, the
+        // way the fields of `hl.device` are.
+        let regle = monitor_for(&appel(Valeur::from_fields([
+            ("output", "".into()),
+            ("mode", "preferred".into()),
+            ("position", "auto".into()),
+            ("scale", "auto".into()),
+            ("bitdepth", 10.into()),
+            ("cm", "hdr".into()),
+            ("disabled", true.into()),
+            ("mirror", "DP-4".into()),
+            ("sdrbrightness", 1.2.into()),
+        ])))
+        .unwrap();
+        assert_eq!(regle.nom, "");
+        assert_eq!(regle.mode, Some(ModeEcran::Demande("preferred")));
+        assert_eq!(regle.place, None);
+        assert_eq!(regle.echelle, Some(None));
+        assert_eq!(regle.dix_bits, Some(true));
+        assert_eq!(regle.couleur, Some(Cm::Hdr));
+        assert_eq!(regle.desactive, Some(true));
+        assert_eq!(regle.miroir.as_deref(), Some("DP-4"));
+        assert_eq!(regle.sans_effet, ["sdrbrightness"]);
+
+        // A mode or a place that is not one: said.
+        assert!(
+            monitor_for(&appel(Valeur::from_fields([
+                ("output", "DP-5".into()),
+                ("mode", "1920".into()),
+            ])))
+            .is_err()
+        );
+        assert!(
+            monitor_for(&appel(Valeur::from_fields([
+                ("output", "DP-5".into()),
+                ("position", "gauche".into()),
+            ])))
+            .is_err()
+        );
+    }
+
+    /// A monitor designated by an action: `current`, a side, so many
+    /// further, a number or a name, the way Hyprland reads them.
+    #[test]
+    fn les_moniteurs_designes() {
+        for (ecrit, lu) in [
+            ("current", Moniteur::Actuel),
+            ("left", Moniteur::Cote(Sens::Gauche)),
+            ("l", Moniteur::Cote(Sens::Gauche)),
+            ("up", Moniteur::Cote(Sens::Haut)),
+            ("+1", Moniteur::Relatif(1)),
+            ("-2", Moniteur::Relatif(-2)),
+            ("0", Moniteur::Numero(0)),
+            ("3", Moniteur::Numero(3)),
+            ("HDMI-A-2", Moniteur::Nomme("HDMI-A-2".into())),
+        ] {
+            assert_eq!(Moniteur::parse(&ecrit.into()), Ok(lu), "{ecrit}");
+        }
+        assert!(Moniteur::parse(&"".into()).is_err());
+        assert!(Moniteur::parse(&Valeur::Rien).is_err());
+        assert!(Moniteur::parse(&"+un".into()).is_err());
     }
 
     /// An `hl.device` call: its name normalized the way Hyprland writes the

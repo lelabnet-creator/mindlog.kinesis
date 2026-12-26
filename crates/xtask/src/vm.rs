@@ -47,6 +47,8 @@ pub struct Materiel {
 pub struct Machine {
     qemu: Child,
     dossier: PathBuf,
+    /// The instant QEMU was spawned: the start of every boot measure.
+    depart: Instant,
 }
 
 impl Machine {
@@ -62,6 +64,16 @@ impl Machine {
 
     /// Starts the machine and runs Kinesis with these arguments.
     pub fn start(racine: &Path, arguments: &[&str], materiel: Materiel) -> Result<Self> {
+        let mut machine = Self::launch(racine, arguments, materiel)?;
+        machine.wait_until_ready()?;
+        Ok(machine)
+    }
+
+    /// Launches the machine and its session, without waiting for Kinesis to
+    /// answer: the caller times the boot itself, or drives a session that
+    /// is not Kinesis's (the measures name Hyprland there). The spawn
+    /// instant, the start of every boot measure, is [`Machine::spawn_instant`].
+    pub fn launch(racine: &Path, arguments: &[&str], materiel: Materiel) -> Result<Self> {
         let statut = Command::new(env!("CARGO"))
             .args(["build", "--quiet", "-p", "kinesis", "-p", "kinesis-amorce"])
             .current_dir(racine)
@@ -154,13 +166,21 @@ impl Machine {
             .arg(format!("unix:{},server=on,wait=off", socket("qmp")))
             .arg("-serial")
             .arg(format!("file:{}", socket("journal")));
+        let depart = Instant::now();
         let qemu = qemu
             .stdin(Stdio::null())
             .spawn()
             .context("lancement de QEMU")?;
-        let mut machine = Self { qemu, dossier };
-        machine.wait_until_ready()?;
-        Ok(machine)
+        Ok(Self {
+            qemu,
+            dossier,
+            depart,
+        })
+    }
+
+    /// The instant QEMU was spawned: the start of every boot measure.
+    pub fn spawn_instant(&self) -> Instant {
+        self.depart
     }
 
     /// Waits for the machine's control socket, then checks Kinesis answers.
@@ -210,9 +230,20 @@ impl Machine {
 
     /// Takes a picture of the machine's screen, as its card displays it.
     pub fn screenshot(&self, fichier: &Path) -> Result<()> {
+        self.screenshot_format(fichier, "png")
+    }
+
+    /// Takes a picture of the machine's screen in raw PPM pixels: written
+    /// faster than a PNG, for the tight polls of the measures.
+    pub fn screenshot_ppm(&self, fichier: &Path) -> Result<()> {
+        self.screenshot_format(fichier, "ppm")
+    }
+
+    /// Takes a picture of the machine's screen, in the format QEMU writes.
+    fn screenshot_format(&self, fichier: &Path, format: &str) -> Result<()> {
         self.qmp_command(
             "screendump",
-            &json!({ "filename": fichier, "format": "png" }),
+            &json!({ "filename": fichier, "format": format }),
         )
     }
 

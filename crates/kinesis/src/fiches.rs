@@ -9,7 +9,7 @@ use smithay::reexports::wayland_server::Resource;
 
 use crate::etat::Kinesis;
 use crate::fenetres::{Suivie, fullscreen_level};
-use crate::hl::{Cible, Lieu};
+use crate::hl::{Cible, Lieu, ModeEcran, RegleMoniteur};
 use crate::regles::{Motif, NOMMES};
 use crate::sortie::Sortie;
 use kinesis_core::Venue;
@@ -96,6 +96,8 @@ pub struct FicheMoniteur {
     /// The output mirrored, if it shows the same screen as another one.
     pub miroir: String,
     pub focused: bool,
+    /// True when its rule keeps it dark (AFF-2).
+    pub desactive: bool,
     pub modes: Vec<String>,
     pub nature: &'static str,
 }
@@ -202,6 +204,7 @@ impl Kinesis {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
                 Rangement::Defilant => "scrolling",
+                Rangement::Libre => "libre",
             },
         }
     }
@@ -229,6 +232,7 @@ impl Kinesis {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
                 Rangement::Defilant => "scrolling",
+                Rangement::Libre => "libre",
             },
         })
     }
@@ -248,9 +252,12 @@ impl Kinesis {
     }
 
     /// Every monitor: an output, with the screen it shows as its own
-    /// workspace.
+    /// workspace. After them, the monitors the configuration asks for and
+    /// no output carries (AFF-2): the request is stored, and the state says
+    /// it — the way Hyprland keeps a monitor its rule disabled in the list.
     pub fn describe_monitors(&self) -> Vec<FicheMoniteur> {
-        self.sorties
+        let mut fiches: Vec<FicheMoniteur> = self
+            .sorties
             .iter()
             .enumerate()
             .map(|(id, une)| {
@@ -291,6 +298,7 @@ impl Kinesis {
                     actif: self.describe_screen(une.numero),
                     miroir,
                     focused: id == 0,
+                    desactive: false,
                     modes: une
                         .poignee
                         .modes()
@@ -307,7 +315,67 @@ impl Kinesis {
                     nature: self.surface.backend_name(),
                 }
             })
-            .collect()
+            .collect();
+        for regle in &self.configuration.moniteurs {
+            let porte =
+                regle.nom.is_empty() || self.sorties.iter().any(|une| une.nom() == regle.nom);
+            if !porte {
+                fiches.push(self.fiche_moniteur_de_regle(regle, fiches.len()));
+            }
+        }
+        fiches
+    }
+
+    /// The fiche of a monitor the configuration asks for and no output
+    /// carries (AFF-2): what its rule says, and nothing where only a screen
+    /// could answer.
+    fn fiche_moniteur_de_regle(&self, regle: &RegleMoniteur, id: usize) -> FicheMoniteur {
+        let ((taille, cadence), modes) = match regle.mode.as_ref().and_then(ModeEcran::fixe) {
+            Some(((l, h), cadence)) => (
+                ((l, h), cadence),
+                vec![format!("{}x{}@{:.2}Hz", l, h, cadence.unwrap_or(60.0))],
+            ),
+            None => (((0, 0), None), Vec::new()),
+        };
+        let rangement = match self.monde.rules().rangement {
+            Rangement::Dwindle => "dwindle",
+            Rangement::Maitre => "master",
+            Rangement::Defilant => "scrolling",
+            Rangement::Libre => "libre",
+        };
+        FicheMoniteur {
+            id,
+            nom: regle.nom.clone(),
+            special: None,
+            description: "configuré par la configuration, écran absent".into(),
+            fabricant: "Kinesis".into(),
+            modele: "configuré".into(),
+            serie: String::new(),
+            taille,
+            physique: (0, 0),
+            cadence: cadence.unwrap_or(0.0),
+            place: regle.place.unwrap_or((0, 0)),
+            echelle: regle.echelle.flatten().unwrap_or(1.0),
+            transform: regle.transform.unwrap_or(0),
+            // Its screen: it does not exist yet, and nothing answers for it.
+            actif: FicheEcran {
+                numero: None,
+                nom: String::new(),
+                special: false,
+                moniteur: regle.nom.clone(),
+                actif: false,
+                fenetres: 0,
+                plein: 0,
+                derniere: None,
+                permanent: false,
+                rangement,
+            },
+            miroir: regle.miroir.clone().unwrap_or_else(|| "none".into()),
+            focused: false,
+            desactive: regle.desactive.unwrap_or(false),
+            modes,
+            nature: self.surface.backend_name(),
+        }
     }
 
     /// The mice then the keyboards. In a window, there are only those the

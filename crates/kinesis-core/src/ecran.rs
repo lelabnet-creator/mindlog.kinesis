@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::tuiles::{Coin, RaisonFocus, Refus, Regles, Tuiles, Zone};
+use crate::tuiles::{Coin, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
 use crate::voisinage::{Candidate, neighbor};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
@@ -112,9 +112,54 @@ impl Ecran {
     }
 
     /// Redoes the layout, after a change of screen, bars or settings.
+    ///
+    /// The free plan (DRI-1) is a mode of its own, and the passage to or
+    /// from it loses nothing: going to it, every tiled window keeps the box
+    /// it shows this very instant and becomes a floating one; coming back,
+    /// every floating window tiles again in the new layout. Whatever lies
+    /// between two tiled layouts retiles the old way.
     pub fn relayout(&mut self, ecran: Rect, reserve: Marges, regles: &Regles) {
         self.zone = Zone::new(ecran, reserve, regles);
-        self.tuiles.rearrange(&self.zone, regles);
+        let ancien = self.tuiles.layout_kind();
+        match regles.rangement {
+            Rangement::Libre if ancien != Rangement::Libre => self.float_everything(regles),
+            Rangement::Libre => {}
+            _ if ancien == Rangement::Libre => self.tile_everything(regles),
+            _ => self.tuiles.rearrange(&self.zone, regles),
+        }
+    }
+
+    /// Gives every tiled window to the free plan: it keeps the box it shows
+    /// now, gaps and border taken off, and floats — nothing moves on the
+    /// plan, since a floating box holds the very pixels it showed as a tile.
+    /// The tabbed groups survive whole: the visible member carries the box,
+    /// the others stay behind it.
+    fn float_everything(&mut self, regles: &Regles) {
+        let anciens = self.tuiles.tiles();
+        let mut boites = Vec::with_capacity(anciens.len());
+        for (fenetre, tuile) in anciens {
+            let boite = self.tuiles.content(regles, fenetre, &tuile, &self.zone);
+            boites.push((fenetre, boite));
+        }
+        self.tuiles = Tuiles::new(Rangement::Libre);
+        for (fenetre, boite) in boites {
+            if !self.is_floating(fenetre) {
+                self.flottantes.push((fenetre, boite));
+            }
+        }
+    }
+
+    /// Takes every floating window back into the new layout, at the place it
+    /// floats at as much as the layout allows. The head of a group alone
+    /// carries a tile: its members come back behind it, where they were.
+    fn tile_everything(&mut self, regles: &Regles) {
+        let flottees = std::mem::take(&mut self.flottantes);
+        self.tuiles = Tuiles::new(regles.rangement);
+        for (fenetre, boite) in flottees {
+            let milieu = boite.center();
+            self.tuiles
+                .receive(fenetre, None, milieu, Some(milieu), &self.zone, regles);
+        }
     }
 
     #[must_use]
@@ -319,6 +364,15 @@ impl Ecran {
         if self.contains(fenetre) {
             return;
         }
+        if regles.rangement == Rangement::Libre {
+            // The free plan floats the newcomer where it lands, at half the
+            // screen: the compositor usually opens it floating itself, with
+            // the size its client asked for.
+            let taille = (self.zone.utile.l / 2.0, self.zone.utile.h / 2.0);
+            self.pose_flottante(fenetre, souris, taille, regles);
+            self.recentes.push(fenetre);
+            return;
+        }
         if entre
             && let Some((tete, groupe)) = self.active().and_then(|active| self.group_of(active))
             && !self.is_floating(fenetre)
@@ -393,13 +447,25 @@ impl Ecran {
         if self.contains(fenetre) {
             return;
         }
+        self.pose_flottante(fenetre, milieu, (l, h), regles);
+        self.recentes.push(fenetre);
+    }
+
+    /// Lays a floating window here, brought back inside the screen: without
+    /// the knowledge of `open_around`, for a window the screen already knows.
+    fn pose_flottante(
+        &mut self,
+        fenetre: Fenetre,
+        milieu: Point,
+        (l, h): (f64, f64),
+        regles: &Regles,
+    ) {
         let boite =
             Rect::around(milieu, l, h).clamped_to(&self.zone.libre.inset(regles.bordure.into()));
         self.flottantes.push((fenetre, boite));
         if self.pleine.is_some() {
             self.dessus.push(fenetre);
         }
-        self.recentes.push(fenetre);
     }
 
     /// Closes a window. If it was active, another becomes so. A member of a
@@ -476,7 +542,8 @@ impl Ecran {
     }
 
     /// Receives a window coming from elsewhere, into its box if it floated,
-    /// closest to `vers` otherwise. It becomes the active one.
+    /// closest to `vers` otherwise. It becomes the active one. On the free
+    /// plan, one that has no box of its own floats where it arrives.
     pub(crate) fn receive(
         &mut self,
         fenetre: Fenetre,
@@ -488,6 +555,10 @@ impl Ecran {
         self.recentes.push(fenetre);
         match boite {
             Some(boite) => self.flottantes.push((fenetre, boite)),
+            None if regles.rangement == Rangement::Libre => {
+                let taille = (self.zone.utile.l / 2.0, self.zone.utile.h / 2.0);
+                self.pose_flottante(fenetre, vers, taille, regles);
+            }
             None => {
                 self.tuiles
                     .receive(fenetre, None, vers, Some(vers), &self.zone, regles);
@@ -793,6 +864,23 @@ impl Ecran {
         }
         self.recentes.retain(|f| *f != fenetre);
         self.recentes.push(fenetre);
+        if regles.rangement == Rangement::Libre {
+            // The free plan has no tile to stand beside: the one that leaves
+            // floats at the place of the group, with the size it showed.
+            let boite = self.floating_box(tete).unwrap_or_default();
+            let taille = if boite.l > 0.0 && boite.h > 0.0 {
+                (boite.l, boite.h)
+            } else {
+                (self.zone.utile.l / 2.0, self.zone.utile.h / 2.0)
+            };
+            let milieu = if boite.l > 0.0 {
+                boite.center()
+            } else {
+                self.zone.utile.center()
+            };
+            self.pose_flottante(fenetre, milieu, taille, regles);
+            return true;
+        }
         self.tuiles
             .receive(fenetre, None, focal, Some(focal), &self.zone, regles);
         true
@@ -1016,8 +1104,12 @@ impl Ecran {
     }
 
     /// Makes the active one float, or tiles it. `voulue` is the size it asks
-    /// for, if it has never floated.
+    /// for, if it has never floated. On the free plan every window floats
+    /// already: nothing to trade.
     pub fn toggle_float(&mut self, voulue: (f64, f64), souris: Point, regles: &Regles) {
+        if regles.rangement == Rangement::Libre {
+            return;
+        }
         let Some(active) = self.active() else {
             return;
         };
@@ -1140,13 +1232,37 @@ impl Ecran {
                 }
             }
         }
-        poses.extend(self.flottantes.iter().map(|(fenetre, boite)| Pose {
-            fenetre: *fenetre,
-            boite: boite.pixel_snapped(),
-            etat: Etat::Flottante,
-            cachee: self.pleine.is_some() && !self.dessus.contains(fenetre),
-            masquee: false,
-        }));
+        for (fenetre, boite) in &self.flottantes {
+            let boite = boite.pixel_snapped();
+            let cachee = self.pleine.is_some() && !self.dessus.contains(fenetre);
+            // A group that floats (the free plan keeps it whole): one box,
+            // the visible member on top, the others behind it, out of the
+            // render and of the keyboard.
+            let membres = self.group_of_members(*fenetre);
+            if membres.is_empty() {
+                poses.push(Pose {
+                    fenetre: *fenetre,
+                    boite,
+                    etat: Etat::Flottante,
+                    cachee,
+                    masquee: false,
+                });
+            } else {
+                let (_, groupe) = self
+                    .group_of(*fenetre)
+                    .unwrap_or_else(|| unreachable!("grouped without a group"));
+                let courant = groupe.courant();
+                for membre in membres {
+                    poses.push(Pose {
+                        fenetre: *membre,
+                        boite,
+                        etat: Etat::Flottante,
+                        cachee: cachee || *membre != courant,
+                        masquee: false,
+                    });
+                }
+            }
+        }
         if let Some((pleine, plein)) = self.pleine
             && let Some(rang) = poses.iter().position(|pose| pose.fenetre == pleine)
         {

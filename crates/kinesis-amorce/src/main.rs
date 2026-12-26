@@ -109,16 +109,32 @@ fn demarrer() -> Result<()> {
             eprintln!("amorce : relais du pilotage : {erreur:#}");
         }
     });
-    let statut = Command::new("/kinesis/kinesis")
-        .args(arguments()?)
+    let (programme, arguments) = session()?;
+    let statut = Command::new(&programme)
+        .args(&arguments)
         .current_dir("/root")
         .env_clear()
         .envs([("HOME", "/root"), ("XDG_RUNTIME_DIR", SESSION)])
         .envs(ENVIRONNEMENT)
         .status()
-        .context("lancement de Kinesis")?;
-    println!("amorce : Kinesis s'est arrêté ({statut})");
+        .with_context(|| format!("lancement de {programme}"))?;
+    println!("amorce : {programme} s'est arrêté ({statut})");
     Ok(())
+}
+
+/// The program the machine runs as its session: Kinesis when the arguments
+/// file starts with one of its own options, otherwise the program named
+/// first, with the rest for arguments. The measures (P5) name Hyprland
+/// there; every other boot keeps Kinesis.
+fn session() -> Result<(String, Vec<String>)> {
+    let arguments = arguments()?;
+    match arguments.first() {
+        Some(premier) if premier.starts_with("--") => {
+            Ok(("/kinesis/kinesis".to_owned(), arguments))
+        }
+        Some(premier) => Ok((premier.clone(), arguments[1..].to_vec())),
+        None => Ok(("/kinesis/kinesis".to_owned(), Vec::new())),
+    }
 }
 
 /// Ce que Kinesis et ses programmes trouvent toujours.
@@ -161,6 +177,12 @@ fn systemd() -> Result<()> {
         "/etc/pam.d/kinesis",
         "auth required pam_permit.so\naccount required pam_permit.so\nsession required pam_systemd.so\n",
     )?;
+    let (programme, arguments_de_session) = session()?;
+    let service = nom_de_service(&programme);
+    fs::write(
+        Path::new("/etc/pam.d").join(&service),
+        "auth required pam_permit.so\naccount required pam_permit.so\nsession required pam_systemd.so\n",
+    )?;
     symlink(
         "/usr/lib/systemd/system/dbus-broker.service",
         unites.join("dbus.service"),
@@ -175,7 +197,7 @@ fn systemd() -> Result<()> {
         unites.join("polkit.service"),
     )?;
 
-    let arguments: String = arguments()?
+    let arguments: String = arguments_de_session
         .iter()
         .map(|argument| format!(" \"{argument}\""))
         .collect();
@@ -188,7 +210,7 @@ fn systemd() -> Result<()> {
     // busy — and a window sized for a fast one would never gather the
     // three failures that stop the loop.
     fs::write(
-        unites.join("kinesis.service"),
+        unites.join(format!("{service}.service")),
         format!(
             "[Unit]\n\
              After=systemd-logind.service dbus.socket systemd-udev-settle.service polkit.service\n\
@@ -206,7 +228,7 @@ fn systemd() -> Result<()> {
              {environnement}\
              Restart=on-failure\n\
              RestartSec=250ms\n\
-             ExecStart=/kinesis/kinesis{arguments}\n"
+             ExecStart={programme}{arguments}\n"
         ),
     )?;
     fs::write(
@@ -242,7 +264,7 @@ fn systemd() -> Result<()> {
         "[Login]\nHandlePowerKey=ignore\n",
     )?;
     let erreur = Command::new("/usr/lib/systemd/systemd")
-        .arg("--unit=kinesis.service")
+        .arg(format!("--unit={service}.service"))
         .arg("--show-status=false")
         .env_clear()
         .env("PATH", "/usr/bin")
@@ -254,6 +276,16 @@ fn systemd() -> Result<()> {
 fn arguments() -> Result<Vec<String>> {
     let texte = fs::read_to_string("/echange/arguments").context("arguments de Kinesis")?;
     Ok(texte.lines().map(str::to_owned).collect())
+}
+
+/// The name of the systemd unit that runs this session program: `kinesis`
+/// keeps its own, every other program gets the one of its file.
+fn nom_de_service(programme: &str) -> String {
+    Path::new(programme)
+        .file_name()
+        .and_then(|nom| nom.to_str())
+        .map(|nom| nom.to_lowercase())
+        .unwrap_or_else(|| "kinesis".to_owned())
 }
 
 fn monter(

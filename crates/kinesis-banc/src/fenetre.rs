@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -130,11 +131,16 @@ fn demi(valeur: f32) -> u16 {
 
 /// What the client and its drawing share with the thread that waits for
 /// its events: whether to commit the same image again at every frame the
-/// compositor lets go, and the last image, to commit it without redrawing.
+/// compositor lets go, the last image, to commit it without redrawing, and
+/// the instants of the frames seen so far — the pacing a client sees, the
+/// material of the frame-time measures (P5).
 #[derive(Default)]
 struct Partage {
     vivante: bool,
     tampon: Option<(wl_buffer::WlBuffer, i32, i32)>,
+    /// The instant of each frame the compositor let go since the window
+    /// opened, in the order of the callbacks.
+    images: Vec<Instant>,
 }
 
 /// Who decides the size of the window.
@@ -323,6 +329,25 @@ impl Fenetre {
         let _ = self.connexion.flush();
     }
 
+    /// Waits this long with the window alive, and returns the instants of
+    /// the frames the compositor let go during that time: the frame pacing
+    /// a client sees, the material of the frame-time measures (P5).
+    pub fn images_vues(&self, duree: Duration) -> Vec<Instant> {
+        let depart = Instant::now();
+        let fin = depart + duree;
+        while Instant::now() < fin {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.partage
+            .lock()
+            .unwrap()
+            .images
+            .iter()
+            .filter(|instant| **instant >= depart && **instant <= fin)
+            .copied()
+            .collect()
+    }
+
     /// Commits the last image again, without drawing it again.
     fn redessine(&self) {
         let partage = self.partage.lock().unwrap();
@@ -477,6 +502,7 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
             return;
         }
         // The callback comes back at every frame the compositor renders.
+        client.partage.lock().unwrap().images.push(Instant::now());
         client.surface.frame(poignee, ());
         if client.partage.lock().unwrap().vivante {
             // The same image again: the pixels do not change, the commit
