@@ -33,6 +33,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - Dans `LeLab-infra`, seul `backlogs/mlg-kinesis.json` change, sans commit : une autre session y travaille.
 - Rien de déclaré fait sans l'avoir vu marcher. Un écart au critère s'écrit tel quel.
 - Dans le code, les commentaires (y compris les doc comments) et les noms de fonctions sont en anglais ; le reste des identifiants, les docs et les commits restent en français.
+- **Fermer un bac ne se fait jamais en `pkill -x` global :** hyprdesk, hypridle et kitty existent aussi dans la vraie session de l'utilisateur — un `pkill -x hyprdesk` a tué le daemon réel (QUA-4 violée, réparée par `systemctl --user start hyprdesk.service`, l'unité porte `--replace`). Fermer le bac : tuer les processus enfants connus du bac lui-même (le compositeur qu'il a lancé et ses clients), par leurs PIDs.
 
 ## Ce qui attend l'utilisateur
 
