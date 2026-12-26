@@ -748,22 +748,43 @@ impl Kinesis {
     /// drag of the window, which the moves of the mouse carry. The press
     /// never reaches the client. True when the band took it.
     fn geste_barre(&mut self, numero: kinesis_core::Fenetre, bouton: u32) -> bool {
-        let Some(place) = self
-            .fenetres
-            .iter()
-            .find(|f| f.numero == numero)
-            .and_then(|f| f.place)
-        else {
-            return false;
+        let (place, onglets) = {
+            let Some(suivie) = self.fenetres.iter().find(|f| f.numero == numero) else {
+                return false;
+            };
+            let Some(place) = suivie.place else {
+                return false;
+            };
+            (place, suivie.onglets.clone())
         };
         let echelle = self.scale();
+        let point =
+            (self.mouse_or_center() + self.view()).to_physical_precise_round(Scale::from(echelle));
+        // The strip of tabs of a group (REN-2 bis): a press on the cell of a
+        // member shows it, the way the bar of Hyprland switches to the tab
+        // it took (onMouseButton) — the keyboard goes with it, the cycle
+        // commands do the same (FEN-3). The visible one does not move. The
+        // press stays ours: no click of it reaches a client.
+        if !onglets.membres.is_empty()
+            && let Some(bande) = crate::decor::bande_onglets_de(&place, &onglets, echelle)
+            && bande.place.contains(point)
+        {
+            if let Some(rang) = crate::decor::onglet_sous(&bande, point)
+                && let Some(membre) = onglets.membres.get(rang)
+                && *membre != numero
+            {
+                // The rank of the tab, counted from one, the way
+                // `set_group_active` asks it.
+                self.monde.set_group_active(numero, rang + 1);
+                self.arrange();
+            }
+            return true;
+        }
         let Some(bande) =
             crate::decor::bande_de(&place, &self.configuration.reglages.decor.barre, echelle)
         else {
             return false;
         };
-        let point =
-            (self.mouse_or_center() + self.view()).to_physical_precise_round(Scale::from(echelle));
         if !bande.place.contains(point) {
             return false;
         }

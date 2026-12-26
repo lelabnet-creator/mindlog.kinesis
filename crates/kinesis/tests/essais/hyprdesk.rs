@@ -235,7 +235,9 @@ fn its_test_suite_passes() {
     let sortie = Command::new("cargo")
         .args(["test", "--test", "init_confine"])
         .current_dir(&voisin)
-        .env("TMPDIR", "/run/media/jacques/EXTERN16T/tmp/kinesis")
+        // The temp space is the one of the runner: a drive may be mounted or
+        // not, the inherited TMPDIR is always right.
+        .env("TMPDIR", std::env::temp_dir())
         .output()
         .unwrap();
     assert!(

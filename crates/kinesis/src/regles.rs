@@ -49,6 +49,12 @@ pub enum Effet {
     Taire(Vec<String>),
     Garder(Duration),
     Etiqueter(String),
+    /// The asynchronous page flips the window may ask for, rule in hand
+    /// (AFF-5). It wins over the client's own wish by `tearing-control`.
+    Immediate(bool),
+    /// The variable refresh rate this window never arms on its screen,
+    /// whatever the mode of the settings (AFF-5).
+    SansVrr(bool),
     /// What a `group` rule asks: open grouped, locked, barred…
     Groupe(Vec<GroupeRegle>),
 }
@@ -96,6 +102,12 @@ pub struct Jugement {
     pub garde: Duration,
     pub etiquettes: BTreeSet<String>,
     pub groupe: Vec<GroupeRegle>,
+    /// The `immediate` rule (AFF-5): the asynchronous page flips the window
+    /// may ask for. None, the client's own wish by `tearing-control` says.
+    pub immediat: Option<bool>,
+    /// The `no_vrr` rule (AFF-5): true, this window never arms the variable
+    /// refresh rate of its screen.
+    pub sans_vrr: bool,
 }
 
 impl Jugement {
@@ -123,6 +135,10 @@ impl Jugement {
             Effet::Taire(demandes) => self.tus = demandes,
             Effet::Garder(delai) => self.garde = delai,
             Effet::Etiqueter(mot) => apply_tag(&mut self.etiquettes, &mot),
+            // The rule wins over the wish the client laid by
+            // `tearing-control` (AFF-5): it is the window owner who says.
+            Effet::Immediate(oui) => self.immediat = Some(oui),
+            Effet::SansVrr(oui) => self.sans_vrr = oui,
             Effet::Groupe(regles) => {
                 if regles.contains(&GroupeRegle::Sans) {
                     self.groupe.clear();
@@ -486,6 +502,9 @@ enum EffetEcran {
         direction: Option<SensBande>,
     },
     Garder(bool),
+    /// The variable refresh rate of the screen (AFF-5): Hyprland's monitor
+    /// rule `vrr`, -1 meaning the global setting alone says.
+    Vrr(i8),
     /// When it is created and empty.
     Lancer(String),
     Nommer(String),
@@ -714,6 +733,17 @@ impl Regles {
             .flat_map(|regle| regle.effets.iter().map(|(_, effet)| effet))
     }
 
+    /// The variable refresh rate the rules ask of this screen (AFF-5), when
+    /// one says so: without one, the global setting alone speaks.
+    pub fn vrr_of(&self, ecran: &EcranVu) -> Option<i8> {
+        self.screen_effects(ecran)
+            .filter_map(|effet| match effet {
+                EffetEcran::Vrr(vrr) => Some(*vrr),
+                _ => None,
+            })
+            .last()
+    }
+
     /// The settings of this screen, from those of everyone.
     pub fn resolve(&self, ecran: &EcranVu, communs: &Reglage) -> Reglage {
         let mut reglage = communs.clone();
@@ -736,7 +766,10 @@ impl Regles {
                         reglage.defilant.sens = *direction;
                     }
                 }
-                EffetEcran::Garder(_) | EffetEcran::Lancer(_) | EffetEcran::Nommer(_) => {}
+                EffetEcran::Vrr(_)
+                | EffetEcran::Garder(_)
+                | EffetEcran::Lancer(_)
+                | EffetEcran::Nommer(_) => {}
             }
         }
         if nu {
@@ -810,11 +843,9 @@ const LOGIQUES: &[(&str, &str)] = &[
     ("opaque", "REN-1"),
     ("force_rgbx", "REN-1"),
     ("sync_fullscreen", ""),
-    ("immediate", "AFF-5"),
     ("xray", "REN-1"),
     ("render_unfocused", "PRO-3"),
     ("no_screen_share", "PRO-2"),
-    ("no_vrr", ""),
     ("stay_focused", "PAR-1"),
     ("confine_pointer", "PRO-3"),
     ("no_auto_hdr", ""),
@@ -912,6 +943,10 @@ fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
             })
         }
         "border_color" => Effet::Teintes(parse_colors(valeur)?),
+        // The asynchronous page flips the window may ask for (AFF-5), and
+        // the VRR it never arms: the rule wins over the client's own wish.
+        "immediate" => Effet::Immediate(oui()?),
+        "no_vrr" => Effet::SansVrr(oui()?),
         _ => {
             if let Some((_, ticket)) = LOGIQUES.iter().find(|(connu, _)| *connu == nom) {
                 return if oui()? && !ticket.is_empty() {
@@ -1086,6 +1121,14 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             }));
         }
         "persistent" => EffetEcran::Garder(oui()?),
+        // The variable refresh rate of the screen (AFF-5): 0 off, 1 always,
+        // 2 on a fullscreen window, 3 the same for game or video content.
+        // -1 is Hyprland's “unset”: without a rule of our own, the global
+        // setting says.
+        "vrr" => match nombre(valeur) {
+            Some(vrr) if (-1.0..=3.0).contains(&vrr) => EffetEcran::Vrr(vrr as i8),
+            _ => return fault("un nombre de -1 à 3 est attendu"),
+        },
         "on_created_empty" => match valeur.as_text() {
             Some(commande) => EffetEcran::Lancer(commande.to_owned()),
             None => return fault("un texte est attendu"),
@@ -1423,5 +1466,56 @@ mod tests {
         assert_eq!((regle.autour, regle.bordure), (haut, 0.0));
         assert_eq!(regle.entre, communs.entre);
         assert_eq!(regles.resolve(&EcranVu::default(), &communs), communs);
+    }
+
+    #[test]
+    fn les_regles_de_la_presentation() {
+        let mut regles = Regles::default();
+        regles
+            .add(
+                1,
+                &table_from(&[
+                    ("match", table_from(&[("class", "a".into())])),
+                    ("no_vrr", true.into()),
+                ]),
+            )
+            .unwrap();
+        regles
+            .add(
+                2,
+                &table_from(&[
+                    ("match", table_from(&[("class", "b".into())])),
+                    ("immediate", true.into()),
+                ]),
+            )
+            .unwrap();
+        regles
+            .add(
+                3,
+                &table_from(&[
+                    ("match", table_from(&[("class", "c".into())])),
+                    ("immediate", false.into()),
+                ]),
+            )
+            .unwrap();
+        let un = Profil {
+            classe: "a".into(),
+            ..Profil::default()
+        };
+        let jugement = regles.judge(&un, &[]);
+        assert!(jugement.sans_vrr, "no_vrr n'a pas été retenu");
+        assert_eq!(jugement.immediat, None);
+        let deux = Profil {
+            classe: "b".into(),
+            ..Profil::default()
+        };
+        let jugement = regles.judge(&deux, &[]);
+        assert_eq!(jugement.immediat, Some(true));
+        let trois = Profil {
+            classe: "c".into(),
+            ..Profil::default()
+        };
+        let jugement = regles.judge(&trois, &[]);
+        assert_eq!(jugement.immediat, Some(false));
     }
 }

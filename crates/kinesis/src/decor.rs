@@ -39,9 +39,6 @@
 //!   without its band, which is there when the window has landed — the
 //!   whole window while it opens is drawn by the plain path, and the band
 //!   is not part of it;
-//! - a window of a group of more than one carries no band: the band of a
-//!   group is its strip of tabs, which waits for its own pass (REN-2 bis),
-//!   and drawing a title over the visible tab would be lying twice;
 //! - the blur of a translucent band (`bar_blur`), the weight and the font
 //!   of the title (`bar_text_weight`, `bar_text_font`: the bitmap font of
 //!   the session is the only one there is), the alignment of the title and
@@ -53,6 +50,25 @@
 //! - the glyphs of the buttons are drawn by us — a cross, a square — the
 //!   bitmap font carrying none of the glyphs hyprbars lets its buttons
 //!   show.
+//!
+//! The groups carry their strip of tabs (REN-2 bis), the way the core of
+//! Hyprland draws its own (`group:groupbar`, no plugin needed — measured at
+//! the oracle, Hyprland 0.57.2, with nothing loaded): a band of 21 logical
+//! pixels at the top of the tile — upper gap 2, strip of titles 14,
+//! indicator 3, gap 2 — where the client begins under it, its corners cut
+//! as usual, the band itself painting nothing (the background shows
+//! through it, as it does at the oracle). One equal cell per member, the
+//! title of the member centered in its cell in white; the indicator, a
+//! strip of 3 pixels at the bottom of the band with one pixel kept clear
+//! on each side of a cell, tells the visible one: the yellow of
+//! `col.active` (alpha 0x66) for it, the gray of `col.inactive` for the
+//! others, and their locked pair of `col.locked_*` when the group is
+//! locked. The gaps of what the settings of the group would let tune
+//! (`font_size`, `text_color`, the gradients, `disable_when_only`...) are
+//! the defaults of Hyprland, held as constants: the settings `group.*`
+//! wait for their pass (PAR-1). The size of the titles follows the
+//! `taille_texte` of the title band (REN-2), for the want of a font of
+//! ours under 10 pixels.
 
 use anyhow::{Context, Result};
 use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
@@ -382,6 +398,211 @@ pub(crate) fn bouton_sous(
         .map(|(bouton, _)| *bouton)
 }
 
+/// The strip of tabs of a grouped window (REN-2 bis), seen from the plane:
+/// where the band stands, and one cell per member, all in pixels of the
+/// screen. The drawing and the gestures read this one layout, so a click
+/// lands where a pixel is.
+pub(crate) struct BandeOnglets {
+    /// The band itself, above the client box.
+    pub place: Rectangle<i32, Physical>,
+    /// One equal cell per member, laid over the band the way the bar of
+    /// Hyprland lays its own out: a member, a cell of `width / members`,
+    /// the title centered in it. The cells are counted from the band's own
+    /// corner, the way the buttons of a title band are.
+    pub cellules: Vec<Rectangle<i32, Physical>>,
+}
+
+/// The strip of tabs of a window, from its place and its group (REN-2
+/// bis). None when the window carries no strip — alone, or too small a
+/// tile for the band.
+pub(crate) fn bande_onglets_de(
+    place: &Place,
+    onglets: &crate::fenetres::Onglets,
+    echelle: f64,
+) -> Option<BandeOnglets> {
+    let nombre = onglets.membres.len();
+    if place.barre == 0 || nombre == 0 {
+        return None;
+    }
+    let boite = place.boite.to_physical_precise_round(Scale::from(echelle));
+    let hauteur = bande_pixels(place.barre, echelle);
+    if boite.size.w <= 0 || hauteur <= 0 {
+        return None;
+    }
+    let place_bande = Rectangle::new(
+        boite.loc - Point::from((0, hauteur)),
+        Size::from((boite.size.w, hauteur)),
+    );
+    let cellules = (0..nombre)
+        .map(|rang| {
+            let debut = (boite.size.w * rang as i32) / nombre as i32;
+            let fin = (boite.size.w * (rang as i32 + 1)) / nombre as i32;
+            Rectangle::new(Point::from((debut, 0)), Size::from((fin - debut, hauteur)))
+        })
+        .collect();
+    Some(BandeOnglets {
+        place: place_bande,
+        cellules,
+    })
+}
+
+/// Which tab this point of the strip touches: the rank of its member in
+/// the group, from the cell the point falls in.
+pub(crate) fn onglet_sous(bande: &BandeOnglets, point: Point<i32, Physical>) -> Option<usize> {
+    let relatif = point - bande.place.loc;
+    bande
+        .cellules
+        .iter()
+        .position(|cellule| cellule.contains(relatif))
+}
+
+/// The white of the titles of the strip of tabs (REN-2 bis): the
+/// `text_color` of the bar of Hyprland, its default.
+const TEINTE_ONGLET: [f32; 3] = [1.0, 1.0, 1.0];
+
+/// The indicator of a tab (REN-2 bis): the defaults of the bar of Hyprland
+/// (`group:groupbar:col.active`, `col.inactive`) — the yellow of the
+/// visible tab, the gray of the others, at alpha 0x66 — and their locked
+/// pair (`col.locked_active`, `col.locked_inactive`) when the group is.
+/// The colors are premultiplied by their alpha: the frame blends the plain
+/// pieces that way (one, one minus the source alpha).
+const ONGLET_ACTIF: Color32F =
+    Color32F::new(1.0 * 102.0 / 255.0, 1.0 * 102.0 / 255.0, 0.0, 102.0 / 255.0);
+const ONGLET_INACTIF: Color32F = Color32F::new(
+    119.0 / 255.0 * 102.0 / 255.0,
+    119.0 / 255.0 * 102.0 / 255.0,
+    119.0 / 255.0 * 102.0 / 255.0,
+    102.0 / 255.0,
+);
+const ONGLET_ACTIF_VERROUILLE: Color32F = Color32F::new(
+    1.0 * 102.0 / 255.0,
+    85.0 / 255.0 * 102.0 / 255.0,
+    0.0,
+    102.0 / 255.0,
+);
+const ONGLET_INACTIF_VERROUILLE: Color32F = Color32F::new(
+    119.0 / 255.0 * 102.0 / 255.0,
+    85.0 / 255.0 * 102.0 / 255.0,
+    0.0,
+    102.0 / 255.0,
+);
+
+/// The strip of the indicator (REN-2 bis): 3 logical pixels, the
+/// `indicator_height` of the bar of Hyprland.
+const HAUTEUR_INDICATEUR: i32 = 3;
+/// The strip of the titles of the band (REN-2 bis): 14 logical pixels, the
+/// `height` of the bar of Hyprland, with a gap of 2 above it and a gap of 2
+/// below the indicator — the 21 the tile gives up in all.
+const HAUTEUR_TITRES_ONGLETS: i32 = 14;
+
+/// The pieces of the strip of tabs of a grouped window (REN-2 bis): the
+/// title of each member in its cell, the indicator of the visible one
+/// under them — no background painted, the way the band of Hyprland paints
+/// none and lets the background show through. The titles come first in the
+/// list: the painter walks it backwards, so they end up over the contents,
+/// as the pieces of a title band do (REN-2).
+pub(crate) fn pieces_onglets(
+    moteur: &mut GlesRenderer,
+    decor: &reglages::Decor,
+    suivie: &Suivie,
+    place: Place,
+    membres: &[&Suivie],
+    vue: Point<i32, Physical>,
+    echelle: f64,
+) -> Vec<Piece> {
+    let Some(bande) = bande_onglets_de(&place, &suivie.onglets, echelle) else {
+        return Vec::new();
+    };
+    let lieu = bande.place.loc - vue;
+    let actif = suivie
+        .onglets
+        .membres
+        .iter()
+        .position(|membre| *membre == suivie.numero);
+    // The anatomy of the band, at the scale of the screen: a gap of 2
+    // logical pixels above the strip of the titles of 14, the indicator of
+    // 3 under it, and a gap of 2 below — the layout the bar of Hyprland
+    // lays its own out with at its defaults, measured at the oracle. One
+    // pixel kept clear on each side of a cell: the gap it keeps between two
+    // tabs (`gaps_in` 2), and at the ends.
+    let au_dessus = (2.0 * echelle).round() as i32;
+    let titres = (f64::from(HAUTEUR_TITRES_ONGLETS) * echelle).round() as i32;
+    let indicateur = (f64::from(HAUTEUR_INDICATEUR) * echelle).round() as i32;
+    let ecart = echelle.round().max(1.0) as i32;
+    let mut pieces = Vec::new();
+    for (rang, cellule) in bande.cellules.iter().enumerate() {
+        let Some(membre) = membres.get(rang) else {
+            continue;
+        };
+        // The title of the member, centered in its cell, cut at the width
+        // the cell gives it — held in the strip of titles, above the
+        // indicator.
+        let titre = membre.names().1;
+        if let Some((dessin, lieu_titre)) = texte_bande(
+            &titre,
+            TEINTE_ONGLET,
+            decor.barre.taille_texte,
+            cellule.size.w,
+            titres,
+            echelle,
+        ) && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+            moteur,
+            (lieu + cellule.loc + Point::from((0, au_dessus)) + lieu_titre).to_f64(),
+            &dessin,
+            Some(suivie.opacite),
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            pieces.push(Piece::Annonce(element));
+        }
+    }
+    for (rang, cellule) in bande.cellules.iter().enumerate() {
+        let teinte = match (Some(rang) == actif, suivie.onglets.verrou) {
+            (true, false) => ONGLET_ACTIF,
+            (false, false) => ONGLET_INACTIF,
+            (true, true) => ONGLET_ACTIF_VERROUILLE,
+            (false, true) => ONGLET_INACTIF_VERROUILLE,
+        };
+        let place_indicateur = Rectangle::new(
+            lieu + cellule.loc + Point::from((ecart, au_dessus + titres)),
+            Size::from((cellule.size.w - 2 * ecart, indicateur)),
+        );
+        if place_indicateur.size.w > 0 {
+            pieces.push(Piece::from(SolidColorRenderElement::new(
+                Id::new(),
+                place_indicateur,
+                CommitCounter::default(),
+                teinte * suivie.opacite,
+                Kind::Unspecified,
+            )));
+        }
+    }
+    pieces
+}
+
+/// The pieces of the band over this window (REN-2, REN-2 bis): its strip
+/// of tabs when it is grouped — the titles of the members and the
+/// indicator of the visible one — its title band with its buttons
+/// otherwise.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pieces_bande(
+    moteur: &mut GlesRenderer,
+    habillage: Option<&Habillage>,
+    decor: &reglages::Decor,
+    suivie: &Suivie,
+    place: Place,
+    membres: &[&Suivie],
+    vue: Point<i32, Physical>,
+    echelle: f64,
+) -> Vec<Piece> {
+    if suivie.onglets.membres.is_empty() {
+        pieces_barre(moteur, habillage, decor, suivie, place, vue, echelle)
+    } else {
+        pieces_onglets(moteur, decor, suivie, place, membres, vue, echelle)
+    }
+}
+
 /// The radius of the contents of a window, computed the way Hyprland does:
 /// it grows with the power, to keep the roundness one sees (REN-1).
 fn rayon_contenu(decor: &reglages::Decor, echelle: f64) -> i32 {
@@ -604,7 +825,37 @@ fn titre_barre(
     boutons_total: i32,
     echelle: f64,
 ) -> Option<(MemoryRenderBuffer, Point<i32, Physical>)> {
-    let vise = (f64::from(barre.taille_texte) * echelle).round() as usize;
+    let marge = ((f64::from(barre.marge) * echelle).round() as i32).max(0);
+    // The width the text may take: the band, less the paddings and the
+    // buttons of both sides. The title keeps clear of them; the offset
+    // comes back to the caller's band.
+    let (dessin, lieu) = texte_bande(
+        titre,
+        teinte,
+        barre.taille_texte,
+        largeur - 2 * (marge + boutons_total),
+        hauteur,
+        echelle,
+    )?;
+    Some((dessin, lieu + Point::from((marge + boutons_total, 0))))
+}
+
+/// A text rasterized for a band of this height: a premultiplied buffer of
+/// glyphs in this color, cut at `largeur` — the width it may take — and
+/// centered in what is left, at its middle in height. The size asked is
+/// the one the settings put in logical pixels; the bitmap font of the
+/// session has none that small, and the first raster that covers it is
+/// taken (REN-2).
+#[allow(clippy::too_many_arguments)]
+fn texte_bande(
+    texte: &str,
+    teinte: [f32; 3],
+    taille_texte: u32,
+    largeur: i32,
+    hauteur: i32,
+    echelle: f64,
+) -> Option<(MemoryRenderBuffer, Point<i32, Physical>)> {
+    let vise = (f64::from(taille_texte) * echelle).round() as usize;
     let corps = [
         RasterHeight::Size16,
         RasterHeight::Size20,
@@ -619,12 +870,8 @@ fn titre_barre(
     if chasse == 0 || largeur <= 0 || hauteur <= 0 {
         return None;
     }
-    let marge = ((f64::from(barre.marge) * echelle).round() as i32).max(0);
-    // The width the text may take: the band, less the paddings and the
-    // buttons of both sides.
-    let dispo = largeur - 2 * (marge + boutons_total);
-    let nombre = (dispo / chasse as i32).max(0) as usize;
-    let texte: String = titre.chars().take(nombre).collect();
+    let nombre = (largeur / chasse as i32).max(0) as usize;
+    let texte: String = texte.chars().take(nombre).collect();
     if texte.is_empty() {
         return None;
     }
@@ -658,24 +905,27 @@ fn titre_barre(
         Transform::Normal,
         None,
     );
-    // Centered between the paddings and the buttons, held to the middle of
-    // the band the way hyprbars holds its own (yOffset).
-    let x = marge + boutons_total + ((dispo - largeur_texte as i32) / 2).max(0);
+    // Centered in the width it was given, held to the middle of the band
+    // the way hyprbars holds its own (yOffset).
+    let x = ((largeur - largeur_texte as i32) / 2).max(0);
     let y = ((hauteur - hauteur_texte as i32) / 2).max(0);
     Some((dessin, Point::from((x, y))))
 }
 
-/// The whole of one window as rendering pieces, dressed (REN-1, REN-2): its
-/// title band on top, its shadow behind, its contents with the corners cut
-/// above, and its border following the arcs. None, this window keeps the
-/// plain path of [`direct::fenetre_elements`]: square corners, flat border
-/// sides, no shadow.
+/// The whole of one window as rendering pieces, dressed (REN-1, REN-2, REN-2
+/// bis): its band on top — the strip of tabs of its group, or its title
+/// band — its shadow behind, its contents with the corners cut above, and
+/// its border following the arcs. None, this window keeps the plain path of
+/// [`direct::fenetre_elements`]: square corners, flat border sides, no
+/// shadow.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fenetre_decoree(
     moteur: &mut GlesRenderer,
     habillage: Option<&Habillage>,
     decor: &reglages::Decor,
     suivie: &Suivie,
     place: Place,
+    membres: &[&Suivie],
     vue: Point<i32, Physical>,
     echelle: f64,
 ) -> Option<Vec<Piece>> {
@@ -727,10 +977,20 @@ pub(crate) fn fenetre_decoree(
             })
         })
         .flatten();
-    // The title band first: the painter follows the list backwards, so it
-    // ends up over the contents and covers the arcs their corners cut
-    // (REN-2).
-    let mut elements = pieces_barre(moteur, Some(habillage), decor, suivie, place, vue, echelle);
+    // The band first: the painter follows the list backwards, so it ends up
+    // over the contents and covers the arcs their corners cut (REN-2). The
+    // strip of tabs paints no background (REN-2 bis): the arcs show, as
+    // they do at the oracle.
+    let mut elements = pieces_bande(
+        moteur,
+        Some(habillage),
+        decor,
+        suivie,
+        place,
+        membres,
+        vue,
+        echelle,
+    );
 
     if arrondis > 0 {
         // The contents, rendered apart at their own corner: they come back

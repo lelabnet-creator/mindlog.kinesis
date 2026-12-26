@@ -24,10 +24,13 @@ use smithay::backend::renderer::utils::Buffer as TamponClient;
 use smithay::backend::renderer::{Bind, ExportMem};
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::drm::buffer::{Handle, PlanarBuffer};
+use smithay::reexports::drm::control::atomic::AtomicModeReq;
 use smithay::reexports::drm::control::connector::State;
+use smithay::reexports::drm::control::property::Value as ValeurPropriete;
 use smithay::reexports::drm::control::{
-    Device as _, FbCmd2Flags, Mode, ModeTypeFlags, connector, crtc, framebuffer,
+    AtomicCommitFlags, Device as _, FbCmd2Flags, Mode, ModeTypeFlags, connector, crtc, framebuffer,
 };
+use smithay::reexports::drm::{Device as _, DriverCapability};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 use tracing::{debug, error, info, warn};
 
@@ -63,6 +66,13 @@ pub struct Ecran {
     /// The `output-power` protocol put the screen at rest: no image is
     /// scanned out until the first input event.
     veille: bool,
+    /// The kernel takes the asynchronous page flips (AFF-5): the atomic
+    /// commit may be told not to wait for the scan. A screen on the legacy
+    /// API, whose flips we leave to smithay, never says yes.
+    dechirure_possible: bool,
+    /// The variable refresh rate last asked of the screen (AFF-5), to ask
+    /// only when the decision changes its mind.
+    vrr_demande: Option<bool>,
 }
 
 struct Tampon {
@@ -151,13 +161,27 @@ impl Ecran {
         let (connecteur, mode, crtc) = pick_connector(&peripherique)?;
         let surface = peripherique.create_surface(crtc, mode, &[connecteur])?;
         let (largeur, hauteur) = mode.size();
+        // The asynchronous page flips (AFF-5): the atomic commit the screen
+        // runs may carry the ASYNC flag only if the kernel says it takes
+        // one. A vrr the connector does not even name stays refused where
+        // the decision asks for it.
+        let dechirure_possible = peripherique
+            .device_fd()
+            .get_driver_capability(DriverCapability::AtomicASyncPageFlip)
+            .is_ok_and(|prise| prise > 0);
+        let vrr = surface.vrr_supported(connecteur);
         info!(
             carte = %carte.display(),
             largeur, hauteur,
             frequence = mode.vrefresh(),
             atomique = peripherique.is_atomic(),
+            dechirure = dechirure_possible,
+            vrr = ?vrr.as_ref().map(|soutien| format!("{soutien:?}")),
             "écran pris"
         );
+        if let Err(erreur) = vrr {
+            debug!("vrr inconnu : {erreur:#}");
+        }
         let ecran = Self {
             surface,
             peripherique,
@@ -170,6 +194,8 @@ impl Ecran {
             refusees: HashSet::new(),
             endormi: false,
             veille: false,
+            dechirure_possible,
+            vrr_demande: None,
         };
         Ok((ecran, evenements))
     }
@@ -271,6 +297,8 @@ impl Ecran {
         self.tampons.clear();
         self.lues.clear();
         self.refusees.clear();
+        // What the reset state made of the vrr is unknown: ask again.
+        self.vrr_demande = None;
         Ok(())
     }
 
@@ -317,8 +345,18 @@ impl Ecran {
     /// nothing (AFF-4). `garder` holds the Wayland buffer until the screen
     /// stops reading it: its client reuses it then, not before. The caller
     /// made sure the buffer covers the screen whole, is opaque, and that
-    /// nothing has to be drawn above it.
-    pub fn flip_direct(&mut self, partage: &Dmabuf, garder: TamponClient) -> Result<()> {
+    /// nothing has to be drawn above it. `dechirure` asks the asynchronous
+    /// flip (AFF-5): the frame does not wait for its scan, the way a game
+    /// that prefers tearing to latency asked. Returns whether it went that
+    /// way: a screen that cannot, or a commit with more than the
+    /// framebuffer to change, goes on waiting for its scan, and the frame
+    /// stays direct, at its rhythm.
+    pub fn flip_direct(
+        &mut self,
+        partage: &Dmabuf,
+        garder: TamponClient,
+        dechirure: bool,
+    ) -> Result<bool> {
         let acces = self.peripherique.device_fd();
         let Some(premier) = partage.handles().next() else {
             bail!("dmabuf sans plan");
@@ -344,8 +382,22 @@ impl Ecran {
                 tampon
             }
         };
-        let plan = plane_state(&self.surface, image, self.size());
-        let parti = self.flip([plan]);
+        // The async flip only changes the framebuffer of the plane under
+        // the scan; a commit that would carry more — a vrr in the wings —
+        // goes through the ordinary path, and never tears.
+        let parti = if dechirure && self.dechirure_possible && !self.surface.commit_pending() {
+            match self.flip_async(image) {
+                Ok(()) => Ok(true),
+                Err(erreur) => {
+                    info!("flip asynchrone refusé : {erreur:#} ; attente du balayage");
+                    let plan = plane_state(&self.surface, image, self.size());
+                    self.flip([plan]).map(|()| false)
+                }
+            }
+        } else {
+            let plan = plane_state(&self.surface, image, self.size());
+            self.flip([plan]).map(|()| false)
+        };
         if parti.is_err() {
             // Taken in test and refused in flight: it will refuse it again,
             // no reason to try at every commit.
@@ -355,6 +407,65 @@ impl Ecran {
             self.en_vol = Some(EnVol::Directe(Directe { garder }));
         }
         parti
+    }
+
+    /// The asynchronous page flip (AFF-5): the same atomic commit smithay
+    /// would run, with the flag that says not to wait for the scan. Only
+    /// the framebuffer changes — the plane keeps the rest of what stands on
+    /// the screen — and the flag of the same event asks for the notice of
+    /// the flip, so the flight is tracked like any other. Smithay has no
+    /// ASYNC flag on its `page_flip` at our revision: this commit is
+    /// written here by hand, on the very descriptor of the device.
+    fn flip_async(&mut self, image: framebuffer::Handle) -> Result<()> {
+        let acces = self.peripherique.device_fd();
+        let plan = self.surface.plane();
+        let proprietes = acces.get_properties(plan)?;
+        let mut demande = AtomicModeReq::new();
+        let mut trouve = false;
+        for (poignee, _) in proprietes.iter() {
+            let info = acces.get_property(*poignee)?;
+            if info.name() == c"FB_ID" {
+                demande.add_property(plan, *poignee, ValeurPropriete::Framebuffer(Some(image)));
+                trouve = true;
+                break;
+            }
+        }
+        ensure!(trouve, "FB_ID introuvable sur le plan");
+        acces
+            .atomic_commit(
+                AtomicCommitFlags::PAGE_FLIP_EVENT
+                    | AtomicCommitFlags::PAGE_FLIP_ASYNC
+                    | AtomicCommitFlags::NONBLOCK,
+                demande,
+            )
+            .map_err(Into::into)
+    }
+
+    /// Asks the screen for the variable refresh rate (AFF-5). Returns
+    /// whether the screen took it: smithay tests the change before keeping
+    /// it, and a card that says no stays refused — the honest refusal, the
+    /// bench or a plain screen reports. The change rides the next frame:
+    /// smithay includes it in the following flip.
+    pub fn regler_vrr(&mut self, voulu: bool) -> bool {
+        if self.vrr_demande == Some(voulu) {
+            return self.surface.vrr_enabled();
+        }
+        self.vrr_demande = Some(voulu);
+        match self.surface.use_vrr(voulu) {
+            Ok(()) => {
+                info!(vrr = voulu, "écran : rythme variable demandé");
+                true
+            }
+            Err(erreur) => {
+                info!("vrr refusé par l'écran : {erreur:#}");
+                false
+            }
+        }
+    }
+
+    /// What the screen says of the variable refresh rate it runs at (AFF-5).
+    pub fn vrr_arme(&self) -> bool {
+        self.surface.vrr_enabled()
     }
 
     /// True while the screen reads a client's buffer as is: Kinesis composes

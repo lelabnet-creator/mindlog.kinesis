@@ -32,9 +32,10 @@ use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
 pub struct Place {
     pub boite: Rectangle<i32, Logical>,
     pub etat: Etat,
-    /// The height of the title bar drawn right above the box (REN-2): the
-    /// client begins under it, and the gestures of the band belong to us.
-    /// Zero, there is none.
+    /// The height of the band drawn right above the box (REN-2, REN-2 bis):
+    /// the title band of a window alone, or the strip of tabs of its group
+    /// ([`Suivie::onglets`]) — the client begins under it, and the gestures
+    /// of the band belong to us. Zero, there is none.
     pub barre: u32,
     /// Under a full screen, or behind the visible tab of its group: neither
     /// drawn, nor clickable, and told not visible.
@@ -44,6 +45,35 @@ pub struct Place {
     pub masquee: bool,
     /// Held to the view, and not to the plane.
     pub epinglee: bool,
+}
+
+/// The strip of tabs a grouped window carries (REN-2 bis): the members of
+/// its group, in tab order, and whether the group is locked — the strip
+/// takes the locked colors of the indicator for a locked one, the way the
+/// bar of Hyprland does (`col.locked_*`). Told again at every placing, the
+/// way the place is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Onglets {
+    pub membres: Vec<Numero>,
+    pub verrou: bool,
+}
+
+/// The height of the strip of tabs of a grouped window (REN-2 bis): the
+/// whole band the bar of Hyprland takes at its own defaults, measured at
+/// the oracle — upper gap 2, strip of titles 14, indicator 3, gap 2. The
+/// bar of a group stands whatever the settings make of the title bands
+/// (REN-2): Hyprland draws its own with no plugin loaded, and the copy is
+/// the rule.
+pub const BANDE_ONGLETS: u32 = 21;
+
+/// The height of the strip of tabs a grouped window carries (REN-2 bis):
+/// none on a whole screen — a full screen window keeps everything, the way
+/// Hyprland leaves it.
+pub fn hauteur_onglets(etat: Etat) -> u32 {
+    if etat == Etat::Pleine(Plein::Entier) {
+        return 0;
+    }
+    BANDE_ONGLETS
 }
 
 /// A window Kinesis knows of, shown or not yet.
@@ -92,6 +122,11 @@ pub struct Suivie {
     /// The button of the mouse the title band took and has not seen again:
     /// its release stays ours, the client never hears of it.
     pub barre_tenue: Option<u32>,
+    /// The strip of tabs it carries when it is grouped (REN-2 bis): the
+    /// members of its group, in tab order, and whether the group is
+    /// locked. Told again at every placing. Empty, the window stands alone
+    /// and its band, when it has one, is a title band.
+    pub onglets: Onglets,
 }
 
 /// The size, the state and the told state of a configuration.
@@ -182,10 +217,10 @@ fn adjusted_box(boite: &Rect, commune: f64, bord: f64, pseudo: Option<(f64, f64)
 
 /// The height of the title bar a window in this state carries (REN-2). None
 /// on a full screen — Hyprland leaves it the whole screen — and none in a
-/// group of more than one: the band of a group is its strip of tabs, which
-/// waits for its own pass (REN-2 bis). A band taller than its window asks
-/// for nothing: [`boite_sous_barre`], at the placing, keeps at least a pixel
-/// to the client, and the band is simply not drawn then.
+/// group: the band of a group is its strip of tabs ([`hauteur_onglets`],
+/// REN-2 bis). A band taller than its window asks for nothing:
+/// [`boite_sous_barre`], at the placing, keeps at least a pixel to the
+/// client, and the band is simply not drawn then.
 pub fn hauteur_barre(barre: &crate::reglages::Barre, etat: Etat, groupee: bool) -> u32 {
     if !barre.actif || barre.hauteur == 0 || groupee || etat == Etat::Pleine(Plein::Entier) {
         return 0;
@@ -440,11 +475,12 @@ impl Kinesis {
             apparue: None,
             barre_clic: None,
             barre_tenue: None,
+            onglets: Onglets::default(),
         });
     }
 
     /// A screen, the way the rules see it.
-    fn screen_view(&self, numero: u32) -> EcranVu {
+    pub(crate) fn screen_view(&self, numero: u32) -> EcranVu {
         let ecran = self.monde.screen(numero);
         let nombres = |visibles| ecran.map_or((0, 0), |ecran| ecran.counts(visibles));
         let (rangees, flottantes) = nombres(false);
@@ -1035,6 +1071,12 @@ impl Kinesis {
     /// is not an activation; only a deliberate activation from elsewhere — a
     /// window being activated, its end — takes it back from it.
     pub fn grant_keyboard(&mut self) {
+        // The session lock wins over everything — a layer holding the
+        // keyboard yields it the moment the session locks, or hyprlock
+        // would sit there with no keys to read.
+        if self.verrouille {
+            self.clavier_de_couche = None;
+        }
         let exclusive = self.keyboard_layer();
         if exclusive.is_none()
             && let Some((surface, active)) = &self.clavier_de_couche
@@ -1120,10 +1162,16 @@ impl Kinesis {
             let commune = commune.bordure;
             let bord = suivie.jugement.border().unwrap_or(commune);
             suivie.bord = bord.round() as i32;
-            // The title bar (REN-2): its band takes the top of the tile, the
-            // client begins under it.
-            let groupee = self.monde.group_of_anywhere(pose.fenetre).len() > 1;
-            let barre = hauteur_barre(&self.configuration.reglages.decor.barre, pose.etat, groupee);
+            // The band over the tile (REN-2, REN-2 bis): the strip of tabs
+            // of the group when the window is grouped — every member of the
+            // group carries it, the way they all tell the tile — the title
+            // band of the settings otherwise.
+            let membres = self.monde.group_of_anywhere(pose.fenetre);
+            let barre = if membres.is_empty() {
+                hauteur_barre(&self.configuration.reglages.decor.barre, pose.etat, false)
+            } else {
+                hauteur_onglets(pose.etat)
+            };
             let boite = match pose.etat {
                 Etat::Rangee => {
                     if suivie.pseudo == Some((0.0, 0.0)) {
@@ -1140,6 +1188,16 @@ impl Kinesis {
                 boite_sous_barre(boite, barre).map_or((boite, 0), |coupee| (coupee, barre))
             } else {
                 (boite, 0)
+            };
+            // The strip of tabs stands only where the band does: too small a
+            // tile gives the band up, and the tabs with it.
+            suivie.onglets = if barre > 0 && !membres.is_empty() {
+                Onglets {
+                    verrou: self.monde.group_lock_anywhere(pose.fenetre),
+                    membres,
+                }
+            } else {
+                Onglets::default()
             };
             let place = Place {
                 boite: to_rectangle(&boite),

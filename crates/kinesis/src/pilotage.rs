@@ -350,6 +350,9 @@ impl Kinesis {
                     directs: rendus.directs,
                     en_direct: self.surface.en_direct(sortie.rang),
                     eligible: rendus.candidat,
+                    dechirure: rendus.dechirure,
+                    vrr_voulu: rendus.vrr_voulu,
+                    vrr_arme: rendus.vrr_arme,
                 })
                 .collect(),
             fenetres,

@@ -59,6 +59,9 @@ use wayland_protocols::wp::security_context::v1::client::{
 use wayland_protocols::wp::tablet::zv2::client::{
     zwp_tablet_manager_v2, zwp_tablet_pad_v2, zwp_tablet_seat_v2, zwp_tablet_tool_v2, zwp_tablet_v2,
 };
+use wayland_protocols::wp::tearing_control::v1::client::{
+    wp_tearing_control_manager_v1, wp_tearing_control_v1,
+};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
@@ -1377,6 +1380,67 @@ fn session_lock() {
 /// A lock client that dies leaves the session locked: the view falls back to
 /// a plain black, no input reaches any window, and a new client takes the
 /// lock over, whose own unlock hands the session back.
+
+/// A clicked layer holds the keyboard on demand — until the session locks:
+/// hyprlock must then receive the keys, and give them back at the unlock.
+#[test]
+fn a_clicked_layer_yields_the_keyboard_to_the_lock() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    let b = banc.tile("b");
+    assert_eq!(banc.active().as_deref(), Some("b"));
+    // A clicked layer takes the keyboard on demand.
+    let mut couche = Sujet::open(&banc.dossier.join("wayland-1"));
+    couche.virtual_keyboard();
+    couche.virtual_pointer();
+    couche.on_demand_layer(200, [40, 40, 255]);
+    wait_for("la couche configurée", || {
+        couche.roundtrip();
+        couche.said(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 200, .. }))
+    });
+    couche.move_pointer(640, 100);
+    couche.click(272, true);
+    couche.click(272, false);
+    wait_for("le clavier à la couche", || {
+        couche.roundtrip();
+        couche.said(&|dit| matches!(dit, Dit::ClavierEntree))
+    });
+    // The session locks: hyprlock takes the keys, whatever holds them.
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.lock();
+    wait_for("le verrou posé", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Verrouille))
+    });
+    wait_for("le clavier au verrou", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ClavierEntree))
+    });
+    // A key played by the spectator stays away from the windows: the screen
+    // does not change.
+    let avant = banc.active().as_deref().map(str::to_owned);
+    joue(&mut couche, 1, 36); // ALT + RIGHT
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        banc.active().as_deref().map(str::to_owned),
+        avant,
+        "une frappe est passée à une fenêtre pendant le verrou"
+    );
+    // The unlock gives the keyboard back to the desktop: a new window takes
+    // the focus, and ALT + RIGHT works again. The client has no end notice —
+    // the compositor says nothing on unlock_and_destroy.
+    sujet.unlock();
+    let d = banc.window("d", (400, 300));
+    wait_for("le clavier rendu au bureau", || {
+        joue(&mut couche, 1, 36); // ALT + RIGHT
+        banc.active() == Some("d".to_owned())
+    });
+    drop(d);
+    drop(a);
+    drop(b);
+}
+
+
 #[test]
 fn a_dead_lock_leaves_the_session_locked() {
     let banc = Banc::with_config("1280x800", CONFIG);
@@ -2421,6 +2485,8 @@ delegate_noop!(Etat: ignore xdg_toplevel::XdgToplevel);
 delegate_noop!(Etat: ignore wp_presentation::WpPresentation);
 delegate_noop!(Etat: ignore wp_fifo_manager_v1::WpFifoManagerV1);
 delegate_noop!(Etat: ignore wp_fifo_v1::WpFifoV1);
+delegate_noop!(Etat: ignore wp_tearing_control_manager_v1::WpTearingControlManagerV1);
+delegate_noop!(Etat: ignore wp_tearing_control_v1::WpTearingControlV1);
 delegate_noop!(Etat: ignore wp_commit_timing_manager_v1::WpCommitTimingManagerV1);
 delegate_noop!(Etat: ignore wp_commit_timer_v1::WpCommitTimerV1);
 delegate_noop!(Etat: ignore wp_alpha_modifier_v1::WpAlphaModifierV1);
@@ -2811,6 +2877,45 @@ fn the_fifo_orders_the_updates() {
         )
         .is_ok()
     });
+}
+
+/// The wish of tearing (`wp_tearing_control_v1`, AFF-5): the client lays
+/// it on its surface, and it is taken; a second controller on the same
+/// surface is a protocol error, the compositor stands.
+#[test]
+fn the_tearing_wish_is_taken_and_the_double_refused() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    {
+        let Sujet { file, etat } = &mut sujet;
+        let manager: wp_tearing_control_manager_v1::WpTearingControlManagerV1 =
+            etat.bind_global(1..=1);
+        let controle = manager.get_tearing_control(&etat.surface, &etat.poignee, ());
+        controle.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Async);
+        file.roundtrip(etat).unwrap();
+    }
+    // A second controller on the same surface is a protocol error: the
+    // compositor kills the faulty client, and stands.
+    let mut fautif = Sujet::open(&banc.dossier.join("wayland-1"));
+    {
+        let Sujet { file, etat } = &mut fautif;
+        let manager: wp_tearing_control_manager_v1::WpTearingControlManagerV1 =
+            etat.bind_global(1..=1);
+        manager.get_tearing_control(&etat.surface, &etat.poignee, ());
+        manager.get_tearing_control(&etat.surface, &etat.poignee, ());
+        let resultat = file.roundtrip(etat);
+        assert!(resultat.is_err(), "le second contrôleur n'a pas été refusé");
+    }
+    drop(fautif);
+    wait_for("le compositeur tient", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
+    // The first client still speaks, its wish intact.
+    sujet.roundtrip();
 }
 
 /// A commit that asks for an hour is presented at that hour, and not

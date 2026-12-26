@@ -30,6 +30,7 @@ use smithay::utils::{Logical, Physical, Point, Size};
 use smithay::wayland::alpha_modifier::AlphaModifierState;
 use smithay::wayland::commit_timing::CommitTimingManagerState;
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
+use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
 use smithay::wayland::fifo::FifoManagerState;
@@ -119,6 +120,16 @@ pub struct SortieRendus {
     /// True when, at the last frame, one fullscreen window stood as the
     /// whole image of this output: the decision of the direct path.
     pub candidat: bool,
+    /// True when, at the last frame, the display went without waiting for
+    /// its scan: the window asked for it and the settings allowed it
+    /// (AFF-5). In a session, the flip said so; at the bench, the decision
+    /// alone — the honest analogue, there is no display engine to ask.
+    pub dechirure: bool,
+    /// The variable refresh rate the decision asks of this screen (AFF-5).
+    pub vrr_voulu: bool,
+    /// Whether the screen said yes (AFF-5). No screen, or one that
+    /// refused: false.
+    pub vrr_arme: bool,
 }
 
 pub struct Kinesis {
@@ -359,6 +370,14 @@ pub struct Kinesis {
     _fifos: FifoManagerState,
     _temps_commis: CommitTimingManagerState,
     _modificateurs_alpha: AlphaModifierState,
+    /// The content a client declares for its surfaces (`wp_content_type_v1`),
+    /// served whole by smithay: the game or video mark a fullscreen window
+    /// carries arms VRR in its `fullscreen_game` mode (AFF-5).
+    _content_types: ContentTypeState,
+    /// The presentation wish of the clients' surfaces
+    /// (`wp_tearing_control_v1`, AFF-5): served here, smithay does not have
+    /// it at the pinned revision.
+    _tearing: crate::tearing::TearingState,
     /// The virtual tablet of the bench (ENT-3), when a simulation has
     /// brought one in.
     pub tablette: crate::tablette::Tablette,
@@ -480,6 +499,12 @@ impl Kinesis {
         let fifos = FifoManagerState::new::<Self>(&poignee);
         let temps_commis = CommitTimingManagerState::unmanaged::<Self>(&poignee);
         let modificateurs_alpha = AlphaModifierState::new::<Self>(&poignee);
+        // The declared content types (AFF-5): the VRR of a fullscreen window
+        // that says game or video arms in the `fullscreen_game` mode.
+        let content_types = ContentTypeState::new::<Self>(&poignee);
+        // The presentation wishes (AFF-5): the global alone, the decisions
+        // read the surfaces at their commit.
+        let tearing = crate::tearing::TearingState::new::<Self>(&poignee);
         let tablettes = TabletManagerState::new::<Self>(&poignee);
 
         let mut mut_kinesis = Self {
@@ -599,6 +624,8 @@ impl Kinesis {
             _fifos: fifos,
             _temps_commis: temps_commis,
             _modificateurs_alpha: modificateurs_alpha,
+            _content_types: content_types,
+            _tearing: tearing,
             capture_entrees: Default::default(),
             tablette: crate::tablette::Tablette::default(),
             _tablettes: tablettes,

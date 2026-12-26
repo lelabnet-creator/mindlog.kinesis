@@ -45,6 +45,7 @@ mod sortie;
 mod surface;
 mod synchronisation;
 mod tablette;
+mod tearing;
 mod x11;
 
 use std::io::Write;

@@ -163,6 +163,17 @@
 ---Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, et nets.
 ---@field pixels_bruts? boolean
 
+---Ce que les écrans peuvent faire de leur balayage : le taux de
+---rafraîchissement variable, et les images sans attente des jeux.
+---@class kinesis.Affichage
+---Le vrr demandé à chaque écran : 0 jamais, 1 toujours, 2 sur une fenêtre
+---plein écran, 3 la même quand elle dit jeu ou vidéo.
+---@field vrr? integer
+---Les images d'une fenêtre plein écran qui les demandent — par le
+---protocole `tearing-control` ou la règle `immediate` — passées sans
+---attendre le balayage. Éteint, chaque image attend son tour.
+---@field tearing_autorise? boolean
+
 ---Ce qu'une permission dit : tout accordé, ou refusé et journalisé.
 ---@alias kinesis.Portee "tout_droit"|"refuser"
 
@@ -297,6 +308,7 @@
 ---@field souris? kinesis.Souris
 ---@field pave? kinesis.Pave
 ---@field xwayland? kinesis.Xwayland
+---@field affichage? kinesis.Affichage
 ---@field permissions? kinesis.Permissions
 
 ---@class kinesis.API : HL.API

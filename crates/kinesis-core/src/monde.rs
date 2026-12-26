@@ -874,6 +874,25 @@ impl Monde {
             .and_then(|ecran| ecran.group_of(fenetre).map(|(_, g)| g.actif()))
     }
 
+    /// True when this window's group is locked, wherever its screen is:
+    /// the strip of tabs takes the locked colors of the indicator for it
+    /// (REN-2 bis). False without a group.
+    #[must_use]
+    pub fn group_lock_anywhere(&self, fenetre: Fenetre) -> bool {
+        if let Some(nom) = self.special_of(fenetre)
+            && let Some(special) = self.speciaux.get(nom)
+        {
+            return special
+                .ecran
+                .group_of(fenetre)
+                .is_some_and(|(_, g)| g.verrou());
+        }
+        self.screen_of(fenetre)
+            .and_then(|numero| self.screen(numero))
+            .and_then(|ecran| ecran.group_of(fenetre))
+            .is_some_and(|(_, g)| g.verrou())
+    }
+
     /// Removes a window from wherever it is, without giving its place to
     /// another. Returns the box it floated at.
     fn detach_from_anywhere(&mut self, fenetre: Fenetre) -> Option<Rect> {

@@ -149,3 +149,4 @@ hl.workspace_rule.no_rounding logique
 hl.workspace_rule.no_shadow logique
 hl.workspace_rule.on_created_empty texte
 hl.workspace_rule.persistent logique
+hl.workspace_rule.vrr entier -1 3

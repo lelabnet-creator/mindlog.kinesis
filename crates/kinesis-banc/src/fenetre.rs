@@ -15,6 +15,12 @@ use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
+use wayland_protocols::wp::content_type::v1::client::{
+    wp_content_type_manager_v1, wp_content_type_v1,
+};
+use wayland_protocols::wp::tearing_control::v1::client::{
+    wp_tearing_control_manager_v1, wp_tearing_control_v1,
+};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
@@ -61,6 +67,14 @@ pub struct Fenetre {
     activation: xdg_activation_v1::XdgActivationV1,
     connexion: Connection,
     partage: Arc<Mutex<Partage>>,
+    /// The factories of the presentation wishes, when the compositor
+    /// advertises them (AFF-5): the asynchronous flip, the declared
+    /// content of a game or a video. Their objects live on the queue
+    /// kept beside, which has nothing to read: neither protocol has an
+    /// event.
+    dechirure: Option<wp_tearing_control_manager_v1::WpTearingControlManagerV1>,
+    contenu: Option<wp_content_type_manager_v1::WpContentTypeManagerV1>,
+    souhaits: EventQueue<Souhaits>,
 }
 
 impl Fenetre {
@@ -104,6 +118,17 @@ impl Fenetre {
 
         let activation: xdg_activation_v1::XdgActivationV1 = objets.bind(&poignee, 1..=1, ())?;
 
+        // The factories of the presentation wishes (AFF-5), kept for the
+        // essais that lay one on this window. They come to life on a queue
+        // of their own, the one their objects will live on: neither
+        // protocol has an event, and the window thread keeps its own queue
+        // to itself.
+        let souhaits = connexion.new_event_queue::<Souhaits>();
+        let dechirure: Option<wp_tearing_control_manager_v1::WpTearingControlManagerV1> =
+            objets.bind(&souhaits.handle(), 1..=1, ()).ok();
+        let contenu: Option<wp_content_type_manager_v1::WpContentTypeManagerV1> =
+            objets.bind(&souhaits.handle(), 1..=1, ()).ok();
+
         let partage: Arc<Mutex<Partage>> = Default::default();
         let mut client = Client {
             compositeur: compositeur.clone(),
@@ -145,6 +170,9 @@ impl Fenetre {
             activation,
             connexion,
             partage,
+            dechirure,
+            contenu,
+            souhaits,
         })
     }
 
@@ -176,6 +204,35 @@ impl Fenetre {
         self.surface.attach(Some(tampon), 0, 0);
         self.surface.damage_buffer(0, 0, *largeur, *hauteur);
         self.surface.commit();
+    }
+
+    /// Lays the asynchronous presentation wish on the surface (AFF-5): the
+    /// next commit, and the ones after, say the content suits tearing. The
+    /// wish applies at the commit, the way the protocol doubles it.
+    pub fn demander_dechirure(&self) {
+        let manager = self
+            .dechirure
+            .as_ref()
+            .expect("le compositeur ne dit pas tearing-control");
+        let controle = manager.get_tearing_control(&self.surface, &self.souhaits.handle(), ());
+        controle.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Async);
+        // The request goes out as early as possible: the window thread only
+        // waits for events to empty its buffer.
+        let _ = self.connexion.flush();
+    }
+
+    /// Declares the content of a game or a video (AFF-5): the next commit
+    /// says so, and the vrr of mode 3 may arm on it.
+    pub fn declarer_jeu(&self) {
+        let manager = self
+            .contenu
+            .as_ref()
+            .expect("le compositeur ne dit pas content-type");
+        let content = manager.get_surface_content_type(&self.surface, &self.souhaits.handle(), ());
+        content.set_content_type(wp_content_type_v1::Type::Game);
+        // The request goes out as early as possible: the window thread only
+        // waits for events to empty its buffer.
+        let _ = self.connexion.flush();
     }
 }
 
@@ -399,3 +456,12 @@ delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore wl_region::WlRegion);
 delegate_noop!(Client: ignore xdg_activation_v1::XdgActivationV1);
+
+/// The state of the queue the wishes go through: neither protocol has an
+/// event to read.
+struct Souhaits;
+
+delegate_noop!(Souhaits: ignore wp_tearing_control_manager_v1::WpTearingControlManagerV1);
+delegate_noop!(Souhaits: ignore wp_tearing_control_v1::WpTearingControlV1);
+delegate_noop!(Souhaits: ignore wp_content_type_manager_v1::WpContentTypeManagerV1);
+delegate_noop!(Souhaits: ignore wp_content_type_v1::WpContentTypeV1);

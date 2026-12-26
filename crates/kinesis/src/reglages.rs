@@ -24,7 +24,26 @@ pub struct Reglages {
     pub souris: Souris,
     pub pave: Pave,
     pub xwayland: Xwayland,
+    pub affichage: Affichage,
     pub permissions: Permissions,
+}
+
+/// What the screens may do with their scan (AFF-5): the variable refresh
+/// rate, and the asynchronous page flips of the games. The defaults are
+/// Hyprland's: `misc:vrr` is 0, `general:allow_tearing` is false.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Affichage {
+    /// The variable refresh rate asked of every screen, Hyprland's
+    /// `misc.vrr`: 0 off, 1 always on, 2 on a fullscreen window, 3 the same
+    /// when that window declares game or video content
+    /// (`wp_content_type_v1`).
+    pub vrr: u8,
+    /// The asynchronous page flips of a fullscreen window that asks for
+    /// them, by the `tearing-control` protocol or the `immediate` rule —
+    /// Hyprland's `general.allow_tearing`. Off, every frame waits for its
+    /// scan, whatever the clients say.
+    pub tearing_autorise: bool,
 }
 
 /// The X11 windows, through Xwayland.
@@ -413,6 +432,7 @@ impl Default for Reglages {
             souris: Souris::default(),
             pave: Pave::default(),
             xwayland: Xwayland::default(),
+            affichage: Affichage::default(),
             permissions: Permissions::default(),
         }
     }

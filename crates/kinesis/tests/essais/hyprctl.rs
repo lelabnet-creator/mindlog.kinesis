@@ -219,15 +219,6 @@ fn compare(ou: &str, siens: &Value, notres: &Value, ecarts: &mut Vec<String>) {
             if siens.is_string() && notres.is_string() && adresse(siens) && adresse(notres) {
                 return;
             }
-            // The bar of tabs is drawn at Hyprland's, not yet at ours
-            // (REN-1, REN-2): the height and the y of a grouped window
-            // differ by its bar, and wait for the decor.
-            if (cle == "at" || cle == "size")
-                && ou.contains("clients[")
-                && matches!((siens.as_i64(), notres.as_i64()), (Some(sien), Some(notre)) if sien.abs_diff(notre) == 21)
-            {
-                return;
-            }
             // Kinesis has none of Hyprland's libraries.
             let propre = PROPRES.contains(&cle) || ou.contains("version.");
             // What prevents a display shortcut: a list, or nothing.

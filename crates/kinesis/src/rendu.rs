@@ -36,13 +36,34 @@ use crate::annonce::{self, Annonce};
 use crate::etat::{Client, Kinesis};
 use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::{curseur, reglages};
+use kinesis_core::Plein;
 use smithay::desktop::LayerSurface as Couche;
+use smithay::reexports::wayland_protocols::wp::content_type::v1::server::wp_content_type_v1;
 use smithay::wayland::commit_timing::CommitTimerBarrierStateUserData;
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::content_type::ContentTypeSurfaceCachedState;
 use smithay::wayland::fifo::FifoBarrierCachedState;
 use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
 use smithay::wayland::session_lock::LockSurface;
 use tracing::info;
+
+/// True when this window commits as game or video content (`AFF-5`): what
+/// its client owns up to by `wp_content_type_v1`, the way Hyprland's
+/// `getContentType` reads it for the vrr mode 3.
+fn contenu_vrr(suivie: &Suivie) -> bool {
+    suivie.surface().is_some_and(|surface| {
+        with_states(surface.as_ref(), |etats| {
+            matches!(
+                etats
+                    .cached_state
+                    .get::<ContentTypeSurfaceCachedState>()
+                    .current()
+                    .content_type(),
+                wp_content_type_v1::Type::Game | wp_content_type_v1::Type::Video
+            )
+        })
+    })
+}
 
 /// What is seen if the background ever fails.
 pub(crate) const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
@@ -197,6 +218,20 @@ impl Kinesis {
             // AFF-4: the one window that could take this output whole.
             let candidat = self.candidat_direct(rang);
             self.rendus[rang].candidat = candidat.is_some();
+            // AFF-5: what the decision asks of this output — the variable
+            // refresh rate from the rules and the settings, the asynchronous
+            // flip of the whole-screening window. In a session the vrr rides
+            // the next frame; at the bench, without a screen, only the wish
+            // is said.
+            let vrr = self.vrr_voulu(self.sorties[rang].rang);
+            self.rendus[rang].vrr_voulu = vrr;
+            self.rendus[rang].vrr_arme = match self.surface.screen() {
+                Some(ecran) => ecran.regler_vrr(vrr),
+                None => false,
+            };
+            let dechirure = candidat
+                .as_ref()
+                .is_some_and(|candidat| self.dechirure_voulue(candidat.numero));
             // The cursor this output would draw: a flip may only go direct
             // when the screen already carries this very cursor — the last
             // composed frame put it there.
@@ -213,10 +248,14 @@ impl Kinesis {
                 && let Some(ecran) = self.surface.screen()
                 && ecran.curseur_montre() == signature
             {
-                match ecran.flip_direct(&partage.dmabuf, partage.garder.clone()) {
-                    Ok(()) => {
+                match ecran.flip_direct(&partage.dmabuf, partage.garder.clone(), dechirure) {
+                    Ok(async_flip) => {
                         direct = true;
                         self.rendus[rang].directs += 1;
+                        // The frame left from the client's buffer, torn or
+                        // not: the decision of the instant is what the
+                        // state says.
+                        self.rendus[rang].dechirure = async_flip;
                         // The client committed: its whole image is the
                         // damage a capture waiting on this output waits for.
                         dommages[rang] =
@@ -230,6 +269,10 @@ impl Kinesis {
             if direct {
                 continue;
             }
+            // AFF-5, in memory: the honest analogue of the asynchronous
+            // flip is the decision alone, the bench has no display engine
+            // to ask the rhythm of.
+            self.rendus[rang].dechirure = dechirure && self.surface.en_memoire();
             // The whole image every time: the real session (DRM) will hold
             // the age of its buffers.
             let scene = Scene {
@@ -358,6 +401,70 @@ impl Kinesis {
         }
         self.publish_view();
         Ok(())
+    }
+
+    /// The variable refresh rate the decision asks of this screen (AFF-5),
+    /// Hyprland's `ensureVRR`: the rule of the screen wins over the global
+    /// setting; `0` never asks, `1` always asks — unless the fullscreen
+    /// window of the screen says no — and `2` or `3` on a fullscreen
+    /// window alone, in game or video content for the third.
+    fn vrr_voulu(&self, numero: u32) -> bool {
+        match self.vrr_mode(numero) {
+            0 => false,
+            1 => self
+                .entiere(numero)
+                .is_none_or(|suivie| !suivie.jugement.sans_vrr),
+            _ => match self.entiere(numero) {
+                Some(suivie) => {
+                    !suivie.jugement.sans_vrr && (self.vrr_mode(numero) != 3 || contenu_vrr(suivie))
+                }
+                None => false,
+            },
+        }
+    }
+
+    /// The vrr mode this screen runs at: the rule of the screen wins over
+    /// the global setting, and `-1` in a rule is Hyprland's “unset” — the
+    /// global setting alone says.
+    fn vrr_mode(&self, numero: u32) -> i8 {
+        let commun = self.configuration.reglages.affichage.vrr.min(3) as i8;
+        let vu = self.screen_view(numero);
+        self.configuration
+            .regles
+            .vrr_of(&vu)
+            .filter(|&mode| mode >= 0)
+            .unwrap_or(commun)
+    }
+
+    /// The window that takes this screen whole (AFF-5): the fullscreen one
+    /// the screen keeps, the way Hyprland reads the vrr off it. A window
+    /// only maximized is not one.
+    fn entiere(&self, numero: u32) -> Option<&Suivie> {
+        let (fenetre, plein) = self.monde.screen(numero)?.fullscreen()?;
+        (plein == Plein::Entier)
+            .then(|| self.fenetres.iter().find(|f| f.numero == fenetre))
+            .flatten()
+    }
+
+    /// The asynchronous flip the whole-screening window may ask for
+    /// (AFF-5): the settings allow tearing first — without the master
+    /// switch, every frame waits for its scan, whatever the clients say —
+    /// and then the window wants it. The `immediate` rule wins over the
+    /// wish its client laid by `tearing-control`, the way Hyprland's
+    /// `canBeTorn` reads it.
+    fn dechirure_voulue(&self, numero: kinesis_core::Fenetre) -> bool {
+        if !self.configuration.reglages.affichage.tearing_autorise {
+            return false;
+        }
+        let Some(suivie) = self.fenetres.iter().find(|f| f.numero == numero) else {
+            return false;
+        };
+        match suivie.jugement.immediat {
+            Some(oui) => oui,
+            None => suivie
+                .surface()
+                .is_some_and(|surface| crate::tearing::wants_async(surface.as_ref())),
+        }
     }
 
     /// The side of a shown frame the committing clients read (PRO-3): the
@@ -729,6 +836,17 @@ impl Scene<'_> {
         ));
     }
 
+    /// The members of the group of this window, in tab order, as the strip
+    /// of tabs reads their titles (REN-2 bis). Empty, it stands alone.
+    fn membres_du_groupe<'a>(&'a self, suivie: &Suivie) -> Vec<&'a Suivie> {
+        suivie
+            .onglets
+            .membres
+            .iter()
+            .filter_map(|numero| self.fenetres.iter().find(|f| f.numero == *numero))
+            .collect()
+    }
+
     fn window_elements(
         &self,
         moteur: &mut GlesRenderer,
@@ -753,6 +871,7 @@ impl Scene<'_> {
                     self.echelle,
                 )
             });
+        let membres = self.membres_du_groupe(suivie);
         let mut pieces = match animee {
             Some(animee) => crate::decor::fenetre_en_ouverture(
                 moteur,
@@ -770,6 +889,7 @@ impl Scene<'_> {
                 self.decor,
                 suivie,
                 place,
+                &membres,
                 self.vue,
                 self.echelle,
             ),
@@ -777,17 +897,18 @@ impl Scene<'_> {
         .unwrap_or_else(|| {
             // A dressed window brings its own shadow, its corners and its
             // ring (REN-1); the others stay on the plain path — with the
-            // title band on top when they carry one (REN-2): its pieces
-            // need no program of the decor but the band's own, and they
-            // degrade to a plain color without it.
+            // band on top when they carry one (REN-2, REN-2 bis): its
+            // pieces need no program of the decor but the title band's own,
+            // and they degrade to a plain color without it.
             let mut plain =
                 crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle);
-            let barre = crate::decor::pieces_barre(
+            let barre = crate::decor::pieces_bande(
                 moteur,
                 self.habillage,
                 self.decor,
                 suivie,
                 place,
+                &membres,
                 self.vue,
                 self.echelle,
             );
@@ -828,32 +949,35 @@ impl Scene<'_> {
     }
 
     /// The pieces of a window, as the scene draws it when nothing of the
-    /// blur concerns it: its own decor, or the plain path — with its title
-    /// band on top when it carries one (REN-2).
+    /// blur concerns it: its own decor, or the plain path — with its band on
+    /// top when it carries one (REN-2, REN-2 bis).
     fn pieces_simples(
         &self,
         moteur: &mut GlesRenderer,
         suivie: &Suivie,
         place: Place,
     ) -> Vec<Element> {
+        let membres = self.membres_du_groupe(suivie);
         crate::decor::fenetre_decoree(
             moteur,
             self.habillage,
             self.decor,
             suivie,
             place,
+            &membres,
             self.vue,
             self.echelle,
         )
         .unwrap_or_else(|| {
             let mut plain =
                 crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle);
-            let barre = crate::decor::pieces_barre(
+            let barre = crate::decor::pieces_bande(
                 moteur,
                 self.habillage,
                 self.decor,
                 suivie,
                 place,
+                &membres,
                 self.vue,
                 self.echelle,
             );

@@ -149,6 +149,17 @@ kinesis.config({
     -- Faux : Xwayland les met à l'échelle de l'écran lui-même.
     pixels_bruts = true,
   },
+  -- Ce que les écrans peuvent faire de leur balayage (AFF-5). Défauts de
+  -- Hyprland : `misc:vrr` à 0, `general:allow_tearing` à faux.
+  affichage = {
+    -- Le vrr demandé à chaque écran : 0 jamais, 1 toujours, 2 sur une
+    -- fenêtre plein écran, 3 la même quand elle dit jeu ou vidéo.
+    vrr = 0,
+    -- Les images d'une fenêtre plein écran qui les demandent — par le
+    -- protocole `tearing-control` ou la règle `immediate` — passées sans
+    -- attendre le balayage. Éteint, chaque image attend son tour.
+    tearing_autorise = false,
+  },
   -- Les portes des protocoles sensibles (SEC-2). Lu à la connexion de chaque
   -- client : ceux déjà là gardent leur décision, les suivants prennent la
   -- nouvelle, sans rien relancer. Chaque refus est journalisé.

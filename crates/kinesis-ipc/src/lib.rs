@@ -165,6 +165,18 @@ pub struct Rendus {
     /// when its execution is out of reach — a client that hands no dmabuf,
     /// a card that refuses it.
     pub eligible: bool,
+    /// True when, at the last frame, the display went without waiting for
+    /// its scan (AFF-5): the whole-screening window asked for it — by
+    /// `tearing-control` or the `immediate` rule — and the settings
+    /// allowed it. At the bench, the decision alone: there is no display
+    /// engine to tell a torn frame from a timely one.
+    pub dechirure: bool,
+    /// The variable refresh rate the decision asks of this screen (AFF-5):
+    /// the rules and the settings, on the fullscreen window they read.
+    pub vrr_voulu: bool,
+    /// Whether a screen said yes (AFF-5). No screen, or one that refused:
+    /// false.
+    pub vrr_arme: bool,
 }
 
 /// A window and its place on the plane.

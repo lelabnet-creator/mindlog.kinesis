@@ -966,6 +966,15 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         "xwayland.pixels_bruts",
         Passage::Logique,
     ),
+    // The variable refresh rate of the screens (AFF-5): 0 off, 1 always, 2
+    // on a fullscreen window, 3 the same for game or video content.
+    ("misc.vrr", "affichage.vrr", Passage::Tel),
+    // The asynchronous page flips of the games (AFF-5).
+    (
+        "general.allow_tearing",
+        "affichage.tearing_autorise",
+        Passage::Logique,
+    ),
 ];
 
 /// What has no object: Kinesis has neither logo, nor news to announce, nor
@@ -982,8 +991,6 @@ const SANS_OBJET: &[&str] = &[
 ];
 
 const CLES: &[(&str, &str)] = &[
-    ("general.allow_tearing", "AFF-5"),
-    ("misc.vrr", "AFF-5"),
     ("render.cm", "AFF-6"),
     ("render.direct_scanout", "AFF-4"),
     ("misc.allow_session_lock_restore", "SEC-1"),
