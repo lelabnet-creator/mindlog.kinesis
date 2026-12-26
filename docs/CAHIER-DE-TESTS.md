@@ -19,6 +19,9 @@ gestes, la fenêtre reste ouverte pour essayer à la main, puis on répond
 « conforme » ou « non conforme ». Le rapport et une capture par test vont
 dans `target/cahier/<date>/rapport.md`.
 
+**Taille de la fenêtre :** la session hôte range la fenêtre du bac parmi les
+autres. La mettre en flottant ou en plein écran pour bien voir.
+
 **Clavier du bac :** les raccourcis prennent `Alt`, parce que `Super`
 appartient à la session hôte. Si l'un d'eux ne répond pas, la session hôte
 l'intercepte peut-être.

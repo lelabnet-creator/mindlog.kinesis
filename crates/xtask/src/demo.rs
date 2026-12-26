@@ -166,6 +166,7 @@ pub fn play(choix: &Choix) -> Result<bool> {
     let mut verdicts: Vec<(&Epreuve, Verdict)> = Vec::new();
     let nombre = epreuves.len();
     let mut rang = 0;
+    let mut rejoue = false;
     while let Some(epreuve) = epreuves.get(rang) {
         println!(
             "\n━━ {}/{nombre} · {} · {}\n{}",
@@ -192,6 +193,14 @@ pub fn play(choix: &Choix) -> Result<bool> {
                 joue
             })
         };
+        // The host lays its windows out as it likes: a view resized on the way
+        // moves everything, and says nothing of the test.
+        if joue.is_err() && !rejoue && scene.as_ref().is_some_and(Scene::was_resized) {
+            println!("⟳ la fenêtre a changé de taille pendant le test : on le rejoue");
+            rejoue = true;
+            continue;
+        }
+        rejoue = false;
         let verdict = match (joue, sans_question) {
             (Ok(()), true) => Some(Verdict::Conforme),
             (Err(erreur), true) => Some(Verdict::NonConforme(format!("{erreur:#}"))),
@@ -312,6 +321,8 @@ struct Scene<'a> {
     kinesis: Child,
     socket: PathBuf,
     muet: bool,
+    /// The size of the view when the windows started to open.
+    vue: Option<(f64, f64)>,
     /// The places kept by `retenir`.
     retenues: Vec<(String, [i32; 4])>,
 }
@@ -339,8 +350,13 @@ impl<'a> Scene<'a> {
             kinesis,
             socket,
             muet,
+            vue: None,
             retenues: Vec::new(),
         })
+    }
+
+    fn was_resized(&self) -> bool {
+        self.vue.is_some() && self.view_size().ok() != self.vue
     }
 
     fn stop(&mut self) {
@@ -387,6 +403,9 @@ impl<'a> Scene<'a> {
                 let nom = mots.first().context("il manque un nom")?;
                 let fond = mots.get(1).unwrap_or(&"#1b2a30");
                 self.open_window(nom, fond)?;
+                if self.vue.is_none() {
+                    self.vue = Some(self.view_size()?);
+                }
             }
             "lancer" => {
                 self.request(&Demande::Lancer(
