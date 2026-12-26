@@ -8,7 +8,7 @@ varying vec2 v_coords;
 uniform float alpha;
 uniform vec2 taille;            // taille du carré de la bordure, en pixels
 uniform float epaisseur;        // la bordure elle-même, en pixels
-uniform float rayon_interieur;  // l'arrondi de la fenêtre
+uniform float rayon_interieur;  // l'arrondi de la fenêtre, bordure comprise
 uniform float rayon_exterieur;  // l'arrondi du dehors de la bordure
 uniform float puissance_arrondis;
 uniform vec3 couleur;

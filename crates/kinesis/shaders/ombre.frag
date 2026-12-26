@@ -7,7 +7,9 @@ precision highp float;
 varying vec2 v_coords;
 uniform float alpha;
 uniform vec2 taille;          // taille du carré de l'ombre, en pixels
-uniform vec2 haut_gauche;     // où se trouve la fenêtre dans le carré
+uniform vec2 fenetre_coin;    // où se trouve la fenêtre dans le carré
+uniform vec2 fenetre_taille;
+uniform vec2 haut_gauche;     // les centres des arcs de l'ombre
 uniform vec2 bas_droite;
 uniform float rayon;          // arrondi de la fenêtre, en pixels
 uniform float puissance_arrondis;
@@ -32,10 +34,25 @@ float fondu_coin(float distance_coin, float rayon, float portee, float puissance
     return 1.0;
 }
 
+// La part de l'ombre que la fenêtre ne couvre pas : rien dedans, tout dehors,
+// et l'arc du coin entre les deux, un pixel sous le lissage de la bordure.
+float hors_fenetre(vec2 pixel) {
+    vec2 demi = fenetre_taille * 0.5;
+    vec2 ecart = abs(pixel - fenetre_coin - demi) - demi;
+    if (max(ecart.x, ecart.y) > 0.0) {
+        return 1.0;
+    }
+    ecart += rayon;
+    if (min(ecart.x, ecart.y) <= 0.0) {
+        return 0.0;
+    }
+    return clamp(distance_courbee(ecart, puissance_arrondis) - rayon + 1.2, 0.0, 1.0);
+}
+
 void main() {
     vec2 pixel = v_coords * taille;
     float radius = portee + rayon;
-    float a = alpha;
+    float a = alpha * hors_fenetre(pixel);
 
     bool coin_fait = false;
     if (pixel.x < haut_gauche.x) {

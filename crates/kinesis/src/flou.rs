@@ -23,6 +23,7 @@
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::gles::element::TextureShaderElement;
 use smithay::backend::renderer::gles::ffi;
 use smithay::backend::renderer::gles::{
     GlesError, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType,
@@ -162,12 +163,14 @@ impl Tampons {
 /// would draw. `boite` is the box of the window in pixels of the view, and
 /// `alpha` the strength the blurred view carries: the fade of the window
 /// when the blur ignores the opacity, the fade times the opacity when it
-/// does not.
+/// does not. `decoupe` cuts it to the corners of the window, by their radius
+/// and their power.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn piece(
     moteur: &mut GlesRenderer,
     passe: &Passe,
     flou: &reglages::Flou,
+    (decoupe, rayon, puissance): (&GlesTexProgram, f32, f32),
     derriere: &[Element],
     boite: Rectangle<i32, Physical>,
     plein: Size<i32, Physical>,
@@ -307,7 +310,7 @@ pub(crate) fn piece(
     // The box of the window, from the blurred view: read where it stands,
     // drawn where it stands, at the scale one — `src` carries pixels, like
     // the cut of the corners does, and `size` the true logical size.
-    Some(Element::Flou(
+    let rendu =
         smithay::backend::renderer::element::texture::TextureRenderElement::from_texture_with_damage(
             smithay::backend::renderer::element::Id::new(),
             moteur.context_id(),
@@ -327,8 +330,21 @@ pub(crate) fn piece(
             None,
             smithay::backend::renderer::utils::DamageSnapshot::empty(),
             smithay::backend::renderer::element::Kind::Unspecified,
-        ),
-    ))
+        );
+    if rayon < 1.0 {
+        return Some(Element::Flou(rendu));
+    }
+    Some(Element::Decore(TextureShaderElement::new(
+        rendu,
+        decoupe.clone(),
+        vec![
+            Uniform::new("taille", [boite.size.w as f32, boite.size.h as f32]),
+            Uniform::new("texture_taille", [plein.w as f32, plein.h as f32]),
+            Uniform::new("origine", [boite.loc.x as f32, boite.loc.y as f32]),
+            Uniform::new("rayon", rayon),
+            Uniform::new("puissance", puissance.clamp(1.0, 10.0)),
+        ],
+    )))
 }
 
 /// The region of a pass: the zone shrunk by the pass of its rank, about the

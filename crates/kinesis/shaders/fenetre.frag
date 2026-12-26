@@ -23,6 +23,8 @@ uniform float tint;
 // comme Hyprland retranche le sien au trait (src/render/shaders/glsl/
 // rounding.glsl).
 uniform vec2 taille;      // taille du contenu, en pixels
+uniform vec2 texture_taille; // taille de la texture lue, en pixels
+uniform vec2 origine;     // où le contenu y commence
 uniform float rayon;      // l'arrondi, en pixels
 uniform float puissance;  // la courbure des coins
 
@@ -37,7 +39,7 @@ void main() {
     couleur = vec4(couleur.rgb, 1.0);
 #endif
 
-    vec2 pixel = v_coords * taille;
+    vec2 pixel = v_coords * texture_taille - origine;
     pixel -= taille * 0.5;
     pixel *= vec2(lessThan(pixel, vec2(0.0))) * -2.0 + 1.0;
     pixel -= taille * 0.5 - rayon;

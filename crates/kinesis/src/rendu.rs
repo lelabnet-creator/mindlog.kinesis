@@ -1095,17 +1095,16 @@ impl Scene<'_> {
                 },
                 |animee| animee.boite,
             );
-            if let Some(couvert) = self.flou_sous(moteur, suivie, boite, dessous, pointe)
+            if let Some(couvert) = self.flou_sous(moteur, suivie, place, boite, dessous, pointe)
                 && !pieces.is_empty()
             {
                 // The shadow, drawn last in the list, stands first in the
                 // draw: the blur goes in front of it, behind the rest.
-                let rang = pieces.len()
-                    - pieces
-                        .iter()
-                        .rev()
-                        .take_while(|piece| matches!(piece, Element::Ombre(_)))
-                        .count();
+                // The ring stays over it: it is a quad as well.
+                let ombre = pieces
+                    .last()
+                    .is_some_and(|piece| matches!(piece, Element::Ombre(quad) if quad.portee));
+                let rang = pieces.len() - usize::from(ombre);
                 pieces.insert(rang, couvert);
             }
         }
@@ -1154,10 +1153,12 @@ impl Scene<'_> {
     /// background, the layers under the windows, and the windows below —
     /// drawn again this very image, blurred, at the box of the window
     /// (REN-1).
+    #[allow(clippy::too_many_arguments)]
     fn flou_sous(
         &self,
         moteur: &mut GlesRenderer,
         suivie: &Suivie,
+        place: Place,
         boite: Rectangle<i32, Physical>,
         dessous: &[(&Suivie, Place)],
         pointe: f32,
@@ -1180,7 +1181,7 @@ impl Scene<'_> {
         // the precomputed blur of the background alone, the floating ones
         // the live blur of everything under them.
         let mut derriere = Vec::new();
-        let live = !flou.nouvelles_optimisations || suivie.will_float();
+        let live = !flou.nouvelles_optimisations || place.etat == kinesis_core::Etat::Flottante;
         if live {
             for (autre, place_autre) in dessous {
                 derriere.extend(self.pieces_simples(moteur, autre, *place_autre));
@@ -1190,10 +1191,24 @@ impl Scene<'_> {
             self.layer_elements(moteur, couche, lieu, &mut derriere);
         }
         derriere.push(Element::from(self.fond.element.clone()));
+        // Cut to the corners of the window, smaller while it opens; a full
+        // screen one has none.
+        let entiere = crate::decor::boite_dessinee(&place, self.echelle);
+        let part = f64::from(boite.size.w) / f64::from(entiere.size.w.max(1));
+        let rayon = if place.etat == kinesis_core::Etat::Pleine(Plein::Entier) {
+            0.0
+        } else {
+            f64::from(crate::decor::rayon_contenu(self.decor, self.echelle)) * part
+        };
         crate::flou::piece(
             moteur,
             &habillage.flou,
             flou,
+            (
+                &habillage.decoupe,
+                rayon as f32,
+                self.decor.puissance_arrondis,
+            ),
             &derriere,
             boite,
             self.plein.size,

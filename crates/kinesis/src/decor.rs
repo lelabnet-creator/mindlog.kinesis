@@ -123,6 +123,8 @@ impl Habillage {
                 include_str!("../shaders/ombre.frag"),
                 &[
                     UniformName::new("taille", UniformType::_2f),
+                    UniformName::new("fenetre_coin", UniformType::_2f),
+                    UniformName::new("fenetre_taille", UniformType::_2f),
                     UniformName::new("haut_gauche", UniformType::_2f),
                     UniformName::new("bas_droite", UniformType::_2f),
                     UniformName::new("rayon", UniformType::_1f),
@@ -151,6 +153,8 @@ impl Habillage {
                 include_str!("../shaders/fenetre.frag"),
                 &[
                     UniformName::new("taille", UniformType::_2f),
+                    UniformName::new("texture_taille", UniformType::_2f),
+                    UniformName::new("origine", UniformType::_2f),
                     UniformName::new("rayon", UniformType::_1f),
                     UniformName::new("puissance", UniformType::_1f),
                 ],
@@ -193,6 +197,8 @@ pub struct Quad {
     morceaux: Vec<Rectangle<i32, Physical>>,
     alpha: f32,
     uniforms: Vec<Uniform<'static>>,
+    /// The shadow of a window: what is blurred behind it goes over this one.
+    pub(crate) portee: bool,
 }
 
 impl Quad {
@@ -211,6 +217,7 @@ impl Quad {
             morceaux,
             alpha,
             uniforms,
+            portee: false,
         }
     }
 }
@@ -605,7 +612,7 @@ pub(crate) fn pieces_bande(
 
 /// The radius of the contents of a window, computed the way Hyprland does:
 /// it grows with the power, to keep the roundness one sees (REN-1).
-fn rayon_contenu(decor: &reglages::Decor, echelle: f64) -> i32 {
+pub(crate) fn rayon_contenu(decor: &reglages::Decor, echelle: f64) -> i32 {
     let puissance = decor
         .puissance_arrondis
         .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
@@ -1041,9 +1048,9 @@ pub(crate) fn fenetre_decoree(
 
 /// The shadow of one window, the way Hyprland spreads it: the window with
 /// its border, inflated by the range, scaled about its center, carried by
-/// its offset. The square that carries it draws only its four bands —
-/// above, below, and one on each side between them — so a redraw shades
-/// what stands out of the window instead of the pixels the window covers.
+/// its offset. The square that carries it leaves out the inside of the
+/// window, so a redraw shades what stands out of it; the program cuts the
+/// rest along the arcs of the corners.
 #[allow(clippy::too_many_arguments)]
 fn ombre(
     programme: &GlesPixelProgram,
@@ -1072,15 +1079,6 @@ fn ombre(
         (f64::from(decor.ombre.decalage[1]) * echelle).round() as i32,
     ));
     let place = Rectangle::new(centre - taille.downscale(2) + decalage, taille);
-    // Where the window stands in the quad, after the scale and the offset.
-    let haut_gauche = [
-        f64::from(place.loc.x - muree.loc.x) as f32,
-        f64::from(place.loc.y - muree.loc.y) as f32,
-    ];
-    let bas_droite = [
-        haut_gauche[0] + muree.size.w as f32,
-        haut_gauche[1] + muree.size.h as f32,
-    ];
     let [r, g, b, a] = teinte.0;
     let puissance = decor
         .ombre
@@ -1094,8 +1092,15 @@ fn ombre(
     } else {
         0.0
     };
+    // The centers of the arcs of the shadow, in the quad; and the window.
+    let retrait = portee as f32 + rayon;
+    let haut_gauche = [retrait, retrait];
+    let bas_droite = [taille.w as f32 - retrait, taille.h as f32 - retrait];
+    let coin = muree.loc - place.loc;
     let uniforms = vec![
         Uniform::new("taille", [taille.w as f32, taille.h as f32]),
+        Uniform::new("fenetre_coin", [coin.x as f32, coin.y as f32]),
+        Uniform::new("fenetre_taille", [muree.size.w as f32, muree.size.h as f32]),
         Uniform::new("haut_gauche", haut_gauche),
         Uniform::new("bas_droite", bas_droite),
         Uniform::new("rayon", rayon),
@@ -1104,28 +1109,19 @@ fn ombre(
         Uniform::new("puissance", puissance),
         Uniform::new("couleur", [r, g, b]),
     ];
-    // The four bands, in the square's own space: above and below, the whole
-    // width — they carry the corners — and the sides between the two.
-    let bande = portee.max(0);
-    let morceaux = [
-        Rectangle::new(place.loc, Size::from((place.size.w, bande))),
-        Rectangle::new(
-            Point::from((place.loc.x, place.loc.y + place.size.h - bande)),
-            Size::from((place.size.w, bande)),
-        ),
-        Rectangle::new(
-            Point::from((place.loc.x, place.loc.y + bande)),
-            Size::from((bande, place.size.h - 2 * bande)),
-        ),
-        Rectangle::new(
-            Point::from((place.loc.x + place.size.w - bande, place.loc.y + bande)),
-            Size::from((bande, place.size.h - 2 * bande)),
-        ),
-    ]
-    .into_iter()
-    .filter(|bande| bande.size.w > 0 && bande.size.h > 0)
-    .collect();
-    Quad::new(programme.clone(), place, morceaux, a * opacite, uniforms)
+    // Everything but the inside of the window, held back from its corners.
+    let creux = rayon.ceil() as i32;
+    let dedans = Rectangle::new(
+        muree.loc + Point::from((creux, creux)),
+        Size::from((
+            (muree.size.w - 2 * creux).max(0),
+            (muree.size.h - 2 * creux).max(0),
+        )),
+    );
+    let morceaux = place.subtract_rect(dedans);
+    let mut quad = Quad::new(programme.clone(), place, morceaux, a * opacite, uniforms);
+    quad.portee = true;
+    quad
 }
 
 /// The contents of a window, rendered apart into a texture and handed back
@@ -1177,6 +1173,8 @@ fn contenu_coupe(
         habillage.decoupe.clone(),
         vec![
             Uniform::new("taille", [taille.w as f32, taille.h as f32]),
+            Uniform::new("texture_taille", [taille.w as f32, taille.h as f32]),
+            Uniform::new("origine", [0.0, 0.0]),
             Uniform::new("rayon", arrondis.max(0) as f32),
             Uniform::new("puissance", puissance),
         ],
@@ -1208,7 +1206,9 @@ fn anneau(
     let uniforms = vec![
         Uniform::new("taille", [place.size.w as f32, place.size.h as f32]),
         Uniform::new("epaisseur", bord as f32),
-        Uniform::new("rayon_interieur", arrondis.max(0) as f32),
+        // Told with the border, as Hyprland does: the program takes the
+        // thickness away to find the inner arc.
+        Uniform::new("rayon_interieur", (arrondis + bord).max(0) as f32),
         Uniform::new("rayon_exterieur", rayon_exterieur as f32),
         Uniform::new("puissance_arrondis", puissance),
         Uniform::new("couleur", [teinte[0], teinte[1], teinte[2]]),
@@ -1351,6 +1351,11 @@ pub(crate) fn fenetre_en_ouverture(
                     "taille",
                     [animee.boite.size.w as f32, animee.boite.size.h as f32],
                 ),
+                Uniform::new(
+                    "texture_taille",
+                    [animee.boite.size.w as f32, animee.boite.size.h as f32],
+                ),
+                Uniform::new("origine", [0.0, 0.0]),
                 Uniform::new("rayon", rayon_anime),
                 Uniform::new("puissance", puissance),
             ],

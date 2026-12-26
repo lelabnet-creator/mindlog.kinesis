@@ -535,7 +535,7 @@ fn ombre_comme_prevue(
     }
     if qui == "Kinesis" {
         assert!(
-            faux <= vus / 20,
+            faux <= vus / 200,
             "{qui} : {faux} pixels d'ombre sur {vus} ne suivent pas le fondu de Hyprland : {}",
             echantillons.join(" ; ")
         );
@@ -1072,6 +1072,156 @@ fn entente_des_flous(image: &Image, places: &Places) {
         pres_tuiles * 20 >= tuiles * 19,
         "les deux flous ne s'accordent pas : {pres_tuiles}/{tuiles} tuiles à \
          {ENTENTE_TUILE} près, pire tuile {pire_tuile:.1}"
+    );
+}
+
+/// A window made to float after it opened blurs the window below it, not the
+/// background alone: the blur follows the state, not the wish of the opening.
+#[test]
+fn une_fenetre_rendue_flottante_floute_celle_du_dessous() {
+    let base = include_str!("../../../../kinesis.lua")
+        .replace("opacite_active = 1.0, --", "opacite_active = 0.5, --");
+    let banc = Banc::with_config("1280x800", &base);
+    let _dessous = banc.tile("a");
+    let _vitre = banc.tile("b");
+    banc.alt(&[56, 47]);
+    wait_for("la vitre flotte", || {
+        let etat = banc.state();
+        !etat.en_mouvement
+            && etat
+                .fenetres
+                .iter()
+                .any(|f| f.application == "b" && f.etat == kinesis_ipc::EtatFenetre::Flottante)
+    });
+    let etat = banc.state();
+    let vitre = etat.fenetres.iter().find(|f| f.application == "b").unwrap();
+    let (x, y) = (
+        vitre.position.0 + vitre.taille.0 / 2,
+        vitre.position.1 + vitre.taille.1 / 2,
+    );
+    // Both windows are the same plain color: the glass keeps it when it lets
+    // the other show, and falls to its half over the dark background.
+    let mut vu = [0; 3];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < deadline {
+        vu = capture(&banc).pixel(x as u32, y as u32);
+        if proche(vu, FOND, 24) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("la vitre montre {vu:?}, la fenêtre du dessous est {FOND:?}");
+}
+
+/// The shadow of a rounded window follows its arc: it fills the corner up to
+/// the border, without a notch between the arc and the square.
+#[test]
+fn l_ombre_suit_l_arc_des_coins() {
+    const RAYON: i32 = 18;
+    const PORTEE: i32 = 24;
+    let image = |ombre: bool| {
+        let base = include_str!("../../../../kinesis.lua")
+            .replace("arrondis = 0, --", &format!("arrondis = {RAYON}, --"))
+            .replace("portee = 4, --", &format!("portee = {PORTEE}, --"))
+            .replace(
+                "actif = true, -- ombre",
+                &format!("actif = {ombre}, -- ombre"),
+            )
+            .replace(
+                "-- Les raccourcis.",
+                "hl.window_rule({ match = { class = \"b\" }, float = true, \
+                 size = { 400, 300 }, move = { 300, 200 } })\n\n-- Les raccourcis.",
+            );
+        let banc = Banc::with_config("1280x800", &base);
+        let _dessous = banc.tile("a");
+        let _dessus = banc.tile("b");
+        wait_for("les fenêtres posées", || {
+            let etat = banc.state();
+            etat.fenetres.len() == 2 && !etat.en_mouvement
+        });
+        // The opening of the window is over.
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        let etat = banc.state();
+        let b = etat.fenetres.iter().find(|f| f.application == "b").unwrap();
+        (capture(&banc), b.position, b.taille)
+    };
+    let ((avec, position, taille), (sans, ..)) = (image(true), image(false));
+    let bord = 2;
+    let rayon = RAYON + bord;
+    let mut faux = Vec::new();
+    // Each corner, by the way it points; the arc is centered inside it.
+    for (sx, sy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+        let centre = |place: i32, long: i32, sens: i32| {
+            if sens < 0 {
+                place + RAYON
+            } else {
+                place + long - RAYON
+            }
+        };
+        let (cx, cy) = (
+            centre(position.0, taille.0, sx),
+            centre(position.1, taille.1, sy),
+        );
+        for i in 0..rayon + PORTEE {
+            for j in 0..rayon + PORTEE {
+                let d = f64::from(i * i + j * j).sqrt();
+                let dehors = d - f64::from(rayon);
+                if dehors < 2.0 {
+                    continue;
+                }
+                let part = (1.0 - dehors / f64::from(PORTEE)).max(0.0);
+                let alpha = part.powi(3) * f64::from(0xee) / 255.0;
+                let (x, y) = ((cx + sx * i) as u32, (cy + sy * j) as u32);
+                let fond = sans.pixel(x, y);
+                let prevu =
+                    fond.map(|c| (f64::from(c) * (1.0 - alpha) + 26.0 * alpha).round() as u8);
+                let vu = avec.pixel(x, y);
+                if !proche(vu, prevu, 12) {
+                    faux.push(format!("{x},{y} vu {vu:?} prévu {prevu:?}"));
+                }
+            }
+        }
+    }
+    assert!(
+        faux.is_empty(),
+        "{} pixels d'ombre hors de l'arc : {}",
+        faux.len(),
+        faux[..faux.len().min(6)].join(" ; ")
+    );
+}
+
+/// The blurred view under a translucent rounded window stops at its arc: the
+/// border shows all along it.
+#[test]
+fn le_flou_s_arrete_a_l_arc_des_coins() {
+    let base = include_str!("../../../../kinesis.lua")
+        .replace("opacite_active = 1.0, --", "opacite_active = 0.7, --")
+        .replace("arrondis = 0, --", "arrondis = 18, --")
+        .replace("bordure = 2,", "bordure = 4,")
+        .replace(
+            "-- Les raccourcis.",
+            "hl.window_rule({ match = { class = \"b\" }, float = true, \
+             size = { 400, 300 }, move = { 300, 200 } })\n\n-- Les raccourcis.",
+        );
+    let banc = Banc::with_config("1280x800", &base);
+    let _dessous = banc.tile("a");
+    let _dessus = banc.tile("b");
+    wait_for("les fenêtres posées", || {
+        let etat = banc.state();
+        etat.fenetres.len() == 2 && !etat.en_mouvement
+    });
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let etat = banc.state();
+    let b = etat.fenetres.iter().find(|f| f.application == "b").unwrap();
+    let image = capture(&banc);
+    let (x, y) = b.position;
+    // The middle of the ring, straight above the window and on its diagonal:
+    // the arc is centered at (18, 18), its middle 20 pixels away.
+    let droit = image.pixel((x + 200) as u32, (y - 2) as u32);
+    let arc = image.pixel((x + 4) as u32, (y + 4) as u32);
+    assert!(
+        proche(arc, droit, 12),
+        "la bordure disparaît dans l'arc : {arc:?}, {droit:?} sur le bord droit"
     );
 }
 
