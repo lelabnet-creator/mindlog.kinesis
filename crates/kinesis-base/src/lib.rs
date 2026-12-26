@@ -43,6 +43,7 @@ const SCHEMA: &[&str] = &[
          colonne INTEGER NOT NULL, \
          ligne INTEGER NOT NULL, \
          zoom REAL NOT NULL)",
+    "CREATE TABLE session (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)",
 ];
 
 /// A favorite of place: a name, its screen, its cell and the lens.
@@ -282,6 +283,50 @@ impl Base {
                 Value::Numeric(Numeric::Integer(lot)),
             )?;
             requete.run_ignore_rows()?;
+            Ok(())
+        })
+    }
+
+    /// What the last session left under this name.
+    pub fn read_session(&self, cle: &str) -> Resultat<Option<String>> {
+        let mut requete = self
+            .connexion
+            .prepare("SELECT valeur FROM session WHERE cle = ?1")?;
+        bind(&mut requete, &[cle])?;
+        let lignes = requete.run_collect_rows()?;
+        let valeur = lignes.first().and_then(|ligne| ligne.first());
+        Ok(valeur.and_then(Value::to_text).map(str::to_owned))
+    }
+
+    /// Keeps this of the session. On return, it is on disk.
+    pub fn write_session(&self, cle: &str, valeur: &str) -> Resultat<()> {
+        self.with_transaction(|| {
+            let mut requete = self.connexion.prepare(
+                "INSERT INTO session (cle, valeur) VALUES (?1, ?2) \
+                 ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur",
+            )?;
+            bind(&mut requete, &[cle, valeur])?;
+            requete.run_ignore_rows()?;
+            Ok(())
+        })
+    }
+
+    /// Forgets this of the session.
+    pub fn forget_session_key(&self, cle: &str) -> Resultat<()> {
+        self.with_transaction(|| {
+            let mut requete = self
+                .connexion
+                .prepare("DELETE FROM session WHERE cle = ?1")?;
+            bind(&mut requete, &[cle])?;
+            requete.run_ignore_rows()?;
+            Ok(())
+        })
+    }
+
+    /// Forgets the whole session.
+    pub fn forget_session(&self) -> Resultat<()> {
+        self.with_transaction(|| {
+            self.connexion.execute("DELETE FROM session")?;
             Ok(())
         })
     }

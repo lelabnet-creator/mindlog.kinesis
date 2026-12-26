@@ -1,7 +1,7 @@
 # Cahier de tests de Kinesis
 
 Une démonstration de ce qui est codé, fonction par fonction, à la date du
-2026-12-26 (lots 1 à 5, jusqu'à DRI-5). Chaque test dit le geste, ce qu'on
+2026-12-26 (lots 1 à 5, jusqu'à DRI-6). Chaque test dit le geste, ce qu'on
 doit voir, et porte une case à cocher.
 
 Ce fichier se lit **et** se joue : les blocs `demo` sont les gestes exécutés.
@@ -551,7 +551,7 @@ verifier places
 ### E5 · Le favori survit au redémarrage (DRI-4)
 
 **À voir :** Kinesis redémarre ; l'écran nommé est toujours là, et on y
-retourne par son nom. Ses fenêtres ne reviennent pas encore (DRI-6).
+retourne par son nom.
 
 ```demo
 ouvrir a #12343b
@@ -617,6 +617,36 @@ verifier fenetres 1
 
 - [ ] Conforme
 
+### E8 · La session revient (DRI-6)
+
+**À voir :** Kinesis redémarre ; les trois fenêtres reviennent chacune à sa
+place, la flottante comprise, et la vue est sur l'écran où on l'avait
+laissée. Les programmes repartent à neuf.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+touches alt+v
+faire hl.dsp.window.resize({ x = 360, y = 240 })
+ouvrir c #2b2f12
+touches alt+maj+3
+verifier ecran 3
+retenir
+pause 1
+dire Kinesis redémarre
+relancer
+verifier fenetres 3
+verifier veilleuses 0
+verifier places
+verifier ecran 3
+verifier active c
+dire Les fenêtres de l'écran 1 aussi sont revenues
+touches alt+debut
+verifier ecran 1
+```
+
+- [ ] Conforme
+
 ## F. Ce qui ne se montre pas
 
 Ces fonctions n'ont rien à voir à l'œil : un essai automatique les juge. Tout
@@ -640,6 +670,6 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 
 ## G. Pas encore codé
 
-DRI-6 (retour de session), DRI-7 (widgets), DRI-8 (coins actifs et
+DRI-7 (widgets), DRI-8 (coins actifs et
 défilement au bord), puis le lot 6 : parallaxe, repères, niveaux d'animation,
 zoom sémantique et atlas. Chacun ajoute son test ici en arrivant.

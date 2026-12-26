@@ -1,6 +1,7 @@
 //! A virtual screen: its windows, tiled, floating or fullscreen, some
 //! tabbed together in a group.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::grappes::{self, Aimant};
@@ -13,7 +14,7 @@ use crate::{Fenetre, Marges, Point, Rect, Sens};
 const MINIMUM: f64 = 20.0;
 
 /// How a window covers its screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Plein {
     /// The whole screen, without border.
     Entier,
@@ -44,7 +45,7 @@ pub struct Pose {
 }
 
 /// A tabbed group: one tile, one window visible, the others behind it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Groupe {
     /// The windows, in tab order.
     membres: Vec<Fenetre>,
@@ -80,7 +81,7 @@ impl Groupe {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Ecran {
     zone: Zone,
     tuiles: Tuiles,

@@ -37,6 +37,8 @@ pub struct Banc {
     /// The journal of Kinesis: what it said, kept beside it, read by the
     /// essais that judge a line of it (SEC-2).
     journal: PathBuf,
+    /// How it was started, to start it again.
+    commande: Command,
 }
 
 impl Banc {
@@ -119,8 +121,8 @@ impl Banc {
         // The journal of Kinesis is kept in the bench: the essais that judge
         // a line of it read it here, and a failed essai prints it.
         let journal = dossier.join("journal-kinesis");
-        let mut kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"));
-        kinesis
+        let mut commande = Command::new(env!("CARGO_BIN_EXE_kinesis"));
+        commande
             .args(["--sans-fenetre", taille, "--ecrans", &ecrans.to_string()])
             .env("XDG_RUNTIME_DIR", &dossier)
             .env("KINESIS_CONFIG", dossier.join("kinesis.lua"))
@@ -128,22 +130,40 @@ impl Banc {
             .env_remove("DISPLAY")
             .stderr(File::create(&journal).unwrap());
         if !x11 {
-            kinesis.env("KINESIS_SANS_X11", "1");
+            commande.env("KINESIS_SANS_X11", "1");
         }
-        let kinesis = kinesis.spawn().unwrap();
+        let kinesis = commande.spawn().unwrap();
         let mut banc = Self {
             socket: dossier.join("kinesis-wayland-1.sock"),
             dossier,
             kinesis,
             journal,
+            commande,
         };
+        banc.wait_for_answer();
+        banc
+    }
+
+    fn wait_for_answer(&mut self) {
         wait_for("Kinesis répond", || {
-            if let Some(statut) = banc.kinesis.try_wait().unwrap() {
+            if let Some(statut) = self.kinesis.try_wait().unwrap() {
                 panic!("Kinesis s'est arrêté au démarrage : {statut}");
             }
-            kinesis_ipc::request(&banc.socket, &Demande::Etat).is_ok()
+            kinesis_ipc::request(&self.socket, &Demande::Etat).is_ok()
         });
-        banc
+    }
+
+    /// Kinesis starts again in the same folder: asked to leave, or killed
+    /// like by a power cut.
+    pub fn restart(&mut self, tue: bool) {
+        if tue {
+            self.kinesis.kill().unwrap();
+        } else {
+            self.request(&Demande::Quitter);
+        }
+        self.kinesis.wait().unwrap();
+        self.kinesis = self.commande.spawn().unwrap();
+        self.wait_for_answer();
     }
 
     pub fn request(&self, demande: &Demande) -> Reponse {

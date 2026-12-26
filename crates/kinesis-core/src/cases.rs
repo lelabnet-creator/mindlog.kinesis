@@ -1,10 +1,11 @@
 //! The cells of the plan, and the view that snaps onto them.
 
 use crate::Point;
+use serde::{Deserialize, Serialize};
 
 /// A cell of the plan. Holes are allowed: nothing forces a neighboring cell
 /// to be occupied.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Case {
     pub colonne: i32,
     pub ligne: i32,
@@ -22,7 +23,7 @@ impl Case {
 }
 
 /// The geometry of the cells: their size and the gap between them.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub largeur: f64,
     pub hauteur: f64,

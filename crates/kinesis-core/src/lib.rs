@@ -7,6 +7,8 @@
 
 #![forbid(unsafe_code)]
 
+use serde::{Deserialize, Serialize};
+
 mod cases;
 mod ecran;
 mod geometrie;
@@ -22,5 +24,5 @@ pub use monde::{Favori, Monde, Numero, Posee, Venue, Visee};
 pub use voisinage::{Candidate, neighbor};
 
 /// A window, designated by a number the compositor gives it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Fenetre(pub u64);

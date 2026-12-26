@@ -79,7 +79,7 @@ pub struct Veilleuse {
     fond: Id,
     etiquette: Annonce,
     /// The program that is starting to take the place back.
-    reveil: Option<(u32, Instant)>,
+    pub reveil: Option<(u32, Instant)>,
 }
 
 /// A window asked to close, to leave its image.
@@ -284,7 +284,7 @@ fn thumbnail(
 }
 
 /// How this process was started, read while it lives.
-fn command_of(pid: u32) -> Option<Relance> {
+pub fn command_of(pid: u32) -> Option<Relance> {
     let brute = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let mots = brute.strip_suffix(&[0]).unwrap_or(&brute);
     let mut commande: Vec<String> = mots
@@ -311,7 +311,7 @@ fn command_of(pid: u32) -> Option<Relance> {
 impl Kinesis {
     /// The process that owns this window: the X11 ones say theirs
     /// themselves, their Wayland client is Xwayland.
-    fn owner_of(&self, suivie: &Suivie) -> Option<u32> {
+    pub fn owner_of(&self, suivie: &Suivie) -> Option<u32> {
         match suivie.fenetre.x11_surface() {
             Some(x11) => x11.pid(),
             None => u32::try_from(self.pid(suivie)).ok().filter(|pid| *pid > 0),
@@ -403,7 +403,7 @@ impl Kinesis {
     }
 
     /// Starts the program of a sleeping window again. Asked twice, it starts
-    /// once, unless the first try died without a window.
+    /// once, unless the first try died without a window, or is late to show it.
     pub fn wake_up(&mut self, cible: &Cible) -> Result<()> {
         let Some(numero) = self.find_sleeper(cible) else {
             if *cible == Cible::Active {
@@ -415,6 +415,7 @@ impl Kinesis {
             return Ok(());
         };
         if let Some((pid, depuis)) = self.veilleuses[rang].reveil
+            && depuis.elapsed() < RELAIS
             && (self.still_runs(pid) || depuis.elapsed() < Duration::from_secs(1))
         {
             return Ok(());

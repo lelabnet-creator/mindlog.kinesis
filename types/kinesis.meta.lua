@@ -36,6 +36,11 @@
 ---Bordure des autres.
 ---@field inactive? kinesis.Couleur
 
+---@class kinesis.Session
+---Au redémarrage, les fenêtres reviennent à leur place, leurs programmes
+---relancés (DRI-6).
+---@field reprendre? boolean
+
 ---@class kinesis.Fond
 ---@field haut? kinesis.Couleur
 ---@field bas? kinesis.Couleur
@@ -322,6 +327,7 @@
 ---@field maitre? kinesis.Maitre
 ---@field defilant? kinesis.Defilant
 ---@field fond? kinesis.Fond
+---@field session? kinesis.Session
 ---@field decor? kinesis.Decor
 ---@field animations? kinesis.Animations
 ---@field zoom? kinesis.Zoom

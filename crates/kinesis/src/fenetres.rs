@@ -1165,6 +1165,7 @@ impl Kinesis {
             self.derniere_image = None;
         }
         self.report_changes();
+        self.remember_session();
         self.redraw();
     }
 

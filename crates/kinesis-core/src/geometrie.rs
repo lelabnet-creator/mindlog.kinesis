@@ -1,14 +1,16 @@
 //! Points, rectangles, margins and directions.
 
+use serde::{Deserialize, Serialize};
+
 /// A point of the plan, in logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
 }
 
 /// A rectangle: its top-left corner, its width and its height.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -17,7 +19,7 @@ pub struct Rect {
 }
 
 /// A direction of movement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sens {
     Gauche,
     Droite,
@@ -50,7 +52,7 @@ impl Sens {
 }
 
 /// A thickness per side.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Marges {
     pub haut: f64,
     pub droite: f64,

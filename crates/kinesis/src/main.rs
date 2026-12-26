@@ -39,6 +39,7 @@ mod reglages;
 mod regles;
 mod rendu;
 mod reponses;
+mod reprise;
 mod saisie;
 mod services;
 mod session;
@@ -248,9 +249,10 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     configuration::watch_config(&boucle, &mut kinesis)?;
     base::open(&mut kinesis);
     base::reapply(&mut kinesis);
+    kinesis.restore_session();
     kinesis.read_favorites();
     for programme in &programmes {
-        kinesis.launch(programme, Vec::new())?;
+        kinesis.launch_at_start(programme)?;
     }
     kinesis.redraw();
     boucle.run(None, &mut kinesis, |kinesis| {
@@ -265,6 +267,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         // A client gone does not prevent serving the others.
         let _ = kinesis.affichage.flush_clients();
     })?;
+    kinesis.close_session();
     kinesis.announce_event("hyprland.shutdown", &[]);
     let _ = std::fs::remove_file(&kinesis.socket_ipc);
     Ok(())

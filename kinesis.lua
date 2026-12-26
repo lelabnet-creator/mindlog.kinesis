@@ -69,6 +69,11 @@ kinesis.config({
     force_contour = 0.30,
     parallaxe = 0.45, -- vitesse de la couche lointaine (1 = comme la proche)
   },
+  session = {
+    -- Après un redémarrage ou un plantage, les fenêtres reviennent à leur
+    -- place : leurs programmes sont relancés, à neuf (DRI-6).
+    reprendre = true,
+  },
   decor = {
     arrondis = 0, -- rayon des coins arrondis des fenêtres (pixels logiques)
     puissance_arrondis = 2.0, -- courbure des coins (2 : un cercle)

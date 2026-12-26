@@ -7,6 +7,7 @@ mod dwindle;
 mod maitre;
 mod scrolling;
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub use dwindle::{Cote, Dwindle, ReglesDwindle};
@@ -16,7 +17,7 @@ pub use scrolling::{Ajustement, Defilant, ReglesDefilant, SensBande};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
 /// Which layout a screen uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Rangement {
     #[default]
     Dwindle,
@@ -29,7 +30,7 @@ pub enum Rangement {
 }
 
 /// The tiling settings, with Hyprland's defaults.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Regles {
     pub rangement: Rangement,
     pub bordure: f64,
@@ -81,7 +82,7 @@ impl Regles {
 }
 
 /// The room a screen has.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Zone {
     /// The whole screen.
     pub ecran: Rect,
@@ -151,7 +152,7 @@ impl std::error::Error for Refus {}
 /// float at a box of their own, kept by [`Ecran`](crate::Ecran) with the
 /// other floating ones — they are floating ones, in the model's sense. The
 /// variant exists so that a screen always says which layout it serves.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Tuiles {
     Dwindle(Dwindle),
     Maitre(Maitre),

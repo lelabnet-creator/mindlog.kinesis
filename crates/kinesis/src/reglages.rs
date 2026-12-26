@@ -18,6 +18,7 @@ pub struct Reglages {
     pub maitre: ReglesMaitre,
     pub defilant: ReglesDefilant,
     pub fond: Fond,
+    pub session: Session,
     pub decor: Decor,
     pub animations: Animations,
     pub zoom: Zoom,
@@ -467,6 +468,7 @@ impl Default for Reglages {
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),
             fond: Fond::default(),
+            session: Session::default(),
             decor: Decor::default(),
             animations: Animations::default(),
             zoom: Zoom::default(),
@@ -556,6 +558,20 @@ impl Default for Affichage {
             tearing_autorise: false,
             auto_hdr: 1,
         }
+    }
+}
+
+/// What a restart finds back (DRI-6).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    /// The windows come back to their place, their programs started again.
+    pub reprendre: bool,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self { reprendre: true }
     }
 }
 

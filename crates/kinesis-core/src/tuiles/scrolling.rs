@@ -163,7 +163,7 @@ fn largeurs_configurees(regles: &ReglesDefilant) -> Vec<f32> {
 }
 
 /// A column of the tape: windows one under the other, and a width.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Colonne {
     /// The windows, from the first row to the last.
     fenetres: Vec<Fenetre>,
@@ -202,7 +202,7 @@ fn renormaliser(tailles: &mut [f32]) {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Defilant {
     colonnes: Vec<Colonne>,
     /// The position of the view on the tape, in pixels along the primary

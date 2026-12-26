@@ -32,6 +32,7 @@ mod protocoles;
 mod raccourcis;
 mod rangement;
 mod regles;
+mod reprise;
 mod saisie;
 mod sondage;
 mod stockage;

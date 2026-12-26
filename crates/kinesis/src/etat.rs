@@ -259,6 +259,10 @@ pub struct Kinesis {
     pub favoris: BTreeMap<String, crate::favoris::Favori>,
     /// The sleeping windows (DRI-5): their image holds their place.
     pub veilleuses: Vec<crate::veille::Veilleuse>,
+    /// The session, written as it goes (DRI-6).
+    pub memoire: crate::reprise::Memoire,
+    /// The layout chosen at run time, until the configuration is read again.
+    pub rangement_choisi: Option<crate::reglages::Rangement>,
     /// The shown windows, from the last active to the oldest.
     pub recentes: Vec<kinesis_core::Fenetre>,
     /// A gesture bears on another window than the active one: nothing is
@@ -407,7 +411,7 @@ pub struct Kinesis {
 }
 
 /// This process, then those it comes from, the nearest first.
-fn lineage(pid: u32) -> impl Iterator<Item = u32> {
+pub fn lineage(pid: u32) -> impl Iterator<Item = u32> {
     std::iter::successors(Some(pid), |pid| {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         // The name between the parentheses may contain anything.
@@ -560,6 +564,8 @@ impl Kinesis {
             noms: BTreeMap::new(),
             favoris: BTreeMap::new(),
             veilleuses: Vec::new(),
+            memoire: crate::reprise::Memoire::default(),
+            rangement_choisi: None,
             recentes: Vec::new(),
             en_visee: false,
             surface,

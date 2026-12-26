@@ -61,7 +61,7 @@ fn clamp_share(part: f64) -> f32 {
     part.clamp(0.1, 1.9) as f32
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 enum Noeud {
     Feuille(Fenetre),
     Partage(Box<Partage>),
@@ -80,7 +80,7 @@ fn remplacer_feuille(noeud: &mut Noeud, ancienne: Fenetre, nouvelle: Fenetre) {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Partage {
     /// One above the other, instead of side by side.
     empile: bool,
@@ -161,7 +161,7 @@ impl Noeud {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Dwindle {
     racine: Option<Noeud>,
     /// The tiles, from the oldest to the most recent.

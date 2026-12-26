@@ -503,6 +503,7 @@ impl Kinesis {
                 // lost. A screen a workspace rule gives a layout to keeps it.
                 if self.configuration.reglages.fenetres.rangement != *rangement {
                     self.configuration.reglages.fenetres.rangement = *rangement;
+                    self.rangement_choisi = Some(*rangement);
                     self.remeasure();
                 }
             }

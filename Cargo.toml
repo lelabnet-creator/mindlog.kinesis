@@ -38,7 +38,8 @@ png = "0.18"
 rayon = "1"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Un nombre relu est celui qui fut écrit : les places de la session y tiennent.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 toml = "0.9"
 tracing = "0.1"
 # Kinesis client de la session hôte, et les clients des essais.

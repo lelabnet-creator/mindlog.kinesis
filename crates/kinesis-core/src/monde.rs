@@ -4,6 +4,7 @@
 //! cell: neither a window opening, nor a screen emptying. Things are always
 //! found where one left them.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tuiles::{Coin, Refus, Regles};
@@ -22,7 +23,7 @@ pub struct Posee {
 
 /// A special workspace of one screen: hidden until shown, it takes the
 /// place of the screen when it is.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Special {
     /// The screen it belongs to, and borrows its place and settings from.
     pub moniteur: Numero,
@@ -30,7 +31,7 @@ pub struct Special {
     pub ecran: Ecran,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Lieu {
     case: Case,
     ecran: Ecran,
@@ -40,7 +41,7 @@ struct Lieu {
 
 /// What came to life, in the order Hyprland tells its workspaces: a screen,
 /// or a special workspace by its name.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Venue {
     Ecran(Numero),
     Special(String),
@@ -81,7 +82,7 @@ impl Favori {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Monde {
     plan: Plan,
     reserve: Marges,
@@ -491,6 +492,16 @@ impl Monde {
             }
         }
         self.goto(numero);
+    }
+
+    /// Every window the plan holds, wherever it is.
+    #[must_use]
+    pub fn every_window(&self) -> Vec<Fenetre> {
+        let lieux = self.lieux.values().map(|lieu| &lieu.ecran);
+        let ecrans = lieux.chain(self.speciaux.values().map(|special| &special.ecran));
+        let mut toutes: Vec<_> = ecrans.flat_map(|e| e.windows().to_vec()).collect();
+        toutes.extend(self.epinglees.iter().map(|(fenetre, _)| *fenetre));
+        toutes
     }
 
     /// Performs these gestures in another screen, without going there.

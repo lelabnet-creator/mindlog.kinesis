@@ -118,7 +118,7 @@ impl Default for ReglesMaitre {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Place {
     fenetre: Fenetre,
     maitresse: bool,
@@ -129,7 +129,7 @@ struct Place {
     tuile: Rect,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Maitre {
     places: Vec<Place>,
     /// Chosen by a message; otherwise the settings' one.
