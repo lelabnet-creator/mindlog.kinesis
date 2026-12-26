@@ -80,6 +80,14 @@ fn demarrer() -> Result<()> {
 
     fs::write("/etc/passwd", "root:x:0:0:root:/root:/usr/bin/bash\n")?;
     fs::write("/etc/group", "root:x:0:\n")?;
+    // The linker cache handed over by the host, and the stamp that tells
+    // systemd's ldconfig.service the system is up to date: the guest's /etc
+    // is a fresh tmpfs on every boot, and without them the service would
+    // rebuild the cache over 9p at every start — 19 s measured with two
+    // machines booting together. The cache is the host's own, for the very
+    // /usr this machine mounts.
+    let _ = fs::copy("/echange/ld.so.cache", "/etc/ld.so.cache");
+    let _ = File::create("/etc/.updated");
     fs::create_dir_all("/root")?;
     fs::create_dir(SESSION)?;
     fs::set_permissions(SESSION, fs::Permissions::from_mode(0o700))?;
@@ -133,11 +141,19 @@ fn systemd() -> Result<()> {
     for dossier in ["/etc/pam.d", "/etc/systemd/system", "/home/essai", "/var"] {
         fs::create_dir_all(dossier)?;
     }
+    // The account of polkitd is written by hand: its sysusers entry is a
+    // `u!` one, created on a first boot only, and this machine never has
+    // one — /etc/machine-id exists before systemd-sysusers runs. Without
+    // it, polkit.service fails with 217/USER, and logind refuses the
+    // change of virtual consoles (AccessDenied), which strands the rescue
+    // console of tty2.
     fs::write(
         "/etc/passwd",
-        "root:x:0:0:root:/root:/usr/bin/bash\nessai:x:1000:1000:essai:/home/essai:/usr/bin/bash\n",
+        "root:x:0:0:root:/root:/usr/bin/bash\n\
+         essai:x:1000:1000:essai:/home/essai:/usr/bin/bash\n\
+         polkitd:x:102:102:User for polkitd:/:/usr/bin/nologin\n",
     )?;
-    fs::write("/etc/group", "root:x:0:\nessai:x:1000:\n")?;
+    fs::write("/etc/group", "root:x:0:\nessai:x:1000:\npolkitd:x:102:\n")?;
     std::os::unix::fs::chown("/home/essai", Some(1000), Some(1000))?;
     fs::write("/etc/machine-id", "0123456789abcdef0123456789abcdef\n")?;
     fs::write("/etc/hostname", "essai\n")?;
@@ -149,6 +165,15 @@ fn systemd() -> Result<()> {
         "/usr/lib/systemd/system/dbus-broker.service",
         unites.join("dbus.service"),
     )?;
+    // The authorization manager runs from the start, as on a real machine:
+    // logind asks it for the change of virtual consoles, and its dbus
+    // activation at the first switch is late and fragile here. Its lines
+    // stay in the journal: the strict device policy of its unit refuses
+    // them on the machine console.
+    symlink(
+        "/usr/lib/systemd/system/polkit.service",
+        unites.join("polkit.service"),
+    )?;
 
     let arguments: String = arguments()?
         .iter()
@@ -158,15 +183,19 @@ fn systemd() -> Result<()> {
         .iter()
         .map(|(nom, valeur)| format!("Environment=\"{nom}={valeur}\"\n"))
         .collect();
+    // The crash loop of SÛR-1 is counted over two minutes here: a restart
+    // of the session takes seconds on this machine — more when the host is
+    // busy — and a window sized for a fast one would never gather the
+    // three failures that stop the loop.
     fs::write(
         unites.join("kinesis.service"),
         format!(
             "[Unit]\n\
-             After=systemd-logind.service dbus.socket systemd-udev-settle.service\n\
-             Wants=systemd-logind.service dbus.socket systemd-journald.service relais.service secours.service\n\
+             After=systemd-logind.service dbus.socket systemd-udev-settle.service polkit.service\n\
+             Wants=systemd-logind.service dbus.socket systemd-journald.service polkit.service relais.service secours.service\n\
              Conflicts=getty@tty1.service\n\
              SuccessAction=poweroff-force\n\
-             StartLimitIntervalSec=15\n\
+             StartLimitIntervalSec=120\n\
              StartLimitBurst=3\n\
              [Service]\n\
              User=essai\nPAMName=kinesis\nWorkingDirectory=/home/essai\n\
@@ -293,7 +322,14 @@ fn relayer(session: &str) -> Result<()> {
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
-        attendre(&socket)?;
+        if !attendre_la_session(&socket) {
+            // La session n'est pas là, et n'est pas près d'y être : la même
+            // forme qu'une réponse de Kinesis, « Erreur », plutôt qu'une
+            // demande perdue.
+            let erreur = "{\"erreur\":\"Kinesis ne répond pas\"}\n";
+            let _ = (&port).write_all(erreur.as_bytes());
+            continue;
+        }
         let Some(mut flux) = brancher(&socket, &port) else {
             // La demande a déjà reçu sa réponse (une erreur explicite) : la
             // suivante sera pour un autre Kinesis.
@@ -304,4 +340,19 @@ fn relayer(session: &str) -> Result<()> {
         BufReader::new(flux).read_line(&mut reponse)?;
         (&port).write_all(reponse.as_bytes())?;
     }
+}
+
+/// Attend le socket de la session, sans laisse courte : la machine peut
+/// être lente à amener Kinesis debout, et une demande lue ici ne doit pas
+/// se perdre avec un relais qui mourrait en attendant. Faux quand l'attente
+/// s'épuise, et que l'erreur explicite doit répondre à la place.
+fn attendre_la_session(socket: &Path) -> bool {
+    let limite = Instant::now() + Duration::from_secs(20);
+    while !socket.exists() {
+        if Instant::now() >= limite {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
 }

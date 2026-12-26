@@ -160,7 +160,12 @@ fn a_configuration_does_not_run_forever() {
                 let duree = depart.elapsed();
                 println!("{nom} : {duree:?}");
                 assert!(matches!(erreur, Erreur::Interrompue(_)), "{nom} : {erreur}");
-                assert!(duree < Duration::from_secs(5), "{nom} : {duree:?}");
+                // The interruption counts processor time, and the run is
+                // bounded by it; the wall time it takes grows with
+                // everything else the machine is doing — the eight cases
+                // of this test run at once, and a loaded host slows them
+                // all — hence a margin that stays far from forever.
+                assert!(duree < Duration::from_secs(20), "{nom} : {duree:?}");
             });
         }
     });

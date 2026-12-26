@@ -76,6 +76,13 @@ impl Machine {
         fs::create_dir(&dossier).with_context(|| format!("création de {}", dossier.display()))?;
         let echange = dossier.join("echange");
         fs::create_dir(&echange)?;
+        // The guest reads the host's /usr through a read-only mount: the
+        // cache the host built for it is exactly the one it needs. Without
+        // it, systemd's ldconfig.service would rebuild the cache over 9p on
+        // every boot — the /etc of the machine is a fresh tmpfs each time —
+        // which took 19 s measured, more than the patience of this very
+        // function when two machines boot together.
+        let _ = fs::copy("/etc/ld.so.cache", echange.join("ld.so.cache"));
         fs::copy(racine.join("kinesis.lua"), echange.join("kinesis.lua"))?;
         fs::write(echange.join("arguments"), arguments.join("\n"))?;
         let noyau = kernel_dir()?;
@@ -158,7 +165,7 @@ impl Machine {
 
     /// Waits for the machine's control socket, then checks Kinesis answers.
     fn wait_until_ready(&mut self) -> Result<()> {
-        const PATIENCE: Duration = Duration::from_secs(20);
+        const PATIENCE: Duration = Duration::from_secs(45);
         let limite = Instant::now() + PATIENCE;
         while !self.socket().exists() && self.is_running() && Instant::now() < limite {
             std::thread::sleep(Duration::from_millis(5));
@@ -180,9 +187,14 @@ impl Machine {
         self.dossier.join("pilotage")
     }
 
-    /// Sends a request to Kinesis in the machine.
+    /// Sends a request to Kinesis in the machine. The patience is long, and
+    /// it has to be: the machine's relay answers a request for a down
+    /// session only after seconds of retries, and a loaded one answers in
+    /// seconds still — a request given up on would be answered all the
+    /// same, and its answer would land on the next request, shifting the
+    /// whole exchange by one response from there on.
     pub fn request(&self, demande: &Demande) -> std::io::Result<Reponse> {
-        kinesis_ipc::request(&self.socket(), demande)
+        kinesis_ipc::request_with_timeout(&self.socket(), demande, Duration::from_secs(45))
     }
 
     /// The shared directory, seen as `/echange` inside the machine.

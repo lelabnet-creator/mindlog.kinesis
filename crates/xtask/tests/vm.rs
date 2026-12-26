@@ -29,10 +29,12 @@ fn appareils(machine: &Machine) -> Vec<Appareil> {
 }
 
 /// Waits until `condition` holds, failing with the machine console after
-/// 12 s: the whole batch of machines runs in parallel, and a guest under
-/// the load of the others is slow, not wrong.
+/// 40 s: the whole batch of machines runs in parallel, and a guest under
+/// the load of the others is slow, not wrong — a terminal takes up to
+/// half a minute to open there, several times what it takes on a machine
+/// alone.
 fn wait_for(machine: &Machine, quoi: &str, condition: impl Fn() -> bool) {
-    let limite = Instant::now() + Duration::from_secs(12);
+    let limite = Instant::now() + Duration::from_secs(40);
     while !condition() {
         let journal = machine.console_log();
         assert!(Instant::now() < limite, "trop long : {quoi}\n{journal}");
@@ -110,13 +112,18 @@ fn type_text(machine: &Machine, texte: &str) {
 }
 
 /// True when a Kinesis answers in the machine and drew at least one frame:
-/// the way these tests know the service came back.
+/// the way these tests know the service came back. The patience matches
+/// `Machine::request`'s, and on purpose: a request abandoned before its
+/// line comes would be answered all the same, and its answer would land on
+/// the next request, shifting the whole exchange by one response from
+/// there on. False here means the explicit error of a down session, or no
+/// images yet — both are a service that is not serving.
 fn pret(machine: &Machine) -> bool {
     matches!(
         kinesis_ipc::request_with_timeout(
             &machine.socket(),
             &Demande::Etat,
-            Duration::from_millis(700),
+            Duration::from_secs(45),
         ),
         Ok(Reponse::Etat(ref etat)) if etat.images > 0,
     )
@@ -149,7 +156,11 @@ fn basculer(machine: &Machine, touche: &str) {
 /// Reads a file the guest wrote into the exchange, once it is complete:
 /// two consecutive readings of the same content, and something in them.
 fn attend_fichier_stable(machine: &Machine, nom: &str) -> String {
-    let limite = Instant::now() + Duration::from_secs(12);
+    // The command typed until the file appeared may have been typed more
+    // than once — each machine's echo takes its time — and the last copies
+    // still run for a while after the echo: two equal readings, a second
+    // apart, are what tells the writing is done.
+    let limite = Instant::now() + Duration::from_secs(45);
     let mut texte = String::new();
     loop {
         let journal = machine.console_log();
@@ -159,7 +170,7 @@ fn attend_fichier_stable(machine: &Machine, nom: &str) -> String {
             return suivant;
         }
         texte = suivant;
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -345,11 +356,13 @@ fn open_terminal(machine: &Machine) {
 }
 
 /// Types a command through the machine's keyboard until the file it
-/// creates appears.
+/// creates appears. A pause between attempts: a slow machine echoes late,
+/// and copies of the command typed on top of each other would only queue
+/// more work for it.
 fn type_until_file(machine: &Machine, commande: &str, fichier: &str) {
     wait_for(machine, "la frappe arrive au terminal", || {
         type_text(machine, &format!("{commande}\n"));
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(500));
         machine.exchange().join(fichier).exists()
     });
 }
@@ -683,9 +696,15 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
 
     // The terminal first: the shell answers, the typing flows, and the
     // seat reads the global layout. The line of `cat` opens here: it will
-    // collect what both keyboards type.
+    // collect what both keyboards type. Typed until its file exists, for a
+    // machine that is about to re-read its devices may swallow a keystroke
+    // on the way.
     open_terminal(&machine);
-    type_text(&machine, "cat > /echange/frappe\n");
+    wait_for(&machine, "la ligne de cat", || {
+        type_text(&machine, "cat > /echange/frappe\n");
+        std::thread::sleep(Duration::from_millis(500));
+        machine.exchange().join("frappe").exists()
+    });
     std::thread::sleep(Duration::from_millis(200));
 
     // The devices the machine holds already: its keyboard and its tablet,
@@ -894,13 +913,19 @@ fn a_crash_leaves_an_exploitable_trace() {
     // The journal of the machine says the same: the process died of its own
     // status, and systemd scheduled a restart. The system journal is root's
     // to read: it comes out through the rescue console of tty2, and the
-    // session takes the screen back when the machine returns to it.
+    // session takes the screen back when the machine returns to it. The
+    // command is typed until its file exists — a console being visited for
+    // the first time may swallow the keystrokes of one attempt.
     basculer(&machine, "f2");
     std::thread::sleep(Duration::from_millis(300));
-    type_text(
-        &machine,
-        "journalctl -b -u kinesis > /echange/journal-crash\n",
-    );
+    wait_for(&machine, "le journal du plantage", || {
+        type_text(
+            &machine,
+            "journalctl -b -u kinesis > /echange/journal-crash\n",
+        );
+        std::thread::sleep(Duration::from_millis(500));
+        machine.exchange().join("journal-crash").exists()
+    });
     let journal = attend_fichier_stable(&machine, "journal-crash");
     assert!(journal.contains("Main process exited"), "{journal}");
     assert!(journal.contains("Scheduled restart job"), "{journal}");
@@ -928,9 +953,10 @@ fn after_repeated_crashes_a_text_console_remains() {
         let _ = machine.request(&Demande::Plante);
         plantages = tour;
         // The service comes back — until the limit decides the loop is a
-        // crash loop and leaves it down.
+        // crash loop and leaves it down. A restart on this machine takes
+        // seconds, more under the load of the others: the window follows.
         let mut revenu = false;
-        let limite = Instant::now() + Duration::from_secs(5);
+        let limite = Instant::now() + Duration::from_secs(30);
         while Instant::now() < limite {
             if pret(&machine) {
                 revenu = true;
@@ -948,7 +974,7 @@ fn after_repeated_crashes_a_text_console_remains() {
     );
 
     // The guard held: no restart any more, while the machine runs on.
-    let limite = Instant::now() + Duration::from_secs(4);
+    let limite = Instant::now() + Duration::from_secs(8);
     while Instant::now() < limite {
         assert!(
             !pret(&machine),
@@ -971,11 +997,17 @@ fn after_repeated_crashes_a_text_console_remains() {
     );
 
     // The console drives the machine: the journal tells the crash loop and
-    // the stop by the start limit.
-    type_text(
-        &machine,
-        "journalctl -b -u kinesis > /echange/journal-limite\n",
-    );
+    // the stop by the start limit. Typed until its file exists — a console
+    // being visited for the first time may swallow the keystrokes of one
+    // attempt.
+    wait_for(&machine, "le journal de la limite", || {
+        type_text(
+            &machine,
+            "journalctl -b -u kinesis > /echange/journal-limite\n",
+        );
+        std::thread::sleep(Duration::from_millis(500));
+        machine.exchange().join("journal-limite").exists()
+    });
     let journal = attend_fichier_stable(&machine, "journal-limite");
     assert!(journal.contains("Main process exited"), "{journal}");
     assert!(journal.contains("Scheduled restart job"), "{journal}");
@@ -984,7 +1016,11 @@ fn after_repeated_crashes_a_text_console_remains() {
     // The unit is failed, and a human at the console brings the session
     // back: the failure is cleared, Kinesis starts, and the screen draws
     // whole again.
-    type_text(&machine, "systemctl is-failed kinesis > /echange/etat\n");
+    wait_for(&machine, "l'état de l'unité", || {
+        type_text(&machine, "systemctl is-failed kinesis > /echange/etat\n");
+        std::thread::sleep(Duration::from_millis(500));
+        machine.exchange().join("etat").exists()
+    });
     let etat = attend_fichier_stable(&machine, "etat");
     assert_eq!(etat.trim(), "failed", "{etat}");
 
