@@ -249,6 +249,8 @@ pub struct Kinesis {
     pub masquees: Vec<Touche>,
     /// The shortcut that repeats.
     pub repetition: Option<RegistrationToken>,
+    /// The edge the mouse rests at (DRI-8).
+    pub repos_au_bord: Option<crate::bords::Repos>,
     /// When the wheel last played a shortcut.
     pub molette: Option<Instant>,
     /// The screen we come from, and the one we are on.
@@ -609,6 +611,7 @@ impl Kinesis {
             tenues: HashMap::new(),
             masquees: Vec::new(),
             repetition: None,
+            repos_au_bord: None,
             molette: None,
             precedent: 1,
             dernier: 1,

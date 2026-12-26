@@ -390,6 +390,7 @@ impl Kinesis {
     pub fn move_pointer(&mut self, sur_ecran: Point<f64, Logical>, temps: InputTime) {
         let sur_vue = self.vue_sous(sur_ecran);
         self.move_pointer_vu(sur_vue, temps);
+        self.watch_edges(sur_ecran);
     }
 
     /// The move itself, at this point of the view — the lens already gone

@@ -1,7 +1,7 @@
 # Cahier de tests de Kinesis
 
 Une démonstration de ce qui est codé, fonction par fonction, à la date du
-2026-12-26 (lots 1 à 5, jusqu'à DRI-7). Chaque test dit le geste, ce qu'on
+2026-12-26 (lots 1 à 5, jusqu'à DRI-8). Chaque test dit le geste, ce qu'on
 doit voir, et porte une case à cocher.
 
 Ce fichier se lit **et** se joue : les blocs `demo` sont les gestes exécutés.
@@ -680,6 +680,37 @@ pause 1.5
 
 - [ ] Conforme
 
+### E10 · Bords et coins (DRI-8)
+
+**À voir :** la souris posée contre le bord droit mène la vue à l'écran 2, le
+bord gauche la ramène ; le coin en haut à gauche mène à l'écran 2. Les deux
+sont éteints dans la configuration livrée (`bords`).
+
+```demo
+configurer kinesis.config({ bords = { defiler = true, coins = { haut_gauche = "2" } } })
+ouvrir a #12343b
+touches alt+2
+ouvrir b #3b1f2b
+touches alt+1
+verifier ecran 1
+dire La souris se pose contre le bord droit
+souris 0.9999 0.5
+verifier ecran 2
+souris 0.5 0.5
+pause 1.5
+dire Puis contre le bord gauche
+souris 0 0.5
+verifier ecran 1
+souris 0.5 0.5
+pause 1.5
+dire Et dans le coin en haut à gauche
+souris 0 0
+verifier ecran 2
+souris 0.5 0.5
+```
+
+- [ ] Conforme
+
 ## F. Ce qui ne se montre pas
 
 Ces fonctions n'ont rien à voir à l'œil : un essai automatique les juge. Tout
@@ -703,6 +734,5 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 
 ## G. Pas encore codé
 
-DRI-8 (coins actifs et
-défilement au bord), puis le lot 6 : parallaxe, repères, niveaux d'animation,
+Le lot 6 : parallaxe, repères, niveaux d'animation,
 zoom sémantique et atlas. Chacun ajoute son test ici en arrivant.

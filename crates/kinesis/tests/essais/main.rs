@@ -7,6 +7,7 @@ mod animations;
 mod applications;
 mod banc;
 mod barres;
+mod bords;
 mod capture;
 mod configuration;
 mod couleurs;

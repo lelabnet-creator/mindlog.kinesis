@@ -41,6 +41,21 @@
 ---relancés (DRI-6).
 ---@field reprendre? boolean
 
+---@class kinesis.Bords
+---La souris posée contre un bord mène la vue à l'écran voisin (DRI-8).
+---@field defiler? boolean
+---Les millisecondes avant de partir, et entre deux écrans ; 50 au moins.
+---@field delai? integer
+---@field coins? kinesis.Coins
+
+---Où mène chaque coin, dit comme un `workspace` : "1", "previous",
+---"name:web", "special:magic". Vide, nulle part.
+---@class kinesis.Coins
+---@field haut_gauche? string
+---@field haut_droite? string
+---@field bas_gauche? string
+---@field bas_droite? string
+
 ---@class kinesis.Fond
 ---@field haut? kinesis.Couleur
 ---@field bas? kinesis.Couleur
@@ -328,6 +343,7 @@
 ---@field defilant? kinesis.Defilant
 ---@field fond? kinesis.Fond
 ---@field session? kinesis.Session
+---@field bords? kinesis.Bords
 ---@field decor? kinesis.Decor
 ---@field animations? kinesis.Animations
 ---@field zoom? kinesis.Zoom

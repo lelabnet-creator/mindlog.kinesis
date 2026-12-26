@@ -555,6 +555,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Kinesis {
                 surface_x,
                 surface_y,
             } => kinesis.move_pointer((surface_x, surface_y).into(), InputTime::from_millis(time)),
+            // The mouse went to the windows of the host: no edge holds it.
+            wl_pointer::Event::Leave { .. } => kinesis.leave_edges(),
             wl_pointer::Event::Button {
                 time,
                 button,

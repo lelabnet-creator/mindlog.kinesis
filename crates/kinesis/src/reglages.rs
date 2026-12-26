@@ -19,6 +19,7 @@ pub struct Reglages {
     pub defilant: ReglesDefilant,
     pub fond: Fond,
     pub session: Session,
+    pub bords: Bords,
     pub decor: Decor,
     pub animations: Animations,
     pub zoom: Zoom,
@@ -469,6 +470,7 @@ impl Default for Reglages {
             defilant: ReglesDefilant::default(),
             fond: Fond::default(),
             session: Session::default(),
+            bords: Bords::default(),
             decor: Decor::default(),
             animations: Animations::default(),
             zoom: Zoom::default(),
@@ -558,6 +560,64 @@ impl Default for Affichage {
             tearing_autorise: false,
             auto_hdr: 1,
         }
+    }
+}
+
+/// What the edges and the corners of the screen do under a resting mouse
+/// (DRI-8). Nothing by default: a bar or a scrollbar lives there.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bords {
+    /// An edge moves the view to the screen beyond it.
+    pub defiler: bool,
+    /// How long the mouse rests before the view leaves, in milliseconds, and
+    /// between two screens.
+    #[serde(deserialize_with = "rest_time")]
+    pub delai: u16,
+    pub coins: Coins,
+}
+
+/// Where each corner leads, told like a `workspace`: `"1"`, `"previous"`,
+/// `"name:web"`, `"special:magic"`. Empty, nowhere.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coins {
+    #[serde(deserialize_with = "place")]
+    pub haut_gauche: String,
+    #[serde(deserialize_with = "place")]
+    pub haut_droite: String,
+    #[serde(deserialize_with = "place")]
+    pub bas_gauche: String,
+    #[serde(deserialize_with = "place")]
+    pub bas_droite: String,
+}
+
+impl Default for Bords {
+    fn default() -> Self {
+        Self {
+            defiler: false,
+            delai: 400,
+            coins: Coins::default(),
+        }
+    }
+}
+
+/// Under 50 ms the view would run through the screens.
+fn rest_time<'de, D: Deserializer<'de>>(source: D) -> Result<u16, D::Error> {
+    let delai = u16::deserialize(source)?;
+    if delai >= 50 {
+        Ok(delai)
+    } else {
+        Err(serde::de::Error::custom("au moins 50 ms sont attendues"))
+    }
+}
+
+fn place<'de, D: Deserializer<'de>>(source: D) -> Result<String, D::Error> {
+    let texte = String::deserialize(source)?;
+    if texte.is_empty() || crate::hl::Lieu::parse(&Valeur::Texte(texte.clone())).is_ok() {
+        Ok(texte)
+    } else {
+        Err(serde::de::Error::custom("un espace de travail est attendu"))
     }
 }
 

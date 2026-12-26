@@ -189,8 +189,8 @@ inotify, pavé deux doigts + taps.
 ### Écarts restants, avec décision
 
 1. **Le pincement et les gestes ≥ 3 doigts** (`hl.gesture`) ne sont pas
-   lus. **Décision : lot 5** (DRI-8 « coins actifs et gestes », avec les
-   même slots MT déjà lus).
+   lus. **Décision : reste ouvert** — DRI-8 a livré les coins et les bords,
+   pas les gestes ; les slots MT sont déjà lus.
 2. **`accel_profile` accepté sans courbe** (tout est flat), `sensitivity`
    linéaire. **Décision : la courbe libinput n'est pas portée en Rust pur
    disponible ; le facteur reste** — à reprendre si un utilisateur le

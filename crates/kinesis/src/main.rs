@@ -7,6 +7,7 @@ mod actions;
 mod animations;
 mod annonce;
 mod base;
+mod bords;
 mod capture;
 mod capture_entrees;
 mod configuration;

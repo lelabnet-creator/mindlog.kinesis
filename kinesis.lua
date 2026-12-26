@@ -74,6 +74,13 @@ kinesis.config({
     -- place : leurs programmes sont relancés, à neuf (DRI-6).
     reprendre = true,
   },
+  bords = {
+    -- La souris posée contre un bord mène la vue à l'écran voisin ; dans un
+    -- coin, à l'espace qu'on lui donne : "1", "previous", "name:web" (DRI-8).
+    defiler = false,
+    delai = 400, -- millisecondes avant de partir, et entre deux écrans
+    coins = { haut_gauche = "", haut_droite = "", bas_gauche = "", bas_droite = "" },
+  },
   decor = {
     arrondis = 0, -- rayon des coins arrondis des fenêtres (pixels logiques)
     puissance_arrondis = 2.0, -- courbure des coins (2 : un cercle)
