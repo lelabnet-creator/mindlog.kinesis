@@ -1,0 +1,642 @@
+# Cahier de tests de Kinesis
+
+Une démonstration de ce qui est codé, fonction par fonction, à la date du
+2026-12-26 (lots 1 à 5, jusqu'à DRI-5). Chaque test dit le geste, ce qu'on
+doit voir, et porte une case à cocher.
+
+Ce fichier se lit **et** se joue : les blocs `demo` sont les gestes exécutés.
+
+    cargo xtask demo              # tout, avec une question après chaque test
+    cargo xtask demo E            # un chapitre
+    cargo xtask demo DRI-3 A2     # un ticket, un test
+    cargo xtask demo liste        # ce qu'il contient
+    cargo xtask demo --auto       # tout, sans question
+    cargo xtask demo --muet       # sans fenêtre : seulement ce que la machine vérifie
+
+Il faut `kitty`, dont les fenêtres servent aux tests.
+Chaque test s'ouvre dans un bac à sable neuf, isolé de la session. Après les
+gestes, la fenêtre reste ouverte pour essayer à la main, puis on répond
+« conforme » ou « non conforme ». Le rapport et une capture par test vont
+dans `target/cahier/<date>/rapport.md`.
+
+**Clavier du bac :** les raccourcis prennent `Alt`, parce que `Super`
+appartient à la session hôte. Si l'un d'eux ne répond pas, la session hôte
+l'intercepte peut-être.
+
+## A. Fenêtres et espace (lot 1)
+
+### A1 · Ouvrir et taper (BAS-2)
+
+**À voir :** un terminal s'ouvre et prend le clavier. À la main : cliquer
+dedans et taper ; `Alt + Entrée` en ouvre un autre, `Alt + Q` le ferme.
+
+```demo
+dire Un terminal s'ouvre et prend le clavier
+ouvrir a #12343b
+verifier fenetres 1
+verifier active a
+```
+
+- [ ] Conforme
+
+### A2 · Tuiles dwindle, puis master (RAN-1)
+
+**À voir :** quatre fenêtres se partagent l'écran sans se couvrir ; en
+`master`, une grande zone à gauche et une pile à droite ; de retour en
+`dwindle`, aucune n'est perdue.
+
+```demo
+dire Dwindle : chaque fenêtre coupe la place d'une autre
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+ouvrir d #2a1f3b
+verifier etat d rangee
+dire Master : une grande à gauche, les autres empilées
+faire hl.dsp.layout({ name = "master" })
+pause 1.5
+verifier reponse activeworkspace => tiledLayout: master
+faire hl.dsp.layout({ name = "dwindle" })
+verifier fenetres 4
+```
+
+- [ ] Conforme
+
+### A3 · Naviguer et déplacer au clavier (ECR-4)
+
+**À voir :** `Alt + flèches` change la fenêtre active (bord clair) ;
+`Alt + Maj + flèches` la déplace.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+dire Alt et une flèche : l'autre fenêtre devient active
+touches alt+gauche
+verifier active a
+touches alt+droite
+verifier active b
+retenir
+dire Alt, Maj et une flèche : elle change de place
+touches alt+maj+gauche
+verifier bouge b
+```
+
+- [ ] Conforme
+
+### A4 · Écrans virtuels (ECR-1)
+
+**À voir :** la vue glisse vers l'écran 2, vide, puis revient. La fenêtre
+envoyée sur l'écran 3 y est, et la vue la suit.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+dire Alt et 2 : la vue glisse vers l'écran 2
+touches alt+2
+verifier ecran 2
+pause 1
+touches alt+debut
+verifier ecran 1
+dire Alt, Maj et 3 : la fenêtre active part sur l'écran 3
+touches alt+maj+3
+verifier ecran 3
+verifier active b
+```
+
+- [ ] Conforme
+
+### A5 · Glisser la vue à la souris (ECR-3)
+
+**À voir :** la vue suit la souris, puis se pose d'elle-même sur un écran,
+sans saut. À la main : `Alt + glisser`, lancer la vue et l'arrêter en vol.
+
+```demo
+ouvrir a #12343b
+faire hl.dsp.focus({ workspace = 2 })
+ouvrir b #3b1f2b
+dire Alt et glisser : la vue suit la main, puis se pose
+promener 700 0
+pause 1
+```
+
+- [ ] Conforme
+
+### A6 · Flottant, plein écran, maximisé (FEN-1)
+
+**À voir :** chaque état s'applique, et le quitter rend la place d'avant.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+retenir
+dire Plein écran, puis retour
+touches alt+f
+verifier etat b plein-ecran
+pause 1
+touches alt+f
+verifier places
+dire Maximisée, puis retour
+faire hl.dsp.window.fullscreen({ mode = "maximized" })
+verifier etat b maximisee
+pause 1
+faire hl.dsp.window.fullscreen({ mode = "maximized" })
+verifier places
+dire Flottante, puis rangée
+touches alt+v
+verifier etat b flottante
+pause 1
+touches alt+v
+verifier etat b rangee
+```
+
+- [ ] Conforme
+
+### A7 · Épingler (FEN-1)
+
+**À voir :** la fenêtre épinglée reste à l'écran quand la vue change
+d'écran virtuel.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+touches alt+v
+faire hl.dsp.window.resize({ x = 420, y = 260 })
+dire Épinglée, elle suit la vue d'un écran à l'autre
+touches alt+p
+faire hl.dsp.focus({ workspace = 2 })
+pause 1.5
+verifier ecran 2
+verifier active b
+```
+
+- [ ] Conforme
+
+### A8 · Dialogues et menus (FEN-2)
+
+**À voir :** dans une application GTK ou Qt lancée depuis le bac, le
+sélecteur de fichiers s'ouvre centré sur sa fenêtre, et un menu ouvert près
+d'un bord ne dépasse pas de l'écran. Couvert aussi par
+`cargo test -p kinesis --test essais dialogues`.
+
+- [ ] Conforme
+
+## B. Configuration et outils (lot 2)
+
+### B1 · Réglages à chaud (SBX-4)
+
+**À voir :** les marges, puis la bordure, changent aussitôt, sans relancer.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+retenir
+dire Les marges grandissent
+regler hl.config({ general = { gaps_in = 20, gaps_out = 60 } })
+verifier bouge a
+pause 1
+dire La bordure active devient épaisse et rouge
+regler hl.config({ general = { border_size = 8, col = { active_border = "rgb(e5484d)" } } })
+verifier reponse getoption general:border_size => int: 8
+pause 1
+```
+
+- [ ] Conforme
+
+### B2 · Rechargement et faute de configuration (LUA-2)
+
+**À voir :** une ligne fautive affiche une bannière avec le fichier et la
+ligne ; les derniers réglages valides restent. La faute corrigée, la bannière
+s'en va.
+
+```demo
+ouvrir a #12343b
+dire J'enregistre une configuration avec une faute
+configurer kinesis.config({ fenetres = { bordure = "épaisse" } })
+verifier erreur oui
+pause 3
+dire Je corrige : la bannière disparaît
+configurer -- corrigé
+verifier erreur non
+```
+
+- [ ] Conforme
+
+### B3 · Règles de fenêtre (LUA-4)
+
+**À voir :** la fenêtre `regle` s'ouvre d'elle-même flottante, à la taille et
+à la place dites par la règle.
+
+```demo
+configurer hl.window_rule({ match = { class = "regle" }, float = true, size = "500 260", move = "60 60" })
+ouvrir a #12343b
+dire Une règle fait flotter la prochaine fenêtre, en haut à gauche
+ouvrir regle #3b1f2b
+verifier etat regle flottante
+verifier etat a rangee
+```
+
+- [ ] Conforme
+
+### B4 · hyprctl et notifications (IPC-1, IPC-4)
+
+**À voir :** une notification rouge en haut de la vue ; dans le terminal,
+`clients` décrit la fenêtre comme le ferait Hyprland.
+
+```demo
+ouvrir a #12343b
+demander notify 3 4000 rgb(e5484d) Notification envoyée par hyprctl
+demander clients
+verifier reponse clients => class: a
+verifier reponse version => 0.57.2
+pause 2
+```
+
+- [ ] Conforme
+
+### B5 · hyprdesk dans Kinesis (HYP-1)
+
+**À voir :** barre, dock et fond de hyprdesk se dessinent, et répondent à la
+souris et au clavier. Se joue isolé, sans toucher au démon de la session :
+`cargo test -p kinesis --test essais hyprdesk`.
+
+- [ ] Conforme
+
+## C. Décor et rangements (lot 4)
+
+### C1 · Arrondis, ombres, opacité, flou (REN-1)
+
+**À voir :** des coins ronds, une ombre plus large, puis la fenêtre inactive
+translucide. La fenêtre flottante laisse voir celle du dessous, floutée.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+dire Coins arrondis et ombre large
+regler kinesis.config({ decor = { arrondis = 18, ombre = { portee = 24 } } })
+pause 1.5
+dire Une fenêtre translucide floute ce qu'elle couvre
+touches alt+v
+faire hl.dsp.window.resize({ x = 520, y = 320 })
+faire hl.dsp.window.center()
+regler kinesis.config({ decor = { opacite_active = 0.7, opacite_inactive = 0.85 } })
+pause 2
+verifier etat b flottante
+```
+
+- [ ] Conforme
+
+### C2 · Animation d'ouverture et mouvement réduit (REN-1, A11Y-1)
+
+**À voir :** la première fenêtre s'ouvre en grandissant et en fondu ; avec le
+mouvement réduit, la suivante apparaît d'un coup et la vue saute sans glisser.
+
+```demo
+dire Ouverture animée
+ouvrir a #12343b
+pause 1
+dire Mouvement réduit : plus rien ne glisse
+regler kinesis.config({ animations = { mouvement_reduit = true } })
+ouvrir b #3b1f2b
+faire hl.dsp.focus({ workspace = 2 })
+verifier ecran 2
+faire hl.dsp.focus({ workspace = 1 })
+```
+
+- [ ] Conforme
+
+### C3 · Barres de titre (REN-2)
+
+**À voir :** une bande avec le titre et deux boutons au-dessus de chaque
+fenêtre. À la main : glisser par la bande, double-clic pour maximiser, bouton
+pour fermer.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+retenir
+dire Les barres de titre apparaissent
+regler kinesis.config({ decor = { barre = { actif = true, hauteur = 24, taille_texte = 14 } } })
+verifier bouge a
+pause 2
+```
+
+- [ ] Conforme
+
+### C4 · Groupes en onglets (FEN-3, REN-2 bis)
+
+**À voir :** deux fenêtres partagent une tuile, avec une barre d'onglets ;
+l'onglet suivant montre l'autre. À la main : cliquer sur un onglet.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+touches alt+gauche
+faire hl.dsp.group.toggle()
+touches alt+droite
+dire B rejoint le groupe de A
+faire hl.dsp.window.move({ into_group = "left" })
+verifier active b
+pause 1.5
+dire Onglet suivant
+faire hl.dsp.group.next()
+verifier active a
+pause 1
+```
+
+- [ ] Conforme
+
+### C5 · Espace spécial (FEN-3)
+
+**À voir :** la fenêtre part dans l'espace spécial, qui se montre par-dessus
+l'écran puis se cache.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+dire B part dans l'espace spécial
+faire hl.dsp.window.move({ workspace = "special:magie", follow = false })
+verifier active a
+pause 1
+faire hl.dsp.workspace.toggle_special("magie")
+verifier active b
+pause 1.5
+faire hl.dsp.workspace.toggle_special("magie")
+verifier active a
+```
+
+- [ ] Conforme
+
+### C6 · Disposition défilante (RAN-2)
+
+**À voir :** les fenêtres forment une bande de colonnes plus large que
+l'écran ; la vue suit la colonne active.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+dire La bande défile avec la fenêtre active
+faire hl.dsp.layout({ name = "scrolling" })
+verifier reponse activeworkspace => tiledLayout: scrolling
+pause 1
+touches alt+gauche
+touches alt+gauche
+verifier active a
+pause 1
+```
+
+- [ ] Conforme
+
+### C7 · Loupe (A11Y-1)
+
+**À voir :** l'écran grossit à 150 % puis 200 % autour du pointeur, sans
+flou, et revient à 100 %.
+
+```demo
+ouvrir a #12343b
+souris 0.2 0.15
+dire La loupe grossit autour du pointeur
+faire kinesis.dsp.zoom_in()
+verifier zoom 1.5
+faire kinesis.dsp.zoom_in()
+verifier zoom 2
+pause 1.5
+faire kinesis.dsp.zoom_out()
+faire kinesis.dsp.zoom_out()
+verifier zoom 1
+```
+
+- [ ] Conforme
+
+## D. Session quotidienne (lot 3)
+
+### D1 · Diagnostic (OBS-1)
+
+**À voir :** `target/debug/kinesis doctor` rend un rapport en six sections,
+sans erreur, session ouverte ou non.
+
+- [ ] Conforme
+
+### D2 · Session complète en machine virtuelle (AFF-1, SBX-6)
+
+**À voir :** `cargo xtask vm` ouvre une machine où Kinesis est seul maître de
+l'écran et du clavier ; un terminal y répond.
+
+- [ ] Conforme
+
+### D3 · Applications X11 (X11-1)
+
+**À voir :** une application X11 lancée dans le bac s'affiche nette, se range
+comme les autres, et le copier-coller passe dans les deux sens avec une
+fenêtre Wayland. Reste à juger : Steam et une application Java.
+
+- [ ] Conforme
+
+### D4 · Vraie carte graphique (P1, AFF-1, AFF-3, AFF-4)
+
+**À voir :** depuis une console (`Ctrl + Alt + F3`), `cargo xtask session`
+affiche un terminal sur l'écran réel, sans scintillement, et rend la main
+après 30 secondes. Journal : `target/session.log`.
+
+- [ ] Conforme
+
+## E. Idées de driftwm (lot 5)
+
+### E1 · Plan libre (DRI-1)
+
+**À voir :** passer au plan libre ne bouge aucune fenêtre ; on les place
+alors où l'on veut. Le retour aux tuiles n'en perd aucune.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+retenir
+dire Plan libre : rien ne bouge, mais tout flotte
+faire hl.dsp.layout({ name = "libre" })
+verifier etat a flottante
+verifier places
+faire hl.dsp.window.resize({ x = 360, y = 240 })
+glisser c 120 90
+verifier bouge c
+pause 1
+dire Retour aux tuiles
+faire hl.dsp.layout({ name = "dwindle" })
+verifier etat c rangee
+verifier fenetres 3
+```
+
+- [ ] Conforme
+
+### E2 · Zoom net sous 100 % (DRI-2)
+
+**À voir :** à 50 %, tout l'écran tient en plus petit, et le texte reste fait
+de pixels francs, sans flou.
+
+```demo
+regler kinesis.config({ zoom = { etapes = { 50, 75, 150, 200, 300 } } })
+ouvrir a #12343b
+ouvrir b #3b1f2b
+dire La vue rétrécit jusqu'à 50 %
+faire kinesis.dsp.zoom_out()
+verifier zoom 0.75
+faire kinesis.dsp.zoom_out()
+verifier zoom 0.5
+pause 2
+```
+
+- [ ] Conforme
+
+### E3 · Aimant et grappes (DRI-3)
+
+**À voir :** A, traînée près de B, s'y colle et s'aligne. Poussée, elle
+emmène B ; tirée assez loin, elle se détache. À la main :
+`Alt + Maj + glisser`, pour juger la sensation.
+
+```demo
+faire hl.dsp.layout({ name = "libre" })
+ouvrir a #12343b
+faire hl.dsp.window.resize({ x = 320, y = 240 })
+faire hl.dsp.window.move({ x = 80, y = 130 })
+ouvrir b #3b1f2b
+faire hl.dsp.window.resize({ x = 320, y = 240 })
+faire hl.dsp.window.move({ x = 640, y = 110 })
+faire hl.dsp.focus({ window = "class:a" })
+dire A approche de B : elle s'y colle
+glisser a 228 -16
+retenir
+pause 1
+dire La grappe : B suit quand on pousse A
+glisser a 60 60
+verifier bouge b
+retenir
+pause 1
+dire Tirée assez loin, A se détache
+glisser a -240 30
+verifier bouge a
+```
+
+- [ ] Conforme
+
+### E4 · Favori de lieu (DRI-4)
+
+**À voir :** après le désordre, `Alt + B` rend la vue gardée : chaque fenêtre
+retrouve sa place, même partie sur un autre écran.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+retenir
+dire Alt, Maj et B : je garde cette vue
+touches alt+maj+b
+dire Je mets le désordre
+faire hl.dsp.window.move({ workspace = 3 })
+faire hl.dsp.focus({ workspace = 1 })
+touches alt+maj+gauche
+verifier bouge c
+pause 1
+faire hl.dsp.focus({ workspace = 2 })
+dire Alt et B : tout revient
+touches alt+b
+verifier ecran 1
+verifier places
+```
+
+- [ ] Conforme
+
+### E5 · Le favori survit au redémarrage (DRI-4)
+
+**À voir :** Kinesis redémarre ; l'écran nommé est toujours là, et on y
+retourne par son nom. Ses fenêtres ne reviennent pas encore (DRI-6).
+
+```demo
+ouvrir a #12343b
+faire hl.dsp.focus({ workspace = 4 })
+ouvrir b #3b1f2b
+faire kinesis.dsp.bookmark.save("atelier")
+dire Kinesis redémarre
+relancer
+verifier reponse workspaces => (atelier)
+faire kinesis.dsp.bookmark.go("atelier")
+verifier ecran 4
+```
+
+- [ ] Conforme
+
+### E6 · Fenêtre en veille (DRI-5)
+
+**À voir :** l'application se ferme et laisse son image assombrie, avec
+« En veille » ; ses voisines ne bougent pas. Un clic dessus la relance à la
+même place.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+retenir
+dire Alt et S : l'application se ferme, son image reste
+touches alt+s
+verifier veilleuses 1
+verifier fenetres 1
+pause 2
+dire Un clic sur l'image la relance au même endroit
+clic b
+verifier veilleuses 0
+verifier places
+verifier active b
+```
+
+- [ ] Conforme
+
+### E7 · Une image se déplace et se ferme (DRI-5)
+
+**À voir :** l'image part sur l'écran 3 comme une fenêtre et s'y réveille ;
+remise en veille puis fermée, elle disparaît et rien ne reste.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+touches alt+s
+verifier veilleuses 1
+dire L'image part sur l'écran 3, puis se réveille là-bas
+touches alt+maj+3
+verifier ecran 3
+touches alt+maj+s
+verifier veilleuses 0
+verifier active b
+touches alt+s
+verifier veilleuses 1
+dire Fermée, l'image disparaît
+faire hl.dsp.window.close()
+verifier veilleuses 0
+verifier fenetres 1
+```
+
+- [ ] Conforme
+
+## F. Ce qui ne se montre pas
+
+Ces fonctions n'ont rien à voir à l'œil : un essai automatique les juge. Tout
+se joue par `scripts/verifier.sh`, ou groupe par groupe avec
+`cargo test -p kinesis --test essais <groupe>`.
+
+| Fonction | Tickets | Groupe |
+|---|---|---|
+| Stockage, coupures, historique, export | STO-1 à 3 | `stockage` |
+| Bac à sable Lua, `kinesis check` | LUA-3, LUA-5 | `configuration`, `verification` |
+| Événements Hyprland, abonnement natif | IPC-2, IPC-3 | `evenements`, `abonnement` |
+| Protocoles du bureau et restants | PRO-1, PRO-3 | `protocoles` |
+| Capture d'écran et de fenêtre | PRO-2 | `capture` |
+| Saisie, touches mortes | ENT-2 | `saisie` |
+| Verrouillage qui survit à un plantage | SEC-1 | `protocoles` |
+| Permissions | SEC-2 | `protocoles` |
+| Moniteurs, échelle, rotation, miroir | AFF-2 | `moniteurs` |
+| Synchronisation, VRR, affichage direct | AFF-3 à 5 | `synco`, `tearing`, `affichage` |
+| Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
+| Veille, consoles, plantage, périphériques | AFF-1, ENT-1, SÛR-1 | `cargo test -p xtask --test vm` |
+
+## G. Pas encore codé
+
+DRI-6 (retour de session), DRI-7 (widgets), DRI-8 (coins actifs et
+défilement au bord), puis le lot 6 : parallaxe, repères, niveaux d'animation,
+zoom sémantique et atlas. Chacun ajoute son test ici en arrivant.

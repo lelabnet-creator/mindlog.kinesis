@@ -31,6 +31,10 @@ pub struct Options {
     pub vide: bool,
     /// Kinesis takes the screen, instead of opening a window in the session.
     pub session: bool,
+    /// The configuration to read; none, the one of the repository.
+    pub configuration: Option<PathBuf>,
+    /// Kinesis opens nothing on screen: only its answers are of interest.
+    pub sans_fenetre: bool,
 }
 
 /// The sandbox temporary directory, deleted when it is left.
@@ -160,6 +164,18 @@ impl Bac {
         &self.dossier.0
     }
 
+    /// Forgets what the previous Kinesis kept: settings, favorites.
+    pub fn reset(&self) -> Result<()> {
+        // The database of settings stands beside the configuration.
+        for nom in ["config", "donnees", "etat", "cache"] {
+            let dossier = self.dossier.0.join(nom);
+            fs::remove_dir_all(&dossier)?;
+            fs::create_dir(&dossier)?;
+            fs::set_permissions(&dossier, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+
     /// Starts Kinesis and returns its control socket.
     pub fn start(&self, options: &Options) -> Result<(Child, PathBuf)> {
         let mut kinesis = spawn_kinesis(&self.racine, &self.dossier.0, options)?;
@@ -184,9 +200,15 @@ fn spawn_kinesis(racine: &Path, dossier: &Path, options: &Options) -> Result<Chi
             .env_remove("WAYLAND_DISPLAY")
             .stdout(journal.try_clone()?)
             .stderr(journal);
+    } else if options.sans_fenetre {
+        commande
+            .args(["--sans-fenetre", "1280x800"])
+            .env_remove("WAYLAND_DISPLAY");
     } else {
         commande.env("WAYLAND_DISPLAY", host_session_socket()?);
     }
+    let configuration = options.configuration.clone();
+    let configuration = configuration.unwrap_or_else(|| racine.join("kinesis.lua"));
     if options.programmes.is_empty() && !options.vide {
         commande.args(["--lancer", TERMINAL]);
     }
@@ -196,7 +218,7 @@ fn spawn_kinesis(racine: &Path, dossier: &Path, options: &Options) -> Result<Chi
     commande
         .current_dir(dossier.join("maison"))
         .env("KINESIS_TERMINAL", TERMINAL)
-        .env("KINESIS_CONFIG", racine.join("kinesis.lua"))
+        .env("KINESIS_CONFIG", configuration)
         .env("XDG_RUNTIME_DIR", dossier.join("session"))
         .env("HOME", dossier.join("maison"))
         .env("XDG_CONFIG_HOME", dossier.join("config"))

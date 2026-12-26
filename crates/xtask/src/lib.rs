@@ -2,6 +2,7 @@
 
 pub mod bac;
 pub mod comparaison;
+pub mod demo;
 pub mod mesures;
 pub mod purity;
 pub mod vm;

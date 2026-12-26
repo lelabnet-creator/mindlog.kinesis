@@ -12,6 +12,7 @@ Kinesis est un bureau spatial pour Linux : un compositeur Wayland où l'écran d
 cargo xtask sandbox            # ouvre Kinesis dans une fenêtre, isolé de la session
 cargo xtask sandbox --suivre   # recompile et relance à chaque enregistrement
 cargo xtask msg etat           # interroge ou pilote le bac ouvert (ecran, capture, lancer…)
+cargo xtask demo               # joue le cahier de tests (docs/CAHIER-DE-TESTS.md), test par test
 cargo xtask comparer tuiles    # Kinesis et Hyprland côte à côte, même scénario
 cargo xtask vm                 # Kinesis seul maître de l'écran, dans une machine virtuelle
 hyprctl clients                # depuis un terminal ouvert dans Kinesis : comme chez Hyprland

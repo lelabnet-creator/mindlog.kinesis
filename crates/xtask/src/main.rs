@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use xtask::{bac, comparaison, mesures, vm};
+use xtask::{bac, comparaison, demo, mesures, vm};
 
 const USAGE: &str = "\
 usage : cargo xtask <commande>
@@ -12,6 +12,10 @@ usage : cargo xtask <commande>
                                       --suivre : recompile et relance à chaque enregistrement
   msg etat | ecran C L | capture F | lancer P... | quitter
                                       pilote le bac à sable ouvert
+  demo [TEST]... | liste [--auto | --muet]
+                                      joue le cahier de tests (docs/CAHIER-DE-TESTS.md) :
+                                      tout, un chapitre (E), un ticket (DRI-3), un test (A2)
+                                      --auto : sans question ; --muet : sans fenêtre non plus
   comparer [SCENARIO] [MS]            joue un scénario de essais/scenarios dans Kinesis et
                                       dans Hyprland, côte à côte ; MS : pause entre actions
   vm [PROGRAMME]...                   démarre Kinesis comme session complète dans une machine
@@ -55,6 +59,22 @@ fn run_command() -> Result<ExitCode> {
         "msg" => {
             let statut = bac::message(&reste)?;
             Ok(if statut.success() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
+        "demo" => {
+            let mut choix = demo::Choix::default();
+            for argument in reste {
+                match argument.as_str() {
+                    "--auto" => choix.auto = true,
+                    "--muet" => choix.muet = true,
+                    autre if autre.starts_with("--") => bail!("option inconnue : {autre}\n{USAGE}"),
+                    _ => choix.voulus.push(argument),
+                }
+            }
+            Ok(if demo::play(&choix)? {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
