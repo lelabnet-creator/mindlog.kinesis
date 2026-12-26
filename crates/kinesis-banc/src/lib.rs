@@ -9,7 +9,7 @@ mod oracle;
 mod scenario;
 mod trace;
 
-pub use fenetre::{Fenetre, Taille};
+pub use fenetre::{Fenetre, Format, Taille};
 pub use isolement::{SESSION, confine};
 pub use oracle::Oracle;
 pub use scenario::{Action, Scenario};

@@ -121,6 +121,10 @@ pub enum Action {
     /// Gives the inputs back: ends every activation of the capture of the
     /// inputs (ENT-3, Hyprland's `release_input_capture`).
     RelacherCaptures,
+    /// One step of the screen magnifier of the accessibility, up (`true`) or
+    /// down (A11Y-1): an extension of ours — Hyprland drives its zoom by
+    /// `cursor.zoom_factor` and a pinch gesture, not by a dispatcher.
+    Zoom(bool),
     Recharger,
     Quitter,
 }
@@ -425,6 +429,10 @@ impl Action {
             // `hl.dsp.release_input_capture()`: the inputs go back to the
             // session (ENT-3).
             "release_input_capture" => Self::RelacherCaptures,
+            // `hl.dsp.zoom_in()` and `hl.dsp.zoom_out()`: the steps of the
+            // screen magnifier, walked through by a shortcut (A11Y-1).
+            "zoom_in" => Self::Zoom(true),
+            "zoom_out" => Self::Zoom(false),
             "pan" => Self::Prendre(Prise::Vue),
             "focus" => {
                 if let Some(sens) = direction(premier)? {
@@ -912,6 +920,9 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         Passage::Tel,
     ),
     ("animations.enabled", "animations.actives", Passage::Logique),
+    // The magnifier of the accessibility (A11Y-1): Hyprland says the level
+    // of its lens here, Kinesis opens its own by the same words.
+    ("cursor.zoom_factor", "zoom.facteur", Passage::Tel),
     ("input.kb_layout", "clavier.disposition", Passage::Tel),
     ("input.kb_variant", "clavier.variante", Passage::Tel),
     ("input.kb_model", "clavier.modele", Passage::Tel),
@@ -975,6 +986,13 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         "affichage.tearing_autorise",
         Passage::Logique,
     ),
+    // The HDR a fullscreen window may arm by itself (AFF-6), Hyprland's
+    // `render:cm_auto_hdr`: 0 never, 1 on a window that claims an HDR image
+    // by the color-management protocol, 2 the same where the EDID says HDR.
+    // The claim of a client cannot arrive yet — the protocol is not served
+    // at the pinned smithay revision — and Kinesis reads no EDID: the
+    // setting is taken, and waits for its input (PARITE.md, AFF-6).
+    ("render.cm_auto_hdr", "affichage.auto_hdr", Passage::Tel),
 ];
 
 /// What has no object: Kinesis has neither logo, nor news to announce, nor
@@ -991,7 +1009,17 @@ const SANS_OBJET: &[&str] = &[
 ];
 
 const CLES: &[(&str, &str)] = &[
-    ("render.cm", "AFF-6"),
+    // The color surface left out by AFF-6, decided in PARITE.md: the
+    // color-management protocol of smithay is not served at the pinned
+    // revision, so these have nothing to change yet.
+    ("render.cm", "PAR-1"),
+    ("render.use_fp16", "PAR-1"),
+    ("render.fp16_sdr_tf", "PAR-1"),
+    ("render.non_shader_cm", "PAR-1"),
+    ("render.icc_vcgt_enabled", "PAR-1"),
+    ("render.ctm_animation", "PAR-1"),
+    ("experimental.", "PAR-1"),
+    ("quirks.", "PAR-1"),
     ("render.direct_scanout", "AFF-4"),
     ("misc.allow_session_lock_restore", "SEC-1"),
     ("misc.session_lock", "SEC-1"),

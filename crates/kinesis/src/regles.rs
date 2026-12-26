@@ -505,9 +505,54 @@ enum EffetEcran {
     /// The variable refresh rate of the screen (AFF-5): Hyprland's monitor
     /// rule `vrr`, -1 meaning the global setting alone says.
     Vrr(i8),
+    /// The color mode of the screen (AFF-6): Hyprland's monitor rule `cm`.
+    Couleur(Cm),
+    /// Ten bits per channel of the image (AFF-6): Hyprland's monitor rule
+    /// `bitdepth = 10`. False, eight.
+    DixBits(bool),
     /// When it is created and empty.
     Lancer(String),
     Nommer(String),
+}
+
+/// The color mode a screen runs at (AFF-6): the values of Hyprland's
+/// monitor rule `cm`, its `NCMType`. `auto` follows the bit depth — srgb
+/// for 8 bits, wide for 10 — and is the behavior Kinesis runs without any
+/// rule, so it says nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cm {
+    Auto,
+    Srgb,
+    Wide,
+    Edid,
+    Hdr,
+    HdrEdid,
+    Dcip3,
+    Dp3,
+    Adobe,
+}
+
+impl Cm {
+    fn from_name(texte: &str) -> Option<Self> {
+        Some(match texte {
+            "auto" => Self::Auto,
+            "srgb" => Self::Srgb,
+            "wide" => Self::Wide,
+            "edid" => Self::Edid,
+            "hdr" => Self::Hdr,
+            "hdredid" => Self::HdrEdid,
+            "dcip3" => Self::Dcip3,
+            "dp3" => Self::Dp3,
+            "adobe" => Self::Adobe,
+            _ => return None,
+        })
+    }
+
+    /// True for the HDR modes: the image goes with the HDR metadata of the
+    /// screen (AFF-6), the way Hyprland's `configuredHDR` reads it.
+    pub fn is_hdr(self) -> bool {
+        matches!(self, Self::Hdr | Self::HdrEdid)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -744,6 +789,27 @@ impl Regles {
             .last()
     }
 
+    /// The color mode the rules ask of this screen (AFF-6), when one says
+    /// so: without one, the screen runs `auto`.
+    pub fn cm_of(&self, ecran: &EcranVu) -> Option<Cm> {
+        self.screen_effects(ecran)
+            .filter_map(|effet| match effet {
+                EffetEcran::Couleur(mode) => Some(*mode),
+                _ => None,
+            })
+            .last()
+    }
+
+    /// True when a rule asks ten bits per channel of this screen (AFF-6).
+    pub fn dix_bits_of(&self, ecran: &EcranVu) -> Option<bool> {
+        self.screen_effects(ecran)
+            .filter_map(|effet| match effet {
+                EffetEcran::DixBits(dix) => Some(*dix),
+                _ => None,
+            })
+            .last()
+    }
+
     /// The settings of this screen, from those of everyone.
     pub fn resolve(&self, ecran: &EcranVu, communs: &Reglage) -> Reglage {
         let mut reglage = communs.clone();
@@ -767,6 +833,8 @@ impl Regles {
                     }
                 }
                 EffetEcran::Vrr(_)
+                | EffetEcran::Couleur(_)
+                | EffetEcran::DixBits(_)
                 | EffetEcran::Garder(_)
                 | EffetEcran::Lancer(_)
                 | EffetEcran::Nommer(_) => {}
@@ -1129,6 +1197,39 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             Some(vrr) if (-1.0..=3.0).contains(&vrr) => EffetEcran::Vrr(vrr as i8),
             _ => return fault("un nombre de -1 à 3 est attendu"),
         },
+        // The color mode of the screen (AFF-6), Hyprland's monitor rule
+        // `cm`. The HDR modes ask the metadata of the screen; the others
+        // name a gamut the GLES path carries as it is, without conversion.
+        "cm" => match valeur.as_text().and_then(Cm::from_name) {
+            Some(mode) => EffetEcran::Couleur(mode),
+            None => {
+                return fault(
+                    "un des modes auto, srgb, wide, edid, hdr, hdredid, dcip3, dp3, adobe est attendu",
+                );
+            }
+        },
+        // Ten bits per channel (AFF-6), Hyprland's `bitdepth = 10`.
+        "bitdepth" => match nombre(valeur) {
+            Some(8.0) => EffetEcran::DixBits(false),
+            Some(10.0) => EffetEcran::DixBits(true),
+            _ => return fault("8 ou 10 bits est attendu"),
+        },
+        // The rest of the color surface of Hyprland: accepted where it
+        // stands, without effect — what each one waits for is written in
+        // PARITE.md (AFF-6).
+        "sdr_eotf"
+        | "sdrbrightness"
+        | "sdrsaturation"
+        | "icc"
+        | "supports_wide_color"
+        | "supports_hdr"
+        | "sdr_min_luminance"
+        | "sdr_max_luminance" => {
+            if valeur.as_text().is_none() && nombre(valeur).is_none() {
+                return fault("un texte ou un nombre est attendu");
+            }
+            return Ok(None);
+        }
         "on_created_empty" => match valeur.as_text() {
             Some(commande) => EffetEcran::Lancer(commande.to_owned()),
             None => return fault("un texte est attendu"),
@@ -1435,6 +1536,72 @@ mod tests {
             assert!(matches!(lue, Err(Refus::Faute(_))), "{champ:?}");
         }
         assert!(Regles::default().add_screen(1, &table_from(&[])).is_err());
+    }
+
+    #[test]
+    fn les_modes_de_couleur_et_les_bits_de_lecran() {
+        let mut regles = Regles::default();
+        regles
+            .add_screen(
+                1,
+                &table_from(&[
+                    ("workspace", 1.into()),
+                    ("cm", "hdr".into()),
+                    ("bitdepth", 10.into()),
+                ]),
+            )
+            .unwrap();
+        regles
+            .add_screen(
+                2,
+                &table_from(&[
+                    ("workspace", 2.into()),
+                    ("cm", "srgb".into()),
+                    ("sdrbrightness", 1.5.into()),
+                    ("icc", "profile.icc".into()),
+                ]),
+            )
+            .unwrap();
+        let un = EcranVu {
+            numero: 1,
+            ..EcranVu::default()
+        };
+        let deux = EcranVu {
+            numero: 2,
+            ..EcranVu::default()
+        };
+        assert_eq!(regles.cm_of(&un), Some(Cm::Hdr));
+        assert!(regles.cm_of(&un).unwrap().is_hdr());
+        assert_eq!(regles.dix_bits_of(&un), Some(true));
+        assert_eq!(regles.cm_of(&deux), Some(Cm::Srgb));
+        assert_eq!(regles.dix_bits_of(&deux), None);
+        // Accepted where it stands, without effect: the rule stays whole,
+        // the field is only said.
+        assert_eq!(
+            regles.ecrans[1]
+                .dits
+                .iter()
+                .map(|(nom, _)| nom.as_str())
+                .collect::<Vec<_>>(),
+            ["cm", "icc", "sdrbrightness"]
+        );
+        let sans = EcranVu::default();
+        assert_eq!(regles.cm_of(&sans), None);
+        assert_eq!(regles.dix_bits_of(&sans), None);
+    }
+
+    #[test]
+    fn un_mode_de_couleur_inconnu_refuse_et_de_mauvais_bits_aussi() {
+        let essais: [(&str, Valeur); 3] = [
+            ("cm", "tetrahedrique".into()),
+            ("bitdepth", 12.into()),
+            ("bitdepth", "10".into()),
+        ];
+        for (champ, valeur) in essais {
+            let table = table_from(&[("workspace", 1.into()), (champ, valeur.clone())]);
+            let lue = Regles::default().add_screen(1, &table);
+            assert!(matches!(lue, Err(Refus::Faute(_))), "{champ} = {valeur:?}");
+        }
     }
 
     #[test]

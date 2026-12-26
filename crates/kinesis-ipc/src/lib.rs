@@ -138,6 +138,9 @@ pub struct Etat {
     pub sous_mode: String,
     /// True while a move is under way.
     pub en_mouvement: bool,
+    /// The magnification of the view, the lens of the accessibility (A11Y-1):
+    /// 1.0, closed. A client of the view may show where the lens stands.
+    pub zoom: f64,
     /// Number of frames rendered since startup.
     pub images: u64,
     /// Why the last configuration was ignored, if it was.
@@ -177,6 +180,20 @@ pub struct Rendus {
     /// Whether a screen said yes (AFF-5). No screen, or one that refused:
     /// false.
     pub vrr_arme: bool,
+    /// The HDR the decision asks of this screen (AFF-6): the `cm` rule
+    /// saying `hdr`, or a fullscreen window claiming an HDR image — a claim
+    /// no client can make at the pinned smithay revision.
+    pub hdr_voulu: bool,
+    /// Whether the screen carried the HDR metadata (AFF-6). No screen, or
+    /// one without the `HDR_OUTPUT_METADATA` property: false.
+    pub hdr_arme: bool,
+    /// True when the decision asks ten bits per channel of this screen
+    /// (AFF-6), its `bitdepth` rule.
+    pub dix_bits_voulu: bool,
+    /// The bit depth the image of this output runs at (AFF-6): 8 at the
+    /// bench, and 10 in a session where the display engine took the wide
+    /// format.
+    pub profondeur: u8,
 }
 
 /// A window and its place on the plane.

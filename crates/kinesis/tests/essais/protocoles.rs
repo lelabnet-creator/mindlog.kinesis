@@ -1377,10 +1377,6 @@ fn session_lock() {
     drop(d);
 }
 
-/// A lock client that dies leaves the session locked: the view falls back to
-/// a plain black, no input reaches any window, and a new client takes the
-/// lock over, whose own unlock hands the session back.
-
 /// A clicked layer holds the keyboard on demand — until the session locks:
 /// hyprlock must then receive the keys, and give them back at the unlock.
 #[test]
@@ -1439,7 +1435,6 @@ fn a_clicked_layer_yields_the_keyboard_to_the_lock() {
     drop(a);
     drop(b);
 }
-
 
 #[test]
 fn a_dead_lock_leaves_the_session_locked() {

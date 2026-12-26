@@ -28,6 +28,33 @@ use crate::session::Acces;
 /// The format of the images of Kinesis.
 pub const FORMAT: Fourcc = Fourcc::Abgr8888;
 
+/// The wide formats of the images (AFF-6): ten bits per channel for the
+/// wide-gamut screens (Hyprland's `bitdepth = 10` monitor rule renders its
+/// output in `DRM_FORMAT_XRGB2101010`), and half-float for the HDR ones —
+/// the image Kinesis composes into carries lights beyond white, the way the
+/// P4 decision asks (docs/HDR.md): compose in floating 16 bits in linear
+/// light, convert to the screen in one pass. Smithay's GLES renderer knows
+/// both (`Abgr2101010` is `GL_RGB10_A2`, `Abgr16161616f` is `GL_RGBA16F`);
+/// what a screen accepts of them is probed, not assumed.
+pub const DIX_BITS: Fourcc = Fourcc::Abgr2101010;
+pub const FLOTTANT: Fourcc = Fourcc::Abgr16161616f;
+
+/// The shm formats Kinesis serves (AFF-6): the 8-bit orders, plus ten bits
+/// and half-float — the ones smithay's GLES renderer uploads (its
+/// `SUPPORTED_MEM_FORMATS_3`). What is advertised can be rendered, and the
+/// buffers a client sends in one of them come as they are; what is not
+/// here is refused cleanly, the client told so at its first buffer.
+pub const FORMATS_SERVIS: &[Fourcc] = &[
+    Fourcc::Abgr8888,
+    Fourcc::Xbgr8888,
+    Fourcc::Argb8888,
+    Fourcc::Xrgb8888,
+    DIX_BITS,
+    Fourcc::Xbgr2101010,
+    FLOTTANT,
+    Fourcc::Xbgr16161616f,
+];
+
 pub struct Surface {
     moteur: GlesRenderer,
     cible: Cible,
@@ -300,7 +327,7 @@ fn renderer_for(carte: EGLDevice) -> Result<GlesRenderer> {
 mod tests {
     use smithay::backend::allocator::Fourcc;
     use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Offscreen, Renderer};
-    use smithay::utils::{Rectangle, Transform};
+    use smithay::utils::{Physical, Rectangle, Transform};
 
     use super::create_renderer;
 
@@ -331,5 +358,120 @@ mod tests {
         let attendu = [0x4400_u16, 0x3800, 0, 0x3c00].map(u16::to_ne_bytes);
         let pixels = moteur.map_texture(&copie).unwrap();
         assert_eq!(pixels[..8], *attendu.as_flattened());
+    }
+
+    /// Ten bits pass through untouched: two adjacent levels of the 1023 a
+    /// 10-bit image holds stay distinct through the chain. An 8-bit squeeze
+    /// somewhere — an import that quantizes, a target that rounds too early
+    /// — would merge them (AFF-6).
+    #[test]
+    fn dix_bits_garde_ses_niveaux() {
+        let mut moteur = create_renderer(None).unwrap();
+        let mut texture: super::GlesTexture = moteur
+            .create_buffer(Fourcc::Abgr2101010, (4, 4).into())
+            .unwrap();
+        let mut tampon = moteur.bind(&mut texture).unwrap();
+        let mut image = moteur
+            .render(&mut tampon, (4, 4).into(), Transform::Normal)
+            .unwrap();
+        // Two greys one level apart, over the whole image: the level a
+        // 10-bit screen shows of them is the one that went in.
+        let bas = Color32F::new(100.0 / 1023.0, 100.0 / 1023.0, 100.0 / 1023.0, 1.0);
+        image
+            .clear(bas, &[Rectangle::from_size((4, 4).into())])
+            .unwrap();
+        image.finish().unwrap().wait().unwrap();
+        let copie = moteur
+            .copy_framebuffer(
+                &tampon,
+                Rectangle::from_size((4, 4).into()),
+                Fourcc::Abgr2101010,
+            )
+            .unwrap();
+        let pixels = moteur.map_texture(&copie).unwrap();
+        let lu = u32::from_le_bytes(pixels[..4].try_into().unwrap());
+        let rouge = lu & 0x3ff;
+        assert_eq!(
+            rouge,
+            (100.0f32 / 1023.0 * 1023.0).round() as u32,
+            "le niveau bas n'est pas revenu"
+        );
+        let mut texture_haut: super::GlesTexture = moteur
+            .create_buffer(Fourcc::Abgr2101010, (4, 4).into())
+            .unwrap();
+        let mut tampon_haut = moteur.bind(&mut texture_haut).unwrap();
+        let mut image_haut = moteur
+            .render(&mut tampon_haut, (4, 4).into(), Transform::Normal)
+            .unwrap();
+        let haut = Color32F::new(101.0 / 1023.0, 101.0 / 1023.0, 101.0 / 1023.0, 1.0);
+        image_haut
+            .clear(haut, &[Rectangle::from_size((4, 4).into())])
+            .unwrap();
+        image_haut.finish().unwrap().wait().unwrap();
+        let copie_haut = moteur
+            .copy_framebuffer(
+                &tampon_haut,
+                Rectangle::from_size((4, 4).into()),
+                Fourcc::Abgr2101010,
+            )
+            .unwrap();
+        let pixels_haut = moteur.map_texture(&copie_haut).unwrap();
+        let lu_haut = u32::from_le_bytes(pixels_haut[..4].try_into().unwrap());
+        assert_ne!(
+            lu & 0x3ff,
+            lu_haut & 0x3ff,
+            "deux niveaux adjacents sur 10 bits se sont confondus"
+        );
+    }
+
+    /// The one-pass conversion to the screen (P4): a floating image with
+    /// lights beyond white lands on an 8-bit target in a single call, its
+    /// over-white clamped where the screen expects it, not scaled, not
+    /// wrapped (AFF-6).
+    #[test]
+    fn le_flottant_se_convertit_en_une_passe() {
+        let mut moteur = create_renderer(None).unwrap();
+        let mut texture: super::GlesTexture = moteur
+            .create_buffer(Fourcc::Abgr16161616f, (4, 4).into())
+            .unwrap();
+        let mut tampon = moteur.bind(&mut texture).unwrap();
+        let mut image = moteur
+            .render(&mut tampon, (4, 4).into(), Transform::Normal)
+            .unwrap();
+        image
+            .clear(
+                Color32F::new(4.0, 2.0, 0.5, 1.0),
+                &[Rectangle::from_size((4, 4).into())],
+            )
+            .unwrap();
+        image.finish().unwrap().wait().unwrap();
+        // The screen side: the 8-bit image an SDR screen reads.
+        let mut texture_ecran: super::GlesTexture = moteur
+            .create_buffer(Fourcc::Abgr8888, (4, 4).into())
+            .unwrap();
+        let mut ecran = moteur.bind(&mut texture_ecran).unwrap();
+        // The conversion, in one pass: the floating image carried onto the
+        // 8-bit one.
+        use smithay::backend::renderer::{Blit, TextureFilter};
+        let entier = Rectangle::<i32, Physical>::from_size((4, 4).into());
+        let region = Rectangle::<i32, smithay::utils::Buffer>::from_size((4, 4).into());
+        moteur
+            .blit(&tampon, &mut ecran, entier, entier, TextureFilter::Nearest)
+            .unwrap()
+            .wait()
+            .unwrap();
+        let copie = moteur
+            .copy_framebuffer(&ecran, region, Fourcc::Abgr8888)
+            .unwrap();
+        let pixels = moteur.map_texture(&copie).unwrap();
+        // R; G; B; A, little-endian, of the first pixel: the lights beyond
+        // white are clamped to the full channel, the half one keeps its
+        // value to the rounding of an 8-bit channel.
+        let (rouge, verte, bleue, alpha) = (pixels[0], pixels[1], pixels[2], pixels[3]);
+        assert_eq!((rouge, verte, alpha), (0xff, 0xff, 0xff), "lumière perdue");
+        assert!(
+            bleue.abs_diff(128) <= 1,
+            "le demi-blanc dérivé : {bleue} au lieu de 128"
+        );
     }
 }

@@ -24,16 +24,109 @@ use wayland_protocols::wp::tearing_control::v1::client::{
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
-const FOND: u32 = 0xff_20_60_a0;
-const BORD: u32 = 0xff_ff_a0_40;
+/// The colors of the plain window and its rim, as (red, green, blue)
+/// bytes: the channels each format encodes in its own width (AFF-6).
+const FOND: (u8, u8, u8) = (0x20, 0x60, 0xa0);
+const BORD: (u8, u8, u8) = (0xff, 0xa0, 0x40);
 const EPAISSEUR: i32 = 4;
 
 /// The checkerboard the patterned window draws: a dark red and an amber,
 /// in squares of this side — enough structure for a blur to be seen moving
 /// it (REN-1).
-const MOTIF: u32 = 0xff_90_30_20;
-const MOTIF_AUTRE: u32 = 0xff_f0_d0_60;
+const MOTIF: (u8, u8, u8) = (0x90, 0x30, 0x20);
+const MOTIF_AUTRE: (u8, u8, u8) = (0xf0, 0xd0, 0x60);
 const CASE_MOTIF: i32 = 32;
+
+impl Format {
+    /// The bytes of one pixel: a third more for the half-float order, which
+    /// carries four channels of two bytes.
+    fn octets(self) -> usize {
+        match self {
+            Self::Flottant => 8,
+            _ => 4,
+        }
+    }
+
+    /// The shm format this encoding asks the compositor for.
+    fn shm(self) -> wl_shm::Format {
+        match self {
+            Self::Normal => wl_shm::Format::Argb8888,
+            Self::DixBits => wl_shm::Format::Abgr2101010,
+            Self::Flottant => wl_shm::Format::Abgr16161616f,
+            Self::Argb2101010 => wl_shm::Format::Argb2101010,
+        }
+    }
+
+    /// The bytes of one pixel of this color: the same fractions of the
+    /// channels at every depth, so a capture reads them back to the same
+    /// 8-bit values.
+    fn pixel(self, (r, g, b): (u8, u8, u8)) -> [u8; 8] {
+        match self {
+            // ARGB8888: the bytes of the little-endian word, blue first.
+            Self::Normal => [b, g, r, 0xff, 0, 0, 0, 0],
+            // ABGR2101010: red in the low ten bits, blue high, the alpha on
+            // the two above.
+            Self::DixBits => {
+                let dix = |canal: u8| u32::from(canal) * 1023 / 255;
+                let mot = (3 << 30) | (dix(b) << 20) | (dix(g) << 10) | dix(r);
+                let mut octets = [0; 8];
+                octets[..4].copy_from_slice(&mot.to_le_bytes());
+                octets
+            }
+            // ARGB2101010: the other order of the ten bits — red high,
+            // blue in the low ones.
+            Self::Argb2101010 => {
+                let dix = |canal: u8| u32::from(canal) * 1023 / 255;
+                let mot = (3 << 30) | (dix(r) << 20) | (dix(g) << 10) | dix(b);
+                let mut octets = [0; 8];
+                octets[..4].copy_from_slice(&mot.to_le_bytes());
+                octets
+            }
+            // ABGR16161616f: four channels of half-float, red first.
+            Self::Flottant => {
+                let demi = |canal: u8| demi(f32::from(canal) / 255.0);
+                let canaux = [demi(r), demi(g), demi(b), 0x3c00];
+                let mut octets = [0; 8];
+                for (rang, canal) in canaux.iter().enumerate() {
+                    octets[rang * 2..rang * 2 + 2].copy_from_slice(&canal.to_le_bytes());
+                }
+                octets
+            }
+        }
+    }
+}
+
+/// IEEE 754 binary16 of a fraction of a channel, round to nearest even:
+/// what the shm pixels of an HDR client carry (AFF-6). The bench draws in
+/// [0, 1] only: zero, and the normalized values above 2^-14.
+fn demi(valeur: f32) -> u16 {
+    let bits = valeur.to_bits();
+    let signe = ((bits >> 16) & 0x8000) as u16;
+    let expo = ((bits >> 23) & 0xff) as i32;
+    let frac = bits & 0x7f_ffff;
+    // Zero, and the subnormals of f32, are of no pixel here.
+    if expo == 0 {
+        return signe;
+    }
+    let e = expo - 127 + 15;
+    if e <= 0 {
+        return signe;
+    }
+    if e >= 31 {
+        return signe | 0x7c00;
+    }
+    // The 23-bit mantissa narrowed to 10 bits, round to nearest even.
+    let mut m = (frac >> 13) as u16;
+    let reste = frac & 0x1fff;
+    if reste > 0x1000 || (reste == 0x1000 && m & 1 == 1) {
+        m += 1;
+    }
+    if m == 0x800 {
+        // The rounding carried: it goes into the exponent.
+        return signe | (((e + 1) as u16) << 10);
+    }
+    signe | ((e as u16) << 10) | m
+}
 
 /// What the client and its drawing share with the thread that waits for
 /// its events: whether to commit the same image again at every frame the
@@ -59,6 +152,28 @@ pub enum Taille {
     Couvrante(i32, i32),
 }
 
+/// The format the pixels are written in (AFF-6): the orders and depths of
+/// the shm formats, the way a client picks one. The colors of the window
+/// are the same at every depth — the same fractions of a channel, encoded
+/// wider — so a capture reads them back to the same 8-bit values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Format {
+    /// Eight bits of ARGB (`wl_shm::Format::Argb8888`), the one every
+    /// compositor takes.
+    #[default]
+    Normal,
+    /// Ten bits of ABGR (`wl_shm::Format::Abgr2101010`), what a
+    /// wide-gamut client sends.
+    DixBits,
+    /// Half-float ABGR (`wl_shm::Format::Abgr16161616f`), what an HDR
+    /// client sends.
+    Flottant,
+    /// The ARGB order of the ten bits (`wl_shm::Format::Argb2101010`): a
+    /// format the protocol knows and the GLES renderer of Kinesis refuses
+    /// — the one the honest refusal is judged on.
+    Argb2101010,
+}
+
 /// An open window, which closes when dropped.
 pub struct Fenetre {
     flux: UnixStream,
@@ -80,16 +195,28 @@ pub struct Fenetre {
 impl Fenetre {
     /// Opens a window on this Wayland socket. When it returns, it is drawn.
     pub fn open(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
-        Self::drawn_with(socket, nom, taille, false)
+        Self::open_with(socket, nom, taille, Format::Normal)
     }
 
     /// Opens a window that draws a checkerboard instead of the plain field:
     /// a backdrop with structure, for the blur to be judged on (REN-1).
     pub fn open_patterned(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
-        Self::drawn_with(socket, nom, taille, true)
+        Self::drawn_with(socket, nom, taille, Format::Normal, true)
     }
 
-    fn drawn_with(socket: &Path, nom: &str, taille: Taille, motif: bool) -> Result<Self> {
+    /// Opens a window whose pixels are written in this format (AFF-6): ten
+    /// bits or half-float, the shm formats of the wide clients.
+    pub fn open_with(socket: &Path, nom: &str, taille: Taille, format: Format) -> Result<Self> {
+        Self::drawn_with(socket, nom, taille, format, false)
+    }
+
+    fn drawn_with(
+        socket: &Path,
+        nom: &str,
+        taille: Taille,
+        format: Format,
+        motif: bool,
+    ) -> Result<Self> {
         let flux = UnixStream::connect(socket)
             .with_context(|| format!("connexion à {}", socket.display()))?;
         let connexion = Connection::from_socket(flux.try_clone()?)?;
@@ -135,6 +262,7 @@ impl Fenetre {
             shm,
             surface: surface.clone(),
             taille,
+            format,
             motif,
             proposee: (0, 0),
             dessinee: None,
@@ -250,6 +378,8 @@ struct Client {
     shm: wl_shm::WlShm,
     surface: wl_surface::WlSurface,
     taille: Taille,
+    /// The order and depth of the pixels (AFF-6).
+    format: Format,
     /// True: the checkerboard instead of the plain field and its rim.
     motif: bool,
     /// The last proposed size; zero means “up to you”.
@@ -289,35 +419,34 @@ impl Client {
             self.surface.commit();
             return Ok(());
         }
+        let format = self.format;
         let mut pixels = Vec::new();
         for y in 0..hauteur {
             for x in 0..largeur {
-                if self.motif {
+                let couleur = if self.motif {
                     let case = (x / CASE_MOTIF + y / CASE_MOTIF) % 2 == 0;
-                    pixels.extend_from_slice(&if case { MOTIF } else { MOTIF_AUTRE }.to_le_bytes());
+                    if case { MOTIF } else { MOTIF_AUTRE }
                 } else {
                     let bord = x < EPAISSEUR
                         || y < EPAISSEUR
                         || x >= largeur - EPAISSEUR
                         || y >= hauteur - EPAISSEUR;
-                    pixels.extend_from_slice(&if bord { BORD } else { FOND }.to_le_bytes());
-                }
+                    if bord { BORD } else { FOND }
+                };
+                let pixel = format.pixel(couleur);
+                pixels.extend_from_slice(&pixel[..format.octets()]);
             }
         }
         let mut fichier = anonymous_file()?;
         fichier.write_all(&pixels)?;
-        let reserve = self
-            .shm
-            .create_pool(fichier.as_fd(), largeur * hauteur * 4, poignee, ());
-        let tampon = reserve.create_buffer(
-            0,
-            largeur,
-            hauteur,
-            largeur * 4,
-            wl_shm::Format::Argb8888,
+        let pas = largeur * format.octets() as i32;
+        let reserve = self.shm.create_pool(
+            fichier.as_fd(),
+            largeur * hauteur * format.octets() as i32,
             poignee,
             (),
         );
+        let tampon = reserve.create_buffer(0, largeur, hauteur, pas, format.shm(), poignee, ());
         reserve.destroy();
         // The fill is opaque from edge to edge: the region says it, which is
         // what lets a compositor show this buffer without composing it

@@ -124,12 +124,15 @@ impl Kinesis {
         let vue = (vue.x.round() as i32, vue.y.round() as i32);
         let numero = self.monde.active_screen();
         let en_mouvement = self.is_moving();
+        // The lens moves the state as a change of view does (A11Y-1): the
+        // subscribers learn of it at once.
+        let zoom = self.zoom.facteur;
         // The end of the movement is pushed too: the subscriber must see the
         // settling.
-        if self.derniere_vue_poussee == Some((vue, numero, en_mouvement)) {
+        if self.derniere_vue_poussee == Some((vue, numero, en_mouvement, zoom)) {
             return;
         }
-        self.derniere_vue_poussee = Some((vue, numero, en_mouvement));
+        self.derniere_vue_poussee = Some((vue, numero, en_mouvement, zoom));
         let mut etat = self.state();
         etat.fenetres.clear();
         let Ok(mut ligne) = serde_json::to_vec(&Reponse::Etat(etat)) else {
@@ -338,6 +341,7 @@ impl Kinesis {
             numero: self.monde.active_screen(),
             sous_mode: self.sous_mode.clone(),
             en_mouvement: self.is_moving(),
+            zoom: self.zoom.facteur,
             images: self.images,
             erreur: self.annonce.as_ref().map(|a| a.message().to_owned()),
             rendus: self
@@ -353,6 +357,10 @@ impl Kinesis {
                     dechirure: rendus.dechirure,
                     vrr_voulu: rendus.vrr_voulu,
                     vrr_arme: rendus.vrr_arme,
+                    hdr_voulu: rendus.hdr_voulu,
+                    hdr_arme: rendus.hdr_arme,
+                    dix_bits_voulu: rendus.dix_bits_voulu,
+                    profondeur: rendus.profondeur,
                 })
                 .collect(),
             fenetres,

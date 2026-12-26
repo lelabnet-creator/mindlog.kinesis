@@ -113,11 +113,23 @@ kinesis.config({
   },
   animations = {
     actives = true,
+    -- Le mouvement réduit de l'accessibilité (A11Y-1) : vrai, rien ne
+    -- glisse — une fenêtre qui s'ouvre se pose aussitôt à sa place, et la
+    -- caméra se pose sur son écran sans élan.
+    mouvement_reduit = false,
     -- Les courbes de hl.curve, et les feuilles de hl.animation. Les
     -- fenêtres s'ouvrent avec : fondu d'apparition et popin, sur la courbe
     -- de `windowsIn` (REN-1).
     courbes = {},
     feuilles = {},
+  },
+  -- La loupe d'écran de l'accessibilité (A11Y-1) : la vue redessinée,
+  -- agrandie autour du pointeur, aux étapes que `zoom_in` parcourt et que
+  -- `zoom_out` déroule en sens inverse. `facteur` dit le niveau d'ouverture
+  -- (1 : fermée) — Hyprland le dit par `cursor.zoom_factor`.
+  zoom = {
+    facteur = 1.0,
+    etapes = { 150, 200, 300 }, -- grossissements, en %
   },
   clavier = {
     disposition = "", -- comme "fr" ; vide, celle du système
@@ -159,6 +171,14 @@ kinesis.config({
     -- protocole `tearing-control` ou la règle `immediate` — passées sans
     -- attendre le balayage. Éteint, chaque image attend son tour.
     tearing_autorise = false,
+    -- L'HDR qu'une fenêtre plein écran arme seule (AFF-6) : 0 jamais,
+    -- 1 quand la fenêtre déclare une image HDR par le protocole
+    -- color-management, 2 la même là où l'EDID dit HDR. Ni l'un ni l'autre
+    -- n'existe encore — le protocole n'est pas servi par smithay à la
+    -- révision épinglée, et Kinesis ne lit pas l'EDID — donc aucune
+    -- fenêtre ne l'arme seule pour l'instant (PARITE.md). Le défaut est
+    -- celui d'Hyprland 0.57.2, lu par le duel : 1.
+    auto_hdr = 1,
   },
   -- Les portes des protocoles sensibles (SEC-2). Lu à la connexion de chaque
   -- client : ceux déjà là gardent leur décision, les suivants prennent la
@@ -210,3 +230,8 @@ kinesis.bind(mod .. " + J", dsp.layout("togglesplit"))
 kinesis.bind(mod .. " + mouse:272", dsp.pan(), { mouse = true })
 kinesis.bind(mod .. " + SHIFT + mouse:272", dsp.window.drag(), { mouse = true })
 kinesis.bind(mod .. " + mouse:273", dsp.window.resize(), { mouse = true })
+
+-- La loupe d'accessibilité (A11Y-1) : grossir l'écran autour du pointeur,
+-- étape par étape, puis revenir à 100 %.
+kinesis.bind(mod .. " + Z", dsp.zoom_in())
+kinesis.bind(mod .. " + SHIFT + Z", dsp.zoom_out())

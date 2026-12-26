@@ -23,7 +23,6 @@ use smithay::reexports::calloop::{
 };
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
-use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::utils::{Logical, Physical, Point, Size};
@@ -130,6 +129,20 @@ pub struct SortieRendus {
     /// Whether the screen said yes (AFF-5). No screen, or one that
     /// refused: false.
     pub vrr_arme: bool,
+    /// The HDR the decision asks of this screen (AFF-6): the `cm` rule
+    /// saying `hdr`, or a fullscreen window claiming an HDR image — a claim
+    /// no client can make yet (PARITE.md).
+    pub hdr_voulu: bool,
+    /// Whether the screen carried the HDR metadata (AFF-6). No screen, or
+    /// one without the `HDR_OUTPUT_METADATA` property: false.
+    pub hdr_arme: bool,
+    /// True when the decision asks ten bits per channel of this screen
+    /// (AFF-6), its `bitdepth` rule.
+    pub dix_bits_voulu: bool,
+    /// The bit depth the image of this output runs at (AFF-6): 8 at the
+    /// bench, and 10 in a session where the display engine took the wide
+    /// format.
+    pub profondeur: u8,
 }
 
 pub struct Kinesis {
@@ -212,6 +225,9 @@ pub struct Kinesis {
     pub espace: Space<Window>,
     pub menus: PopupManager,
     pub camera: [Ressort; 2],
+    /// The screen magnifier of the accessibility (A11Y-1): the lens the
+    /// shortcuts walk through. 1.0, closed.
+    pub zoom: crate::zoom::Zoom,
     pub derniere_image: Option<Instant>,
     pub glisse: Option<Glisse>,
     /// A window held by the mouse.
@@ -342,9 +358,10 @@ pub struct Kinesis {
     /// The clients subscribed to the view, by the number of their descriptor.
     pub souscriptions: BTreeMap<i64, std::os::unix::net::UnixStream>,
     /// What we pushed to them the last time: the snapped view, the active
-    /// screen, and whether the movement still goes. Nothing leaves as long as
-    /// this triple does not change.
-    pub derniere_vue_poussee: Option<((i32, i32), u32, bool)>,
+    /// screen, whether the movement still goes, and the lens of the
+    /// magnifier (A11Y-1). Nothing leaves as long as
+    /// this quadruple does not change.
+    pub derniere_vue_poussee: Option<((i32, i32), u32, bool, f64)>,
 
     // Kept alive so their global objects stay advertised.
     _inhibes: IdleInhibitManagerState,
@@ -551,6 +568,7 @@ impl Kinesis {
             peripheriques: Vec::new(),
             clavier_en_place: Clavier::default(),
             camera: [ressort; 2],
+            zoom: crate::zoom::Zoom::default(),
             derniere_image: None,
             glisse: None,
             prise: None,
@@ -566,10 +584,16 @@ impl Kinesis {
             compositeur: CompositorState::new_v6::<Self>(&poignee),
             syncobj,
             xdg: XdgShellState::new::<Self>(&poignee),
-            // The order of the pixels the renderer produces, beside the two
-            // the protocol asks for: the capture clients read them as they
-            // are.
-            shm: ShmState::new::<Self>(&poignee, vec![wl_shm::Format::Abgr8888]),
+            // The orders and depths the renderer produces (AFF-6): the
+            // 8-bit ones the protocol asks for, plus ten bits and
+            // half-float, so a wide client's buffers come as they are. What
+            // is advertised can be rendered; the rest is refused cleanly.
+            shm: ShmState::new::<Self>(
+                &poignee,
+                crate::surface::FORMATS_SERVIS
+                    .iter()
+                    .filter_map(|&format| smithay::wayland::shm::fourcc_to_shm_format(format)),
+            ),
             dmabuf,
             dmabuf_global,
             sieges,
@@ -841,8 +865,21 @@ impl Kinesis {
         for ressort in &mut self.camera {
             ressort.raideur = reglages.mouvement.raideur;
         }
+        // The magnifier follows the setting: Hyprland lays its zoom down by
+        // `cursor.zoom_factor` (A11Y-1), and a step the settings walk over
+        // shows at once. The shortcuts move the lens besides it.
+        if reglages.zoom.facteur != avant.zoom.facteur {
+            self.zoom.facteur = reglages.zoom.facteur.clamp(1.0, 100.0);
+        }
         for fond in &mut self.fond {
             fond.invalidate();
+        }
+        // The reduced motion asks the camera to pose, where it stands: the
+        // way it would look once settled, this very image (A11Y-1).
+        if reglages.animations.mouvement_reduit {
+            for ressort in &mut self.camera {
+                ressort.poser(ressort.cible, 0.0);
+            }
         }
         let clavier_change =
             reglages.clavier != avant.clavier || self.clavier_en_place != reglages.clavier;
@@ -872,6 +909,13 @@ impl Kinesis {
 
     /// Releases the view: it joins the screen its momentum carries it to.
     pub fn release_view(&mut self, vitesse: (f64, f64)) {
+        // The reduced motion keeps the view where the hand left it: a throw
+        // is movement nobody asked to see (A11Y-1).
+        let vitesse = if self.configuration.reglages.animations.mouvement_reduit {
+            (0.0, 0.0)
+        } else {
+            vitesse
+        };
         let elan = self.configuration.reglages.mouvement.elan;
         let portee = |ressort: &Ressort, v: f64| ressort.position + v * elan;
         let vise = PointDuPlan {

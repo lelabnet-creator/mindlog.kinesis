@@ -49,6 +49,13 @@ impl Kinesis {
                 self.force_release_input_capture();
                 return Ok(());
             }
+            // The screen magnifier of the accessibility, one step up or down
+            // (A11Y-1). The notice says the level: a user of the lens has to
+            // know where it stands.
+            Action::Zoom(avant) => {
+                self.zoom_step(*avant);
+                return Ok(());
+            }
             Action::SousMode(nom) => return self.switch_submode(nom),
             Action::Sur(cible, action) => {
                 let visee = self.target_window(cible)?;

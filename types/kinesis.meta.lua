@@ -173,6 +173,11 @@
 ---protocole `tearing-control` ou la règle `immediate` — passées sans
 ---attendre le balayage. Éteint, chaque image attend son tour.
 ---@field tearing_autorise? boolean
+---L'HDR qu'une fenêtre plein écran arme seule (AFF-6) : 0 jamais,
+---1 quand la fenêtre déclare une image HDR par le protocole
+---color-management, 2 la même là où l'EDID dit HDR. Ni l'un ni l'autre
+---n'existe encore (PARITE.md) : aucune fenêtre ne l'arme seule.
+---@field auto_hdr? integer
 
 ---Ce qu'une permission dit : tout accordé, ou refusé et journalisé.
 ---@alias kinesis.Portee "tout_droit"|"refuser"
@@ -277,8 +282,15 @@
 ---`hl.animation`. Les fenêtres ne sont pas animées encore (REN-1).
 ---@class kinesis.Animations
 ---@field actives? boolean
+---@field mouvement_reduit? boolean
 ---@field courbes? table<string, kinesis.Courbe>
 ---@field feuilles? table<string, kinesis.Feuille>
+
+---La loupe d'écran de l'accessibilité (A11Y-1) : la vue redessinée,
+---agrandie autour du pointeur, aux étapes qu'un raccourci parcourt.
+---@class kinesis.Zoom
+---@field facteur? number
+---@field etapes? number[]
 
 ---Une courbe : une bézier, dite par ses deux points de contrôle, ou un
 ---ressort, dit par sa raideur, son frein et sa masse.
@@ -304,6 +316,7 @@
 ---@field fond? kinesis.Fond
 ---@field decor? kinesis.Decor
 ---@field animations? kinesis.Animations
+---@field zoom? kinesis.Zoom
 ---@field clavier? kinesis.Clavier
 ---@field souris? kinesis.Souris
 ---@field pave? kinesis.Pave
@@ -321,6 +334,15 @@ kinesis.dsp = {}
 ---`kinesis.bind` avec l'option `mouse = true`.
 ---@return HL.Dispatcher
 function kinesis.dsp.pan() end
+
+---Grossit la vue d'une étape de la loupe d'accessibilité (A11Y-1) :
+---`zoom.etapes`, puis rien. La loupe suit le pointeur.
+---@return HL.Dispatcher
+function kinesis.dsp.zoom_in() end
+
+---Rétrécit la vue d'une étape de la loupe, jusqu'à la fermer (100 %).
+---@return HL.Dispatcher
+function kinesis.dsp.zoom_out() end
 
 ---Change des réglages. Ceux qu'on ne nomme pas gardent leur valeur.
 ---@param reglages kinesis.Reglages

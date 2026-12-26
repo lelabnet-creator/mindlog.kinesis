@@ -20,6 +20,7 @@ pub struct Reglages {
     pub fond: Fond,
     pub decor: Decor,
     pub animations: Animations,
+    pub zoom: Zoom,
     pub clavier: Clavier,
     pub souris: Souris,
     pub pave: Pave,
@@ -28,10 +29,11 @@ pub struct Reglages {
     pub permissions: Permissions,
 }
 
-/// What the screens may do with their scan (AFF-5): the variable refresh
-/// rate, and the asynchronous page flips of the games. The defaults are
-/// Hyprland's: `misc:vrr` is 0, `general:allow_tearing` is false.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// What the screens may do with their scan (AFF-5), and what a fullscreen
+/// window may arm by itself (AFF-6). The defaults are Hyprland's:
+/// `misc:vrr` is 0, `general:allow_tearing` is false, and `render:cm_auto_hdr`
+/// is 1 — the duel of the verdicts reads it on the real 0.57.2.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Affichage {
     /// The variable refresh rate asked of every screen, Hyprland's
@@ -44,6 +46,13 @@ pub struct Affichage {
     /// Hyprland's `general.allow_tearing`. Off, every frame waits for its
     /// scan, whatever the clients say.
     pub tearing_autorise: bool,
+    /// The HDR a fullscreen window arms by itself (AFF-6), Hyprland's
+    /// `render.cm_auto_hdr`: 0 never, 1 when the window claims an HDR image
+    /// by the color-management protocol, 2 the same where the EDID says
+    /// HDR. Neither input exists yet — the protocol is not served at the
+    /// pinned smithay revision, and Kinesis reads no EDID — so no window
+    /// arms it on its own for now (PARITE.md, AFF-6).
+    pub auto_hdr: u8,
 }
 
 /// The X11 windows, through Xwayland.
@@ -322,8 +331,30 @@ pub struct Flou {
 #[serde(deny_unknown_fields)]
 pub struct Animations {
     pub actives: bool,
+    /// The reduced motion of the accessibility (A11Y-1): true, nothing
+    /// glides — a window that opens stands at once at its place, whatever
+    /// the leaves of `hl.animation` say, and the camera poses itself on its
+    /// screen without waiting. It adds to `actives`, which it spares: the
+    /// curves stay declared, nothing runs on them.
+    pub mouvement_reduit: bool,
     pub courbes: BTreeMap<String, Courbe>,
     pub feuilles: BTreeMap<String, Feuille>,
+}
+
+/// The screen magnifier of the accessibility (A11Y-1): the view drawn again,
+/// enlarged around the pointer, at the steps a shortcut walks through.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Zoom {
+    /// The level the lens opens at — Hyprland's `cursor.zoom_factor`, said
+    /// from 1 to 10. A shortcut moves it besides: the dispatchers walk
+    /// through the steps, the setting alone stays what the configuration
+    /// says.
+    pub facteur: f64,
+    /// The magnifications a `zoom_in` walks through, in percents, and which
+    /// a `zoom_out` walks back. Above the last one, nothing grows anymore;
+    /// under the first one, the lens closes.
+    pub etapes: Vec<u32>,
 }
 
 /// A curve: a bezier, told by its two control points, or a spring, told by
@@ -428,6 +459,7 @@ impl Default for Reglages {
             fond: Fond::default(),
             decor: Decor::default(),
             animations: Animations::default(),
+            zoom: Zoom::default(),
             clavier: Clavier::default(),
             souris: Souris::default(),
             pave: Pave::default(),
@@ -500,6 +532,19 @@ impl Default for Clavier {
             cadence: 30,
             delai: 400,
             verr_num: false,
+        }
+    }
+}
+
+// The defaults of Hyprland 0.57.2: the vrr is off, the tearing refused, and
+// the auto HDR armed on a window that claims an HDR image (read on the
+// oracle by the duel of the verdicts, AFF-6).
+impl Default for Affichage {
+    fn default() -> Self {
+        Self {
+            vrr: 0,
+            tearing_autorise: false,
+            auto_hdr: 1,
         }
     }
 }
@@ -634,8 +679,21 @@ impl Default for Animations {
         .collect();
         Self {
             actives: true,
+            mouvement_reduit: false,
             courbes,
             feuilles: BTreeMap::new(),
+        }
+    }
+}
+
+// The steps an accessibility magnifier walks through, like the ones of the
+// screen readers: one and a half, twice, three times. The lens starts
+// closed, the way the `zoom_factor` of Hyprland starts at 1.
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            facteur: 1.0,
+            etapes: vec![150, 200, 300],
         }
     }
 }

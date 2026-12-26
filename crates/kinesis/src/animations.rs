@@ -59,9 +59,10 @@ pub struct Pas {
 }
 
 /// The opening of the windows, as the declared leaves say it. None when the
-/// animations are off, or the leaf chain disables the opening.
+/// animations are off, when the reduced motion of the accessibility holds
+/// (A11Y-1), or the leaf chain disables the opening.
 pub fn ouverture(animations: &Animations) -> Option<Ouverture> {
-    if !animations.actives {
+    if !animations.actives || animations.mouvement_reduit {
         return None;
     }
     // Each field takes the first value said along the chain: a leaf that
@@ -287,6 +288,7 @@ mod tests {
     fn animations(feuilles: &[(&str, Feuille)]) -> Animations {
         Animations {
             actives: true,
+            mouvement_reduit: false,
             courbes: BTreeMap::from([
                 (
                     "default".to_owned(),
@@ -390,6 +392,21 @@ mod tests {
         let mut toutes = animations(&[]);
         toutes.actives = false;
         assert_eq!(ouverture(&toutes), None);
+        // Le mouvement réduit de l'accessibilité coupe l'ouverture, même
+        // quand les animations sont laissées allumées (A11Y-1).
+        let mut reduites = animations(&[]);
+        reduites.mouvement_reduit = true;
+        assert_eq!(ouverture(&reduites), None);
+        // Et une feuille qui dit l'ouverture ne la rend pas pour autant.
+        let feuille = Feuille {
+            actif: Some(true),
+            vitesse: Some(10.0),
+            courbe: None,
+            style: None,
+        };
+        let mut reduite_dite = animations(&[("windowsIn", feuille)]);
+        reduite_dite.mouvement_reduit = true;
+        assert_eq!(ouverture(&reduite_dite), None);
         // Une courbe de aucun nom tombe sur celle par défaut.
         let etrange = Feuille {
             actif: None,

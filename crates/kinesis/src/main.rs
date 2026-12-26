@@ -47,6 +47,7 @@ mod synchronisation;
 mod tablette;
 mod tearing;
 mod x11;
+mod zoom;
 
 use std::io::Write;
 use std::path::Path;

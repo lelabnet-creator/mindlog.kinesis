@@ -383,9 +383,28 @@ impl Kinesis {
         }
     }
 
-    /// The mouse goes to this position of the view.
-    pub fn move_pointer(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
+    /// The mouse goes to this position of the screen. The lens of the
+    /// magnifier stands (A11Y-1): the move addresses the view through it —
+    /// what one sees under the pointer is what one reaches — then the move
+    /// goes on in the coordinates of the view, as without it.
+    pub fn move_pointer(&mut self, sur_ecran: Point<f64, Logical>, temps: InputTime) {
+        let sur_vue = self.vue_sous(sur_ecran);
+        self.move_pointer_vu(sur_vue, temps);
+    }
+
+    /// The move itself, at this point of the view — the lens already gone
+    /// through. The internal path (`refresh_pointer_focus`, the warps) calls
+    /// it directly: their points already speak the view.
+    fn move_pointer_vu(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
         let ancien = self.souris.replace(sur_vue);
+        // The drawn cursor follows the move: magnified with the frame, it
+        // must show where the pointer stands — the center of the screen,
+        // where the lens holds it.
+        if self.zoom.actif()
+            && let Some(curseur) = &mut self.curseur
+        {
+            curseur.position = sur_vue;
+        }
         let bougee = ancien != Some(sur_vue);
         if bougee {
             self.note_activity();
@@ -418,7 +437,8 @@ impl Kinesis {
         self.move_pointer_suite(sur_vue, ancien, temps);
     }
 
-    /// The pointer jumps to this point of the view, without the capture
+    /// The pointer jumps to this point of the view — already through the
+    /// lens of the magnifier, like `move_pointer_vu` — without the capture
     /// watching: the warp of a `release` of the capture lands here, so
     /// that a release that falls across a barrier does not wake it back,
     /// the way Hyprland's warpTo bypasses its own motion handling.
@@ -644,7 +664,8 @@ impl Kinesis {
             None => None,
         };
         if pointeur.current_location() != position || pointeur.current_focus() != dessous {
-            self.move_pointer(souris, InputTime::now());
+            // Already a point of the view: no lens to go through again.
+            self.move_pointer_vu(souris, InputTime::now());
         }
     }
 

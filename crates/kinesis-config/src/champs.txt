@@ -133,7 +133,9 @@ hl.window_rule.tile logique
 hl.window_rule.workspace texte
 hl.window_rule.xray logique
 hl.workspace_rule.animation texte
+hl.workspace_rule.bitdepth entier 8 10
 hl.workspace_rule.border_size entier
+hl.workspace_rule.cm texte auto,srgb,wide,edid,hdr,hdredid,dcip3,dp3,adobe
 hl.workspace_rule.decorate logique
 hl.workspace_rule.default logique
 hl.workspace_rule.default_name texte
@@ -141,6 +143,7 @@ hl.workspace_rule.enabled libre
 hl.workspace_rule.float_gaps marges
 hl.workspace_rule.gaps_in marges
 hl.workspace_rule.gaps_out marges
+hl.workspace_rule.icc nomme
 hl.workspace_rule.layout_opts options
 hl.workspace_rule.layout texte
 hl.workspace_rule.monitor texte
@@ -149,4 +152,11 @@ hl.workspace_rule.no_rounding logique
 hl.workspace_rule.no_shadow logique
 hl.workspace_rule.on_created_empty texte
 hl.workspace_rule.persistent logique
+hl.workspace_rule.sdrbrightness nombre
+hl.workspace_rule.sdr_eotf texte
+hl.workspace_rule.sdr_max_luminance entier
+hl.workspace_rule.sdr_min_luminance nombre
+hl.workspace_rule.sdrsaturation nombre
+hl.workspace_rule.supports_hdr entier -1 1
+hl.workspace_rule.supports_wide_color entier -1 1
 hl.workspace_rule.vrr entier -1 3

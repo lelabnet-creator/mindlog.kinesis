@@ -334,6 +334,18 @@ impl Kinesis {
                 .unwrap_or_default();
             if changee || refocus {
                 self.emit_active_window(&classe, &titre, &adresse);
+                // The announcement of the focus, to the clients of the
+                // foreign list as well (A11Y-1): the window that takes the
+                // keyboard says activated, the one that loses it says so —
+                // until now, only a title change told them anything.
+                if let Some(avant) = avant.active
+                    && Some(avant) != maintenant.active
+                {
+                    self.sync_foreign_window(avant);
+                }
+                if let Some(active) = maintenant.active {
+                    self.sync_foreign_window(active);
+                }
             }
             if bouge {
                 let nom = self.describe_screen(maintenant.actif).address();

@@ -1057,8 +1057,16 @@ impl Kinesis {
         }
         let but = self.view_target();
         if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
-            self.camera[0].cible = but.x;
-            self.camera[1].cible = but.y;
+            if self.configuration.reglages.animations.mouvement_reduit {
+                // The reduced motion of the accessibility (A11Y-1): the
+                // camera poses itself on its screen this very image — no
+                // glide, no in-between place.
+                self.camera[0].poser(but.x, 0.0);
+                self.camera[1].poser(but.y, 0.0);
+            } else {
+                self.camera[0].cible = but.x;
+                self.camera[1].cible = but.y;
+            }
             self.derniere_image = None;
         }
         self.report_changes();

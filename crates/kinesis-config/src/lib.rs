@@ -22,8 +22,11 @@ pub use valeur::{Appel, Valeur};
 pub const PRELUDE: &str = include_str!("prelude.lua");
 /// The functions of Hyprland 0.57.2's `hl.*` API, one per line.
 pub const NOMS: &str = include_str!("noms.txt");
-/// The ones Kinesis adds.
-const PROPRES: &str = "kinesis.config\nkinesis.get_config\nkinesis.dsp.pan";
+/// The ones Kinesis adds. The zoom dispatchers are ours (A11Y-1): Hyprland
+/// drives its magnifier by `cursor.zoom_factor` and a pinch gesture, and
+/// knows no dispatcher for it — they stay out of `NOMS`, whose every name
+/// the duel of the verdicts plays against the real Hyprland.
+const PROPRES: &str = "kinesis.config\nkinesis.get_config\nkinesis.dsp.pan\nkinesis.dsp.zoom_in\nkinesis.dsp.zoom_out";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Erreur {

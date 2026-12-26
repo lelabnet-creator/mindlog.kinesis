@@ -1,6 +1,7 @@
 //! The tests of Kinesis, without opening anything on screen.
 
 mod abonnement;
+mod accessibilite;
 mod affichage;
 mod animations;
 mod applications;
@@ -8,6 +9,7 @@ mod banc;
 mod barres;
 mod capture;
 mod configuration;
+mod couleurs;
 mod decor;
 mod defilement;
 mod dialogues;

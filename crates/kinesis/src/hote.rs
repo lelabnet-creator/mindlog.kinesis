@@ -10,6 +10,7 @@ use std::os::unix::fs::FileExt;
 use anyhow::{Context, Result};
 use calloop_wayland_source::WaylandSource;
 use smithay::backend::allocator::Buffer;
+use smithay::backend::allocator::Fourcc;
 use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
@@ -43,7 +44,7 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 
 use crate::etat::Kinesis;
 use crate::partage::export;
-use crate::surface::{FORMAT, texture};
+use crate::surface::{DIX_BITS, FORMAT, texture};
 
 /// The size of the window if the host session does not impose one.
 const TAILLE: (i32, i32) = (1440, 900);
@@ -62,6 +63,13 @@ pub struct Hote {
 
     logique: Size<i32, Logical>,
     echelle: f64,
+    /// The format of the images sent to the host (AFF-6): 8-bit unless the
+    /// decision asked for ten bits, and the host session took them — the
+    /// exported dmabufs carry the format of the textures, the host imports
+    /// what it knows of. A host that refuses the wide format shows nothing
+    /// of the window: asking for ten bits here is the decision of a host
+    /// that can.
+    format: Fourcc,
     /// The host session gave the first size.
     configuree: bool,
     /// An image left and is not on screen yet.
@@ -128,11 +136,24 @@ impl Hote {
             souris: None,
             logique: TAILLE.into(),
             echelle: 1.0,
+            format: FORMAT,
             configuree: false,
             trame: false,
             arrivee: false,
             tampons: Vec::new(),
         })
+    }
+
+    /// Asks for the bit depth of the images sent to the host (AFF-6), the
+    /// way a screen of the session takes its own. The buffers already built
+    /// carry the old format: they are dropped, the next image rebuilds them.
+    pub fn demander_profondeur(&mut self, dix_bits: bool) {
+        let voulu = if dix_bits { DIX_BITS } else { FORMAT };
+        if self.format == voulu {
+            return;
+        }
+        self.format = voulu;
+        self.tampons.clear();
     }
 
     pub fn size(&self) -> Size<i32, Physical> {
@@ -195,7 +216,7 @@ impl Hote {
         moteur: &mut GlesRenderer,
         taille: Size<i32, Physical>,
     ) -> Result<Tampon> {
-        let texture = texture(moteur, FORMAT, taille)?;
+        let texture = texture(moteur, self.format, taille)?;
         let partage = export(moteur, &texture, taille).context("partage de l'image")?;
         let plans = self.dmabuf.create_params(&self.file, ());
         let modificateur = u64::from(partage.format().modifier);

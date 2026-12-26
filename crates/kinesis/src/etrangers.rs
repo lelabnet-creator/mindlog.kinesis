@@ -281,7 +281,10 @@ pub fn create_gamma_global(affichage: &DisplayHandle) -> GlobalId {
 /// The gestures a client of the foreign list can ask: told by the protocol as
 /// a list of numbers, one state per line.
 mod etats_etranges {
-    pub const ACTIVE: u32 = 1;
+    // The activated state of the protocol: 0 maximized, 1 minimized,
+    // 2 activated, 3 fullscreen. It said 1 until A11Y-1 noticed: a client
+    // read every active window as minimized.
+    pub const ACTIVE: u32 = 2;
 
     /// A state, the way the protocol carries it: numbers in packets of bytes.
     pub fn to_bytes(etats: &[u32]) -> Vec<u8> {
@@ -343,9 +346,15 @@ impl Etranges {
             for poignee in poignees {
                 poignee.title(titre.to_owned());
                 poignee.app_id(classe.to_owned());
-                if active {
-                    poignee.state(etats_etranges::to_bytes(&[etats_etranges::ACTIVE]));
-                }
+                // The activated state, or its absence: the empty list is
+                // what tells a client the window lost the keyboard — a done
+                // without a state would leave it believing it still holds
+                // it (A11Y-1, the announcement of the focus).
+                poignee.state(if active {
+                    etats_etranges::to_bytes(&[etats_etranges::ACTIVE])
+                } else {
+                    Vec::new()
+                });
                 poignee.done();
             }
         }

@@ -23,7 +23,7 @@ use smithay::backend::renderer::gles::{
     GlesRenderer, GlesTarget, GlesTexture, Uniform, UniformName, UniformType,
 };
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
+use smithay::backend::renderer::{Bind, ExportMem, Offscreen, Renderer as _, TextureFilter};
 use smithay::desktop::{Space, Window};
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::Resource as _;
@@ -35,6 +35,7 @@ use smithay::wayland::seat::WaylandFocus as _;
 use crate::annonce::{self, Annonce};
 use crate::etat::{Client, Kinesis};
 use crate::fenetres::{Place, Suivie, visible_windows};
+use crate::regles::Cm;
 use crate::{curseur, reglages};
 use kinesis_core::Plein;
 use smithay::desktop::LayerSurface as Couche;
@@ -63,6 +64,18 @@ fn contenu_vrr(suivie: &Suivie) -> bool {
             )
         })
     })
+}
+
+/// The HDR image this window claims (AFF-6): what its client declared by
+/// the color-management protocol, the image description of its surface
+/// telling the transfer function and the colorimetry of its content. None
+/// can be claimed at the pinned smithay revision — it serves no
+/// color-management, so no client can set an image description; when a
+/// smithay revision serves it, this reads the surface's
+/// `wp_image_description` and says whether it carries a HDR transfer
+/// function. PARITE.md carries the gap.
+fn image_hdr(_suivie: &Suivie) -> Option<bool> {
+    None
 }
 
 /// What is seen if the background ever fails.
@@ -215,6 +228,19 @@ impl Kinesis {
             let principale = rang == 0;
             let echelle = self.sorties[rang].echelle();
             let vue = self.camera_of(rang);
+            // The lens of the accessibility stands (A11Y-1): the whole view
+            // is magnified about the pointer, and the screen may read
+            // nothing but that magnified image — no window goes as it is.
+            let zoome = principale && self.zoom.actif();
+            let taille_vue = self.sorties[rang].tampon();
+            let recadrage = zoome.then(|| self.recadrage_zoom(taille_vue));
+            if zoome {
+                // A magnified frame is damaged whole: the lens moved, or the
+                // clients moved under it, and the crop changes what every
+                // pixel shows. Hyprland damages its zoomed frames whole too.
+                self.sorties[rang].degats =
+                    OutputDamageTracker::from_output(&self.sorties[rang].poignee);
+            }
             // AFF-4: the one window that could take this output whole.
             let candidat = self.candidat_direct(rang);
             self.rendus[rang].candidat = candidat.is_some();
@@ -229,6 +255,32 @@ impl Kinesis {
                 Some(ecran) => ecran.regler_vrr(vrr),
                 None => false,
             };
+            // AFF-6: what the decision asks of this output beside the vrr —
+            // the HDR metadata from the cm rule of the screen, the bit
+            // depth of the image from its bitdepth rule. In a session the
+            // metadata rides the screen where its connector takes it, and
+            // the image goes to ten bits where the display engine takes
+            // them; at the bench, without a screen, only the wish is said.
+            let hdr = self.hdr_voulu(self.sorties[rang].rang);
+            self.rendus[rang].hdr_voulu = hdr;
+            self.rendus[rang].hdr_arme = match self.surface.screen() {
+                Some(ecran) => ecran.regler_hdr(hdr),
+                None => false,
+            };
+            let dix_bits = self.dix_bits_voulu(self.sorties[rang].rang);
+            self.rendus[rang].dix_bits_voulu = dix_bits;
+            match self.surface.screen() {
+                Some(ecran) => {
+                    ecran.regler_profondeur(dix_bits);
+                    self.rendus[rang].profondeur = ecran.profondeur();
+                }
+                None => {
+                    self.rendus[rang].profondeur = 8;
+                    if let Some(hote) = self.surface.host() {
+                        hote.demander_profondeur(dix_bits);
+                    }
+                }
+            }
             let dechirure = candidat
                 .as_ref()
                 .is_some_and(|candidat| self.dechirure_voulue(candidat.numero));
@@ -243,7 +295,8 @@ impl Kinesis {
             // The session first: the screen may read the client's buffer as
             // is, and Kinesis draws nothing.
             let mut direct = false;
-            if let Some(candidat) = &candidat
+            if !zoome
+                && let Some(candidat) = &candidat
                 && let crate::direct::Lisible::Ecran(partage) = &candidat.lisible
                 && let Some(ecran) = self.surface.screen()
                 && ecran.curseur_montre() == signature
@@ -297,14 +350,14 @@ impl Kinesis {
                 },
                 verrouille: self.verrouille,
                 surfaces_verrou: &self.surfaces_verrou,
-                plein: Rectangle::from_size(self.sorties[rang].tampon()),
+                plein: Rectangle::from_size(taille_vue),
                 vue,
                 echelle,
             };
             // AFF-4, in memory: the bench has no display engine, and the
             // honest analogue of the direct path is presenting the window's
             // own image as the whole output, without composing the scene.
-            let present = candidat.is_some() && self.surface.en_memoire();
+            let present = candidat.is_some() && self.surface.en_memoire() && !zoome;
             let numero = candidat.as_ref().map(|c| c.numero);
             let place_direct = candidat.as_ref().map(|c| c.place);
             let suivi = &mut self.sorties[rang].degats;
@@ -321,17 +374,45 @@ impl Kinesis {
                         crate::direct::fenetre_elements(moteur, suivie, place, vue, echelle)
                     }
                     _ => {
-                        let mut elements = scene.elements(moteur);
-                        if principale && let Some(curseur) = curseur {
-                            let dessus = curseur.elements(moteur, echelle)?;
-                            elements.splice(0..0, dessus.into_iter().map(Element::from));
+                        if let Some(recadrage) = recadrage {
+                            // The magnified view: the scene and its cursor
+                            // into a texture, the square of the lens over
+                            // the whole screen (A11Y-1).
+                            crate::zoom::elements_grossis(
+                                moteur,
+                                &scene,
+                                curseur.as_mut(),
+                                taille_vue,
+                                echelle,
+                                recadrage,
+                            )?
+                        } else {
+                            let mut elements = scene.elements(moteur);
+                            if principale && let Some(curseur) = curseur {
+                                let dessus = curseur.elements(moteur, echelle)?;
+                                elements.splice(0..0, dessus.into_iter().map(Element::from));
+                            }
+                            elements
                         }
-                        elements
                     }
                 };
+                // The lens shows the pixels of the view, not a blend of
+                // their neighbours: nearest sampling, for the stretch — the
+                // point of a magnifier for low vision, at 200 % one source
+                // pixel becomes exactly four (A11Y-1). Hyprland blends by
+                // default and says `zoom_disable_aa` for this; Kinesis takes
+                // the pixels as its default, and holds no setting for the
+                // blend yet (PAR-1 will keep the écart).
+                let loupe = recadrage.is_some();
+                if loupe {
+                    moteur.upscale_filter(TextureFilter::Nearest)?;
+                }
                 let rendu = suivi
                     .render_output(moteur, tampon, 0, &elements, VIDE)
                     .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+                if loupe {
+                    moteur.upscale_filter(TextureFilter::Linear)?;
+                }
                 dommages[rang] = rendu.damage.cloned();
                 Ok(rendu.damage.is_some().then_some(rendu.sync))
             })?;
@@ -434,6 +515,39 @@ impl Kinesis {
             .vrr_of(&vu)
             .filter(|&mode| mode >= 0)
             .unwrap_or(commun)
+    }
+
+    /// The HDR the decision asks of this screen (AFF-6), Hyprland's
+    /// `configuredHDR`: the `cm` rule of the screen saying `hdr` or
+    /// `hdredid`. The `render.cm_auto_hdr` part — a fullscreen window whose
+    /// client claims an HDR image — waits for the claim the color-management
+    /// protocol would carry, which no client can make at the pinned smithay
+    /// revision: the hook stands in `image_hdr`, and PARITE.md carries the
+    /// gap.
+    fn hdr_voulu(&self, numero: u32) -> bool {
+        let par_regle = self.cm_mode(numero).is_some_and(|mode| mode.is_hdr());
+        par_regle
+            || (self.configuration.reglages.affichage.auto_hdr != 0
+                && self
+                    .entiere(numero)
+                    .is_some_and(|suivie| image_hdr(suivie) == Some(true)))
+    }
+
+    /// The color mode this screen runs at (AFF-6), Hyprland's monitor rule
+    /// `cm`: `auto` — the behavior without any rule — says nothing.
+    fn cm_mode(&self, numero: u32) -> Option<Cm> {
+        let vu = self.screen_view(numero);
+        self.configuration
+            .regles
+            .cm_of(&vu)
+            .filter(|mode| *mode != Cm::Auto)
+    }
+
+    /// True when the decision asks ten bits per channel of this screen
+    /// (AFF-6), Hyprland's `bitdepth = 10` monitor rule.
+    fn dix_bits_voulu(&self, numero: u32) -> bool {
+        let vu = self.screen_view(numero);
+        self.configuration.regles.dix_bits_of(&vu) == Some(true)
     }
 
     /// The window that takes this screen whole (AFF-5): the fullscreen one
@@ -660,6 +774,9 @@ impl Kinesis {
             vue,
             echelle,
         );
+        // The screen shows the magnified view when the lens stands (A11Y-1):
+        // a capture of the main output reads the same image.
+        let recadrage = (rang == 0 && self.zoom.actif()).then(|| self.recadrage_zoom(taille));
         let moteur = self.surface.renderer();
         let mut texture: GlesTexture =
             moteur.create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())?;
@@ -675,6 +792,7 @@ impl Kinesis {
                 transform,
                 moteur,
                 &mut tampon,
+                recadrage,
             )?;
             let copie = moteur.copy_framebuffer(
                 &tampon,
@@ -751,8 +869,9 @@ impl<'a> Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// What composes the image, from the closest to the farthest.
-    fn elements(&self, moteur: &mut GlesRenderer) -> Vec<Element> {
+    /// What composes the image, from the closest to the farthest. The lens
+    /// of the magnifier draws them apart first, into its texture (A11Y-1).
+    pub(crate) fn elements(&self, moteur: &mut GlesRenderer) -> Vec<Element> {
         let mut elements = Vec::new();
         if self.verrouille {
             // The lock hides the whole session: its surfaces on top, and
@@ -1040,7 +1159,9 @@ impl Scene<'_> {
 }
 
 /// Renders a capture scene into a target already bound: the whole image of
-/// the buffer, with the cursor composited on top when asked. The target may
+/// the buffer, with the cursor composited on top when asked. A crop given,
+/// the image is the magnified view instead — the lens of the accessibility
+/// stands, and the screen shows nothing else (A11Y-1). The target may
 /// be our own texture as well as a buffer handed over by a capture client.
 /// The scene and the renderer come borrowed apart from the state: nothing
 /// of the state may be reached through them here.
@@ -1054,18 +1175,36 @@ pub(crate) fn rendre_capture(
     transform: Transform,
     moteur: &mut GlesRenderer,
     tampon: &mut GlesTarget<'_>,
+    recadrage: Option<Rectangle<i32, Physical>>,
 ) -> Result<()> {
-    let mut elements = scene.elements(moteur);
-    if rang == 0
-        && let Some(curseur) = curseur
-    {
-        let dessus = curseur.elements(moteur, echelle)?;
-        elements.splice(0..0, dessus.into_iter().map(Element::from));
-    }
+    let elements = match recadrage {
+        Some(recadrage) => {
+            crate::zoom::elements_grossis(moteur, scene, curseur, taille, echelle, recadrage)?
+        }
+        None => {
+            let mut elements = scene.elements(moteur);
+            if rang == 0
+                && let Some(curseur) = curseur
+            {
+                let dessus = curseur.elements(moteur, echelle)?;
+                elements.splice(0..0, dessus.into_iter().map(Element::from));
+            }
+            elements
+        }
+    };
     let mut suivi = OutputDamageTracker::new(taille, echelle, transform);
+    // The lens shows the pixels, not a blend: nearest for the stretch, as
+    // the composed frame does (A11Y-1).
+    let loupe = recadrage.is_some();
+    if loupe {
+        moteur.upscale_filter(TextureFilter::Nearest)?;
+    }
     suivi
         .render_output(moteur, tampon, 0, &elements, VIDE)
         .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+    if loupe {
+        moteur.upscale_filter(TextureFilter::Linear)?;
+    }
     Ok(())
 }
 

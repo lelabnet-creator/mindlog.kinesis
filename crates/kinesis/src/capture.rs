@@ -648,11 +648,14 @@ impl Kinesis {
             vue,
             echelle,
         );
+        // The screen shows the magnified view when the lens stands (A11Y-1):
+        // a capture of the main output reads the same image.
+        let recadrage = (rang == 0 && self.zoom.actif()).then(|| self.recadrage_zoom(taille));
         let moteur = self.surface.renderer();
         let mut cible = moteur.bind(&mut dmabuf)?;
         let dessine = curseur.then_some(self.curseur.as_mut()).flatten();
         crate::rendu::rendre_capture(
-            &scene, dessine, rang, taille, echelle, transform, moteur, &mut cible,
+            &scene, dessine, rang, taille, echelle, transform, moteur, &mut cible, recadrage,
         )
     }
 }

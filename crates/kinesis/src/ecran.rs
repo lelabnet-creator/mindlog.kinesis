@@ -29,6 +29,7 @@ use smithay::reexports::drm::control::connector::State;
 use smithay::reexports::drm::control::property::Value as ValeurPropriete;
 use smithay::reexports::drm::control::{
     AtomicCommitFlags, Device as _, FbCmd2Flags, Mode, ModeTypeFlags, connector, crtc, framebuffer,
+    property,
 };
 use smithay::reexports::drm::{Device as _, DriverCapability};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
@@ -37,7 +38,7 @@ use tracing::{debug, error, info, warn};
 use crate::etat::Kinesis;
 use crate::partage::export;
 use crate::session::Acces;
-use crate::surface::{FORMAT, texture};
+use crate::surface::{DIX_BITS, FLOTTANT, FORMAT, texture};
 
 /// The image shown, the one replacing it, the one being drawn.
 const TAMPONS: usize = 3;
@@ -46,6 +47,10 @@ pub struct Ecran {
     surface: DrmSurface,
     peripherique: DrmDevice,
     mode: Mode,
+    /// The connector the screen shows through (AFF-6): the HDR properties
+    /// the kernel names live on it, beside the ones of the plane the
+    /// asynchronous flip of AFF-5 reads.
+    connecteur: connector::Handle,
     tampons: Vec<Tampon>,
     /// The image on screen, and the one waiting for the next scan.
     montree: Option<EnVol>,
@@ -73,6 +78,27 @@ pub struct Ecran {
     /// The variable refresh rate last asked of the screen (AFF-5), to ask
     /// only when the decision changes its mind.
     vrr_demande: Option<bool>,
+    /// The bit depth the decision asks of the image (AFF-6), Hyprland's
+    /// `bitdepth` monitor rule. 8 unless a rule said 10.
+    profondeur_demandee: u8,
+    /// The bit depth the image actually runs at: 10 only where the display
+    /// engine took the wide format.
+    profondeur: u8,
+    /// The wide formats (AFF-6) the display engine accepted at the probe,
+    /// the chosen one first when it is one of them. A format tested and
+    /// refused is not here: the refusal is honest, the card said it.
+    formats_larges: Vec<Fourcc>,
+    /// True once the wide formats were probed: an empty list then means
+    /// none was accepted, not that the probe did not run.
+    sondee: bool,
+    /// What the kernel says this screen can carry of the HDR (AFF-6).
+    hdr: CapaciteHdr,
+    /// The HDR metadata last asked of the screen (AFF-6), to ask only when
+    /// the decision changes its mind.
+    hdr_demande: Option<bool>,
+    /// Whether the screen took the HDR metadata: true while it carries the
+    /// one the decision asked for.
+    hdr_armed: bool,
 }
 
 struct Tampon {
@@ -170,6 +196,7 @@ impl Ecran {
             .get_driver_capability(DriverCapability::AtomicASyncPageFlip)
             .is_ok_and(|prise| prise > 0);
         let vrr = surface.vrr_supported(connecteur);
+        let hdr = CapaciteHdr::probe(peripherique.device_fd(), connecteur, crtc);
         info!(
             carte = %carte.display(),
             largeur, hauteur,
@@ -177,6 +204,9 @@ impl Ecran {
             atomique = peripherique.is_atomic(),
             dechirure = dechirure_possible,
             vrr = ?vrr.as_ref().map(|soutien| format!("{soutien:?}")),
+            hdr_metadonnees = hdr.metadonnees_propriete.is_some(),
+            hdr_colorspace = hdr.couleurs,
+            hdr_max_bpc = hdr.max_bpc,
             "écran pris"
         );
         if let Err(erreur) = vrr {
@@ -186,6 +216,7 @@ impl Ecran {
             surface,
             peripherique,
             mode,
+            connecteur,
             tampons: Vec::new(),
             montree: None,
             en_vol: None,
@@ -196,6 +227,13 @@ impl Ecran {
             veille: false,
             dechirure_possible,
             vrr_demande: None,
+            profondeur_demandee: 8,
+            profondeur: 8,
+            formats_larges: Vec::new(),
+            sondee: false,
+            hdr,
+            hdr_demande: None,
+            hdr_armed: false,
         };
         Ok((ecran, evenements))
     }
@@ -297,8 +335,14 @@ impl Ecran {
         self.tampons.clear();
         self.lues.clear();
         self.refusees.clear();
-        // What the reset state made of the vrr is unknown: ask again.
+        // What the reset state made of the vrr is unknown: ask again. The
+        // card may have dropped the metadata with the rest: ask again too,
+        // and probe the wide formats over.
         self.vrr_demande = None;
+        self.hdr_demande = None;
+        self.hdr_armed = false;
+        self.sondee = false;
+        self.formats_larges.clear();
         Ok(())
     }
 
@@ -313,7 +357,14 @@ impl Ecran {
                 self.tampons.push(tampon);
             }
             let copie = matches!(self.tampons[0].image, Image::Copiee { .. });
-            info!(copie, "images de l'écran prêtes");
+            info!(
+                copie,
+                profondeur = self.profondeur,
+                "images de l'écran prêtes"
+            );
+        }
+        if !self.sondee {
+            self.sonder_formats_larges(moteur);
         }
         let pris = [
             self.montree.as_ref().and_then(EnVol::composee),
@@ -468,6 +519,82 @@ impl Ecran {
         self.surface.vrr_enabled()
     }
 
+    /// The bit depth the image on this screen runs at (AFF-6): 10 only
+    /// where the display engine took the wide format.
+    pub fn profondeur(&self) -> u8 {
+        self.profondeur
+    }
+
+    /// Asks this screen for the bit depth of its image (AFF-6), Hyprland's
+    /// `bitdepth` monitor rule. The buffers already built carry the old
+    /// depth: the next draw rebuilds them at the new one, where the card
+    /// takes it — a card that refuses the wide format keeps the image in
+    /// 8 bits, and the state says both.
+    pub fn regler_profondeur(&mut self, dix_bits: bool) {
+        let voulu = if dix_bits { 10 } else { 8 };
+        if self.profondeur_demandee == voulu {
+            return;
+        }
+        self.profondeur_demandee = voulu;
+        self.tampons.clear();
+        self.formats_larges.clear();
+        self.sondee = false;
+    }
+
+    /// Asks the screen for the HDR metadata of its image (AFF-6). Returns
+    /// whether it carries it: a screen without the `HDR_OUTPUT_METADATA`
+    /// property — a plain SDR one, or any screen behind a card that builds
+    /// none — stays refused, and the refusal is journaled. The metadata
+    /// rides an atomic commit of its own, written on the device descriptor
+    /// by hand the way the asynchronous flip of AFF-5 is: smithay's surface
+    /// API builds no HDR property at the pinned revision.
+    pub fn regler_hdr(&mut self, voulu: bool) -> bool {
+        if self.hdr_demande == Some(voulu) {
+            return self.hdr_armed;
+        }
+        // A commit already in flight owns the atomic state: two writers
+        // would fight over it. The decision is asked again at the next
+        // frame, the way the asynchronous flip of AFF-5 waits its turn.
+        if self.surface.commit_pending() {
+            return self.hdr_armed;
+        }
+        self.hdr_demande = Some(voulu);
+        let Some(propriete) = self.hdr.metadonnees_propriete else {
+            if voulu {
+                info!("hdr demandé : l'écran n'a pas la propriété HDR_OUTPUT_METADATA");
+            }
+            self.hdr_armed = false;
+            return false;
+        };
+        let metadonnees = MetadataHdr::of(voulu);
+        match self.pose_metadonnees(propriete, &metadonnees) {
+            Ok(()) => self.hdr_armed = voulu,
+            Err(erreur) => {
+                info!("métadonnées hdr refusées par l'écran : {erreur:#}");
+                self.hdr_armed = false;
+            }
+        }
+        self.hdr_armed
+    }
+
+    /// The atomic commit that carries the HDR metadata blob of the image
+    /// (AFF-6): the connector property alone, the way Hyprland's
+    /// `setHDRMetadata` rides its own commit. The caller kept the commit in
+    /// flight clear.
+    fn pose_metadonnees(
+        &mut self,
+        propriete: property::Handle,
+        metadonnees: &MetadataHdr,
+    ) -> Result<()> {
+        let acces = self.peripherique.device_fd();
+        let blob = acces.create_property_blob(metadonnees)?;
+        let mut demande = AtomicModeReq::new();
+        demande.add_property(self.connecteur, propriete, blob);
+        acces
+            .atomic_commit(AtomicCommitFlags::ALLOW_MODESET, demande)
+            .map_err(Into::into)
+    }
+
     /// True while the screen reads a client's buffer as is: Kinesis composes
     /// nothing.
     pub fn en_direct(&self) -> bool {
@@ -505,19 +632,72 @@ impl Ecran {
     }
 
     /// A texture the screen can show, directly if the card allows it.
-    fn create_buffer(&self, moteur: &mut GlesRenderer) -> Result<Tampon> {
+    fn create_buffer(&mut self, moteur: &mut GlesRenderer) -> Result<Tampon> {
         let taille = self.size();
-        // Not every screen reads both color orders.
-        for format in [FORMAT, Fourcc::Argb8888] {
+        let mut choix = FORMAT;
+        // The depth the decision asked for first (AFF-6): ten bits, where a
+        // rule said so and the display engine takes it. Then the 8-bit
+        // orders — not every screen reads both color orders.
+        let mut ordre: Vec<Fourcc> = vec![FORMAT, Fourcc::Argb8888];
+        if self.profondeur_demandee == 10 {
+            ordre.insert(0, DIX_BITS);
+        }
+        let mut tampon = None;
+        for format in ordre {
             match self.shared_buffer(moteur, format) {
-                Ok(tampon) => return Ok(tampon),
+                Ok(trouve) => {
+                    choix = format;
+                    tampon = Some(trouve);
+                    break;
+                }
                 Err(erreur) => debug!(%format, "texture non montrable : {erreur:#}"),
             }
         }
+        if let Some(tampon) = tampon {
+            self.profondeur = if choix == DIX_BITS { 10 } else { 8 };
+            return Ok(tampon);
+        }
+        self.profondeur = 8;
         Ok(Tampon {
             texture: texture(moteur, FORMAT, taille)?,
             image: self.copied_buffer(taille)?,
         })
+    }
+
+    /// Probes the wide formats (AFF-6) the image is not already in: a
+    /// screen-size buffer of each, offered to the display engine in a test
+    /// commit, dropped right after — what the card accepts of 10 bits and
+    /// half-float is recorded, what it refuses is said, without assuming
+    /// either. The first draw runs this once; a real HDR screen reads its
+    /// pixels elsewhere, PARITE.md carries the rest.
+    fn sonder_formats_larges(&mut self, moteur: &mut GlesRenderer) {
+        for format in [DIX_BITS, FLOTTANT] {
+            if format == self.format_en_place() || self.formats_larges.contains(&format) {
+                continue;
+            }
+            let accepte = self.shared_buffer(moteur, format).map(drop).is_ok();
+            if accepte {
+                self.formats_larges.push(format);
+            } else {
+                debug!(%format, "format élargi refusé par l'écran");
+            }
+        }
+        self.sondee = true;
+        info!(
+            profondeur = self.profondeur,
+            ?self.formats_larges,
+            "formats de l'écran sondés"
+        );
+    }
+
+    /// The format the image in place is drawn in, from the depth the screen
+    /// actually runs at.
+    fn format_en_place(&self) -> Fourcc {
+        if self.profondeur == 10 {
+            DIX_BITS
+        } else {
+            FORMAT
+        }
     }
 
     fn shared_buffer(&self, moteur: &mut GlesRenderer, format: Fourcc) -> Result<Tampon> {
@@ -676,6 +856,130 @@ impl Partagee {
 impl Drop for Partagee {
     fn drop(&mut self) {
         let _ = self.acces.destroy_framebuffer(self.tampon);
+    }
+}
+
+/// What the kernel says this screen can carry of the HDR (AFF-6): the
+/// properties the connector and the CRTC name. None of them exists on a
+/// plain SDR screen — none of the three screens of this machine does — and
+/// smithay at the pinned revision builds none into its surface API; the
+/// write goes through the device descriptor by hand.
+#[derive(Debug)]
+pub struct CapaciteHdr {
+    /// The connector carries the `HDR_OUTPUT_METADATA` property: the blob
+    /// of the image metadata rides it, and this is its handle.
+    metadonnees_propriete: Option<property::Handle>,
+    /// The CRTC carries the `COLORSPACE` property. Read today: what value
+    /// the card takes of it comes with a real HDR screen (PARITE.md).
+    couleurs: bool,
+    /// The connector carries the `max bpc` property: the bits per channel
+    /// the cable carries can go beyond 8. Read today: the value written
+    /// comes with the screen that wants it (PARITE.md).
+    max_bpc: bool,
+}
+
+impl CapaciteHdr {
+    /// Reads the HDR properties of this connector and its CRTC.
+    fn probe(acces: &DrmDeviceFd, connecteur: connector::Handle, crtc: crtc::Handle) -> Self {
+        let nommee = |poignee: &property::Handle, nom: &str| {
+            acces
+                .get_property(*poignee)
+                .is_ok_and(|info| info.name().to_string_lossy() == nom)
+        };
+        let du_connecteur = |nom: &str| -> Option<property::Handle> {
+            let proprietes = acces.get_properties(connecteur).ok()?;
+            for (poignee, _) in proprietes.iter() {
+                if nommee(poignee, nom) {
+                    return Some(*poignee);
+                }
+            }
+            None
+        };
+        let du_crtc = |nom: &str| {
+            let Some(proprietes) = acces.get_properties(crtc).ok() else {
+                return false;
+            };
+            proprietes.iter().any(|(poignee, _)| nommee(poignee, nom))
+        };
+        Self {
+            metadonnees_propriete: du_connecteur("HDR_OUTPUT_METADATA"),
+            couleurs: du_crtc("COLORSPACE"),
+            max_bpc: du_connecteur("max bpc").is_some(),
+        }
+    }
+}
+
+/// The HDR metadata of the image (AFF-6), the `hdr_output_metadata` UAPI
+/// struct the `HDR_OUTPUT_METADATA` property carries, written field for
+/// field — smithay knows none of it. The shape of Hyprland's
+/// `createHDRMetadata` is followed: a PQ transfer function on BT2020
+/// primaries for the HDR side, and the empty metadata of an SDR image
+/// otherwise.
+#[repr(C)]
+struct MetadataHdr {
+    /// `HDMI_STATIC_METADATA_TYPE1`.
+    metadata_type: u32,
+    infoframe: InfoframeHdr,
+}
+
+/// `hdr_metadata_infoframe`: where the transfer function, the primaries
+/// and the luminances of the image are told. The luminances are counted in
+/// nits for the maxima, and in 0.0001 nits for the minimum.
+#[repr(C)]
+struct InfoframeHdr {
+    /// 0 for an SDR image, 2 for SMPTE ST2084 (PQ). Hyprland maps its
+    /// ST2084_PQ transfer function to this one, and sends HLG nowhere yet.
+    eotf: u8,
+    metadata_type: u8,
+    /// The primaries of the display, in 0.00002 CIE 1931 coordinates.
+    primaries: [[u16; 2]; 3],
+    /// The white point, in the same units.
+    white_point: [u16; 2],
+    max_mastering_luminance: u16,
+    min_mastering_luminance: u16,
+    /// Unknown here: the content claims its own by the color-management
+    /// protocol — not served at the pinned smithay revision — and Kinesis
+    /// reads no EDID (PARITE.md).
+    max_cll: u16,
+    max_fall: u16,
+}
+
+impl MetadataHdr {
+    /// The metadata of the image asked for: HDR, BT2020 with a PQ transfer
+    /// function, or the empty one of an SDR image — the `NO_HDR_METADATA`
+    /// of Hyprland, whose eotf of 0 tells the card to show it plain.
+    fn of(voulu: bool) -> Self {
+        let infoframe = if voulu {
+            // BT2020 and D65, in 0.00002 units: the primaries the cm=hdr
+            // rule of Hyprland means, the white point of an SDR white.
+            InfoframeHdr {
+                eotf: 2,
+                metadata_type: 0,
+                primaries: [[35400, 14600], [8500, 39850], [6550, 2300]],
+                white_point: [15635, 16450],
+                // The defaults of Hyprland's sdr luminances: the screen's
+                // own come from its EDID, which Kinesis reads none of.
+                max_mastering_luminance: 80,
+                min_mastering_luminance: 2000,
+                max_cll: 0,
+                max_fall: 0,
+            }
+        } else {
+            InfoframeHdr {
+                eotf: 0,
+                metadata_type: 0,
+                primaries: [[0; 2]; 3],
+                white_point: [0; 2],
+                max_mastering_luminance: 0,
+                min_mastering_luminance: 0,
+                max_cll: 0,
+                max_fall: 0,
+            }
+        };
+        Self {
+            metadata_type: 0,
+            infoframe,
+        }
     }
 }
 
