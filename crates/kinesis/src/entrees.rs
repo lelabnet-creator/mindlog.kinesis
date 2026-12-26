@@ -75,6 +75,11 @@ impl Kinesis {
     /// allows it.
     pub fn press_key(&mut self, code: Keycode, etat: KeyState, temps: InputTime, raccourcis: bool) {
         self.note_activity();
+        // The capture of the inputs does not stop the shortcuts (Hyprland
+        // runs its binds before the capture): it stops the keys from
+        // reaching a client — they would go to the capture client over
+        // EIS (ENT-3).
+        let capture = self.inputs_captured();
         let Some(clavier) = self.siege.get_keyboard() else {
             return;
         };
@@ -112,7 +117,7 @@ impl Kinesis {
             };
             self.trigger(code.raw(), touche, enfoncee, modificateurs)
         };
-        self.forward_key(code, etat, temps, avalee);
+        self.forward_key(code, etat, temps, avalee || capture);
     }
 
     /// The keyboard follows this key; the client too, if it is not swallowed
@@ -400,6 +405,36 @@ impl Kinesis {
             }
             return;
         }
+        // The capture of the inputs watches the move first (ENT-3): the
+        // segment this move drew, from the old global place to the new one,
+        // may cross a barrier of an enabled session. The session then takes
+        // the inputs, the pointer included, and the move stops here.
+        let vue = self.view();
+        let nouveau = sur_vue + vue;
+        let avant_global = ancien.map_or(nouveau, |avant| avant + vue);
+        if self.capture_entrees_motion(avant_global, nouveau) {
+            return;
+        }
+        self.move_pointer_suite(sur_vue, ancien, temps);
+    }
+
+    /// The pointer jumps to this point of the view, without the capture
+    /// watching: the warp of a `release` of the capture lands here, so
+    /// that a release that falls across a barrier does not wake it back,
+    /// the way Hyprland's warpTo bypasses its own motion handling.
+    pub(crate) fn move_pointer_point(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
+        let ancien = self.souris.replace(sur_vue);
+        self.move_pointer_suite(sur_vue, ancien, temps);
+    }
+
+    /// The move itself, once the capture let it through.
+    fn move_pointer_suite(
+        &mut self,
+        sur_vue: Point<f64, Logical>,
+        ancien: Option<Point<f64, Logical>>,
+        temps: InputTime,
+    ) {
+        let bougee = ancien != Some(sur_vue);
         if let Some(glisse) = &mut self.glisse {
             let maintenant = Instant::now();
             let dt = (maintenant - glisse.instant).as_secs_f64().max(0.001);
@@ -616,6 +651,7 @@ impl Kinesis {
     /// A button of the mouse moves.
     pub fn button(&mut self, bouton: u32, etat: ButtonState, temps: InputTime) {
         self.note_activity();
+        let capture = self.inputs_captured();
         if self.verrouille {
             // While locked, a click is swallowed: no shortcut, no
             // activation, nothing reaches a client.
@@ -637,6 +673,8 @@ impl Kinesis {
         }
         let avale = self.trigger(bouton, Touche::Bouton(bouton), enfonce, modificateurs);
         if !enfonce {
+            // The gestures of the session end whatever the capture holds:
+            // a grab kept past the capture would hold the pointer forever.
             self.release_grab(bouton);
             // The release of a press the title band took (REN-2): ours,
             // both sides — the client never hears either, the way hyprbars
@@ -649,6 +687,12 @@ impl Kinesis {
                 suivie.barre_tenue = None;
                 return;
             }
+        }
+        if capture {
+            // The capture holds the buttons too (ENT-3): they would reach
+            // the capture client over EIS, the clicks of the session stop
+            // there.
+            return;
         }
         if avale {
             return;
@@ -772,6 +816,7 @@ impl Kinesis {
     /// The wheel or the touchpad scrolls.
     pub fn wheel(&mut self, trame: AxisFrame) {
         self.note_activity();
+        let capture = self.inputs_captured();
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
@@ -806,6 +851,10 @@ impl Kinesis {
             if avalee {
                 return;
             }
+        }
+        if capture {
+            // The capture holds the wheel too (ENT-3).
+            return;
         }
         pointeur.axis(self, trame);
         pointeur.frame(self);

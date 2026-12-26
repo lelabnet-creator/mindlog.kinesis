@@ -39,6 +39,16 @@ pub enum Demande {
     },
     /// Press or release a mouse button (evdev code), without moving the mouse.
     Bouton { code: u32, enfonce: bool },
+    /// Reserved for tests (ENT-3): brings the pen of the virtual tablet to
+    /// this point of the view — the first call adds the tablet and the pen
+    /// to the seat — and puts the tip down and back up when `appuyer`.
+    /// `sortir` makes the pen leave proximity.
+    Tablette {
+        x: f64,
+        y: f64,
+        appuyer: bool,
+        sortir: bool,
+    },
     /// Undoes the last settings change written by a tool.
     Annuler,
     /// Follows the view: the connection stays open and the state goes out on

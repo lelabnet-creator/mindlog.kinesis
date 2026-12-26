@@ -113,6 +113,14 @@ pub enum Action {
     Lancer(String, Vec<(String, Effet)>),
     /// The sub-mode of shortcuts; empty, we leave it.
     SousMode(String),
+    /// A custom event, told on the event socket (`custom>>…`). The portals
+    /// read it there: the GlobalShortcuts one of hyprdesk poses binds with
+    /// `hl.dsp.event` and turns the lines into its `Activated` signals
+    /// (ENT-3).
+    Evenement(String),
+    /// Gives the inputs back: ends every activation of the capture of the
+    /// inputs (ENT-3, Hyprland's `release_input_capture`).
+    RelacherCaptures,
     Recharger,
     Quitter,
 }
@@ -411,6 +419,12 @@ impl Action {
                 "reset" => String::new(),
                 nom => nom.to_owned(),
             }),
+            // `hl.dsp.event("…")`: the custom event Hyprland tells on its
+            // socket2, the channel the portals watch (ENT-3).
+            "event" => Self::Evenement(texte()?),
+            // `hl.dsp.release_input_capture()`: the inputs go back to the
+            // session (ENT-3).
+            "release_input_capture" => Self::RelacherCaptures,
             "pan" => Self::Prendre(Prise::Vue),
             "focus" => {
                 if let Some(sens) = direction(premier)? {
@@ -598,11 +612,9 @@ const ACTIONS: &[(&str, &str)] = &[
     ("window", "PAR-1"),
     ("cursor", "ENT-1"),
     ("dpms", "AFF-1"),
-    ("event", "IPC-2"),
     ("global", "ENT-3"),
     ("pass", "ENT-3"),
     ("send", "ENT-3"),
-    ("release_input", "ENT-3"),
     ("force_idle", "PRO-1"),
 ];
 

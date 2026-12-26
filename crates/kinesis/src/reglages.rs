@@ -42,8 +42,8 @@ pub struct Xwayland {
 /// client — those already there keep theirs, the next ones get the new one —
 /// and every refusal is journaled. The defaults follow Hyprland, whose
 /// permission control (`ecosystem:enforce_permissions`) is off: everything
-/// is allowed, the capture of the inputs excepted, never served here (the
-/// wlr/gtk decision, said at `entrees`).
+/// is allowed, the capture of the inputs included since it is served (ENT-3,
+/// the InputCapture portal of hyprdesk asks for it).
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Permissions {
@@ -55,10 +55,9 @@ pub struct Permissions {
     pub clavier_virtuel: Permission,
     /// The virtual pointers (PRO-1): `zwlr_virtual_pointer_manager_v1`.
     pub pointeur_virtuel: Permission,
-    /// The capture of the inputs: `hyprland_input_capture_manager_v1` is
-    /// never served — the wlr/gtk decision, kept here. Nothing opens this
-    /// door: each bind attempt is refused cleanly, and the journal says who
-    /// asked.
+    /// The capture of the inputs (ENT-3): `hyprland_input_capture_manager_v1`,
+    /// the manager the InputCapture portal of hyprdesk binds. A refused
+    /// client does not see the global, and the journal says who tried.
     pub entrees: Permission,
 }
 
@@ -419,16 +418,16 @@ impl Default for Reglages {
     }
 }
 
-// Everything allowed, but the capture of the inputs: Hyprland reads its
-// permission control off (`ecosystem:enforce_permissions`, false), and
-// Kinesis does not serve `hyprland_input_capture_manager_v1` at all.
+// Everything allowed: Hyprland reads its permission control off
+// (`ecosystem:enforce_permissions`, false), and the capture of the inputs
+// is served since ENT-3.
 impl Default for Permissions {
     fn default() -> Self {
         Self {
             capture: Permission::Allow,
             clavier_virtuel: Permission::Allow,
             pointeur_virtuel: Permission::Allow,
-            entrees: Permission::Deny,
+            entrees: Permission::Allow,
         }
     }
 }

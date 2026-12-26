@@ -53,6 +53,7 @@ use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
+use smithay::wayland::tablet_manager::TabletManagerState;
 use smithay::wayland::text_input::{TextInputManagerState, TextInputSeat};
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
@@ -314,6 +315,9 @@ pub struct Kinesis {
     /// The security contexts: the sandboxed clients that connect through a
     /// listener of another client (PRO-3).
     pub(crate) _contextes: SecurityContextState,
+    /// The capture of the inputs (ENT-3): the sessions of the portals, their
+    /// barriers, and the one that holds the inputs, if a capture runs.
+    pub capture_entrees: crate::capture_entrees::CapturesEntrees,
     /// The DRM lease device, when a card can be lent from (PRO-3). Nothing is
     /// ever leasable while the bench renders in software: the clients get the
     /// refusal, never a lease.
@@ -344,6 +348,10 @@ pub struct Kinesis {
     _entree_texte: TextInputManagerState,
     /// The input methods that may connect (`zwp_input_method_manager_v2`).
     _methodes_saisie: InputMethodManagerState,
+    /// The tablets (`zwp_tablet_manager_v2`, ENT-3): the global alone — no
+    /// tablet hardware is read at the bench (ENT-1), the essai adds a
+    /// virtual device (`tablette.rs`).
+    _tablettes: TabletManagerState,
     // The protocols that Smithay serves whole, once their global is laid
     // down (PRO-3): the relative moves, the fifo of the updates, the commit
     // timestamps, the alpha multiplier.
@@ -351,6 +359,9 @@ pub struct Kinesis {
     _fifos: FifoManagerState,
     _temps_commis: CommitTimingManagerState,
     _modificateurs_alpha: AlphaModifierState,
+    /// The virtual tablet of the bench (ENT-3), when a simulation has
+    /// brought one in.
+    pub tablette: crate::tablette::Tablette,
 }
 
 impl Kinesis {
@@ -469,6 +480,7 @@ impl Kinesis {
         let fifos = FifoManagerState::new::<Self>(&poignee);
         let temps_commis = CommitTimingManagerState::unmanaged::<Self>(&poignee);
         let modificateurs_alpha = AlphaModifierState::new::<Self>(&poignee);
+        let tablettes = TabletManagerState::new::<Self>(&poignee);
 
         let mut mut_kinesis = Self {
             demarrage: Instant::now(),
@@ -587,6 +599,9 @@ impl Kinesis {
             _fifos: fifos,
             _temps_commis: temps_commis,
             _modificateurs_alpha: modificateurs_alpha,
+            capture_entrees: Default::default(),
+            tablette: crate::tablette::Tablette::default(),
+            _tablettes: tablettes,
             affichage: poignee,
         };
         // The screens asked for at startup, beside the first one.

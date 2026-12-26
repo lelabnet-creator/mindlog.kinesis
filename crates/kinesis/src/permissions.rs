@@ -32,10 +32,11 @@
 //!   forging the name it cannot have seen, dies of the protocol error the
 //!   library gives to any unknown global (QUA-3).
 //!
-//! - `hyprland_input_capture_manager_v1` is never served (the wlr/gtk
-//!   decision). Its setting only records that decision: "tout_droit" serves
-//!   nothing, the protocol does not exist here. Every bind attempt dies as
-//!   above.
+//! - `hyprland_input_capture_manager_v1` is served since ENT-3 — the
+//!   InputCapture portal of hyprdesk binds it, the way xdph does. Its door
+//!   works like the others: a refused client does not see the global, and
+//!   a bind forced through dies of the protocol error any unknown global
+//!   brings.
 //!
 //! The journal (who, what, why): each client keeps the pid the system told
 //! at its connection (SO_PEERCRED, like the IPC of `hyprctl` does), and a
@@ -79,7 +80,7 @@ const DOORS: &[(&str, &str)] = &[
     ),
     (
         "hyprland_input_capture_manager_v1",
-        "la capture d'entrées refusée à ce client : jamais servi, décision wlr/gtk (SEC-2)",
+        "la capture d'entrées refusée à ce client (SEC-2)",
     ),
 ];
 
@@ -122,6 +123,12 @@ pub fn capture_filter() -> impl for<'c> Fn(&'c ClientWayland) -> bool + Send + S
     |client| doors_of(client).capture.granted()
 }
 
+/// The client filter of the capture of the inputs (ENT-3).
+pub fn capture_entrees_filter()
+-> impl for<'c> Fn(&'c ClientWayland) -> bool + Send + Sync + Clone + 'static {
+    |client| doors_of(client).entrees.granted()
+}
+
 /// The refusal told by a protocol fault, when the fault is the bind of a
 /// door this client may not force: the subject of the refusal. None for any
 /// other fault — an ordinary bug of the client, not a refusal of ours.
@@ -141,7 +148,7 @@ mod tests {
     use super::*;
 
     /// The message the library gives to a bind of a hidden global, and the
-    /// refusal it names: here the capture of the inputs, never served.
+    /// refusal it names: here the capture of the inputs.
     #[test]
     fn the_forced_binds_say_what_door_was_forced() {
         let faute = "Invalid binding of hyprland_input_capture_manager_v1 version 2 for global 7.";

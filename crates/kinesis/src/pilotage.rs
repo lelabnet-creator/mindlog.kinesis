@@ -190,6 +190,20 @@ impl Kinesis {
                 self.button(code, etat, InputTime::now());
                 Reponse::Fait
             }
+            Demande::Tablette {
+                x,
+                y,
+                appuyer,
+                sortir,
+            } => {
+                // Reserved for tests: walks the pen of the virtual tablet
+                // (ENT-3). Out first, when asked; then to the point.
+                if sortir {
+                    self.tablette_sort();
+                }
+                self.tablette_vers(x, y, appuyer);
+                Reponse::Fait
+            }
             Demande::Molette(crans) => {
                 let trame = AxisFrame::new(InputTime::now()).source(AxisSource::Wheel);
                 let trame = trame.value(Axis::Vertical, f64::from(crans) * 15.0);

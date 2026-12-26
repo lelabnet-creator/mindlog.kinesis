@@ -37,6 +37,18 @@ impl Kinesis {
                 let commande = ["/bin/sh", "-c", commande].map(str::to_owned);
                 return self.launch(&commande, regles.clone());
             }
+            // The custom event of Hyprland: `custom>>…` on the event socket,
+            // the channel the portals of hyprdesk watch (ENT-3).
+            Action::Evenement(donnees) => {
+                self.emit_event("custom", donnees);
+                return Ok(());
+            }
+            // The inputs go back to the session: every activation of the
+            // capture ends (ENT-3).
+            Action::RelacherCaptures => {
+                self.force_release_input_capture();
+                return Ok(());
+            }
             Action::SousMode(nom) => return self.switch_submode(nom),
             Action::Sur(cible, action) => {
                 let visee = self.target_window(cible)?;

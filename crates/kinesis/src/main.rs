@@ -8,6 +8,7 @@ mod animations;
 mod annonce;
 mod base;
 mod capture;
+mod capture_entrees;
 mod configuration;
 mod couches;
 mod curseur;
@@ -43,6 +44,7 @@ mod session;
 mod sortie;
 mod surface;
 mod synchronisation;
+mod tablette;
 mod x11;
 
 use std::io::Write;
@@ -238,6 +240,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     etrangers::create_workspace_global(&kinesis.affichage);
     etrangers::create_output_manager_global(&kinesis.affichage);
     capture::create_screencopy_global(&kinesis.affichage);
+    capture_entrees::create_capture_entrees_global(&kinesis.affichage);
     configuration::watch_config(&boucle, &mut kinesis)?;
     base::open(&mut kinesis);
     base::reapply(&mut kinesis);
@@ -297,6 +300,20 @@ fn send_message(arguments: &[String]) -> Result<()> {
                 .map(|nom| evdev_code(nom).with_context(|| format!("touche inconnue : {nom}")))
                 .collect::<Result<_>>()?,
         ),
+        // Reserved for tests (ENT-3): the pen of the virtual tablet, at
+        // "x,y"; the tip goes down with a third word "appui", the pen
+        // leaves the tablet with "sort".
+        ["tablette", coordonnees, reste @ ..] => {
+            let (x, y) = coordonnees
+                .split_once(',')
+                .context("coordonnées attendues : x,y")?;
+            Demande::Tablette {
+                x: x.parse()?,
+                y: y.parse()?,
+                appuyer: reste.first().is_some_and(|mot| *mot == "appui"),
+                sortir: reste.first().is_some_and(|mot| *mot == "sort"),
+            }
+        }
         ["capture", fichier] => Demande::Capture(std::path::absolute(fichier)?),
         ["ecran-ajouter"] => Demande::EcranAjouter,
         ["ecran-retirer", ecran] => Demande::EcranRetirer {

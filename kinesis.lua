@@ -157,7 +157,7 @@ kinesis.config({
     capture = "tout_droit", -- zwlr_screencopy et la famille ext-image-copy-capture (PRO-2)
     clavier_virtuel = "tout_droit", -- les claviers virtuels des méthodes de saisie (PRO-1)
     pointeur_virtuel = "tout_droit", -- les pointeurs virtuels (PRO-1)
-    entrees = "refuser", -- capture des entrées : jamais servi (décision wlr/gtk) ; "tout_droit" n'ouvre rien
+    entrees = "tout_droit", -- capture des entrées (ENT-3) : le portail InputCapture de hyprdesk la demande
   },
 })
 

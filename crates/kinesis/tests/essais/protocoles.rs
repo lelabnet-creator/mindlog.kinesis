@@ -56,6 +56,9 @@ use wayland_protocols::wp::relative_pointer::zv1::client::{
 use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_manager_v1, wp_security_context_v1,
 };
+use wayland_protocols::wp::tablet::zv2::client::{
+    zwp_tablet_manager_v2, zwp_tablet_pad_v2, zwp_tablet_seat_v2, zwp_tablet_tool_v2, zwp_tablet_v2,
+};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
@@ -87,9 +90,9 @@ use xkbcommon::xkb;
 
 use crate::banc::{Banc, Image, wait_for};
 
-/// The capture of the inputs of Hyprland, generated from the XML beside the
-/// tests: Kinesis never serves that protocol (the wlr/gtk decision), and the
-/// essai of the permissions asks for it to be refused (SEC-2).
+/// The capture of the inputs of Hyprland, generated from the XML of the
+/// sources: the very description the server serves (ENT-3), and the one
+/// the essai of the permissions uses to force a refused bind (SEC-2).
 #[allow(clippy::all, dead_code, non_camel_case_types, unused_imports)]
 pub mod capture_entrees {
     // The generated code speaks of `wayland_client` and, in the interfaces,
@@ -98,10 +101,10 @@ pub mod capture_entrees {
     use wayland_client;
     pub mod __interfaces {
         use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("tests/hyprland-input-capture-v1.xml");
+        wayland_scanner::generate_interfaces!("src/hyprland-input-capture-v1.xml");
     }
     use self::__interfaces::*;
-    wayland_scanner::generate_client_code!("tests/hyprland-input-capture-v1.xml");
+    wayland_scanner::generate_client_code!("src/hyprland-input-capture-v1.xml");
 }
 
 /// The configuration of the tests: two shortcuts that the virtual keyboard
@@ -144,6 +147,9 @@ enum Dit {
     ConfigurationEcran(bool),
     /// The seat's keyboard entered a surface of this client.
     ClavierEntree,
+    /// The seat's keyboard sent a key to this client (ENT-3: none while a
+    /// capture holds the seat).
+    ToucheRecue,
     /// The seat's keyboard left this client.
     ClavierSorti,
     /// A frame of this client reached the screen (PRO-3): when (the
@@ -178,6 +184,39 @@ enum Dit {
     BailOuvert,
     /// A connector offered to lease (PRO-3): none is expected at the bench.
     BailConnecteur,
+    /// The capture of the inputs gave its EIS descriptor (ENT-3): the
+    /// session contract holds.
+    CaptureEis,
+    /// The capture began (ENT-3): the activation, the position the
+    /// compositor told (in the fixed of the protocol), the barrier hit.
+    CaptureActivee {
+        activation: u32,
+        x: f64,
+        y: f64,
+        barriere: u32,
+    },
+    /// The capture ended (ENT-3).
+    CaptureRelachee {
+        activation: u32,
+    },
+    /// No more capture for this session (ENT-3).
+    CaptureInterdite,
+    /// A tablet joined the seat (ENT-3).
+    TabletteAjoutee,
+    /// A pen joined the seat (ENT-3).
+    StyloAjoute,
+    /// The pen moved, at the position told (ENT-3): the one of the
+    /// proximity too, since the position follows right after it.
+    StyloBouge {
+        x: f64,
+        y: f64,
+    },
+    /// The pen told its pressure (ENT-3).
+    StyloPression(u32),
+    /// The pen touched the tablet (ENT-3).
+    StyloAppuye,
+    /// The pen left the tablet (ENT-3).
+    StyloSorti,
 }
 
 /// A workspace seen by ext-workspace: its handle, and the name that arrived
@@ -288,6 +327,10 @@ struct Etat {
     fermetures: Vec<UnixStream>,
     /// The lease objects asked, alive until the answer.
     dessins_lease: Vec<wp_drm_lease_v1::WpDrmLeaseV1>,
+    /// The capture session, alive so the events keep coming.
+    capture: Option<capture_entrees::hyprland_input_capture_v1::HyprlandInputCaptureV1>,
+    /// The seat of the tablet, alive so its children do too.
+    siege_tablette: Option<zwp_tablet_seat_v2::ZwpTabletSeatV2>,
 }
 
 impl Sujet {
@@ -361,6 +404,8 @@ impl Sujet {
             dessins: Vec::new(),
             fermetures: Vec::new(),
             dessins_lease: Vec::new(),
+            capture: None,
+            siege_tablette: None,
         };
         let mut sujet = Self { file, etat };
         sujet.roundtrip();
@@ -1120,6 +1165,79 @@ impl Sujet {
             .unwrap_or(1);
         let brut = self.etat.objets.registry();
         brut.bind(nom, 1, &self.etat.poignee, ())
+    }
+
+    /// Binds the capture of the inputs and opens a session of this name
+    /// (ENT-3): the EIS descriptor follows, told at the next reading.
+    fn open_capture(&mut self, poignee: &str) {
+        let Self { file, etat } = self;
+        let manager: capture_entrees::hyprland_input_capture_manager_v1::HyprlandInputCaptureManagerV1 =
+            etat.bind_global(1..=2);
+        let session = manager.create_session(poignee.into(), &etat.poignee, ());
+        etat.capture = Some(session);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Lays a barrier down on the session (ENT-3). An invalid one kills
+    /// the client at the next reading: the error comes back to the caller.
+    fn barrier_of_capture(
+        &mut self,
+        id: u32,
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+    ) -> Result<usize, wayland_client::DispatchError> {
+        let Self { file, etat } = self;
+        let session = etat.capture.as_ref().expect("pas de session ouverte");
+        session.add_barrier(0, id, x1, y1, x2, y2);
+        file.roundtrip(etat)
+    }
+
+    /// Lets the capture be woken by the barriers (ENT-3).
+    fn allow_capture(&mut self) {
+        let Self { file, etat } = self;
+        let session = etat.capture.as_ref().expect("pas de session ouverte");
+        session.enable();
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Stops the capture (ENT-3): `disabled` follows.
+    fn forbid_capture(&mut self) {
+        let Self { file, etat } = self;
+        let session = etat.capture.as_ref().expect("pas de session ouverte");
+        session.disable();
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Gives the inputs back, and warps the cursor to this place, told in
+    /// the fixed of the protocol (ENT-3).
+    fn release_capture(&mut self, activation: u32, x: f64, y: f64) {
+        let Self { file, etat } = self;
+        let session = etat.capture.as_ref().expect("pas de session ouverte");
+        session.release(activation, x, y);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Destroys the session (ENT-3, version 2).
+    fn destroy_capture(&mut self) {
+        let Self { file, etat } = self;
+        if let Some(session) = etat.capture.take()
+            && wayland_client::Proxy::version(&session) >= 2
+        {
+            session.destroy();
+        }
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Listens to the seat of the tablets (ENT-3): the manager, then the
+    /// seat, whose children (tablets, tools, pads) are created by its
+    /// events.
+    fn listen_tablets(&mut self) {
+        let Self { file, etat } = self;
+        let manager: zwp_tablet_manager_v2::ZwpTabletManagerV2 = etat.bind_global(1..=1);
+        etat.siege_tablette = Some(manager.get_tablet_seat(&etat.siege, &etat.poignee, ()));
+        file.roundtrip(etat).unwrap();
     }
 }
 
@@ -2153,6 +2271,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Etat {
         match evenement {
             wl_keyboard::Event::Enter { .. } => etat.dits.push(Dit::ClavierEntree),
             wl_keyboard::Event::Leave { .. } => etat.dits.push(Dit::ClavierSorti),
+            wl_keyboard::Event::Key { .. } => etat.dits.push(Dit::ToucheRecue),
             _ => {}
         }
     }
@@ -2198,6 +2317,95 @@ impl Dispatch<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, ()
     ) {
     }
 }
+/// The session of the capture of the inputs: what Hyprland's protocol
+/// tells it (ENT-3). The positions arrive in the fixed of the protocol,
+/// told the way Hyprland writes them — pixels/256 —, read as they come.
+impl Dispatch<capture_entrees::hyprland_input_capture_v1::HyprlandInputCaptureV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &capture_entrees::hyprland_input_capture_v1::HyprlandInputCaptureV1,
+        evenement: capture_entrees::hyprland_input_capture_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use capture_entrees::hyprland_input_capture_v1::Event as Capture;
+        match evenement {
+            Capture::EisFd { .. } => etat.dits.push(Dit::CaptureEis),
+            Capture::Activated {
+                activation_id,
+                x,
+                y,
+                barrier_id,
+            } => etat.dits.push(Dit::CaptureActivee {
+                activation: activation_id,
+                x,
+                y,
+                barriere: barrier_id,
+            }),
+            Capture::Deactivated { activation_id } => {
+                etat.dits.push(Dit::CaptureRelachee {
+                    activation: activation_id,
+                });
+            }
+            Capture::Disabled => etat.dits.push(Dit::CaptureInterdite),
+        }
+    }
+}
+
+delegate_noop!(Etat: ignore zwp_tablet_manager_v2::ZwpTabletManagerV2);
+delegate_noop!(Etat: ignore zwp_tablet_v2::ZwpTabletV2);
+delegate_noop!(Etat: ignore zwp_tablet_pad_v2::ZwpTabletPadV2);
+
+impl Dispatch<zwp_tablet_seat_v2::ZwpTabletSeatV2, ()> for Etat {
+    wayland_client::event_created_child!(
+        Etat,
+        zwp_tablet_seat_v2::ZwpTabletSeatV2,
+        [
+            zwp_tablet_seat_v2::EVT_TABLET_ADDED_OPCODE => (zwp_tablet_v2::ZwpTabletV2, ()),
+            zwp_tablet_seat_v2::EVT_TOOL_ADDED_OPCODE => (zwp_tablet_tool_v2::ZwpTabletToolV2, ()),
+            zwp_tablet_seat_v2::EVT_PAD_ADDED_OPCODE => (zwp_tablet_pad_v2::ZwpTabletPadV2, ()),
+        ]
+    );
+
+    fn event(
+        etat: &mut Self,
+        _: &zwp_tablet_seat_v2::ZwpTabletSeatV2,
+        evenement: zwp_tablet_seat_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            zwp_tablet_seat_v2::Event::TabletAdded { .. } => etat.dits.push(Dit::TabletteAjoutee),
+            zwp_tablet_seat_v2::Event::ToolAdded { .. } => etat.dits.push(Dit::StyloAjoute),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwp_tablet_tool_v2::ZwpTabletToolV2,
+        evenement: zwp_tablet_tool_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use zwp_tablet_tool_v2::Event as Stylo;
+        match evenement {
+            // The positions of tablet-v2 are normalized against the
+            // extents the tablet told (the whole view here, 1280x800).
+            Stylo::Motion { x, y } => etat.dits.push(Dit::StyloBouge { x, y }),
+            Stylo::Pressure { pressure } => etat.dits.push(Dit::StyloPression(pressure)),
+            Stylo::Down { .. } => etat.dits.push(Dit::StyloAppuye),
+            Stylo::ProximityOut => etat.dits.push(Dit::StyloSorti),
+            _ => {}
+        }
+    }
+}
+
 delegate_noop!(Etat: ignore wl_output::WlOutput);
 delegate_noop!(Etat: ignore wl_surface::WlSurface);
 delegate_noop!(Etat: ignore zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1);
@@ -2841,14 +3049,16 @@ fn the_sandboxed_clients_come_with_their_context() {
 /// The permissions (SEC-2): with the capture and the virtual doors refused
 /// in the settings, a non-authorized client is answered and the journal
 /// names it. The hidden managers do not exist for it; the wlr screencopy,
-/// in the open, says why at the bind; the capture of the inputs, never
-/// served, is refused all the same. Each death of refusal is clean — the
-/// compositor carries on — and journaled with the pid of who asked.
+/// in the open, says why at the bind; the capture of the inputs, served
+/// since ENT-3, closes its door the same way as the others. Each death of
+/// refusal is clean — the compositor carries on — and journaled with the
+/// pid of who asked.
 #[test]
 fn the_permissions_refuse_and_tell_it() {
     let config = format!(
         "{CONFIG}\nkinesis.config({{ permissions = {{ capture = \"refuser\", \
-         clavier_virtuel = \"refuser\", pointeur_virtuel = \"refuser\" }} }})"
+         clavier_virtuel = \"refuser\", pointeur_virtuel = \"refuser\", \
+         entrees = \"refuser\" }} }})"
     );
     let banc = Banc::with_config("1280x800", &config);
     let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
@@ -2951,8 +3161,8 @@ fn the_permissions_refuse_and_tell_it() {
             .contains("la capture d'image (ext) refusée à ce client")
     });
 
-    // The capture of the inputs is never served: forcing it dies the same
-    // way, and the journal says the decision (the wlr/gtk one).
+    // The capture of the inputs is behind its door too (ENT-3): forcing it
+    // dies the same way, and the journal names the door.
     let mut capteur_entrees = Sujet::open(&banc.dossier.join("wayland-1"));
     let _: capture_entrees::hyprland_input_capture_manager_v1::HyprlandInputCaptureManagerV1 =
         capteur_entrees.force_global();
@@ -2965,7 +3175,8 @@ fn the_permissions_refuse_and_tell_it() {
     }
     drop(capteur_entrees);
     wait_for("le refus de la capture d'entrées au journal", || {
-        banc.journal().contains("jamais servi")
+        banc.journal()
+            .contains("la capture d'entrées refusée à ce client")
     });
     wait_for("le compositeur tient à la fin", || {
         kinesis_ipc::request(
@@ -3023,4 +3234,330 @@ fn the_lease_refuses_cleanly() {
         )
         .is_ok()
     });
+}
+
+/// The event socket of Kinesis, at the place of its instance: the portals
+/// read their custom events there (ENT-3).
+fn event_socket(banc: &Banc) -> std::path::PathBuf {
+    let mut instances = std::fs::read_dir(banc.dossier.join("hypr"))
+        .unwrap()
+        .flatten();
+    let instance = instances
+        .find(|instance| {
+            instance
+                .file_name()
+                .to_string_lossy()
+                .starts_with("kinesis")
+        })
+        .expect("instance de Kinesis au banc");
+    instance.path().join(".socket2.sock")
+}
+
+/// The global shortcuts (ENT-3), the way the portals of hyprdesk use them:
+/// the binds of the GlobalShortcuts portal — the press told with
+/// `release = true`, the payload `hyprdesk-gs:p:<app>:<id>`, the plain
+/// one for the `r:` — must leave on the event socket, one line
+/// `custom>>…`, when the keys are played, like a real user's would be.
+#[test]
+fn the_global_shortcuts_leave_on_the_event_socket() {
+    let config = format!(
+        "{CONFIG}\n\
+         hl.bind(\"ALT + E\", hl.dsp.event(\"hyprdesk-gs:p:programme%3Abrave:lecture\"), \
+         {{ release = true, submap_universal = true, description = \"essai : lecture\" }})\n\
+         hl.bind(\"ALT + F\", hl.dsp.event(\"hyprdesk-gs:r:programme%3Abrave:lecture\"))"
+    );
+    let banc = Banc::with_config("1280x800", &config);
+    let chemin = event_socket(&banc);
+    // The listener arrives first: an event of before is told again to
+    // nobody.
+    let ecoute = UnixStream::connect(&chemin).expect("socket des événements");
+    ecoute
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    // ALT + E held and released: the bind with `release = true` tells the
+    // appui in its turn. ALT + F pressed: the plain bind answers at once.
+    banc.request(&kinesis_ipc::Demande::Touches(vec![56, 18]));
+    banc.request(&kinesis_ipc::Demande::Touches(vec![18, 56]));
+    banc.request(&kinesis_ipc::Demande::Touches(vec![56, 33]));
+    std::thread::sleep(Duration::from_millis(300));
+    let mut dits = String::new();
+    let mut lecteur = std::io::BufReader::new(ecoute);
+    let _ = std::io::Read::read_to_string(&mut lecteur, &mut dits);
+    assert!(
+        dits.contains("custom>>hyprdesk-gs:p:programme%3Abrave:lecture"),
+        "l'appui du raccourci global n'a pas quitté : {dits:?}"
+    );
+    assert!(
+        dits.contains("custom>>hyprdesk-gs:r:programme%3Abrave:lecture"),
+        "le relâchement du raccourci global n'a pas quitté : {dits:?}"
+    );
+    assert!(
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat
+        )
+        .is_ok()
+    );
+}
+
+/// The capture of the inputs (ENT-3), the portal path: the session is born
+/// with its EIS descriptor, the barriers are judged like Hyprland's — a
+/// segment that covers no whole side dies of the protocol error —, the
+/// pointer crossing one wakes the session, and the inputs of the seat stop
+/// being served (the keyboard no longer plays the shortcuts), until a
+/// `release` gives them back, or the dispatcher
+/// `release_input_capture` forces it.
+#[test]
+fn the_input_capture_serves_the_portals() {
+    let config = format!(
+        "{CONFIG}\n\
+         hl.bind(\"ALT + R\", hl.dsp.release_input_capture())\n\
+         hl.bind(\"ALT + E\", hl.dsp.event(\"essai:sonde\"))"
+    );
+    let banc = Banc::with_config("1280x800", &config);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    // A window to hold the keyboard: the essai reads what a captured seat
+    // stops telling it.
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    wait_for("le clavier à la fenêtre", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ClavierEntree))
+    });
+    let chemin = event_socket(&banc);
+    let sonde = UnixStream::connect(&chemin).expect("socket des événements");
+    sonde
+        .set_read_timeout(Some(Duration::from_millis(400)))
+        .unwrap();
+    sujet.open_capture("essai-portail");
+    wait_for("le descripteur EIS de la session", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::CaptureEis))
+    });
+    // The right edge, told the way Hyprland counts: from the far left of
+    // the screen to its last pixel, on the column just after it.
+    sujet.barrier_of_capture(42, 1280, 0, 1280, 799).unwrap();
+    sujet.allow_capture();
+
+    // The pointer goes to the edge, then across: the session wakes, with
+    // the activation number 5 (Hyprland counts by five), the position
+    // told in the fixed of the protocol, and the barrier hit.
+    banc.request(&kinesis_ipc::Demande::Souris {
+        x: 1270.0,
+        y: 400.0,
+        bouton: None,
+    });
+    banc.request(&kinesis_ipc::Demande::Souris {
+        x: 1290.0,
+        y: 400.0,
+        bouton: None,
+    });
+    wait_for("la capture réveillée par la barrière", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::CaptureActivee { .. }))
+    });
+    let Dit::CaptureActivee {
+        activation,
+        x,
+        y,
+        barriere,
+    } = sujet
+        .etat
+        .dits
+        .iter()
+        .find(|dit| matches!(dit, Dit::CaptureActivee { .. }))
+        .expect("l'activation trouvée plus haut")
+    else {
+        unreachable!()
+    };
+    assert_eq!(*activation, 5, "Hyprland compte ses activations par cinq");
+    assert_eq!(*barriere, 42);
+    // 1290/256 and 400/256: the pixels, told the way Hyprland tells them.
+    assert!((x - 1290.0 / 256.0).abs() < 0.01, "position x : {x}");
+    assert!((y - 400.0 / 256.0).abs() < 0.01, "position y : {y}");
+
+    // Captured: the keys stop reaching the client (they would go to the
+    // capture client over EIS), but the shortcuts still play, the way
+    // Hyprland runs its binds before the capture. A bare E, bound to
+    // nothing, arrives nowhere.
+    sujet.etat.dits.clear();
+    banc.request(&kinesis_ipc::Demande::Touches(vec![18]));
+    banc.request(&kinesis_ipc::Demande::Touches(vec![18]));
+    std::thread::sleep(Duration::from_millis(200));
+    sujet.roundtrip();
+    assert!(
+        !sujet.said(&|dit| matches!(dit, Dit::ToucheRecue)),
+        "un clavier capturé a parlé à la fenêtre"
+    );
+    banc.request(&kinesis_ipc::Demande::Touches(vec![56, 18]));
+    banc.request(&kinesis_ipc::Demande::Touches(vec![18, 56]));
+    std::thread::sleep(Duration::from_millis(200));
+    {
+        let mut dits = String::new();
+        let mut lecteur = sonde.try_clone().expect("la sonde est là");
+        let _ = std::io::Read::read_to_string(&mut lecteur, &mut dits);
+        assert!(
+            dits.contains("custom>>essai:sonde"),
+            "un clavier capturé ne joue plus ses raccourcis : {dits:?}"
+        );
+    }
+
+    // The client gives the inputs back and asks for the cursor: the warp
+    // lands on the view, without waking the barrier again.
+    sujet.release_capture(5, 200.0 / 256.0, 300.0 / 256.0);
+    wait_for("la capture rendue par le release", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::CaptureRelachee { activation: 5 }))
+    });
+    // The keyboard came back: a bare E reaches the window again.
+    sujet.etat.dits.clear();
+    banc.request(&kinesis_ipc::Demande::Touches(vec![18]));
+    banc.request(&kinesis_ipc::Demande::Touches(vec![18]));
+    wait_for("le clavier rendu à la fenêtre", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ToucheRecue))
+    });
+
+    // Crossing again: a second activation.
+    banc.request(&kinesis_ipc::Demande::Souris {
+        x: 1270.0,
+        y: 400.0,
+        bouton: None,
+    });
+    banc.request(&kinesis_ipc::Demande::Souris {
+        x: 1290.0,
+        y: 400.0,
+        bouton: None,
+    });
+    wait_for("la seconde activation", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::CaptureActivee { activation: 10, .. }))
+    });
+
+    // The dispatcher forces the release: `deactivated`, then `disabled`,
+    // the way Hyprland's forceRelease tells them.
+    banc.request(&kinesis_ipc::Demande::Touches(vec![56, 19]));
+    banc.request(&kinesis_ipc::Demande::Touches(vec![19, 56]));
+    wait_for("le relâchement forcé", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::CaptureRelachee { activation: 10 }))
+            && sujet.said(&|dit| matches!(dit, Dit::CaptureInterdite))
+    });
+
+    // A barrier that covers no whole side dies of the protocol error, the
+    // client with it, and the compositor carries on (QUA-3).
+    let mut fautif = Sujet::open(&banc.dossier.join("wayland-1"));
+    fautif.open_capture("essai-faute");
+    assert!(
+        fautif.barrier_of_capture(7, 500, 500, 700, 500).is_err(),
+        "la barrière hors des bords n'a pas été refusée"
+    );
+    drop(fautif);
+    wait_for("le compositeur tient après la barrière fautive", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
+
+    // A `disable` before any capture: `disabled` leaves, no activation
+    // happens.
+    let mut sage = Sujet::open(&banc.dossier.join("wayland-1"));
+    sage.open_capture("essai-sage");
+    wait_for("le descripteur EIS du sage", || {
+        sage.roundtrip();
+        sage.said(&|dit| matches!(dit, Dit::CaptureEis))
+    });
+    // A disable of a session that was never enabled says nothing (the
+    // states of Hyprland): the sage is allowed first, then forbidden.
+    sage.allow_capture();
+    sage.forbid_capture();
+    wait_for("le disabled du sage", || {
+        sage.roundtrip();
+        sage.said(&|dit| matches!(dit, Dit::CaptureInterdite))
+    });
+    // The destroy of the version 2 takes the session back without a word.
+    sage.destroy_capture();
+    wait_for("le compositeur tient à la fin de la capture", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
+}
+
+/// The tablet (ENT-3): the seat serves tablet-v2, and the pen of the
+/// virtual device of the bench walks like a real one — `tablet_added`,
+/// `tool_added`, `proximity_in` at the right place, `pressure`, `down`,
+/// `up`, then `proximity_out`. The pads are the honest gap: Smithay
+/// serves none, none arrives.
+#[test]
+fn the_tablet_serves_its_clients() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.listen_tablets();
+    // The pen only tells its moves to the client of the surface it hovers:
+    // the essai puts its window under the point first, like a real tablet
+    // would write on the window of an application.
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    let reponse = banc.request(&kinesis_ipc::Demande::Tablette {
+        x: 640.0,
+        y: 400.0,
+        appuyer: true,
+        sortir: false,
+    });
+    assert!(
+        matches!(reponse, kinesis_ipc::Reponse::Fait),
+        "le stylo n'a pas été marché : {reponse:?}"
+    );
+    wait_for("la tablette et le stylo ajoutés", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::TabletteAjoutee))
+            && sujet.said(&|dit| matches!(dit, Dit::StyloAjoute))
+    });
+    wait_for("le stylo en proximité, appuyé", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::StyloAppuye))
+    });
+    // The positions are normalized against the extents of the view:
+    // 640/1280 and 400/800.
+    let (arrive, ou) = sujet
+        .etat
+        .dits
+        .iter()
+        .find_map(|dit| match dit {
+            Dit::StyloBouge { x, y } => Some((true, (*x, *y))),
+            _ => None,
+        })
+        .unwrap_or((false, (0.0, 0.0)));
+    assert!(arrive, "le stylo n'a pas bougé");
+    // The convention of Smithay tells the place in the pixels of the
+    // client's surface (here 400x300, the point is on it): inside it.
+    assert!(
+        (0.0..=400.0).contains(&ou.0) && (0.0..=300.0).contains(&ou.1),
+        "le stylo n'est pas arrivé sur la fenêtre : {ou:?}"
+    );
+    assert!(
+        sujet.said(&|dit| matches!(dit, Dit::StyloPression(_))),
+        "la pression n'a pas été dite"
+    );
+    // The pen leaves, and no pad ever came.
+    banc.request(&kinesis_ipc::Demande::Tablette {
+        x: 640.0,
+        y: 400.0,
+        appuyer: false,
+        sortir: true,
+    });
+    wait_for("le stylo parti", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::StyloSorti))
+    });
+    assert!(
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat
+        )
+        .is_ok()
+    );
 }
