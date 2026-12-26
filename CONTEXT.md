@@ -1,6 +1,6 @@
 # Reprise de Kinesis
 
-**Current Task** : **les lots 0-2, 3, 4 sont clos et le lot 5 roule** (branche `lot-5`, le 2026-12-26, en autonomie complète). Lot 2 à 100 % (LUA-4 fermé), lot 3 à 100 %, lot 4 à 100 % (PARITE.md), P5 mesuré (`docs/mesures.md` : Kinesis égal ou bat Hyprland sur les six chiffres, en VM relative — le métal se juge au poste), P1 attend la console de l'utilisateur. Lot 5 : DRI-1 (plan libre) et DRI-2 (zoom net) faits ; file : DRI-3→8. Puis lot 6 (VIV/ZOO). L'état exact et les instructions de reprise : `docs/BOUCLE.md` (Reprise).
+**Current Task** : **pause — DRI-3 en vol, non committé dans l'arbre** (branche `lot-5`, le 2026-12-26 ; l'utilisateur reprend avec un autre agent). Les lots 0-4 sont clos (P1 attend la console de l'utilisateur), P5 mesuré (`docs/mesures.md` : Kinesis égal ou bat Hyprland sur les six chiffres), DRI-1 (plan libre) et DRI-2 (zoom net) faits et committés. DRI-3 (aimantation en grappes) : noyau écrit et vert au core (10/10), câblage config fait, l'arbre compile ; l'essai banc échoue à sa première attente (« a et b flottantes à leur boîte ») — à finir : essai vert, porte entière, carnets, commit (voir `docs/BOUCLE.md`, Reprise). Puis DRI-4→8, puis lot 6 (VIV/ZOO).
 
 **Key Decisions**
 - Compatibilité prouvée contre un vrai Hyprland 0.57.2 isolé (`kinesis_banc::Oracle`), pas contre sa documentation.
