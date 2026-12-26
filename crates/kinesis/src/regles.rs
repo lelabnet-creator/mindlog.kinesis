@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use kinesis_config::Valeur;
 use kinesis_core::tuiles::{Orientation, Rangement, Regles as Reglage};
-use kinesis_core::{Marges, Plein};
+use kinesis_core::{Ancre, Marges, Plein};
 use regex::Regex;
 use serde_json::Value as Json;
 use tracing::warn;
@@ -30,6 +30,8 @@ pub enum Effet {
     /// What Kinesis shows, and what it tells the client.
     EtatPlein(u8, u8),
     Epingler(bool),
+    /// Pinned to the view or to the plan (DRI-7).
+    Ancrer(Ancre),
     Centrer(bool),
     Pseudo(bool),
     Taille(Paire),
@@ -82,6 +84,7 @@ pub struct Jugement {
     maximise: bool,
     etat_plein: Option<(u8, u8)>,
     pub epingle: bool,
+    pub ancre: Option<Ancre>,
     pub centre: bool,
     pub pseudo: bool,
     pub taille: Option<Paire>,
@@ -118,6 +121,7 @@ impl Jugement {
             Effet::Maximiser(oui) => self.maximise = oui,
             Effet::EtatPlein(montre, dit) => self.etat_plein = Some((montre, dit)),
             Effet::Epingler(oui) => self.epingle = oui,
+            Effet::Ancrer(ancre) => self.ancre = Some(ancre),
             Effet::Centrer(oui) => self.centre = oui,
             Effet::Pseudo(oui) => self.pseudo = oui,
             Effet::Taille(paire) => self.taille = Some(paire),
@@ -955,6 +959,11 @@ fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
         "fullscreen" => Effet::Couvrir(oui()?),
         "maximize" => Effet::Maximiser(oui()?),
         "pin" => Effet::Epingler(oui()?),
+        // Ours alone (DRI-7).
+        "anchor" => match hl::anchor(texte()?) {
+            Some(Some(ancre)) => Effet::Ancrer(ancre),
+            _ => return fault("`plan` ou `screen` est attendu"),
+        },
         "center" => Effet::Centrer(oui()?),
         "pseudo" => Effet::Pseudo(oui()?),
         "no_initial_focus" => Effet::SansActivation(oui()?),

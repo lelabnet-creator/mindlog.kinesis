@@ -1220,10 +1220,10 @@ mod tests {
         // envois, les chiffres et le Home, le terminal et les gestes de
         // fenêtre, la souris, les deux pas de la loupe (A11Y-1) — et le
         // favori qu'on garde et qu'on rappelle (DRI-4), la veille et le
-        // réveil d'une fenêtre (DRI-5).
+        // réveil d'une fenêtre (DRI-5), le widget fixé au plan (DRI-7).
         assert_eq!(
             configuration.raccourcis.len(),
-            12 + 18 + 1 + 8 + 3 + 2 + 2 + 2
+            12 + 18 + 1 + 8 + 3 + 2 + 2 + 2 + 1
         );
         let origine = serde_json::to_value(&configuration.reglages).unwrap();
         for (groupe, contenu) in origine.as_object().unwrap() {

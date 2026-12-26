@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use kinesis_core::{Etat, Fenetre as Numero, Plein};
+use kinesis_core::{Etat, Fenetre as Numero, Plein, Rect};
 use rustix::process::{Pid, Signal, getpid, kill_process};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::Resource;
@@ -381,6 +381,25 @@ impl Kinesis {
                 if bascule.should_change(epinglee) {
                     self.monde.toggle_pin();
                 }
+            }
+            Action::Ancrer(ancre) => {
+                // A tile leaves its cell where it stands.
+                if ancre.is_some()
+                    && let Some(active) = self.monde.active()
+                    && !self.is_floating(active)
+                    && let Some(place) = self.active_place()
+                    && let Some(ecran) = self.monde.screen_of(active)
+                    && let Some(case) = self.monde.cell_of(ecran)
+                {
+                    let coin = self.monde.plan().origin(case);
+                    let (lieu, taille) = (place.boite.loc.to_f64(), place.boite.size.to_f64());
+                    let boite = Rect::new(lieu.x - coin.x, lieu.y - coin.y, taille.w, taille.h);
+                    self.monde
+                        .toggle_float((taille.w, taille.h), boite.center());
+                    self.monde.set_floating_box(active, boite);
+                }
+                let vue = self.pin_origin();
+                self.monde.anchor(*ancre, vue);
             }
             Action::Centrer => self.monde.recenter(),
             Action::Grouper => {

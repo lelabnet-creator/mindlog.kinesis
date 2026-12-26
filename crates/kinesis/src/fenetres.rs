@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use kinesis_core::tuiles::{Rangement, Regles as Reglage};
-use kinesis_core::{Case, Etat, Fenetre as Numero, Monde, Plein, Point as PointDuPlan, Rect};
+use kinesis_core::{
+    Ancre, Case, Etat, Fenetre as Numero, Monde, Plein, Point as PointDuPlan, Rect,
+};
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
@@ -922,7 +924,13 @@ impl Kinesis {
         let position = jugement.position.as_ref();
         let position = position.and_then(|paire| self.compute_pair(paire, Some(voulu)));
         let imposee = flotte && (taille.is_some() || finale != voulue);
-        let epinglee = flotte && jugement.epingle;
+        let ancre = if jugement.epingle {
+            jugement.ancre.or(Some(Ancre::Vue))
+        } else {
+            jugement.ancre
+        };
+        let epinglee = flotte && ancre.is_some();
+        let vue = self.pin_origin();
         let plein = self.fenetres[rang].wanted_fullscreen(&jugement);
         // Like in Hyprland: covering the screen without having the keyboard
         // would get in the way.
@@ -962,7 +970,7 @@ impl Kinesis {
                 monde.set_floating_box(numero, boite);
             }
             if epinglee && monde.active() == Some(numero) {
-                monde.toggle_pin();
+                monde.anchor(ancre, vue);
             } else if plein.is_some() {
                 monde.cover(numero, plein);
             }
@@ -1234,16 +1242,21 @@ impl Kinesis {
         Rectangle::new(coin, vue)
     }
 
+    /// The corner the windows pinned to the view are counted from.
+    pub fn pin_origin(&self) -> PointDuPlan {
+        let vue = self.view().to_i32_round::<i32>().to_f64();
+        let marge = self.monde.plan().margin(self.view_size().to_f64().into());
+        PointDuPlan {
+            x: vue.x - marge.x,
+            y: vue.y - marge.y,
+        }
+    }
+
     /// Places the windows where the plan wants them.
     pub fn place(&mut self) {
         // At the logical pixel: a pinned one keeps this way its distance to
         // the view.
-        let vue = self.view().to_i32_round::<i32>().to_f64();
-        let marge = self.monde.plan().margin(self.view_size().to_f64().into());
-        let vue = PointDuPlan {
-            x: vue.x - marge.x,
-            y: vue.y - marge.y,
-        };
+        let vue = self.pin_origin();
         let poses = self.monde.placements(vue);
         let active = self.monde.active();
         let teintes = self.configuration.reglages.fenetres.clone();
@@ -1279,7 +1292,7 @@ impl Kinesis {
                         barre: 0,
                         cachee: pose.cachee,
                         masquee: pose.masquee,
-                        epinglee: posee.ecran.is_none(),
+                        epinglee: self.monde.anchor_of(pose.fenetre) == Some(Ancre::Vue),
                     });
                     let teinte = if active == Some(veilleuse.numero) {
                         teintes.active
@@ -1341,7 +1354,7 @@ impl Kinesis {
                 barre,
                 cachee: pose.cachee,
                 masquee: pose.masquee,
-                epinglee: posee.ecran.is_none(),
+                epinglee: self.monde.anchor_of(pose.fenetre) == Some(Ancre::Vue),
             };
             let avant = suivie.place.replace(place);
             if avant.is_some_and(|avant| avant.etat != place.etat) {

@@ -20,7 +20,7 @@ mod voisinage;
 pub use cases::{Case, Plan};
 pub use ecran::{Ecran, Etat, Plein, Pose};
 pub use geometrie::{Marges, Point, Rect, Sens};
-pub use monde::{Favori, Monde, Numero, Posee, Venue, Visee};
+pub use monde::{Ancre, Favori, Monde, Numero, Posee, Venue, Visee};
 pub use voisinage::{Candidate, neighbor};
 
 /// A window, designated by a number the compositor gives it.

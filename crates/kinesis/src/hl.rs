@@ -4,7 +4,7 @@
 //! one applies and what the other announces cannot differ.
 
 use kinesis_config::{Appel, Valeur};
-use kinesis_core::{Plein, Sens};
+use kinesis_core::{Ancre, Plein, Sens};
 use serde_json::{Value as Json, json};
 
 use crate::favoris::Geste;
@@ -94,6 +94,9 @@ pub enum Action {
     Flotter(Bascule),
     Couvrir(Plein, Bascule),
     Epingler(Bascule),
+    /// Pins to the view or to the plan; nothing, gives back to its screen
+    /// (DRI-7).
+    Ancrer(Option<Ancre>),
     Centrer,
     /// A message to the tiling.
     Ranger(String),
@@ -343,6 +346,16 @@ impl Lieu {
     }
 }
 
+/// What a window is asked to hold on to; the outer nothing, an unknown word.
+pub fn anchor(mot: &str) -> Option<Option<Ancre>> {
+    Some(match mot {
+        "plan" => Some(Ancre::Plan),
+        "screen" => Some(Ancre::Vue),
+        "none" => None,
+        _ => return None,
+    })
+}
+
 impl Action {
     /// What a shortcut, a `hl.dispatch` or a timer does.
     pub fn from_value(valeur: Option<&Valeur>) -> Lu<Self> {
@@ -377,6 +390,7 @@ impl Action {
             | Self::Flotter(_)
             | Self::Couvrir(..)
             | Self::Epingler(_)
+            | Self::Ancrer(_)
             | Self::Centrer
             | Self::Grouper
             | Self::OngletGroupe(_)
@@ -493,6 +507,13 @@ impl Action {
             // The sleeping windows (DRI-5), ours alone.
             "window.sleep" => Self::Endormir(Cible::parse(premier)?),
             "window.wake" => Self::Reveiller(Cible::parse(premier)?),
+            // The widgets (DRI-7), ours alone.
+            "window.anchor" => match premier.field("to") {
+                Some(Valeur::Texte(texte)) if anchor(texte).is_some() => {
+                    Self::Ancrer(anchor(texte).flatten())
+                }
+                _ => return fault("`to` attend `plan`, `screen` ou `none`"),
+            },
             "window.drag" => Self::Prendre(Prise::Fenetre),
             "window.resize" if appel.arguments.is_empty() => Self::Prendre(Prise::Coin),
             "window.resize" => match coordonnees() {

@@ -226,7 +226,7 @@ impl Kinesis {
                 Etat::Pleine(_) => un.couvre = true,
                 Etat::Rangee => {}
             }
-            if place.epinglee {
+            if self.monde.is_pinned(suivie.numero) {
                 un.epinglees.insert(numero);
             } else if let Some(workspace) = self.monde.workspace_of(suivie.numero) {
                 let nom = match workspace {

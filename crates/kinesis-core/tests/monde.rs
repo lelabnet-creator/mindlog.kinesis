@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kinesis_core::tuiles::{Rangement, Regles};
-use kinesis_core::{Case, Fenetre, Marges, Monde, Numero, Plan, Plein, Point, Rect, Sens};
+use kinesis_core::{Ancre, Case, Fenetre, Marges, Monde, Numero, Plan, Plein, Point, Rect, Sens};
 
 const PLAN: Plan = Plan {
     largeur: 1280.0,
@@ -219,6 +219,35 @@ fn a_pinned_window_follows_the_view_and_returns_where_it_was_seen() {
     assert_eq!(box_of(&monde, 9, vue), avant.translate(vue.x, vue.y));
     monde.focus(Fenetre(9));
     monde.toggle_pin();
+    assert_eq!(monde.screen_of(Fenetre(9)), Some(2));
+    assert_eq!(box_of(&monde, 9, vue), avant.translate(vue.x, vue.y));
+}
+
+#[test]
+fn a_window_of_the_plan_stays_at_its_point() {
+    let mut monde = three_screens();
+    monde.open_floating(Fenetre(9), (300.0, 200.0));
+    let avant = box_of(&monde, 9, Point::default());
+    monde.anchor(Some(Ancre::Plan), Point::default());
+    assert_eq!(monde.anchor_of(Fenetre(9)), Some(Ancre::Plan));
+    assert_eq!(box_of(&monde, 9, Point::default()), avant);
+    // The view leaves without it, and it does not keep the keyboard.
+    monde.goto(2);
+    let vue = PLAN.origin(cell(2, 0));
+    assert_eq!(box_of(&monde, 9, vue), avant);
+    assert_ne!(monde.active(), Some(Fenetre(9)));
+    // Asked for, the view goes back to it.
+    monde.focus(Fenetre(9));
+    assert_eq!(monde.active_screen(), 1);
+    // From one anchor to the other it does not move.
+    monde.anchor(Some(Ancre::Vue), Point::default());
+    assert_eq!(box_of(&monde, 9, Point::default()), avant);
+    monde.goto(2);
+    assert_eq!(box_of(&monde, 9, vue), avant.translate(vue.x, vue.y));
+    monde.focus(Fenetre(9));
+    monde.anchor(Some(Ancre::Plan), vue);
+    assert_eq!(box_of(&monde, 9, vue), avant.translate(vue.x, vue.y));
+    monde.anchor(None, vue);
     assert_eq!(monde.screen_of(Fenetre(9)), Some(2));
     assert_eq!(box_of(&monde, 9, vue), avant.translate(vue.x, vue.y));
 }

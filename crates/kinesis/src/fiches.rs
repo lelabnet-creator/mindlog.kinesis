@@ -162,7 +162,7 @@ impl Kinesis {
             accepte: !suivie.jugement.sans_clavier,
             dessus: !place.cachee,
             flotte: self.is_floating(suivie.numero),
-            epinglee: place.epinglee,
+            epinglee: self.monde.is_pinned(suivie.numero),
             plein: fullscreen_level(place.etat),
             dit: suivie.reported(place.etat),
             etiquettes: toutes.cloned().collect(),

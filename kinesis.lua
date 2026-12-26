@@ -237,6 +237,8 @@ kinesis.bind(mod .. " + SHIFT + S", dsp.window.wake())
 kinesis.bind(mod .. " + F", dsp.window.fullscreen())
 kinesis.bind(mod .. " + M", dsp.window.fullscreen({ mode = "maximized" }))
 kinesis.bind(mod .. " + P", dsp.window.pin())
+-- Un widget (DRI-7) : fixée à son point du plan, elle défile avec lui.
+kinesis.bind(mod .. " + SHIFT + P", dsp.window.anchor({ to = "plan" }))
 kinesis.bind(mod .. " + C", dsp.window.center())
 kinesis.bind(mod .. " + J", dsp.layout("togglesplit"))
 

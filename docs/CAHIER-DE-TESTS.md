@@ -1,7 +1,7 @@
 # Cahier de tests de Kinesis
 
 Une démonstration de ce qui est codé, fonction par fonction, à la date du
-2026-12-26 (lots 1 à 5, jusqu'à DRI-6). Chaque test dit le geste, ce qu'on
+2026-12-26 (lots 1 à 5, jusqu'à DRI-7). Chaque test dit le geste, ce qu'on
 doit voir, et porte une case à cocher.
 
 Ce fichier se lit **et** se joue : les blocs `demo` sont les gestes exécutés.
@@ -647,6 +647,39 @@ verifier ecran 1
 
 - [ ] Conforme
 
+### E9 · Widgets (DRI-7)
+
+**À voir :** B, fixée au plan par `Alt + Maj + P`, reste sur place quand la
+vue part vers l'écran 2, et on la retrouve en revenant. Fixée à l'écran, elle
+suit la vue. À la main : la déplacer par `Alt + Maj + glisser`.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+touches alt+v
+faire hl.dsp.window.resize({ x = 380, y = 240 })
+retenir
+dire B est fixée au plan : elle reste derrière quand la vue s'en va
+touches alt+maj+p
+verifier places
+touches alt+2
+verifier ecran 2
+verifier active aucune
+pause 1.5
+touches alt+1
+verifier places
+faire hl.dsp.focus({ window = "class:b" })
+dire Fixée à l'écran, elle suit la vue
+faire kinesis.dsp.window.anchor({ to = "screen" })
+touches alt+2
+verifier ecran 2
+verifier active b
+verifier bouge b
+pause 1.5
+```
+
+- [ ] Conforme
+
 ## F. Ce qui ne se montre pas
 
 Ces fonctions n'ont rien à voir à l'œil : un essai automatique les juge. Tout
@@ -670,6 +703,6 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 
 ## G. Pas encore codé
 
-DRI-7 (widgets), DRI-8 (coins actifs et
+DRI-8 (coins actifs et
 défilement au bord), puis le lot 6 : parallaxe, repères, niveaux d'animation,
 zoom sémantique et atlas. Chacun ajoute son test ici en arrivant.

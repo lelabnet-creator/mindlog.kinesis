@@ -13,6 +13,8 @@ use crate::{Appel, Valeur};
 const CLES: &str = include_str!("cles.txt");
 /// Each field of the rules, the monitors and the devices.
 const CHAMPS: &str = include_str!("champs.txt");
+/// The fields Hyprland does not know: ours alone (DRI-7).
+const CHAMPS_PROPRES: &str = "hl.window_rule.anchor texte";
 /// Each action: how many arguments, and what the first one is. A `?` allows
 /// leaving it out, a `!` makes a field mandatory.
 const ACTIONS: &str = include_str!("actions.txt");
@@ -45,7 +47,7 @@ pub fn is_known_key(cle: &str) -> bool {
 type Formes = LazyLock<HashMap<&'static str, &'static str>>;
 static REGLAGES: Formes = LazyLock::new(|| settings().collect());
 static DES_CHAMPS: Formes = LazyLock::new(|| {
-    let lignes = CHAMPS.lines();
+    let lignes = CHAMPS.lines().chain(CHAMPS_PROPRES.lines());
     lignes.filter_map(|ligne| ligne.split_once(' ')).collect()
 });
 

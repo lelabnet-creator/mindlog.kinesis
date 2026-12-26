@@ -395,6 +395,15 @@ function kinesis.dsp.window.sleep(cible) end
 ---@return HL.Dispatcher
 function kinesis.dsp.window.wake(cible) end
 
+---Fixe une fenêtre (DRI-7) : `"plan"`, à son point du plan, qu'elle suit
+---quand la vue défile ; `"screen"`, à l'écran, comme `pin` ; `"none"` la rend
+---à l'écran virtuel actif. Une tuile quitte sa case sans bouger. La règle de
+---fenêtre `anchor = "plan"` (ou `"screen"`) fait de même à l'ouverture, pour
+---une fenêtre flottante.
+---@param ancre { to: "plan"|"screen"|"none", window?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.window.anchor(ancre) end
+
 ---Change des réglages. Ceux qu'on ne nomme pas gardent leur valeur.
 ---@param reglages kinesis.Reglages
 function kinesis.config(reglages) end

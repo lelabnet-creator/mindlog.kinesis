@@ -40,5 +40,6 @@ mod synco;
 mod tearing;
 mod veille;
 mod verification;
+mod widgets;
 mod x11;
 mod zoomnet;

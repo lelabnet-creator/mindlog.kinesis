@@ -13,6 +13,15 @@ use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, 
 /// The number of a virtual screen, the workspace number for Hyprland.
 pub type Numero = u32;
 
+/// What a pinned window holds on to (DRI-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ancre {
+    /// The view: it stays where it is on the screen, wherever one goes.
+    Vue,
+    /// The plan: it stays at its point of it, and scrolls along.
+    Plan,
+}
+
 /// A window at its place on the plan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Posee {
@@ -97,8 +106,12 @@ pub struct Monde {
     venues: Vec<Venue>,
     /// A shown special emptied itself: the compositor will say so.
     videe: bool,
-    /// The floating windows pinned to the view, in its coordinates.
+    /// The floating windows pinned to the view, in its coordinates, or to the
+    /// plan, in those of the plan.
     epinglees: Vec<(Fenetre, Rect)>,
+    /// Those pinned to the plan (DRI-7).
+    #[serde(default)]
+    fixees: BTreeSet<Fenetre>,
     /// The pinned ones that never have the keyboard.
     muettes: BTreeSet<Fenetre>,
     /// The one among the pinned that has the keyboard, if it is not on the
@@ -121,6 +134,7 @@ impl Monde {
             venues: Vec::new(),
             videe: false,
             epinglees: Vec::new(),
+            fixees: BTreeSet::new(),
             muettes: BTreeSet::new(),
             epinglee_active: None,
         };
@@ -427,9 +441,11 @@ impl Monde {
         if self.active().is_none() {
             // In an empty screen only they remain: the one that had it keeps
             // the keyboard.
+            // Those of the plan are left behind.
+            let suit = |f: &Fenetre| !self.fixees.contains(f);
             let mut epinglees = self.epinglees.iter().rev().map(|(f, _)| *f);
-            let autre = || epinglees.find(|f| !self.muettes.contains(f));
-            self.epinglee_active = avant.or_else(autre);
+            let autre = || epinglees.find(|f| suit(f) && !self.muettes.contains(f));
+            self.epinglee_active = avant.filter(suit).or_else(autre);
         }
     }
 
@@ -747,6 +763,7 @@ impl Monde {
 
     pub fn close(&mut self, fenetre: Fenetre) {
         self.epinglees.retain(|(f, _)| *f != fenetre);
+        self.fixees.remove(&fenetre);
         self.epinglee_active.take_if(|f| *f == fenetre);
         self.muettes.remove(&fenetre);
         for lieu in self.lieux.values_mut() {
@@ -791,6 +808,7 @@ impl Monde {
     pub fn focus(&mut self, fenetre: Fenetre) {
         let parle = self.is_pinned(fenetre) && !self.muettes.contains(&fenetre);
         self.epinglee_active = parle.then_some(fenetre);
+        self.go_near(fenetre);
         if let Some(nom) = self.special_of(fenetre).map(str::to_owned) {
             let numero = self.speciaux[&nom].moniteur;
             if self.montrees.get(&numero).map(String::as_str) != Some(nom.as_str()) {
@@ -813,6 +831,32 @@ impl Monde {
             ecran.focus_dispatch(fenetre);
             ecran.reveal(fenetre);
             ecran.raise(fenetre);
+        }
+    }
+
+    /// Goes to the screen a window of the plan stands on, unless it is seen
+    /// from here.
+    fn go_near(&mut self, fenetre: Fenetre) {
+        let mut epinglees = self.epinglees.iter();
+        let Some((_, boite)) = epinglees.find(|(f, _)| *f == fenetre && self.fixees.contains(f))
+        else {
+            return;
+        };
+        let touche = |case: Case| {
+            let coin = self.plan.origin(case);
+            let cadre = self.screen_rect().translate(coin.x, coin.y);
+            boite.x < cadre.right()
+                && cadre.x < boite.right()
+                && boite.y < cadre.bottom()
+                && cadre.y < boite.bottom()
+        };
+        let ici = self.cell_of(self.actif);
+        if ici.is_some_and(touche) {
+            return;
+        }
+        let la = self.screens().find(|(_, case, _)| touche(*case));
+        if let Some(numero) = la.map(|(numero, ..)| numero) {
+            self.actif = numero;
         }
     }
 
@@ -1048,7 +1092,12 @@ impl Monde {
     pub fn toggle_pin(&mut self) {
         if let Some(epinglee) = self.epinglee_active.take() {
             if let Some(rang) = self.epinglees.iter().position(|(f, _)| *f == epinglee) {
-                let (_, boite) = self.epinglees.remove(rang);
+                let (_, mut boite) = self.epinglees.remove(rang);
+                if self.fixees.remove(&epinglee) {
+                    let case = self.cell_of(self.actif).unwrap_or_default();
+                    let coin = self.plan.origin(case);
+                    boite = boite.translate(-coin.x, -coin.y);
+                }
                 let (ecran, regles) = self.visible();
                 ecran.receive(epinglee, Some(boite), boite.center(), &regles);
             }
@@ -1064,10 +1113,57 @@ impl Monde {
         }
     }
 
+    /// Pins the active one to this, where one sees it, if it floats; `vue` is
+    /// the top-left corner of what one looks at. Nothing, it goes back to the
+    /// active screen.
+    pub fn anchor(&mut self, ancre: Option<Ancre>, vue: Point) {
+        let avant = self.epinglee_active.and_then(|f| self.anchor_of(f));
+        if avant == ancre {
+            return;
+        }
+        if avant.is_none() || ancre.is_none() {
+            self.toggle_pin();
+        }
+        let Some(fenetre) = self.epinglee_active else {
+            return;
+        };
+        let voulue = ancre == Some(Ancre::Plan);
+        if self.fixees.contains(&fenetre) == voulue {
+            return;
+        }
+        // On its screen, a window has no view: its cell tells where it is.
+        let coin = match avant {
+            None => self
+                .plan
+                .origin(self.cell_of(self.actif).unwrap_or_default()),
+            Some(_) => vue,
+        };
+        let sens = if voulue { 1.0 } else { -1.0 };
+        for (_, boite) in self.epinglees.iter_mut().filter(|(f, _)| *f == fenetre) {
+            *boite = boite.translate(sens * coin.x, sens * coin.y);
+        }
+        if voulue {
+            self.fixees.insert(fenetre);
+        } else {
+            self.fixees.remove(&fenetre);
+        }
+    }
+
+    /// What a pinned window holds on to.
+    #[must_use]
+    pub fn anchor_of(&self, fenetre: Fenetre) -> Option<Ancre> {
+        self.is_pinned(fenetre)
+            .then_some(if self.fixees.contains(&fenetre) {
+                Ancre::Plan
+            } else {
+                Ancre::Vue
+            })
+    }
+
     /// True if there are windows to carry along when the view moves.
     #[must_use]
     pub fn has_pinned(&self) -> bool {
-        !self.epinglees.is_empty()
+        self.epinglees.len() > self.fixees.len()
     }
 
     #[must_use]
@@ -1258,7 +1354,11 @@ impl Monde {
             ecran: None,
             pose: Pose {
                 fenetre: *fenetre,
-                boite: boite.translate(vue.x, vue.y).pixel_snapped(),
+                boite: if self.fixees.contains(fenetre) {
+                    boite.pixel_snapped()
+                } else {
+                    boite.translate(vue.x, vue.y).pixel_snapped()
+                },
                 etat: Etat::Flottante,
                 cachee: false,
                 masquee: false,
