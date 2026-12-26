@@ -37,3 +37,4 @@ mod synco;
 mod tearing;
 mod verification;
 mod x11;
+mod zoomnet;

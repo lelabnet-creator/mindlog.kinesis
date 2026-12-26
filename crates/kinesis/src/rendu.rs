@@ -229,8 +229,9 @@ impl Kinesis {
             let echelle = self.sorties[rang].echelle();
             let vue = self.camera_of(rang);
             // The lens of the accessibility stands (A11Y-1): the whole view
-            // is magnified about the pointer, and the screen may read
-            // nothing but that magnified image — no window goes as it is.
+            // is magnified about the pointer — or drawn again smaller, at
+            // the dezoom (DRI-2) — and the screen may read nothing but that
+            // image — no window goes as it is.
             let zoome = principale && self.zoom.actif();
             let taille_vue = self.sorties[rang].tampon();
             let recadrage = zoome.then(|| self.recadrage_zoom(taille_vue));
@@ -397,21 +398,26 @@ impl Kinesis {
                     }
                 };
                 // The lens shows the pixels of the view, not a blend of
-                // their neighbours: nearest sampling, for the stretch — the
+                // their neighbours: nearest sampling, on both senses — the
+                // stretch above one, and the shrinking of the dezoom, where
+                // a blend would smear two pixels of the view into one (the
                 // point of a magnifier for low vision, at 200 % one source
-                // pixel becomes exactly four (A11Y-1). Hyprland blends by
-                // default and says `zoom_disable_aa` for this; Kinesis takes
-                // the pixels as its default, and holds no setting for the
-                // blend yet (PAR-1 will keep the écart).
+                // pixel becomes exactly four; at 50 % two share one pixel
+                // of the screen and one is taken whole) (A11Y-1, DRI-2).
+                // Hyprland blends by default and says `zoom_disable_aa` for
+                // this; Kinesis takes the pixels as its default, and holds
+                // no setting for the blend yet (PAR-1 will keep the écart).
                 let loupe = recadrage.is_some();
                 if loupe {
                     moteur.upscale_filter(TextureFilter::Nearest)?;
+                    moteur.downscale_filter(TextureFilter::Nearest)?;
                 }
                 let rendu = suivi
                     .render_output(moteur, tampon, 0, &elements, VIDE)
                     .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
                 if loupe {
                     moteur.upscale_filter(TextureFilter::Linear)?;
+                    moteur.downscale_filter(TextureFilter::Linear)?;
                 }
                 dommages[rang] = rendu.damage.cloned();
                 Ok(rendu.damage.is_some().then_some(rendu.sync))
@@ -1197,7 +1203,7 @@ pub(crate) fn rendre_capture(
     transform: Transform,
     moteur: &mut GlesRenderer,
     tampon: &mut GlesTarget<'_>,
-    recadrage: Option<Rectangle<i32, Physical>>,
+    recadrage: Option<crate::zoom::Recadrage>,
 ) -> Result<()> {
     let elements = match recadrage {
         Some(recadrage) => {
@@ -1215,17 +1221,21 @@ pub(crate) fn rendre_capture(
         }
     };
     let mut suivi = OutputDamageTracker::new(taille, echelle, transform);
-    // The lens shows the pixels, not a blend: nearest for the stretch, as
-    // the composed frame does (A11Y-1).
+    // The lens shows the pixels, not a blend: nearest on both senses of the
+    // sampling — the stretch above one, and the shrinking of the dezoom,
+    // where a blend would smear two pixels of the view into one and read a
+    // checkerboard as a flat grey (A11Y-1, DRI-2).
     let loupe = recadrage.is_some();
     if loupe {
         moteur.upscale_filter(TextureFilter::Nearest)?;
+        moteur.downscale_filter(TextureFilter::Nearest)?;
     }
     suivi
         .render_output(moteur, tampon, 0, &elements, VIDE)
         .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
     if loupe {
         moteur.upscale_filter(TextureFilter::Linear)?;
+        moteur.downscale_filter(TextureFilter::Linear)?;
     }
     Ok(())
 }

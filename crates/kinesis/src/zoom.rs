@@ -23,6 +23,16 @@
 //! lens, so what one sees under the pointer is what one clicks. At the
 //! edges of the frame the crop clamps — there the pointer leaves the
 //! center, since the view shows nothing beyond its edge.
+//!
+//! The steps may sit under one as well (DRI-2): the lens then shows the
+//! whole frame drawn again smaller, held about the pointer so the point it
+//! stands on stays under it — the crop is the frame itself, for the view
+//! holds nothing beyond. The sampling stays the nearest pixel on both
+//! senses: at 50 %, two pixels of the view share each pixel of the screen
+//! and one of them is taken whole, where a blend would smear the two into
+//! one — a checkerboard would read as a flat grey. Pixels whole, at any
+//! scale: what a capture taken at 50 % of a still window must be for its
+//! characters to stay characters.
 
 use anyhow::{Context, Result, anyhow};
 use smithay::backend::allocator::Fourcc;
@@ -46,7 +56,8 @@ const DUREE: std::time::Duration = std::time::Duration::from_secs(2);
 /// The lens of the view, held by the compositor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Zoom {
-    /// The magnification of the view: 1.0, closed.
+    /// The level of the lens: 1.0, closed; above one, the magnification;
+    /// under one, the frame drawn again smaller (DRI-2).
     pub facteur: f64,
 }
 
@@ -57,25 +68,70 @@ impl Default for Zoom {
 }
 
 impl Zoom {
-    /// True while the lens is closed over the view.
+    /// True while the lens stands over the view — magnifying it or drawing
+    /// it again smaller (DRI-2). One is the closed lens: the frame as it is.
     pub fn actif(&self) -> bool {
-        self.facteur > 1.0
+        (self.facteur - 1.0).abs() > 1e-9
     }
 }
 
-/// The steps of the settings, as factors: ascending, all above one, without
-/// a double. A percent at or under 100 is no magnification at all: dropped.
+/// The steps of the settings, as factors: ascending, without a double, and
+/// without the one hundred itself — the closed lens, no step at all. The
+/// percents under it are steps of the dezoom (DRI-2), kept like the others.
 #[must_use]
 pub fn etapes(zoom: &crate::reglages::Zoom) -> Vec<f64> {
     let mut pas: Vec<f64> = zoom
         .etapes
         .iter()
-        .filter(|etape| **etape > 100)
+        .filter(|etape| **etape > 0 && **etape != 100)
         .map(|etape| f64::from(*etape) / 100.0)
         .collect();
     pas.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     pas.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
     pas
+}
+
+/// Where the reduced frame sits on the screen, at this factor under one:
+/// the frame of this size drawn again this much smaller, at the offset that
+/// keeps the point the anchor stands on under it — so no level of the lens
+/// moves what is under the pointer. Held this way, the reduced frame stays
+/// inside the screen of itself: the anchor lives in it. The anchor comes in
+/// pixels of the frame.
+#[must_use]
+fn place_reduit(
+    facteur: f64,
+    taille: Size<i32, Physical>,
+    echelle: f64,
+    ancre: Point<i32, Physical>,
+) -> (Point<i32, Physical>, Size<i32, Logical>) {
+    let place = Point::from((
+        (f64::from(ancre.x) * (1.0 - facteur)).round() as i32,
+        (f64::from(ancre.y) * (1.0 - facteur)).round() as i32,
+    ));
+    let taille_placee = Size::<i32, Logical>::from((
+        (f64::from(taille.w) / echelle * facteur).round() as i32,
+        (f64::from(taille.h) / echelle * facteur).round() as i32,
+    ));
+    (place, taille_placee)
+}
+
+/// The geometry of the lens over the screen: which square of the rendered
+/// frame it reads, and where that square is drawn. Above one, the square is
+/// stretched over the whole screen; under one (DRI-2), the whole frame is
+/// drawn again smaller, held about the pointer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Recadrage {
+    /// The level the lens stands at, the factor of the drawing.
+    pub facteur: f64,
+    /// The square of the rendered frame the lens reads, in pixels of the
+    /// frame.
+    pub source: Rectangle<i32, Physical>,
+    /// Where the drawn frame sits on the screen, in pixels: the origin
+    /// above one — the square covers the screen whole — and the corner of
+    /// the reduced frame of the dezoom.
+    pub place: Point<i32, Physical>,
+    /// The size the drawn frame takes on the screen, in logical pixels.
+    pub taille_placee: Size<i32, Logical>,
 }
 
 impl crate::etat::Kinesis {
@@ -113,7 +169,7 @@ impl crate::etat::Kinesis {
 
     /// Says the level of the lens: the percent, or that it is closed.
     fn dire_zoom(&mut self, facteur: f64) {
-        let texte = if facteur > 1.0 {
+        let texte = if facteur != 1.0 {
             format!("Zoom : {} % de l'écran", (facteur * 100.0).round() as u32)
         } else {
             "Zoom coupé".to_owned()
@@ -121,15 +177,30 @@ impl crate::etat::Kinesis {
         self.show_notice(texte, TEINTE, Some(DUREE));
     }
 
-    /// The square of the rendered frame the lens shows, in pixels of the
-    /// frame: held about the pointer, of the size the magnification leaves,
-    /// clamped to stay inside the frame. The main view alone is magnified —
-    /// the one the camera follows, where the pointer lives.
+    /// The geometry of the lens over the frame (see [`Recadrage`]). The main
+    /// view alone is magnified — or drawn again smaller, at the dezoom — the
+    /// one the camera follows, where the pointer lives.
     #[must_use]
-    pub fn recadrage_zoom(&self, taille: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+    pub fn recadrage_zoom(&self, taille: Size<i32, Physical>) -> Recadrage {
         let echelle = self.scale();
         let ancre: Point<i32, Physical> = self.mouse_or_center().to_physical_precise_round(echelle);
         let facteur = self.zoom.facteur;
+        let ecran = Size::<i32, Logical>::from((
+            (f64::from(taille.w) / echelle).round() as i32,
+            (f64::from(taille.h) / echelle).round() as i32,
+        ));
+        if facteur < 1.0 {
+            // The dezoom (DRI-2): the crop is the frame itself — the view
+            // shows nothing beyond — drawn again smaller, held about the
+            // anchor.
+            let (place, taille_placee) = place_reduit(facteur, taille, echelle, ancre);
+            return Recadrage {
+                facteur,
+                source: Rectangle::from_size(taille),
+                place,
+                taille_placee,
+            };
+        }
         let taille_source = Size::from((
             ((f64::from(taille.w) / facteur).round() as i32).clamp(1, taille.w),
             ((f64::from(taille.h) / facteur).round() as i32).clamp(1, taille.h),
@@ -142,42 +213,60 @@ impl crate::etat::Kinesis {
             loc.x.clamp(0, taille.w - taille_source.w),
             loc.y.clamp(0, taille.h - taille_source.h),
         ));
-        Rectangle::new(loc, taille_source)
+        Recadrage {
+            facteur,
+            source: Rectangle::new(loc, taille_source),
+            place: Point::from((0, 0)),
+            taille_placee: ecran,
+        }
     }
 
     /// The point of the view seen at this place of the screen: through the
     /// lens, the screen shows the view from the square the pointer stands
-    /// in, stretched. The moves of the mouse and the clicks of the pointer
-    /// go through it, so what one sees under the pointer is what one
+    /// in, stretched — or the whole frame drawn again smaller, at the
+    /// dezoom. The moves of the mouse and the clicks of the pointer go
+    /// through it, so what one sees under the pointer is what one
     /// addresses. Closed, nothing changes.
     #[must_use]
     pub fn vue_sous(&self, ecran: Point<f64, Logical>) -> Point<f64, Logical> {
         if !self.zoom.actif() {
             return ecran;
         }
-        let facteur = self.zoom.facteur;
         let recadrage = self.recadrage_zoom(self.sorties[0].tampon());
         let echelle = self.scale();
+        if recadrage.facteur < 1.0 {
+            // The reduced frame: what the screen shows at this place is the
+            // view at the same share of the drawn frame (DRI-2).
+            let offset = Point::<f64, Logical>::from((
+                f64::from(recadrage.place.x) / echelle,
+                f64::from(recadrage.place.y) / echelle,
+            ));
+            return Point::from((
+                (ecran.x - offset.x) / recadrage.facteur,
+                (ecran.y - offset.y) / recadrage.facteur,
+            ));
+        }
         let loc = Point::from((
-            f64::from(recadrage.loc.x) / echelle,
-            f64::from(recadrage.loc.y) / echelle,
+            f64::from(recadrage.source.loc.x) / echelle,
+            f64::from(recadrage.source.loc.y) / echelle,
         ));
-        loc + Point::from((ecran.x / facteur, ecran.y / facteur))
+        loc + Point::from((ecran.x / recadrage.facteur, ecran.y / recadrage.facteur))
     }
 }
 
-/// The elements of the magnified frame: the whole scene of the view, the
-/// cursor on top of it, rendered apart into a texture, and the square the
-/// lens shows, stretched back over the whole screen. One element only: the
-/// damage of a magnified frame is the whole image anyway, the way Hyprland
-/// damages it whole while its zoom stands.
+/// The elements of the lens: the whole scene of the view, the cursor on top
+/// of it, rendered apart into a texture, and the square the lens shows,
+/// stretched back over the whole screen — or the whole frame drawn again
+/// smaller, at the dezoom (DRI-2). One element only: the damage of a lens
+/// frame is the whole image anyway, the way Hyprland damages it whole while
+/// its zoom stands.
 pub(crate) fn elements_grossis(
     moteur: &mut GlesRenderer,
     scene: &Scene<'_>,
     curseur: Option<&mut curseur::Curseur>,
     taille: Size<i32, Physical>,
     echelle: f64,
-    recadrage: Rectangle<i32, Physical>,
+    recadrage: Recadrage,
 ) -> Result<Vec<Element>> {
     // The frame at one, into a texture: the scene, and the cursor within —
     // magnified with the rest, the way Hyprland locks its software cursors
@@ -197,29 +286,61 @@ pub(crate) fn elements_grossis(
             .render_output(moteur, &mut cible, 0, &elements, VIDE)
             .map_err(|erreur| anyhow!("rendu de la loupe : {erreur}"))?;
     }
-    // The square, stretched over the screen. `src` carries pixels of the
-    // texture, `size` the logical size of the whole screen: what the draws
-    // of the opening do already, the scale falls out of the two.
-    let rendu = TextureRenderElement::from_texture_with_damage(
-        Id::new(),
-        moteur.context_id(),
-        Point::<f64, Physical>::from((0.0, 0.0)),
-        texture,
-        1,
-        Transform::Normal,
-        None,
-        Some(Rectangle::<f64, Logical>::new(
-            Point::from((f64::from(recadrage.loc.x), f64::from(recadrage.loc.y))),
-            Size::from((f64::from(recadrage.size.w), f64::from(recadrage.size.h))),
-        )),
-        Some(Size::<i32, Logical>::from((
-            (f64::from(taille.w) / echelle).round() as i32,
-            (f64::from(taille.h) / echelle).round() as i32,
-        ))),
-        None,
-        DamageSnapshot::empty(),
-        Kind::Unspecified,
-    );
+    // The square over the screen. `src` carries pixels of the texture,
+    // `size` the logical size the drawn frame takes, `location` its corner:
+    // the scale falls out of the two. Above one, the square is stretched
+    // over the whole screen; under one, the whole frame is drawn again
+    // smaller at the corner the lens held it about (DRI-2).
+    let ecran = Size::<i32, Logical>::from((
+        (f64::from(taille.w) / echelle).round() as i32,
+        (f64::from(taille.h) / echelle).round() as i32,
+    ));
+    let rendu = if recadrage.facteur < 1.0 {
+        TextureRenderElement::from_texture_with_damage(
+            Id::new(),
+            moteur.context_id(),
+            Point::<f64, Physical>::from((
+                f64::from(recadrage.place.x),
+                f64::from(recadrage.place.y),
+            )),
+            texture,
+            1,
+            Transform::Normal,
+            None,
+            Some(Rectangle::<f64, Logical>::new(
+                Point::from((0.0, 0.0)),
+                Size::from((f64::from(taille.w), f64::from(taille.h))),
+            )),
+            Some(recadrage.taille_placee),
+            None,
+            DamageSnapshot::empty(),
+            Kind::Unspecified,
+        )
+    } else {
+        TextureRenderElement::from_texture_with_damage(
+            Id::new(),
+            moteur.context_id(),
+            Point::<f64, Physical>::from((0.0, 0.0)),
+            texture,
+            1,
+            Transform::Normal,
+            None,
+            Some(Rectangle::<f64, Logical>::new(
+                Point::from((
+                    f64::from(recadrage.source.loc.x),
+                    f64::from(recadrage.source.loc.y),
+                )),
+                Size::from((
+                    f64::from(recadrage.source.size.w),
+                    f64::from(recadrage.source.size.h),
+                )),
+            )),
+            Some(ecran),
+            None,
+            DamageSnapshot::empty(),
+            Kind::Unspecified,
+        )
+    };
     Ok(vec![Element::Flou(rendu)])
 }
 
@@ -227,7 +348,9 @@ pub(crate) fn elements_grossis(
 mod tests {
     use super::*;
 
-    /// The steps: percents over one hundred, sorted, without a double.
+    /// The steps: the percents sorted, without a double, without the one
+    /// hundred itself — the closed lens. The ones under it are steps of the
+    /// dezoom, kept.
     #[test]
     fn les_etapes_montent_et_excluent_le_cent() {
         let zoom = |etapes: Vec<u32>| crate::reglages::Zoom {
@@ -235,8 +358,27 @@ mod tests {
             etapes,
         };
         assert_eq!(etapes(&zoom(vec![300, 150, 200])), [1.5, 2.0, 3.0]);
-        // Under one hundred and one, nothing: no magnification at all.
-        assert_eq!(etapes(&zoom(vec![100, 50, 200])), [2.0]);
+        // The dezoom walks with the rest (DRI-2); the one hundred is no
+        // step at all, and a zero percent would divide the mapping by it.
+        assert_eq!(
+            etapes(&zoom(vec![100, 50, 75, 300, 150, 200, 0])),
+            [0.5, 0.75, 1.5, 2.0, 3.0]
+        );
         assert_eq!(etapes(&zoom(vec![200, 200, 150])), [1.5, 2.0]);
+    }
+
+    /// The reduced frame of the dezoom: at 50 % of a 1280×800 frame at
+    /// scale one, 640×400, held so the anchor at the center keeps its point
+    /// — the corner at (320, 200). At a corner, the reduced frame hugs the
+    /// same corner: it never leaves the screen of itself.
+    #[test]
+    fn la_vue_reduite_se_tient_sur_son_ancre() {
+        let taille = Size::<i32, Physical>::from((1280, 800));
+        let (place, taille_placee) = place_reduit(0.5, taille, 1.0, Point::from((640, 400)));
+        assert_eq!(taille_placee, Size::<i32, Logical>::from((640, 400)));
+        assert_eq!(place, Point::<i32, Physical>::from((320, 200)));
+        let (place, taille_placee) = place_reduit(0.75, taille, 1.0, Point::from((0, 0)));
+        assert_eq!(taille_placee, Size::<i32, Logical>::from((960, 600)));
+        assert_eq!(place, Point::<i32, Physical>::from((0, 0)));
     }
 }

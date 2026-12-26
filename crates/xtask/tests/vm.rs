@@ -1050,3 +1050,34 @@ fn xwayland_serves_x11_in_a_session() {
     // The session stays whole: the image of Kinesis, undisturbed.
     assert_eq!(mismatches(&machine), 0);
 }
+
+/// P5: the reference measures, played whole by `cargo xtask mesures` —
+/// Hyprland's session then Kinesis's, in the same machine, under the same
+/// charge — and the report they write, method and six figures together.
+/// The heaviest guest of the batch: it runs alone, like the crash tests.
+#[test]
+fn the_measures_of_the_six_figures_come_out_of_the_machine() {
+    let _tour = le_tour_des_plantages();
+    if !Machine::available() {
+        eprintln!("QEMU ou KVM absent : mesures non prises");
+        return;
+    }
+    xtask::mesures::run(&workspace_root()).expect("les mesures ont échoué");
+    // The report is whole: the six lines, each with its two columns.
+    let rapport =
+        fs::read_to_string(workspace_root().join("docs/mesures.md")).expect("rapport écrit");
+    for chiffre in [
+        "temps d'image",
+        "images perdues",
+        "latence frappe→écran",
+        "CPU au repos",
+        "mémoire au repos",
+        "démarrage, première image",
+    ] {
+        assert!(
+            rapport.contains(chiffre),
+            "{chiffre} absent du rapport :\n{rapport}"
+        );
+    }
+    assert!(rapport.contains("L'écart de la machine"), "{rapport}");
+}

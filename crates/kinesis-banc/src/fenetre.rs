@@ -180,6 +180,22 @@ pub enum Format {
     Argb2101010,
 }
 
+/// The drawing a window of the bench fills itself with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motif {
+    /// The plain field and its rim, four pixels thick.
+    #[default]
+    Plein,
+    /// A checkerboard in squares of 32 pixels: enough structure for a blur
+    /// to be seen moving it (REN-1).
+    Damier,
+    /// A checkerboard in squares of two pixels: the finest the criterion of
+    /// the sharp zoom asks for (DRI-2). At half the scale, a blend would
+    /// flatten every two-by-two of it into one grey — the nearest pixel
+    /// keeps a checkerboard, of one pixel.
+    Fin,
+}
+
 /// An open window, which closes when dropped.
 pub struct Fenetre {
     flux: UnixStream,
@@ -207,13 +223,20 @@ impl Fenetre {
     /// Opens a window that draws a checkerboard instead of the plain field:
     /// a backdrop with structure, for the blur to be judged on (REN-1).
     pub fn open_patterned(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
-        Self::drawn_with(socket, nom, taille, Format::Normal, true)
+        Self::drawn_with(socket, nom, taille, Format::Normal, Motif::Damier)
+    }
+
+    /// Opens a window that draws a checkerboard in squares of two pixels:
+    /// at half the scale a blend flattens every two-by-two of it into one
+    /// grey, where the nearest pixel keeps a checkerboard readable (DRI-2).
+    pub fn open_checkered(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
+        Self::drawn_with(socket, nom, taille, Format::Normal, Motif::Fin)
     }
 
     /// Opens a window whose pixels are written in this format (AFF-6): ten
     /// bits or half-float, the shm formats of the wide clients.
     pub fn open_with(socket: &Path, nom: &str, taille: Taille, format: Format) -> Result<Self> {
-        Self::drawn_with(socket, nom, taille, format, false)
+        Self::drawn_with(socket, nom, taille, format, Motif::Plein)
     }
 
     fn drawn_with(
@@ -221,7 +244,7 @@ impl Fenetre {
         nom: &str,
         taille: Taille,
         format: Format,
-        motif: bool,
+        motif: Motif,
     ) -> Result<Self> {
         let flux = UnixStream::connect(socket)
             .with_context(|| format!("connexion à {}", socket.display()))?;
@@ -405,8 +428,8 @@ struct Client {
     taille: Taille,
     /// The order and depth of the pixels (AFF-6).
     format: Format,
-    /// True: the checkerboard instead of the plain field and its rim.
-    motif: bool,
+    /// The drawing the window fills itself with.
+    motif: Motif,
     /// The last proposed size; zero means “up to you”.
     proposee: (i32, i32),
     dessinee: Option<(i32, i32)>,
@@ -448,15 +471,22 @@ impl Client {
         let mut pixels = Vec::new();
         for y in 0..hauteur {
             for x in 0..largeur {
-                let couleur = if self.motif {
-                    let case = (x / CASE_MOTIF + y / CASE_MOTIF) % 2 == 0;
-                    if case { MOTIF } else { MOTIF_AUTRE }
-                } else {
-                    let bord = x < EPAISSEUR
-                        || y < EPAISSEUR
-                        || x >= largeur - EPAISSEUR
-                        || y >= hauteur - EPAISSEUR;
-                    if bord { BORD } else { FOND }
+                let couleur = match self.motif {
+                    Motif::Damier => {
+                        let case = (x / CASE_MOTIF + y / CASE_MOTIF) % 2 == 0;
+                        if case { MOTIF } else { MOTIF_AUTRE }
+                    }
+                    Motif::Fin => {
+                        let case = (x / 2 + y / 2) % 2 == 0;
+                        if case { MOTIF } else { MOTIF_AUTRE }
+                    }
+                    Motif::Plein => {
+                        let bord = x < EPAISSEUR
+                            || y < EPAISSEUR
+                            || x >= largeur - EPAISSEUR
+                            || y >= hauteur - EPAISSEUR;
+                        if bord { BORD } else { FOND }
+                    }
                 };
                 let pixel = format.pixel(couleur);
                 pixels.extend_from_slice(&pixel[..format.octets()]);

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use xtask::{bac, comparaison, vm};
+use xtask::{bac, comparaison, mesures, vm};
 
 const USAGE: &str = "\
 usage : cargo xtask <commande>
@@ -16,6 +16,9 @@ usage : cargo xtask <commande>
                                       dans Hyprland, côte à côte ; MS : pause entre actions
   vm [PROGRAMME]...                   démarre Kinesis comme session complète dans une machine
                                       virtuelle : seul maître de l'écran et du clavier
+  mesures                             les six chiffres de P5, dans la machine virtuelle :
+                                      Hyprland puis Kinesis, même charge, même ordre ;
+                                      écrit docs/mesures.md
   session [SECONDES]                  essaie Kinesis sur l'écran réel, depuis une console ;
                                       s'arrête seul, après 30 secondes par défaut
   purity [--rapport]                  vérifie qu'aucune dépendance ne lie de C
@@ -66,6 +69,10 @@ fn run_command() -> Result<ExitCode> {
         }
         "vm" => {
             vm::open(&bac::workspace_root(), &reste)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "mesures" => {
+            mesures::run(&bac::workspace_root())?;
             Ok(ExitCode::SUCCESS)
         }
         "session" => {
