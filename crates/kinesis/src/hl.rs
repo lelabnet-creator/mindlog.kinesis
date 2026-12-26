@@ -83,6 +83,8 @@ pub enum Action {
     Centrer,
     /// A message to the tiling.
     Ranger(String),
+    /// Changes the layout of the screens, like `general.layout` does.
+    RangerEcran(crate::reglages::Rangement),
     /// Opens a group around the designated one, or closes its own.
     Grouper,
     /// Shows the next or the previous tab of its group.
@@ -386,7 +388,25 @@ impl Action {
                     _ => Vec::new(),
                 },
             ),
-            "layout" => Self::Ranger(texte()?),
+            "layout" => {
+                // `hl.dsp.layout { name = "scrolling" }`: the layout of the
+                // screen changes, keeping its windows, the way
+                // `hl.config({ general = { layout = nom } })` does.
+                if let Some(nom) = premier.field("name").and_then(|nom| nom.as_text()) {
+                    match nom {
+                        "dwindle" => Self::RangerEcran(crate::reglages::Rangement::Dwindle),
+                        "master" => Self::RangerEcran(crate::reglages::Rangement::Master),
+                        "scrolling" => Self::RangerEcran(crate::reglages::Rangement::Scrolling),
+                        autre => {
+                            return fault(format!(
+                                "layout : dwindle, master ou scrolling est attendu ({autre})"
+                            ));
+                        }
+                    }
+                } else {
+                    Self::Ranger(texte()?)
+                }
+            }
             "submap" => Self::SousMode(match texte()?.as_str() {
                 "reset" => String::new(),
                 nom => nom.to_owned(),
@@ -714,6 +734,44 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         "maitre.activer_maitre",
         Passage::Logique,
     ),
+    // The `scrolling` layout (RAN-2): the tape.
+    ("scrolling.direction", "defilant.sens", Passage::Tel),
+    ("scrolling.column_width", "defilant.largeur", Passage::Tel),
+    (
+        "scrolling.explicit_column_widths",
+        "defilant.largeurs",
+        Passage::Tel,
+    ),
+    (
+        "scrolling.focus_fit_method",
+        "defilant.ajustement",
+        Passage::Tel,
+    ),
+    (
+        "scrolling.follow_focus",
+        "defilant.suivre_focus",
+        Passage::Tel,
+    ),
+    (
+        "scrolling.follow_min_visible",
+        "defilant.visible_min",
+        Passage::Tel,
+    ),
+    (
+        "scrolling.fullscreen_on_one_column",
+        "defilant.plein_sur_une_colonne",
+        Passage::Logique,
+    ),
+    (
+        "scrolling.wrap_focus",
+        "defilant.boucle_focus",
+        Passage::Logique,
+    ),
+    (
+        "scrolling.wrap_swapcol",
+        "defilant.boucle_echange",
+        Passage::Logique,
+    ),
     // The decor (REN-1): the windows render like Hyprland's.
     ("decoration.rounding", "decor.arrondis", Passage::Tel),
     (
@@ -960,8 +1018,8 @@ pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)
     let tel = || Json::try_from(valeur).map_err(|erreur| Refus::Faute(format!("{cle} : {erreur}")));
     let json = match (passage, valeur) {
         (Passage::Tel, _) if *reglage == "fenetres.rangement" => match valeur.as_text() {
-            Some("dwindle" | "master") => tel()?,
-            _ => return Err(Refus::PlusTard("RAN-2")),
+            Some("dwindle" | "master" | "scrolling") => tel()?,
+            _ => return Err(Refus::PlusTard("PAR-1")),
         },
         (Passage::Tel, _) => tel()?,
         (Passage::Logique, Valeur::Entier(entier)) => json!(*entier != 0),

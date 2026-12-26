@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::tuiles::{Coin, Refus, Regles, Tuiles, Zone};
+use crate::tuiles::{Coin, RaisonFocus, Refus, Regles, Tuiles, Zone};
 use crate::voisinage::{Candidate, neighbor};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
@@ -236,9 +236,29 @@ impl Ecran {
     }
 
     pub fn focus(&mut self, fenetre: Fenetre) {
+        self.take_focus(fenetre, RaisonFocus::Douce);
+    }
+
+    /// Focuses a window for what Hyprland calls a dispatch or a keybind:
+    /// the scrolling tape follows it if `follow_focus` lets it.
+    pub fn focus_dispatch(&mut self, fenetre: Fenetre) {
+        self.take_focus(fenetre, RaisonFocus::Dispatch);
+    }
+
+    /// Focuses a window for a hard reason: a new window, one that replaced
+    /// a closed one, a choice of the tiling. The scrolling tape follows it,
+    /// whatever `follow_focus` says.
+    pub(crate) fn focus_fort(&mut self, fenetre: Fenetre) {
+        self.take_focus(fenetre, RaisonFocus::Forte);
+    }
+
+    fn take_focus(&mut self, fenetre: Fenetre, raison: RaisonFocus) {
         if !self.contains(fenetre) || self.muettes.get(&fenetre) == Some(&true) {
             return;
         }
+        // Hyprland tells a focus event only when the keyboard changes hands:
+        // the scrolling tape does not move for the window that had it.
+        let deja_la = self.active() == Some(fenetre);
         self.muettes.remove(&fenetre);
         // The focused one becomes the visible one of its group.
         let tete = self.group_of(fenetre).map(|(tete, _)| tete);
@@ -250,6 +270,11 @@ impl Ecran {
         }
         self.recentes.retain(|f| *f != fenetre);
         self.recentes.push(fenetre);
+        // The layout may want to bring the window into view.
+        if !deja_la {
+            self.tuiles
+                .focus(Some(self.occupant(fenetre)), raison, &self.zone);
+        }
     }
 
     #[must_use]
@@ -308,12 +333,19 @@ impl Ecran {
             groupe.membres.insert(rang, fenetre);
             groupe.actif = rang;
             self.recentes.push(fenetre);
+            // Hyprland gives the keyboard to the new window for a hard
+            // reason: the scrolling tape welcomes its column.
+            self.tuiles
+                .focus(Some(self.occupant(fenetre)), RaisonFocus::Forte, &self.zone);
             return;
         }
         let sur = self.active().filter(|active| !self.is_floating(*active));
         self.pleine = None;
         self.tuiles.open(fenetre, sur, souris, &self.zone, regles);
         self.recentes.push(fenetre);
+        // As above: the focus of a new window is a hard reason.
+        self.tuiles
+            .focus(Some(self.occupant(fenetre)), RaisonFocus::Forte, &self.zone);
     }
 
     /// What a new window would share, then the share it would get, gaps and
@@ -407,7 +439,7 @@ impl Ecran {
                 let tuile = self.tuiles.tile_of(tete).unwrap_or_default();
                 self.tuiles.close(tete, &self.zone, regles);
                 if etait_active && let Some(suivante) = self.tuiles.next_focus(&tuile, regles) {
-                    self.focus(suivante);
+                    self.focus_fort(suivante);
                 }
             } else {
                 // The first one left standing carries the tile from now on.
@@ -419,7 +451,7 @@ impl Ecran {
                 }
                 if etait_active {
                     let courant = self.groupes[&nouveau].courant();
-                    self.focus(courant);
+                    self.focus_fort(courant);
                 }
             }
             return;
@@ -431,7 +463,7 @@ impl Ecran {
         let tuile = self.tuiles.tile_of(fenetre).unwrap_or_default();
         self.tuiles.close(fenetre, &self.zone, regles);
         if etait_active && let Some(suivante) = self.tuiles.next_focus(&tuile, regles) {
-            self.focus(suivante);
+            self.focus_fort(suivante);
         }
     }
 
@@ -527,7 +559,7 @@ impl Ecran {
         let groupe = self.groupes.get_mut(&tete)?;
         groupe.actif = actif;
         let suivante = groupe.courant();
-        self.focus(suivante);
+        self.focus_dispatch(suivante);
         Some(suivante)
     }
 
@@ -548,7 +580,7 @@ impl Ecran {
             .unwrap_or_else(|| unreachable!());
         groupe.actif = rang;
         let suivante = groupe.courant();
-        self.focus(suivante);
+        self.focus_dispatch(suivante);
         Some(suivante)
     }
 
@@ -710,7 +742,7 @@ impl Ecran {
         let rang = groupe.actif + 1;
         groupe.membres.insert(rang, fenetre);
         groupe.actif = rang;
-        self.focus(fenetre);
+        self.focus_dispatch(fenetre);
         true
     }
 
@@ -930,12 +962,13 @@ impl Ecran {
             self.flottantes[ici].1 = self.flottantes[la].1;
             self.flottantes[la].1 = boite;
         } else {
-            self.tuiles.swap(
-                self.occupant(active),
-                self.occupant(autre),
-                &self.zone,
-                regles,
-            );
+            let porte = self.occupant(active);
+            self.tuiles
+                .swap(porte, self.occupant(autre), &self.zone, regles);
+            // Hyprland recalculates the space after a swap: the view comes
+            // back to the column of the window that keeps the keyboard.
+            self.tuiles
+                .focus(Some(porte), RaisonFocus::Forte, &self.zone);
         }
         true
     }
@@ -1062,9 +1095,17 @@ impl Ecran {
             .tuiles
             .handle_message(active, message, &self.zone, regles)?;
         if let Some(fenetre) = a_activer {
-            self.focus(fenetre);
+            // Hyprland focuses it for a hard reason: the scrolling tape
+            // welcomes the column again.
+            self.focus_fort(fenetre);
         }
         Ok(())
+    }
+
+    /// The raw tiles of the layout, without gaps nor border: for the tests.
+    #[must_use]
+    pub fn brut_tuiles(&self) -> Vec<(Fenetre, Rect)> {
+        self.tuiles.tiles()
     }
 
     /// The windows and their place, from the lowest to the highest.
@@ -1072,7 +1113,7 @@ impl Ecran {
     pub fn placements(&self, regles: &Regles) -> Vec<Pose> {
         let mut poses: Vec<Pose> = Vec::new();
         for (fenetre, tuile) in self.tuiles.tiles() {
-            let boite = regles.content(&tuile, &self.zone);
+            let boite = self.tuiles.content(regles, fenetre, &tuile, &self.zone);
             let membres = self.group_of_members(fenetre);
             if membres.is_empty() {
                 poses.push(Pose {

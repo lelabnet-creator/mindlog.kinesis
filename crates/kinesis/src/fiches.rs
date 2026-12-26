@@ -201,6 +201,7 @@ impl Kinesis {
             rangement: match self.monde.rules_for(numero).rangement {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
+                Rangement::Defilant => "scrolling",
             },
         }
     }
@@ -227,6 +228,7 @@ impl Kinesis {
             rangement: match self.monde.rules_for(numero).rangement {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
+                Rangement::Defilant => "scrolling",
             },
         })
     }

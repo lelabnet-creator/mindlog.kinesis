@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 
 use kinesis_config::Valeur;
-use kinesis_core::tuiles::{self, Regles, ReglesDwindle, ReglesMaitre};
+use kinesis_core::tuiles::{self, Regles, ReglesDefilant, ReglesDwindle, ReglesMaitre};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value as Json;
 
@@ -16,6 +16,7 @@ pub struct Reglages {
     pub fenetres: Fenetres,
     pub dwindle: ReglesDwindle,
     pub maitre: ReglesMaitre,
+    pub defilant: ReglesDefilant,
     pub fond: Fond,
     pub decor: Decor,
     pub animations: Animations,
@@ -117,6 +118,7 @@ pub struct Fenetres {
 pub enum Rangement {
     Dwindle,
     Master,
+    Scrolling,
 }
 
 impl Reglages {
@@ -126,12 +128,14 @@ impl Reglages {
             rangement: match fenetres.rangement {
                 Rangement::Dwindle => tuiles::Rangement::Dwindle,
                 Rangement::Master => tuiles::Rangement::Maitre,
+                Rangement::Scrolling => tuiles::Rangement::Defilant,
             },
             bordure: fenetres.bordure.into(),
             entre: f64::from(fenetres.entre).into(),
             autour: f64::from(fenetres.autour).into(),
             dwindle: self.dwindle.clone(),
             maitre: self.maitre.clone(),
+            defilant: self.defilant.clone(),
         }
     }
 }
@@ -319,6 +323,7 @@ impl Default for Reglages {
                 ..ReglesDwindle::default()
             },
             maitre: ReglesMaitre::default(),
+            defilant: ReglesDefilant::default(),
             fond: Fond::default(),
             decor: Decor::default(),
             animations: Animations::default(),
@@ -559,7 +564,10 @@ fn reword_error(erreur: &str, valeur: &Json) -> String {
         "a string" => "un texte".to_owned(),
         "a nonzero u16" => "un entier de 1 à 65535".to_owned(),
         "a tuple of size 2" => "deux entiers".to_owned(),
-        autre => autre.replace(" or ", " ou "),
+        autre => autre
+            .replace("one of ", "")
+            .replace(" or ", " ou ")
+            .replace(", ", " ou "),
     };
     format!("{valeur} ne convient pas, il faut {attendu}")
 }
@@ -652,7 +660,8 @@ mod tests {
             ),
             (
                 r#"{"fenetres": {"rangement": "grille"}}"#,
-                "fenetres.rangement : \"grille\" ne convient pas, il faut `dwindle` ou `master`",
+                "fenetres.rangement : \"grille\" ne convient pas, il faut `dwindle` ou `master` ou \
+                 `scrolling`",
             ),
             (
                 r#"{"espace": {"case": [0, 5]}}"#,

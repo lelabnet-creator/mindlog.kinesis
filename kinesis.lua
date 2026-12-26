@@ -13,7 +13,7 @@ kinesis.config({
     -- case = { 1920, 1080 }, -- taille d'un écran virtuel ; sans elle, celle de la vue
   },
   fenetres = {
-    rangement = "dwindle", -- ou "master"
+    rangement = "dwindle", -- ou "master", "scrolling"
     bordure = 2,
     entre = 5, -- vide autour de chaque tuile, là où elle a une voisine
     autour = 20, -- vide entre les tuiles et le bord de l'écran
@@ -43,6 +43,17 @@ kinesis.config({
     petites_parts = false,
     garder_place = false,
     activer_maitre = false,
+  },
+  defilant = {
+    sens = "right", -- où la bande court ; ou "left", "down", "up"
+    largeur = 0.5, -- largeur d'une nouvelle colonne, en part de l'écran
+    largeurs = "0.333, 0.5, 0.667, 1.0", -- celles que colresize +conf et -conf parcourent
+    ajustement = 1, -- 1 : la colonne active tient dans la vue ; 0 : elle se centre
+    suivre_focus = 1, -- 0 : la vue ne suit jamais le focus ; 2 : elle suit toujours
+    visible_min = 0.4, -- part d'une fenêtre qui doit être visible pour que le focus la suive
+    plein_sur_une_colonne = true, -- une colonne seule occupe tout l'écran
+    boucle_focus = true, -- le focus entre colonnes fait le tour de la bande
+    boucle_echange = true, -- swapcol fait le tour de la bande
   },
   fond = {
     haut = "#101214",

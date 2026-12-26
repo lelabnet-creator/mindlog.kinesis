@@ -16,7 +16,7 @@ hl.dsp.group.move_window 1 libre
 hl.dsp.group.next 1? window cible
 hl.dsp.group.prev 1? window cible
 hl.dsp.group.toggle 1? window cible
-hl.dsp.layout 1 texte
+hl.dsp.layout 1 texte; name! texte
 hl.dsp.no_op 0
 hl.dsp.pass 1 window! cible
 hl.dsp.release_input_capture 0

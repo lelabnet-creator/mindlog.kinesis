@@ -16,6 +16,7 @@ use tracing::warn;
 
 use crate::hl::{self, Lieu, Lu, Refus, fault};
 use crate::reglages::Couleur;
+use kinesis_core::tuiles::SensBande;
 
 /// Two numbers to compute, like `monitor_w*0.5 200`.
 pub type Paire = [String; 2];
@@ -478,7 +479,12 @@ enum EffetEcran {
     Bordure(f64),
     Decorer(bool),
     Ranger(Rangement),
-    Orienter(Orientation),
+    /// The options of the layout: the orientation of `master`, the direction
+    /// of the scrolling tape.
+    Orienter {
+        orientation: Option<Orientation>,
+        direction: Option<SensBande>,
+    },
     Garder(bool),
     /// When it is created and empty.
     Lancer(String),
@@ -719,7 +725,17 @@ impl Regles {
                 EffetEcran::Bordure(epaisseur) => reglage.bordure = *epaisseur,
                 EffetEcran::Decorer(oui) => nu = !oui,
                 EffetEcran::Ranger(rangement) => reglage.rangement = *rangement,
-                EffetEcran::Orienter(sens) => reglage.maitre.orientation = *sens,
+                EffetEcran::Orienter {
+                    orientation,
+                    direction,
+                } => {
+                    if let Some(orientation) = orientation {
+                        reglage.maitre.orientation = *orientation;
+                    }
+                    if let Some(direction) = direction {
+                        reglage.defilant.sens = *direction;
+                    }
+                }
                 EffetEcran::Garder(_) | EffetEcran::Lancer(_) | EffetEcran::Nommer(_) => {}
             }
         }
@@ -1037,21 +1053,37 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
         "layout" => EffetEcran::Ranger(match valeur.as_text() {
             Some("dwindle") => Rangement::Dwindle,
             Some("master") => Rangement::Maitre,
-            Some(_) => return Err(Refus::PlusTard("RAN-2")),
+            Some("scrolling") => Rangement::Defilant,
+            Some(_) => return Err(Refus::PlusTard("PAR-1")),
             None => return fault("un texte est attendu"),
         }),
         "layout_opts" => {
-            let mut trouvee = None;
+            let mut orientation = None;
+            let mut direction = None;
             for (option, choix) in fields(valeur)? {
-                if option != "orientation" {
-                    return Err(Refus::PlusTard("RAN-2"));
-                }
-                trouvee = choix.as_text().and_then(Orientation::from_name);
-                if trouvee.is_none() {
-                    return fault("orientation : left, right, top, bottom ou center est attendu");
+                match option {
+                    "orientation" => {
+                        orientation = choix.as_text().and_then(Orientation::from_name);
+                        if orientation.is_none() {
+                            return fault(
+                                "orientation : left, right, top, bottom ou center est attendu",
+                            );
+                        }
+                    }
+                    // The direction of the scrolling tape.
+                    "direction" => {
+                        direction = choix.as_text().and_then(SensBande::from_name);
+                        if direction.is_none() {
+                            return fault("direction : right, left, down ou up est attendu");
+                        }
+                    }
+                    _ => return Err(Refus::PlusTard("PAR-1")),
                 }
             }
-            return Ok(trouvee.map(EffetEcran::Orienter));
+            return Ok(Some(EffetEcran::Orienter {
+                orientation,
+                direction,
+            }));
         }
         "persistent" => EffetEcran::Garder(oui()?),
         "on_created_empty" => match valeur.as_text() {

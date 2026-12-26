@@ -21,7 +21,7 @@
 
 ---@class kinesis.Fenetres
 ---Comment les tuiles se partagent l'écran.
----@field rangement? "dwindle"|"master"
+---@field rangement? "dwindle"|"master"|"scrolling"
 ---Épaisseur de la bordure, de 0 à 255 pixels.
 ---@field bordure? integer
 ---Vide autour de chaque tuile, là où elle a une voisine, de 0 à 255 pixels.
@@ -92,6 +92,31 @@
 ---@field garder_place? boolean
 ---Fermer une fenêtre active la maîtresse.
 ---@field activer_maitre? boolean
+
+---Le rangement `scrolling` : des colonnes sur une bande, et la vue qui suit.
+---@class kinesis.Defilant
+---Dans quel sens la bande court, et où vont les nouvelles fenêtres.
+---@field sens? "right"|"left"|"down"|"up"
+---La largeur d'une nouvelle colonne, en part de l'écran, de 0,1 à 1.
+---@field largeur? number
+---Les largeurs que `colresize +conf` et `-conf` parcourent, séparées par des
+---virgules, comme "0.333, 0.5, 0.667, 1.0".
+---@field largeurs? string
+---Comment la colonne de la fenêtre active entre dans la vue : 0 la centre,
+---1 l'y fait tenir sans bouger plus qu'il faut.
+---@field ajustement? 0|1|"center"|"fit"
+---Si la vue suit le focus : 0 jamais, 1 si la fenêtre n'est pas assez
+---visible, 2 comme 1, sans rien demander aux clics.
+---@field suivre_focus? integer
+---La part d'une fenêtre qui doit être visible pour que le focus la suive,
+---de 0 à 1.
+---@field visible_min? number
+---Vrai : une colonne seule occupe tout l'écran.
+---@field plein_sur_une_colonne? boolean
+---Le focus entre colonnes fait le tour de la bande.
+---@field boucle_focus? boolean
+---`swapcol` fait le tour de la bande.
+---@field boucle_echange? boolean
 
 ---Vide, un texte laisse le choix à XKB.
 ---@class kinesis.Clavier
@@ -219,6 +244,7 @@
 ---@field fenetres? kinesis.Fenetres
 ---@field dwindle? kinesis.Dwindle
 ---@field maitre? kinesis.Maitre
+---@field defilant? kinesis.Defilant
 ---@field fond? kinesis.Fond
 ---@field decor? kinesis.Decor
 ---@field animations? kinesis.Animations

@@ -1,15 +1,17 @@
-//! Tiling: `dwindle` and `master`, with Hyprland's rules.
+//! Tiling: `dwindle`, `master` and `scrolling`, with Hyprland's rules.
 //!
-//! Both share the usable area between the windows. Tiles touch: gaps and
-//! borders are removed afterwards, by [`Regles::content`].
+//! They share the usable area between the windows. Tiles touch: gaps and
+//! borders are removed afterwards, by [`Tuiles::content`].
 
 mod dwindle;
 mod maitre;
+mod scrolling;
 
 use std::fmt;
 
 pub use dwindle::{Cote, Dwindle, ReglesDwindle};
 pub use maitre::{Maitre, Orientation, ReglesMaitre, StatutNouvelle, VoisinageNouvelle};
+pub use scrolling::{Ajustement, Defilant, ReglesDefilant, SensBande};
 
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
@@ -19,6 +21,7 @@ pub enum Rangement {
     #[default]
     Dwindle,
     Maitre,
+    Defilant,
 }
 
 /// The tiling settings, with Hyprland's defaults.
@@ -31,6 +34,7 @@ pub struct Regles {
     pub autour: Marges,
     pub dwindle: ReglesDwindle,
     pub maitre: ReglesMaitre,
+    pub defilant: ReglesDefilant,
 }
 
 impl Default for Regles {
@@ -42,6 +46,7 @@ impl Default for Regles {
             autour: 20.0.into(),
             dwindle: ReglesDwindle::default(),
             maitre: ReglesMaitre::default(),
+            defilant: ReglesDefilant::default(),
         }
     }
 }
@@ -136,6 +141,7 @@ impl std::error::Error for Refus {}
 pub enum Tuiles {
     Dwindle(Dwindle),
     Maitre(Maitre),
+    Defilant(Defilant),
 }
 
 impl Default for Tuiles {
@@ -150,6 +156,7 @@ impl Tuiles {
         match rangement {
             Rangement::Dwindle => Self::Dwindle(Dwindle::default()),
             Rangement::Maitre => Self::Maitre(Maitre::default()),
+            Rangement::Defilant => Self::Defilant(Defilant::default()),
         }
     }
 
@@ -158,6 +165,7 @@ impl Tuiles {
         match self {
             Self::Dwindle(_) => Rangement::Dwindle,
             Self::Maitre(_) => Rangement::Maitre,
+            Self::Defilant(_) => Rangement::Defilant,
         }
     }
 
@@ -187,6 +195,14 @@ impl Tuiles {
         match self {
             Self::Dwindle(d) => d.open(fenetre, sur, souris, zone, &regles.dwindle),
             Self::Maitre(m) => m.open(fenetre, sur, true, zone, &regles.maitre),
+            Self::Defilant(d) => d.open(
+                fenetre,
+                sur,
+                souris,
+                zone,
+                &regles.defilant,
+                (regles.entre, regles.bordure),
+            ),
         }
     }
 
@@ -207,6 +223,14 @@ impl Tuiles {
                 None => d.open(fenetre, sur, souris, zone, &regles.dwindle),
             },
             Self::Maitre(m) => m.open(fenetre, sur, false, zone, &regles.maitre),
+            Self::Defilant(d) => d.receive(
+                fenetre,
+                sur,
+                souris,
+                vers,
+                zone,
+                (&regles.defilant, (regles.entre, regles.bordure)),
+            ),
         }
     }
 
@@ -214,6 +238,7 @@ impl Tuiles {
         match self {
             Self::Dwindle(d) => d.close(fenetre, zone, &regles.dwindle),
             Self::Maitre(m) => m.close(fenetre, zone, &regles.maitre),
+            Self::Defilant(d) => d.close(fenetre, zone, &regles.defilant),
         }
     }
 
@@ -223,6 +248,7 @@ impl Tuiles {
         match self {
             Self::Dwindle(d) => d.replace(ancienne, nouvelle),
             Self::Maitre(m) => m.replace(ancienne, nouvelle),
+            Self::Defilant(d) => d.replace(ancienne, nouvelle),
         }
     }
 
@@ -231,6 +257,7 @@ impl Tuiles {
         match self {
             Self::Dwindle(d) => d.redistribute(zone, &regles.dwindle),
             Self::Maitre(m) => m.redistribute(zone, &regles.maitre),
+            Self::Defilant(d) => d.redistribute(zone, &regles.defilant),
         }
     }
 
@@ -240,6 +267,7 @@ impl Tuiles {
         match self {
             Self::Dwindle(d) => d.tiles(),
             Self::Maitre(m) => m.tiles(),
+            Self::Defilant(d) => d.tiles(),
         }
     }
 
@@ -248,6 +276,17 @@ impl Tuiles {
         self.tiles()
             .into_iter()
             .find_map(|(f, tuile)| (f == fenetre).then_some(tuile))
+    }
+
+    /// What a window occupies of its tile: the layout decides of the gaps,
+    /// and the border comes after. For the tape, the gap stays on both sides
+    /// of the primary axis, whatever the position of the column.
+    #[must_use]
+    pub fn content(&self, regles: &Regles, fenetre: Fenetre, tuile: &Rect, zone: &Zone) -> Rect {
+        match self {
+            Self::Defilant(d) => d.content(regles.entre, regles.bordure, fenetre, tuile),
+            _ => regles.content(tuile, zone),
+        }
     }
 
     /// The window whose tile is the closest to this point.
@@ -270,6 +309,7 @@ impl Tuiles {
         match self {
             Self::Dwindle(d) => d.swap(a, b),
             Self::Maitre(m) => m.swap(a, b),
+            Self::Defilant(d) => d.swap(a, b),
         }
         self.redistribute(zone, regles);
     }
@@ -290,6 +330,7 @@ impl Tuiles {
                     self.swap(fenetre, voisine, zone, regles);
                 }
             }
+            Self::Defilant(d) => d.move_window(fenetre, sens, voisine, zone, &regles.defilant),
         }
     }
 
@@ -305,6 +346,15 @@ impl Tuiles {
         match self {
             Self::Dwindle(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.dwindle),
             Self::Maitre(m) => m.resize(fenetre, (dx, dy), coin, zone, &regles.maitre),
+            Self::Defilant(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.defilant),
+        }
+    }
+
+    /// A window took the keyboard, and why: the scrolling tape follows the
+    /// focus according to the reason.
+    pub fn focus(&mut self, fenetre: Option<Fenetre>, raison: RaisonFocus, zone: &Zone) {
+        if let Self::Defilant(d) = self {
+            d.focus(fenetre, raison, zone);
         }
     }
 
@@ -323,8 +373,24 @@ impl Tuiles {
                 .handle_message(active, mot, arguments, zone, &regles.dwindle)
                 .map(|()| None),
             Self::Maitre(m) => m.handle_message(active, mot, arguments, zone, &regles.maitre),
+            Self::Defilant(d) => d.handle_message(active, mot, arguments, zone, &regles.defilant),
         }
     }
+}
+
+/// Why a window took the keyboard: the focus reasons of Hyprland, in three
+/// classes that matter to the scrolling tape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RaisonFocus {
+    /// The window is new, or replaces one that closed, or the tiling itself
+    /// chose it: the tape comes, whatever `follow_focus` says.
+    Forte,
+    /// A dispatch or a keybind moved the keyboard: the tape comes if
+    /// `scrolling:follow_focus` allows it.
+    Dispatch,
+    /// The mouse hovered, or a state changed: the tape comes if the window
+    /// is visible enough.
+    Douce,
 }
 
 /// At equal distance, the first wins.

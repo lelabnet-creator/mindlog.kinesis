@@ -441,6 +441,15 @@ impl Kinesis {
                     info!("{message} : {refus}");
                 }
             }
+            Action::RangerEcran(rangement) => {
+                // Like `hl.config({ general = { layout = nom } })`: Hyprland
+                // changes layouts through its settings, and no window is
+                // lost. A screen a workspace rule gives a layout to keeps it.
+                if self.configuration.reglages.fenetres.rangement != *rangement {
+                    self.configuration.reglages.fenetres.rangement = *rangement;
+                    self.remeasure();
+                }
+            }
         }
         self.arrange();
         Ok(())

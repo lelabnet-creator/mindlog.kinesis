@@ -423,6 +423,11 @@ fn check_action(appel: &Appel) -> Verdict {
     match forme {
         "" | "libre" => Ok(()),
         "texte" | "reel" => Ok(Forme::parse(forme).check(premier)?),
+        // `hl.dsp.layout` prend le message du rangement en texte, ou le
+        // changement de layout par nom dans une table (RAN-2).
+        _ if appel.nom == "hl.dsp.layout" && !matches!(premier, Valeur::Table(_)) => {
+            Ok(Forme::parse("texte").check(premier)?)
+        }
         _ if facultatif && *premier == Valeur::Rien => Ok(()),
         // `dpms("on")` passes, without meaning anything.
         _ if appel.nom == "hl.dsp.dpms" && !matches!(premier, Valeur::Table(_)) => Ok(()),

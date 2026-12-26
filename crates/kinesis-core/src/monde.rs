@@ -706,7 +706,7 @@ impl Monde {
                 .get_mut(&nom)
                 .unwrap_or_else(|| unreachable!())
                 .ecran;
-            ecran.focus(fenetre);
+            ecran.focus_dispatch(fenetre);
             ecran.reveal(fenetre);
             ecran.raise(fenetre);
             return;
@@ -714,7 +714,7 @@ impl Monde {
         if let Some(numero) = self.screen_of(fenetre) {
             self.actif = numero;
             let ecran = self.current().0;
-            ecran.focus(fenetre);
+            ecran.focus_dispatch(fenetre);
             ecran.reveal(fenetre);
             ecran.raise(fenetre);
         }
@@ -738,17 +738,17 @@ impl Monde {
         self.epinglee_active = None;
         let ecran = self.visible().0;
         if let Some(voisine) = ecran.neighbor(sens) {
-            ecran.focus(voisine);
+            ecran.focus_dispatch(voisine);
         } else if let Some(voisin) = self.neighbor_screen(sens) {
             self.actif = voisin;
             let ecran = self.current().0;
             if let Some(premiere) = ecran.entry_window(sens) {
-                ecran.focus(premiere);
+                ecran.focus_dispatch(premiere);
             }
         } else {
             let ecran = self.current().0;
             if let Some(opposee) = ecran.from_opposite_edge(sens) {
-                ecran.focus(opposee);
+                ecran.focus_dispatch(opposee);
             }
         }
     }

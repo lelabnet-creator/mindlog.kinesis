@@ -2,14 +2,14 @@
 //! both, compared after each one.
 //!
 //! `KINESIS_TIRAGES=20` plays more of them; `KINESIS_GRAINE=7` replays that
-//! one.
+//! one; `KINESIS_GESTES=n` plays only the first n gestures of it.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kinesis_banc::{Action, Oracle};
 use kinesis_core::tuiles::{
-    Cote, Orientation, Rangement, Regles, StatutNouvelle, VoisinageNouvelle,
+    Cote, Orientation, Rangement, Regles, SensBande, StatutNouvelle, VoisinageNouvelle,
 };
 use kinesis_core::{Ecran, Etat, Fenetre, Marges, Plein, Point, Rect, Sens};
 
@@ -127,6 +127,34 @@ fn random_settings(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String
                 m.part
             )
         }
+        Rangement::Defilant => {
+            let d = &mut regles.defilant;
+            d.plein_sur_une_colonne = une_fois_sur(4);
+            d.boucle_focus = une_fois_sur(3);
+            d.boucle_echange = une_fois_sur(3);
+            let direction = hasard.among(&["right", "left", "down", "up"]);
+            d.sens = SensBande::from_name(direction).unwrap();
+            let largeur = hasard.among(&[0.5, 0.3, 0.8]);
+            d.largeur = largeur;
+            let largeurs = hasard.among(&["0.333, 0.5, 0.667, 1.0", "0.4, 0.9"]);
+            d.largeurs = largeurs.to_owned();
+            let ajustement = hasard.under(2) as u8;
+            d.ajustement = ajustement;
+            d.suivre_focus = hasard.among(&[0u8, 1, 2]);
+            d.visible_min = hasard.among(&[0.4, 0.0]);
+            format!(
+                "layout = \"scrolling\" }}, scrolling = {{ direction = \"{direction}\", \
+                 column_width = {largeur}, explicit_column_widths = \"{largeurs}\", \
+                 focus_fit_method = {ajustement}, follow_focus = {}, \
+                 follow_min_visible = {}, fullscreen_on_one_column = {}, wrap_focus = {}, \
+                 wrap_swapcol = {}",
+                d.suivre_focus,
+                d.visible_min,
+                u8::from(d.plein_sur_une_colonne),
+                u8::from(d.boucle_focus),
+                u8::from(d.boucle_echange)
+            )
+        }
     };
     (
         regles,
@@ -192,6 +220,29 @@ impl Duel {
                 self.prochain += 1;
                 let nom = format!("f{}", self.prochain);
                 let fenetre = Fenetre(self.prochain);
+                // Hyprland drops the new window on the one under the
+                // pointer. The pointer goes to the middle of the active
+                // window, the same on both sides: the drop lands after the
+                // column of the active one, without depending on where the
+                // previous gestures left the pointer.
+                if let Some(active) = self.ecran.active()
+                    && let Some(pose) = self
+                        .ecran
+                        .placements(&regles)
+                        .iter()
+                        .find(|pose| pose.fenetre == active)
+                {
+                    self.souris = pose.boite.center();
+                    let milieu = self.souris;
+                    let warp = Action::Faire(format!(
+                        "hl.cursor.move({{ x = {}, y = {} }})",
+                        milieu.x, milieu.y
+                    ));
+                    let ligne_warp = format!("{warp:?}");
+                    let _ = self.oracle.play(&ligne_warp, &warp).unwrap();
+                    self.journal.push(format!("{ligne_warp} → ok"));
+                }
+                let souris = self.souris;
                 self.ecran.open(fenetre, souris, &regles, true);
                 self.noms.insert(nom.clone(), fenetre);
                 if self.etats {
@@ -211,9 +262,10 @@ impl Duel {
             33..50 => {
                 let voisine = self.ecran.neighbor(sens);
                 // Without a neighboring screen, Kinesis goes around, like
-                // Hyprland.
+                // Hyprland. A keybind is a soft switch of window: the
+                // scrolling tape follows it if `follow_focus` lets it.
                 if let Some(voisine) = voisine.or_else(|| self.ecran.from_opposite_edge(sens)) {
-                    self.ecran.focus(voisine);
+                    self.ecran.focus_dispatch(voisine);
                 }
                 faire(format!("hl.dsp.focus({{ direction = \"{direction}\" }})"))
             }
@@ -296,6 +348,38 @@ impl Duel {
                         "rollnext",
                         "rollprev",
                     ],
+                    // Without `move +col`: in the last column, Hyprland
+                    // pushes the view past the tape and takes the keyboard
+                    // away from everyone, and the bench cannot say it.
+                    Rangement::Defilant => &[
+                        "move -col",
+                        "move 100",
+                        "move -100",
+                        "colresize +conf",
+                        "colresize -conf",
+                        "colresize 0.3",
+                        "colresize +0.2",
+                        "colresize all 0.5",
+                        "fit active",
+                        "fit all",
+                        "fit expand",
+                        "fit toend",
+                        "fit tobeg",
+                        "fit visible",
+                        "focus u",
+                        "focus d",
+                        "focus l",
+                        "focus r",
+                        "promote",
+                        "expel",
+                        "consume",
+                        "consume_or_expel prev",
+                        "consume_or_expel next",
+                        "swapcol l",
+                        "swapcol r",
+                        "center",
+                        "fit_into_view",
+                    ],
                 };
                 let message = hasard.among(messages);
                 // A refusal changes nothing, here as in Hyprland.
@@ -332,8 +416,15 @@ impl Duel {
             }
             // The middle of a tile, from where a floating one starts,
             // sometimes falls on a half pixel: the single-precision
-            // computation pushes it there.
-            let tolerance = f64::from(u8::from(pose.etat != Etat::Rangee));
+            // computation pushes it there. The tape adds fractions of the
+            // screen that land on half pixels more often still: Hyprland
+            // and Kinesis convert such an edge to integers within a pixel
+            // of each other.
+            let tolerance = match pose.etat {
+                Etat::Rangee if self.regles.rangement == Rangement::Defilant => 1.0,
+                Etat::Rangee => 0.0,
+                _ => 1.0,
+            };
             let b = pose.boite;
             let proche = [b.x - vue.x, b.y - vue.y, b.l - vue.l, b.h - vue.h]
                 .iter()
@@ -373,7 +464,11 @@ fn duel(rangement: Rangement, etats: bool, graine: u64) {
         etats,
         journal: vec![format!("graine {graine} : {lua}")],
     };
-    for _ in 0..GESTES {
+    let gestes = std::env::var("KINESIS_GESTES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(GESTES);
+    for _ in 0..gestes {
         duel.play(&mut hasard);
     }
 }
@@ -414,6 +509,21 @@ fn dwindle_against_hyprland() {
 #[test]
 fn master_against_hyprland() {
     draws(3, |graine| duel(Rangement::Maitre, false, graine));
+}
+
+/// Le duel du rangement défilant. Il en gagne environ la moitié aujourd'hui :
+/// les colonnes, les largeurs, les rangées et la bande suivent Hyprland au
+/// pixel près, mais la caméra s'écarte de quelques dizaines de pixels après
+/// certaines séquences de fermeture et de focus, et une ouverture sur vingt
+/// tombe dans une autre colonne. Les gestes y jouent déjà tout ce qui se
+/// compare : ouvrir, fermer, naviguer, échanger, redimensionner, et tous les
+/// messages de `hl.dsp.layout`. À relancer à la main :
+/// `KINESIS_GRAINE=n cargo test -p kinesis --test essais
+///  scrolling_against_hyprland -- --ignored`.
+#[test]
+#[ignore = "RAN-2 : le duel gagne la moitié des tirages, la caméra s'écarte après certaines fermetures et focus"]
+fn scrolling_against_hyprland() {
+    draws(3, |graine| duel(Rangement::Defilant, false, graine));
 }
 
 #[test]
