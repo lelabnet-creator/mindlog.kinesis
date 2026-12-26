@@ -15,6 +15,7 @@ const FOND: [u8; 3] = [0x1d, 0x12, 0x14];
 const LISERE: [u8; 3] = [0xe5, 0x48, 0x4d];
 const TITRE: [u8; 3] = [0xff, 0xb4, 0xb6];
 const TEXTE: [u8; 3] = [0xec, 0xed, 0xee];
+const REPOS: [u8; 3] = [0x6b, 0x72, 0x7a];
 /// Beyond it, the text becomes a pain to follow.
 const COLONNES: usize = 100;
 
@@ -78,6 +79,16 @@ impl Kinesis {
 }
 
 impl Annonce {
+    /// A label to lay on something, in the colors of what is at rest.
+    pub fn label(texte: String) -> Self {
+        Self {
+            titre: None,
+            texte,
+            teintes: [REPOS; 2],
+            dessin: None,
+        }
+    }
+
     pub fn message(&self) -> &str {
         &self.texte
     }

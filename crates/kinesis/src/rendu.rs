@@ -36,6 +36,7 @@ use crate::annonce::{self, Annonce};
 use crate::etat::{Client, Kinesis};
 use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::regles::Cm;
+use crate::veille::Veilleuse;
 use crate::{curseur, reglages};
 use kinesis_core::Plein;
 use smithay::desktop::LayerSurface as Couche;
@@ -332,6 +333,7 @@ impl Kinesis {
             let scene = Scene {
                 espace: &self.espace,
                 fenetres: &self.fenetres,
+                veilleuses: &self.veilleuses,
                 fond: &self.fond[rang],
                 habillage: self.habillage.as_ref(),
                 decor: &self.configuration.reglages.decor,
@@ -790,6 +792,7 @@ impl Kinesis {
         let scene = Scene::de_capture(
             &self.espace,
             &self.fenetres,
+            &self.veilleuses,
             &self.fond[rang],
             self.habillage.as_ref(),
             &self.configuration.reglages.decor,
@@ -837,6 +840,8 @@ impl Kinesis {
 pub(crate) struct Scene<'a> {
     espace: &'a Space<Window>,
     fenetres: &'a [Suivie],
+    /// The sleeping windows, drawn among the others (DRI-5).
+    veilleuses: &'a [Veilleuse],
     fond: &'a Fond,
     /// The programs of the decor, and its settings (REN-1). None, the
     /// programs refused to compile: the plain path for every window.
@@ -866,6 +871,7 @@ impl<'a> Scene<'a> {
     pub(crate) fn de_capture(
         espace: &'a Space<Window>,
         fenetres: &'a [Suivie],
+        veilleuses: &'a [Veilleuse],
         fond: &'a Fond,
         habillage: Option<&'a crate::decor::Habillage>,
         decor: &'a reglages::Decor,
@@ -881,6 +887,7 @@ impl<'a> Scene<'a> {
         Self {
             espace,
             fenetres,
+            veilleuses,
             fond,
             habillage,
             decor,
@@ -952,8 +959,18 @@ impl Scene<'_> {
         // The windows, from the highest to the lowest: each one is told what
         // stands under it, for the blur that shows them through (REN-1).
         let visibles: Vec<_> = visible_windows(self.espace, self.fenetres).collect();
+        // The sleeping ones stand among them, each at its rank of the pile.
+        let mut veilleuses: Vec<_> = self.veilleuses.iter().collect();
+        veilleuses.sort_by_key(|v| std::cmp::Reverse(v.hauteur));
+        let mut veilleuses = veilleuses.into_iter().peekable();
         for (rang, (suivie, place)) in visibles.iter().enumerate() {
+            while let Some(veilleuse) = veilleuses.next_if(|v| v.hauteur > suivie.hauteur) {
+                elements.extend(veilleuse.elements(moteur, self.vue, self.echelle));
+            }
             self.window_elements(moteur, suivie, *place, &visibles[rang + 1..], &mut elements);
+        }
+        for veilleuse in veilleuses {
+            elements.extend(veilleuse.elements(moteur, self.vue, self.echelle));
         }
         for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau < 2) {
             self.layer_elements(moteur, couche, place, &mut elements);

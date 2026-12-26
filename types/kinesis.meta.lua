@@ -373,6 +373,22 @@ function kinesis.dsp.bookmark.go(nom) end
 ---@return HL.Dispatcher
 function kinesis.dsp.bookmark.forget(nom) end
 
+---Les gestes de fenêtre : ceux de `hl.dsp.window`, et la veille (DRI-5).
+kinesis.dsp.window = hl.dsp.window
+
+---Met une fenêtre en veille (DRI-5) : son programme se ferme, sa dernière
+---image reste à sa place. Un clic dessus le relance au même endroit. Un
+---programme qui refuse de se fermer reste ouvert.
+---@param cible? { window: string }
+---@return HL.Dispatcher
+function kinesis.dsp.window.sleep(cible) end
+
+---Relance le programme d'une fenêtre en veille : l'active, ou celle que
+---désigne `class:` ou `title:`.
+---@param cible? { window: string }
+---@return HL.Dispatcher
+function kinesis.dsp.window.wake(cible) end
+
 ---Change des réglages. Ceux qu'on ne nomme pas gardent leur valeur.
 ---@param reglages kinesis.Reglages
 function kinesis.config(reglages) end

@@ -37,6 +37,7 @@ mod sondage;
 mod stockage;
 mod synco;
 mod tearing;
+mod veille;
 mod verification;
 mod x11;
 mod zoomnet;

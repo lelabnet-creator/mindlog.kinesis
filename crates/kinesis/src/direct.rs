@@ -125,6 +125,13 @@ impl Kinesis {
         let echelle = une.echelle();
         let vue = self.camera_of(rang);
         let plein = Rectangle::from_size(une.tampon());
+        // The image of a sleeping window (DRI-5) is ours to draw.
+        if self.veilleuses.iter().any(|v| {
+            v.visible_place()
+                .is_some_and(|place| rect_ecran(&place, vue, echelle).overlaps(plein))
+        }) {
+            return None;
+        }
         let mut trouve: Option<(&Suivie, Place)> = None;
         for (suivie, place) in visible_windows(&self.espace, &self.fenetres) {
             let rect = rect_ecran(&place, vue, echelle);

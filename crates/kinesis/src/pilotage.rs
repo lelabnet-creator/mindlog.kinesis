@@ -364,6 +364,20 @@ impl Kinesis {
                 })
                 .collect(),
             fenetres,
+            veilleuses: self
+                .veilleuses
+                .iter()
+                .filter_map(|v| {
+                    let boite = v.place?.boite;
+                    Some(kinesis_ipc::Veilleuse {
+                        application: v.classe.clone(),
+                        titre: v.titre.clone(),
+                        position: boite.loc.into(),
+                        taille: boite.size.into(),
+                        en_route: v.wakes_up(),
+                    })
+                })
+                .collect(),
         }
     }
 }

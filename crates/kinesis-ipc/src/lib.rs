@@ -148,6 +148,20 @@ pub struct Etat {
     /// The frames of each output, in order.
     pub rendus: Vec<Rendus>,
     pub fenetres: Vec<Fenetre>,
+    /// The sleeping windows (DRI-5): closed, their image at their place.
+    #[serde(default)]
+    pub veilleuses: Vec<Veilleuse>,
+}
+
+/// A sleeping window and its place on the plane.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Veilleuse {
+    pub application: String,
+    pub titre: String,
+    pub position: (i32, i32),
+    pub taille: (i32, i32),
+    /// True while its program is starting again.
+    pub en_route: bool,
 }
 
 /// The frames of one output: those the card composed, and those the

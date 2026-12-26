@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Instant;
@@ -156,7 +156,7 @@ pub struct Kinesis {
     pub acces: Option<AccesSession>,
     pub socket_wayland: OsString,
     pub socket_ipc: PathBuf,
-    programmes: Vec<Child>,
+    pub(crate) programmes: Vec<Child>,
     /// What applies to the windows of these programs.
     lances: Vec<(u32, Vec<(String, Effet)>)>,
 
@@ -257,6 +257,8 @@ pub struct Kinesis {
     pub noms: BTreeMap<u32, String>,
     /// The favorites of place, by name (DRI-4).
     pub favoris: BTreeMap<String, crate::favoris::Favori>,
+    /// The sleeping windows (DRI-5): their image holds their place.
+    pub veilleuses: Vec<crate::veille::Veilleuse>,
     /// The shown windows, from the last active to the oldest.
     pub recentes: Vec<kinesis_core::Fenetre>,
     /// A gesture bears on another window than the active one: nothing is
@@ -404,6 +406,23 @@ pub struct Kinesis {
     pub tablette: crate::tablette::Tablette,
 }
 
+/// This process, then those it comes from, the nearest first.
+fn lineage(pid: u32) -> impl Iterator<Item = u32> {
+    std::iter::successors(Some(pid), |pid| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The name between the parentheses may contain anything.
+        let suite = stat.rsplit_once(')')?.1;
+        let parent: u32 = suite.split_whitespace().nth(1)?.parse().ok()?;
+        (parent > 1).then_some(parent)
+    })
+    .take(32)
+}
+
+/// True for a process and for all those it started.
+pub fn descends_from(pid: u32, ancetre: u32) -> bool {
+    lineage(pid).any(|pid| pid == ancetre)
+}
+
 impl Kinesis {
     pub fn new(
         boucle: &EventLoop<'static, Self>,
@@ -540,6 +559,7 @@ impl Kinesis {
             connus: BTreeSet::new(),
             noms: BTreeMap::new(),
             favoris: BTreeMap::new(),
+            veilleuses: Vec::new(),
             recentes: Vec::new(),
             en_visee: false,
             surface,
@@ -725,6 +745,16 @@ impl Kinesis {
 
     /// Launches a program as a client of Kinesis, and of it alone.
     pub fn launch(&mut self, commande: &[String], regles: Vec<(String, Effet)>) -> Result<()> {
+        self.launch_in(commande, regles, None).map(|_| ())
+    }
+
+    /// The same, from this folder; says which process it is.
+    pub fn launch_in(
+        &mut self,
+        commande: &[String],
+        regles: Vec<(String, Effet)>,
+        dossier: Option<&Path>,
+    ) -> Result<u32> {
         self.programmes.retain_mut(|programme| {
             let vivant = matches!(programme.try_wait(), Ok(None));
             if !vivant {
@@ -749,6 +779,9 @@ impl Kinesis {
         if let Some(maison) = &self.maison {
             enfant.env("HYPRLAND_INSTANCE_SIGNATURE", maison.signature());
         }
+        if let Some(dossier) = dossier {
+            enfant.current_dir(dossier);
+        }
         // The X11 programs go through Xwayland, when it serves.
         if let Some(x11) = &self.x11 {
             enfant.env("DISPLAY", format!(":{}", x11.display));
@@ -762,40 +795,23 @@ impl Kinesis {
         // Registered for the fall-back: at a crash, the child is killed, so
         // none keeps a socket or a device the next instance would need.
         crate::plantage::noter_enfant(enfant.id());
+        let pid = enfant.id();
         if !regles.is_empty() {
-            self.lances.push((enfant.id(), regles));
+            self.lances.push((pid, regles));
         }
         self.programmes.push(enfant);
-        Ok(())
+        Ok(pid)
     }
 
     /// What applies to the windows of this program, if it comes from a launch,
     /// directly or through an intermediary.
-    pub fn launch_rules(&self, mut pid: u32) -> Vec<(String, Effet)> {
+    pub fn launch_rules(&self, pid: u32) -> Vec<(String, Effet)> {
         if self.lances.is_empty() {
             return Vec::new();
         }
-        for _ in 0..32 {
-            if let Some((_, regles)) = self.lances.iter().find(|(lance, _)| *lance == pid) {
-                return regles.clone();
-            }
-            // The name between the parentheses may contain anything.
-            let parent = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .and_then(|stat| {
-                    stat.rsplit_once(')')?
-                        .1
-                        .split_whitespace()
-                        .nth(1)?
-                        .parse()
-                        .ok()
-                });
-            match parent {
-                Some(parent) if parent > 1 => pid = parent,
-                _ => break,
-            }
-        }
-        Vec::new()
+        lineage(pid)
+            .find_map(|pid| self.lances.iter().find(|(lance, _)| *lance == pid))
+            .map_or_else(Vec::new, |(_, regles)| regles.clone())
     }
 
     /// The main output: the one the camera follows, where the layers, the

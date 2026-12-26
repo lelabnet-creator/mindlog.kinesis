@@ -47,6 +47,7 @@ mod surface;
 mod synchronisation;
 mod tablette;
 mod tearing;
+mod veille;
 mod x11;
 mod zoom;
 

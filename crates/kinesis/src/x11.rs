@@ -367,6 +367,7 @@ impl XwmHandler for Kinesis {
             None => return,
         };
         if ouverte {
+            self.leave_image(numero);
             self.recentes.retain(|recente| *recente != numero);
             self.monde.close(numero);
         }
@@ -395,6 +396,7 @@ impl XwmHandler for Kinesis {
         else {
             return;
         };
+        self.leave_image(self.fenetres[rang].numero);
         let suivie = self.fenetres.remove(rang);
         if suivie.ouverte.is_some() {
             self.emit_event("closewindow", &suivie.identity());

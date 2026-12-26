@@ -225,6 +225,10 @@ kinesis.bind(mod .. " + Home", dsp.focus({ workspace = 1 }))
 kinesis.bind(mod .. " + Return", dsp.exec_cmd(os.getenv("KINESIS_TERMINAL") or "kitty"))
 kinesis.bind(mod .. " + Q", dsp.window.close())
 kinesis.bind(mod .. " + V", dsp.window.float())
+-- En veille (DRI-5) : l'application se ferme, son image reste. Un clic, ou
+-- ALT + SHIFT + S sur elle, la relance au même endroit.
+kinesis.bind(mod .. " + S", dsp.window.sleep())
+kinesis.bind(mod .. " + SHIFT + S", dsp.window.wake())
 kinesis.bind(mod .. " + F", dsp.window.fullscreen())
 kinesis.bind(mod .. " + M", dsp.window.fullscreen({ mode = "maximized" }))
 kinesis.bind(mod .. " + P", dsp.window.pin())

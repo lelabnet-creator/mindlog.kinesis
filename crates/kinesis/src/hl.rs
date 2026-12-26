@@ -78,6 +78,9 @@ pub enum Action {
     Nommer(Lieu, String),
     Renumeroter(Lieu, u32),
     Fermer(Cible),
+    /// Closes it and leaves its image, or starts its program again (DRI-5).
+    Endormir(Cible),
+    Reveiller(Cible),
     /// Stops its program with this signal.
     Signaler(Cible, i32),
     /// Puts or removes a tag; none, removes them all.
@@ -487,6 +490,9 @@ impl Action {
                 }
             }
             "window.close" => Self::Fermer(Cible::parse(premier)?),
+            // The sleeping windows (DRI-5), ours alone.
+            "window.sleep" => Self::Endormir(Cible::parse(premier)?),
+            "window.wake" => Self::Reveiller(Cible::parse(premier)?),
             "window.drag" => Self::Prendre(Prise::Fenetre),
             "window.resize" if appel.arguments.is_empty() => Self::Prendre(Prise::Coin),
             "window.resize" => match coordonnees() {

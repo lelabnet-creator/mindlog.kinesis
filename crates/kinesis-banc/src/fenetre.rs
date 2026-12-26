@@ -333,6 +333,11 @@ impl Fenetre {
         })
     }
 
+    /// True once the compositor closed it.
+    pub fn is_closed(&self) -> bool {
+        self.fil.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     /// Requests the keyboard for this window, with this activation token.
     pub fn activate(&self, jeton: &str) {
         self.activation.activate(jeton.into(), &self.surface);

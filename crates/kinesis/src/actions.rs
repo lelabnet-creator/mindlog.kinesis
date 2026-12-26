@@ -341,7 +341,13 @@ impl Kinesis {
                 self.impose_size();
                 self.monde.resize(delta, None);
             }
+            Action::Endormir(cible) => return self.put_to_sleep(cible),
+            Action::Reveiller(cible) => return self.wake_up(cible),
             Action::Fermer(cible) => {
+                // A sleeping window has no program left: its image goes.
+                if self.find_window(cible).is_none() && self.dismiss_sleeper(cible) {
+                    return Ok(());
+                }
                 let visee = self.target_window(cible)?;
                 let suivie = self.fenetres.iter().find(|f| Some(f.numero) == visee);
                 // A rule protects it just after its opening.
@@ -349,10 +355,8 @@ impl Kinesis {
                     f.ouverte
                         .is_none_or(|quand| quand.elapsed() >= f.jugement.garde)
                 });
-                if let Some(surface) = suivie.and_then(|f| f.fenetre.toplevel()) {
-                    surface.send_close();
-                } else if let Some(x11) = suivie.and_then(|f| f.fenetre.x11_surface().cloned()) {
-                    let _ = x11.close();
+                if let Some(suivie) = suivie {
+                    suivie.ask_close();
                 }
                 return Ok(());
             }

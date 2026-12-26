@@ -185,6 +185,7 @@ hl, kinesis = espaces.hl, espaces.kinesis
 -- `kinesis` offre aussi tout ce qu'offre `hl`.
 setmetatable(kinesis, { __index = hl })
 setmetatable(kinesis.dsp, { __index = hl.dsp })
+setmetatable(kinesis.dsp.window, { __index = hl.dsp.window })
 
 -- Une fonction se joue tout de suite : ses appels suivent celui-ci. Son erreur
 -- n'arrête pas la configuration.

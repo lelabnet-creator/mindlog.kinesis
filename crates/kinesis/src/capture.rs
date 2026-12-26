@@ -636,6 +636,7 @@ impl Kinesis {
         let scene = crate::rendu::Scene::de_capture(
             &self.espace,
             &self.fenetres,
+            &self.veilleuses,
             &self.fond[rang],
             self.habillage.as_ref(),
             &self.configuration.reglages.decor,

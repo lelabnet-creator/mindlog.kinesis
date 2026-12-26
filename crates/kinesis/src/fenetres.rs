@@ -127,6 +127,12 @@ pub struct Suivie {
     /// locked. Told again at every placing. Empty, the window stands alone
     /// and its band, when it has one, is a title band.
     pub onglets: Onglets,
+    /// Its rank in the pile, among everything the plan places.
+    pub hauteur: usize,
+    /// Asked to go to sleep (DRI-5): what it leaves when it is gone.
+    pub coucher: Option<crate::veille::Coucher>,
+    /// The place it takes back when it shows itself (DRI-5).
+    reveillee: Option<Numero>,
 }
 
 /// The size, the state and the told state of a configuration.
@@ -151,7 +157,7 @@ impl Default for Cadre {
 }
 
 impl Cadre {
-    fn paint(&mut self, Couleur([r, g, b]): Couleur, opacite: f32) {
+    pub fn paint(&mut self, Couleur([r, g, b]): Couleur, opacite: f32) {
         let couleur = Color32F::new(r, g, b, 1.0) * opacite;
         if couleur != self.couleur {
             self.couleur = couleur;
@@ -285,6 +291,20 @@ impl Suivie {
             .x11_surface()
             .and_then(|surface| surface.is_transient_for())
             .is_some()
+    }
+
+    /// True for a window that depends on another one.
+    pub fn is_dialog(&self) -> bool {
+        self.has_parent()
+    }
+
+    /// Asks the client to close. It may refuse, or ask a question first.
+    pub fn ask_close(&self) {
+        if let Some(surface) = self.fenetre.toplevel() {
+            surface.send_close();
+        } else if let Some(x11) = self.fenetre.x11_surface() {
+            let _ = x11.close();
+        }
     }
 
     /// The minimum and the maximum the client announces; zero, none.
@@ -476,6 +496,9 @@ impl Kinesis {
             barre_clic: None,
             barre_tenue: None,
             onglets: Onglets::default(),
+            hauteur: 0,
+            coucher: None,
+            reveillee: None,
         });
     }
 
@@ -693,6 +716,19 @@ impl Kinesis {
         let jugement = self.judge(&self.fenetres[rang]);
         self.fenetres[rang].jugement = jugement.clone();
 
+        // A program woken up gets the place its window had (DRI-5).
+        let reveillee = self.sleeper_for(rang);
+        self.fenetres[rang].reveillee = reveillee;
+        if let Some((etat, taille)) = reveillee.and_then(|numero| self.place_kept(numero)) {
+            let suivie = &mut self.fenetres[rang];
+            suivie.feint = jugement.reported().map(|dit| (etat, dit));
+            suivie.tell_state(etat, Some(taille));
+            if let Some(toplevel) = suivie.fenetre.toplevel() {
+                toplevel.send_configure();
+            }
+            return;
+        }
+
         let (ecran, _) = self.destination(&jugement);
         let suivie = &self.fenetres[rang];
         let souris = self.mouse_on_screen();
@@ -813,6 +849,50 @@ impl Kinesis {
             .monde
             .preview_share(ecran, &reglage, suivie.numero, souris);
         (tuile.l > l || tuile.h > h).then_some((part.l, part.h))
+    }
+
+    /// A window that just showed itself takes back the place of the one that
+    /// slept there (DRI-5). False, there is no such place.
+    fn reopen_window(&mut self, rang: usize) -> bool {
+        let suivie = &self.fenetres[rang];
+        // An X11 window is never offered its place before.
+        let reveillee = match suivie.reveillee {
+            None if suivie.fenetre.is_x11() => self.sleeper_for(rang),
+            reveillee => reveillee,
+        };
+        let Some(numero) = reveillee else {
+            return false;
+        };
+        let Some(veille) = self.veilleuses.iter().position(|v| v.numero == numero) else {
+            return false;
+        };
+        self.veilleuses.remove(veille);
+        // The plan has never ceased to hold a window of this number.
+        self.fenetres[rang].numero = numero;
+        let jugement = self.judge(&self.fenetres[rang]);
+        let suivie = &mut self.fenetres[rang];
+        suivie.reveillee = None;
+        suivie.jugement = jugement;
+        suivie.imposee = true;
+        suivie.ouverte = Some(Instant::now());
+        suivie.apparue = suivie.ouverte;
+        let (classe, titre) = suivie.names();
+        suivie.annonces = (classe.clone(), titre.clone());
+        let adresse = suivie.identity();
+        self.recentes.push(numero);
+        let ici = self.monde.active_screen();
+        let nom = match self.monde.workspace_of(numero) {
+            Some(Err(nom)) => nom,
+            Some(Ok(ecran)) => self.describe_screen(ecran).address(),
+            None => self.describe_screen(ici).address(),
+        };
+        self.emit_event("windowtitle", &adresse);
+        self.emit_event("windowtitlev2", &format!("{adresse},{titre}"));
+        self.emit_event("openwindow", &format!("{adresse},{nom},{classe},{titre}"));
+        self.sync_foreign_window(numero);
+        self.arrange();
+        self.announce_scale(self.monde.screen_of(numero).unwrap_or(ici));
+        true
     }
 
     /// Opens a window that just showed itself, the way its rules want.
@@ -993,11 +1073,14 @@ impl Kinesis {
         match suivie.place {
             None if montre && !taille.is_empty() => {
                 let rang = self.fenetres.iter().position(|f| f.numero == numero);
-                if let Some(rang) = rang {
+                if let Some(rang) = rang
+                    && !self.reopen_window(rang)
+                {
                     self.open_window(rang, voulue);
                 }
             }
             Some(_) if !montre => {
+                self.leave_image(numero);
                 self.recentes.retain(|recente| *recente != numero);
                 self.monde.close(numero);
                 self.arrange();
@@ -1023,6 +1106,7 @@ impl Kinesis {
         else {
             return;
         };
+        self.leave_image(self.fenetres[rang].numero);
         let suivie = self.fenetres.remove(rang);
         if suivie.ouverte.is_some() {
             self.emit_event("closewindow", &suivie.identity());
@@ -1168,13 +1252,45 @@ impl Kinesis {
                 self.espace.unmap_elem(&suivie.fenetre);
             }
         }
+        for veilleuse in &mut self.veilleuses {
+            veilleuse.place = None;
+        }
+        let echelle = self.sorties[0].echelle();
         // From the lowest to the highest: the order in which we place them is
         // the one of the pile.
-        for posee in &poses {
+        for (hauteur, posee) in poses.iter().enumerate() {
             let pose = &posee.pose;
             let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == pose.fenetre) else {
+                // A sleeping window (DRI-5): its image alone is placed.
+                let mut veilleuses = self.veilleuses.iter_mut();
+                if let Some(veilleuse) = veilleuses.find(|v| v.numero == pose.fenetre) {
+                    let regles = posee
+                        .ecran
+                        .map_or(self.monde.rules(), |n| self.monde.rules_for(n));
+                    veilleuse.bord = match pose.etat {
+                        Etat::Pleine(Plein::Entier) => 0,
+                        _ => regles.bordure.round() as i32,
+                    };
+                    veilleuse.hauteur = hauteur;
+                    veilleuse.place = Some(Place {
+                        boite: to_rectangle(&pose.boite),
+                        etat: pose.etat,
+                        barre: 0,
+                        cachee: pose.cachee,
+                        masquee: pose.masquee,
+                        epinglee: posee.ecran.is_none(),
+                    });
+                    let teinte = if active == Some(veilleuse.numero) {
+                        teintes.active
+                    } else {
+                        teintes.inactive
+                    };
+                    veilleuse.cadre.paint(teinte, 1.0);
+                    veilleuse.render_label(echelle);
+                }
                 continue;
             };
+            suivie.hauteur = hauteur;
             let commune = posee
                 .ecran
                 .map_or(self.monde.rules(), |n| self.monde.rules_for(n));
@@ -1342,6 +1458,22 @@ impl Kinesis {
     /// band wins over the band itself, the way `hyprbars` leaves the popups
     /// their clicks (REN-2).
     pub fn beneath(&self, point: Point<f64, Logical>) -> Option<Dessous> {
+        let fenetre = self.window_beneath(point);
+        // A sleeping window (DRI-5) has no surface: nobody hears of the
+        // gesture but us.
+        let sur = fenetre.as_ref().map(|(_, hauteur)| *hauteur);
+        if let Some(veilleuse) = self.sleeper_beneath(point, sur) {
+            return Some(Dessous {
+                numero: veilleuse.numero,
+                surface: None,
+                bande: false,
+            });
+        }
+        fenetre.map(|(dessous, _)| dessous)
+    }
+
+    /// The window under this point, and its rank in the pile.
+    fn window_beneath(&self, point: Point<f64, Logical>) -> Option<(Dessous, usize)> {
         self.visible_windows().find_map(|(suivie, place)| {
             let bord = suivie.bord;
             let origine = place.boite.loc - suivie.fenetre.geometry().loc;
@@ -1366,10 +1498,13 @@ impl Kinesis {
             let mut avec_bord = place.boite;
             avec_bord.loc -= (bord, bord).into();
             avec_bord.size += (2 * bord, 2 * bord).into();
-            (surface.is_some() || bande || avec_bord.to_f64().contains(point)).then(|| Dessous {
-                numero: suivie.numero,
-                surface: surface.map(|(surface, d)| (surface, (d + origine).to_f64())),
-                bande,
+            (surface.is_some() || bande || avec_bord.to_f64().contains(point)).then(|| {
+                let dessous = Dessous {
+                    numero: suivie.numero,
+                    surface: surface.map(|(surface, d)| (surface, (d + origine).to_f64())),
+                    bande,
+                };
+                (dessous, suivie.hauteur)
             })
         })
     }

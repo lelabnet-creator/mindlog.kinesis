@@ -729,6 +729,13 @@ impl Kinesis {
                     self.clavier_de_couche = None;
                     self.monde.focus(dessous.numero);
                     self.arrange();
+                    // On the image of a sleeping window (DRI-5), the click
+                    // starts its program again.
+                    if bouton == BOUTON_GAUCHE
+                        && self.veilleuses.iter().any(|v| v.numero == dessous.numero)
+                    {
+                        self.perform(&Action::Reveiller(Cible::Numero(dessous.numero.0)));
+                    }
                     // A click in the title band (REN-2) is ours: it closes,
                     // it covers, or it takes the window — and stays ours.
                     if dessous.bande && self.geste_barre(dessous.numero, bouton) {

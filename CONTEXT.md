@@ -1,6 +1,6 @@
 # Reprise de Kinesis
 
-**Current Task** : le lot 5 roule (branche `lot-5`, le 2026-12-26) : DRI-1 (plan libre), DRI-2 (zoom net), DRI-3 (aimantation en grappes) et DRI-4 (favoris de lieu) faits. Suivent DRI-5→8, puis le lot 6 (VIV/ZOO). Les lots 0-4 sont clos, P5 mesuré ; P1 attend la console de l'utilisateur. État exact : `docs/BOUCLE.md` (Reprise).
+**Current Task** : le lot 5 roule (branche `lot-5`, le 2026-12-26) : DRI-1 (plan libre), DRI-2 (zoom net), DRI-3 (aimantation en grappes), DRI-4 (favoris de lieu) et DRI-5 (fenêtres en veille) faits. Suivent DRI-6→8, puis le lot 6 (VIV/ZOO). Les lots 0-4 sont clos, P5 mesuré ; P1 attend la console de l'utilisateur. État exact : `docs/BOUCLE.md` (Reprise).
 
 **Key Decisions**
 - Compatibilité prouvée contre un vrai Hyprland 0.57.2 isolé (`kinesis_banc::Oracle`), pas contre sa documentation.
@@ -9,5 +9,5 @@
 - Portails sans Hyprland : backends wlr/gtk (PRO-2), les protocoles privés d'Hyprland en dernier recours seulement (`docs/DEPENDANCES-HYPRLAND.md`).
 
 **Next Steps**
-- Dérouler la file du lot 5 (BOUCLE.md) à partir de DRI-5. Ce qui exige l'utilisateur s'écrit en écart ouvert, sans arrêter la boucle.
+- Dérouler la file du lot 5 (BOUCLE.md) à partir de DRI-6. Ce qui exige l'utilisateur s'écrit en écart ouvert, sans arrêter la boucle.
 - Les remontées amont à faire sont listées dans `docs/BOUCLE.md` (« Ce qui attend l'utilisateur »).
