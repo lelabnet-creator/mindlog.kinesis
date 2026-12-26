@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="hyprland_input_capture_v1">
+  <copyright>
+    SPDX-License-Identifier: MIT
+    The capture of the inputs of Hyprland. Kinesis never serves it (the
+    wlr/gtk decision), so only what a refusal needs is declared here: the
+    names, exactly Hyprland's, that a client asks with — the essai of the
+    permissions (SEC-2) binds the manager and is refused. The requests of
+    the session are not declared: the refused client never gets that far.
+  </copyright>
+
+  <interface name="hyprland_input_capture_manager_v1" version="2">
+    <description summary="manager of the input capture">
+      Ask for a session that captures the inputs. Kinesis does not serve it.
+    </description>
+    <request name="create_session">
+      <description summary="ask for a capture session">
+        Create a session of the capture of the inputs, named by this handle.
+      </description>
+      <arg name="handle" type="string"/>
+      <arg name="session" type="new_id" interface="hyprland_input_capture_v1"/>
+    </request>
+  </interface>
+
+  <interface name="hyprland_input_capture_v1" version="2">
+    <description summary="a session of the capture of the inputs">
+      The session the manager would hand over. Never served by Kinesis.
+    </description>
+    <request name="destroy" type="destructor"/>
+  </interface>
+</protocol>

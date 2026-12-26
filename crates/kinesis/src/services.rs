@@ -449,7 +449,9 @@ impl Kinesis {
 /// reads, never a door it closes — the refusals stay a decision of the
 /// security work (QUA-3, SEC-1), not of the protocol plumbing. What is true
 /// already: a client that came through a context never sees the manager
-/// itself, so no client may lend listeners on and on.
+/// itself, so no client may lend listeners on and on. The guests read the
+/// same doors as anyone else at their connection (SEC-2): a permission is
+/// a matter of the protocol, not of the label.
 impl SecurityContextHandler for Kinesis {
     fn context_created(
         &mut self,
@@ -463,7 +465,11 @@ impl SecurityContextHandler for Kinesis {
             "contexte de sécurité posé : les clients de ce écouteur le porteront"
         );
         let _ = self.boucle.insert_source(source, move |flux, (), kinesis| {
+            // The guests of a context read the doors of this moment too
+            // (SEC-2), and are named in the journal like the others.
             let donnees = std::sync::Arc::new(Client {
+                pid: crate::permissions::pid_of(&flux),
+                permissions: kinesis.configuration.reglages.permissions,
                 contexte: Some(contexte.clone()),
                 ..Default::default()
             });

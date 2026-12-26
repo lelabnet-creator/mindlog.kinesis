@@ -28,6 +28,7 @@ mod hyprctl;
 mod lease;
 mod partage;
 mod peripheriques;
+mod permissions;
 mod pilotage;
 mod plantage;
 mod protocoles;

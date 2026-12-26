@@ -163,6 +163,26 @@
 ---Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, et nets.
 ---@field pixels_bruts? boolean
 
+---Ce qu'une permission dit : tout accordé, ou refusé et journalisé.
+---@alias kinesis.Portee "tout_droit"|"refuser"
+
+---Les portes des protocoles sensibles (SEC-2) : ce qu'un client peut demander.
+---Lu à la connexion de chaque client, et chaque refus est journalisé. Les
+---défauts suivent Hyprland, dont la maîtrise des permissions est éteinte.
+---@class kinesis.Permissions
+---La capture des écrans et des fenêtres : `zwlr_screencopy` et la famille
+---`ext-image-copy-capture`. Refusée, elle tue proprement le client qui
+---insiste, et le journal dit qui.
+---@field capture? kinesis.Portee
+---Les claviers virtuels des méthodes de saisie ; les clients refusés ne les
+---voient pas.
+---@field clavier_virtuel? kinesis.Portee
+---Les pointeurs virtuels ; les clients refusés ne les voient pas.
+---@field pointeur_virtuel? kinesis.Portee
+---La capture des entrées (`hyprland_input_capture`) : jamais servi, décision
+---wlr/gtk ; "tout_droit" n'ouvre rien, chaque demande est refusée et dite.
+---@field entrees? kinesis.Portee
+
 ---L'habillage des fenêtres : arrondis, opacité, ombre.
 ---@class kinesis.Decor
 ---Rayon des coins arrondis, en pixels logiques.
@@ -277,6 +297,7 @@
 ---@field souris? kinesis.Souris
 ---@field pave? kinesis.Pave
 ---@field xwayland? kinesis.Xwayland
+---@field permissions? kinesis.Permissions
 
 ---@class kinesis.API : HL.API
 kinesis = {}

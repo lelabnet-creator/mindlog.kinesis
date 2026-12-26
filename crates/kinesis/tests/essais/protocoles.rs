@@ -21,6 +21,11 @@ use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
 use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1, ext_idle_notifier_v1,
 };
+use wayland_protocols::ext::image_capture_source::v1::client::{
+    ext_foreign_toplevel_image_capture_source_manager_v1,
+    ext_output_image_capture_source_manager_v1,
+};
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1;
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
@@ -74,12 +79,30 @@ use wayland_protocols_wlr::output_management::v1::client::{
 use wayland_protocols_wlr::output_power_management::v1::client::{
     zwlr_output_power_manager_v1, zwlr_output_power_v1,
 };
+use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1, zwlr_virtual_pointer_v1,
 };
 use xkbcommon::xkb;
 
 use crate::banc::{Banc, Image, wait_for};
+
+/// The capture of the inputs of Hyprland, generated from the XML beside the
+/// tests: Kinesis never serves that protocol (the wlr/gtk decision), and the
+/// essai of the permissions asks for it to be refused (SEC-2).
+#[allow(clippy::all, dead_code, non_camel_case_types, unused_imports)]
+pub mod capture_entrees {
+    // The generated code speaks of `wayland_client` and, in the interfaces,
+    // of `wayland_backend`: they are the re-exports of the client library,
+    // which is a dependency here, not a dependency of the essais.
+    use wayland_client;
+    pub mod __interfaces {
+        use wayland_client::backend as wayland_backend;
+        wayland_scanner::generate_interfaces!("tests/hyprland-input-capture-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("tests/hyprland-input-capture-v1.xml");
+}
 
 /// The configuration of the tests: two shortcuts that the virtual keyboard
 /// will play.
@@ -1078,6 +1101,25 @@ impl Sujet {
         let lease: wp_drm_lease_v1::WpDrmLeaseV1 = demande.submit(&etat.poignee, ());
         etat.demande_lease = Some(demande);
         etat.dessins_lease.push(lease);
+    }
+
+    /// Forces the bind of this manager, with a name taken in the advertised
+    /// list: a client that has heard of a protocol may bind it blind, by
+    /// the number its session of before had. What the server answers comes
+    /// at the next reading of the events.
+    fn force_global<I>(&mut self) -> I
+    where
+        I: wayland_client::Proxy + Clone + 'static,
+        Etat: Dispatch<I, ()>,
+    {
+        let nom = self
+            .etat
+            .objets
+            .contents()
+            .with_list(|globals| globals.first().map(|global| global.name))
+            .unwrap_or(1);
+        let brut = self.etat.objets.registry();
+        brut.bind(nom, 1, &self.etat.poignee, ())
     }
 }
 
@@ -2125,6 +2167,15 @@ delegate_noop!(Etat: ignore zwlr_output_power_manager_v1::ZwlrOutputPowerManager
 delegate_noop!(Etat: ignore zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1);
 delegate_noop!(Etat: ignore zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1);
 delegate_noop!(Etat: ignore zwlr_output_mode_v1::ZwlrOutputModeV1);
+delegate_noop!(Etat: ignore zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1);
+delegate_noop!(Etat: ignore ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1);
+delegate_noop!(Etat: ignore ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1);
+delegate_noop!(
+    Etat: ignore ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1
+);
+delegate_noop!(
+    Etat: ignore capture_entrees::hyprland_input_capture_manager_v1::HyprlandInputCaptureManagerV1
+);
 impl Dispatch<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, ()> for Etat {
     wayland_client::event_created_child!(
         Etat,
@@ -2785,6 +2836,144 @@ fn the_sandboxed_clients_come_with_their_context() {
         .is_ok(),
         "le compositeur n'a pas tenu le client de contexte"
     );
+}
+
+/// The permissions (SEC-2): with the capture and the virtual doors refused
+/// in the settings, a non-authorized client is answered and the journal
+/// names it. The hidden managers do not exist for it; the wlr screencopy,
+/// in the open, says why at the bind; the capture of the inputs, never
+/// served, is refused all the same. Each death of refusal is clean — the
+/// compositor carries on — and journaled with the pid of who asked.
+#[test]
+fn the_permissions_refuse_and_tell_it() {
+    let config = format!(
+        "{CONFIG}\nkinesis.config({{ permissions = {{ capture = \"refuser\", \
+         clavier_virtuel = \"refuser\", pointeur_virtuel = \"refuser\" }} }})"
+    );
+    let banc = Banc::with_config("1280x800", &config);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    // The doors are shut: what the settings refuse is not advertised at
+    // all — for this client, these protocols do not exist.
+    assert!(
+        !sujet.has_global("zwp_virtual_keyboard_manager_v1"),
+        "le clavier virtuel est visible d'un client refusé"
+    );
+    assert!(
+        !sujet.has_global("zwlr_virtual_pointer_manager_v1"),
+        "le pointeur virtuel est visible d'un client refusé"
+    );
+    assert!(
+        !sujet.has_global("ext_image_copy_capture_manager_v1"),
+        "la copie d'image est visible d'un client refusé"
+    );
+    assert!(
+        !sujet.has_global("ext_output_image_capture_source_manager_v1"),
+        "la source d'écran de la capture est visible d'un client refusé"
+    );
+    assert!(
+        !sujet.has_global("ext_foreign_toplevel_image_capture_source_manager_v1"),
+        "la source de fenêtre de la capture est visible d'un client refusé"
+    );
+    assert!(
+        !sujet.has_global("hyprland_input_capture_manager_v1")
+            && sujet.has_global("zwlr_screencopy_manager_v1"),
+        "le wlr screencopy doit rester en vue, et la capture d'entrées absente"
+    );
+    // The compositor's own protocols are untouched by the refusals.
+    assert!(sujet.has_global("wl_compositor"));
+
+    // The screencopy manager answers the bind of the refused client by a
+    // protocol error: it dies cleanly, the compositor carries on (QUA-3).
+    {
+        let Sujet { file, etat } = &mut sujet;
+        let _: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1 = etat.bind_global(1..=3);
+        assert!(
+            file.roundtrip(etat).is_err(),
+            "le refus de la capture n'a pas été dit au client"
+        );
+    }
+    drop(sujet);
+    wait_for("le compositeur tient après le refus de la capture", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
+    // The journal says the refusal: who (the pid — this client is the test
+    // process), which protocol, why.
+    wait_for("le refus de la capture au journal", || {
+        banc.journal()
+            .contains("la capture d'écran est refusée à ce client")
+    });
+    let journal = banc.journal();
+    assert!(
+        journal.contains(&format!("pid={}", std::process::id())),
+        "le pid du client refusé manque au journal :\n{journal}"
+    );
+    assert!(
+        journal.contains("zwlr_screencopy_manager_v1"),
+        "le protocole du refus manque au journal :\n{journal}"
+    );
+
+    // A client that forces the bind of a hidden global dies of the protocol
+    // error any unknown global brings — and the journal qualifies the door
+    // it tried to force (SEC-2).
+    let mut forceur = Sujet::open(&banc.dossier.join("wayland-1"));
+    let _: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 = forceur.force_global();
+    {
+        let Sujet { file, etat } = &mut forceur;
+        assert!(
+            file.roundtrip(etat).is_err(),
+            "la liaison forcée du clavier virtuel n'a pas été refusée"
+        );
+    }
+    drop(forceur);
+    wait_for("le refus du clavier forcé au journal", || {
+        banc.journal()
+            .contains("le clavier virtuel refusé à ce client")
+    });
+
+    // The ext family hides behind the same door: forcing the copy manager
+    // dies the same way, named in the journal.
+    let mut capteur = Sujet::open(&banc.dossier.join("wayland-1"));
+    let _: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = capteur.force_global();
+    {
+        let Sujet { file, etat } = &mut capteur;
+        assert!(
+            file.roundtrip(etat).is_err(),
+            "la liaison forcée de la copie d'image n'a pas été refusée"
+        );
+    }
+    drop(capteur);
+    wait_for("le refus de la copie forcée au journal", || {
+        banc.journal()
+            .contains("la capture d'image (ext) refusée à ce client")
+    });
+
+    // The capture of the inputs is never served: forcing it dies the same
+    // way, and the journal says the decision (the wlr/gtk one).
+    let mut capteur_entrees = Sujet::open(&banc.dossier.join("wayland-1"));
+    let _: capture_entrees::hyprland_input_capture_manager_v1::HyprlandInputCaptureManagerV1 =
+        capteur_entrees.force_global();
+    {
+        let Sujet { file, etat } = &mut capteur_entrees;
+        assert!(
+            file.roundtrip(etat).is_err(),
+            "la liaison de la capture d'entrées n'a pas été refusée"
+        );
+    }
+    drop(capteur_entrees);
+    wait_for("le refus de la capture d'entrées au journal", || {
+        banc.journal().contains("jamais servi")
+    });
+    wait_for("le compositeur tient à la fin", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
 }
 
 /// The DRM lease device speaks of a card when there is one, and lends

@@ -24,6 +24,7 @@ pub struct Reglages {
     pub souris: Souris,
     pub pave: Pave,
     pub xwayland: Xwayland,
+    pub permissions: Permissions,
 }
 
 /// The X11 windows, through Xwayland.
@@ -34,6 +35,49 @@ pub struct Xwayland {
     /// of the screen, and stay sharp (Hyprland's `force_zero_scaling`).
     /// False: Xwayland scales them itself by the scale of the screen.
     pub pixels_bruts: bool,
+}
+
+/// The doors of the sensitive protocols (SEC-2): what a client of the
+/// compositor may ask for. The decision is read at the connection of each
+/// client — those already there keep theirs, the next ones get the new one —
+/// and every refusal is journaled. The defaults follow Hyprland, whose
+/// permission control (`ecosystem:enforce_permissions`) is off: everything
+/// is allowed, the capture of the inputs excepted, never served here (the
+/// wlr/gtk decision, said at `entrees`).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Permissions {
+    /// The capture of the screens and of the windows (PRO-2):
+    /// `zwlr_screencopy_manager_v1` and the `ext-image-copy-capture` family.
+    pub capture: Permission,
+    /// The virtual keyboards of the input methods (PRO-1):
+    /// `zwp_virtual_keyboard_manager_v1`.
+    pub clavier_virtuel: Permission,
+    /// The virtual pointers (PRO-1): `zwlr_virtual_pointer_manager_v1`.
+    pub pointeur_virtuel: Permission,
+    /// The capture of the inputs: `hyprland_input_capture_manager_v1` is
+    /// never served — the wlr/gtk decision, kept here. Nothing opens this
+    /// door: each bind attempt is refused cleanly, and the journal says who
+    /// asked.
+    pub entrees: Permission,
+}
+
+/// What one permission says: everything allowed, or refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Permission {
+    /// The protocol is served to every client.
+    #[serde(rename = "tout_droit")]
+    Allow,
+    /// The clients are refused, and each refusal is journaled (SEC-2).
+    #[serde(rename = "refuser")]
+    Deny,
+}
+
+impl Permission {
+    /// True when this permission lets a client through.
+    pub fn granted(self) -> bool {
+        matches!(self, Permission::Allow)
+    }
 }
 
 /// The keymap. Empty, a field leaves the choice to XKB.
@@ -370,6 +414,21 @@ impl Default for Reglages {
             souris: Souris::default(),
             pave: Pave::default(),
             xwayland: Xwayland::default(),
+            permissions: Permissions::default(),
+        }
+    }
+}
+
+// Everything allowed, but the capture of the inputs: Hyprland reads its
+// permission control off (`ecosystem:enforce_permissions`, false), and
+// Kinesis does not serve `hyprland_input_capture_manager_v1` at all.
+impl Default for Permissions {
+    fn default() -> Self {
+        Self {
+            capture: Permission::Allow,
+            clavier_virtuel: Permission::Allow,
+            pointeur_virtuel: Permission::Allow,
+            entrees: Permission::Deny,
         }
     }
 }

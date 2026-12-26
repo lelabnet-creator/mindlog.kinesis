@@ -432,8 +432,14 @@ impl Kinesis {
         let selection_primaire = PrimarySelectionState::new::<Self>(&poignee);
         let controles =
             DataControlState::new::<Self, _>(&poignee, Some(&selection_primaire), |_| true);
-        let claviers_virtuels = VirtualKeyboardManagerState::new::<Self, _>(&poignee, |_| true);
-        let pointeurs_virtuels = VirtualPointerManagerState::new::<Self, _>(&poignee, |_| true);
+        let claviers_virtuels = VirtualKeyboardManagerState::new::<Self, _>(
+            &poignee,
+            crate::permissions::keyboard_filter(),
+        );
+        let pointeurs_virtuels = VirtualPointerManagerState::new::<Self, _>(
+            &poignee,
+            crate::permissions::pointer_filter(),
+        );
         let activation = XdgActivationState::new::<Self>(&poignee);
         // The capture protocols: their globals live with us; the wlr one is
         // laid down beside the others in `main`.
@@ -898,14 +904,21 @@ fn listen_wayland(
     let nom = source.socket_name().to_os_string();
     let poignee = boucle.handle();
     poignee
-        .insert_source(source, |flux, (), kinesis| {
-            if let Err(erreur) = kinesis
-                .affichage
-                .insert_client(flux, Arc::new(Client::default()))
-            {
-                warn!(%erreur, "client refusé");
-            }
-        })
+        .insert_source(
+            source,
+            |flux: std::os::unix::net::UnixStream, (), kinesis| {
+                // The doors of the client are read once, here: the settings of
+                // this moment follow it (SEC-2), and the system says who it is.
+                let donnees = Client {
+                    pid: crate::permissions::pid_of(&flux),
+                    permissions: kinesis.configuration.reglages.permissions,
+                    ..Default::default()
+                };
+                if let Err(erreur) = kinesis.affichage.insert_client(flux, Arc::new(donnees)) {
+                    warn!(%erreur, "client refusé");
+                }
+            },
+        )
         .map_err(|erreur| erreur.error)?;
     poignee
         .insert_source(
@@ -930,9 +943,33 @@ pub struct Client {
     /// The security context the client came through, when it connected on a
     /// listener another client lent (PRO-3). The ordinary clients have none.
     pub contexte: Option<SecurityContext>,
+    /// The pid of the client, told by the system (SO_PEERCRED) when it
+    /// connected: the journal of the refusals names it (SEC-2). Zero when
+    /// the system could not say.
+    pub pid: i64,
+    /// The doors this client was given at its connection (SEC-2): what the
+    /// sensitive protocols let it ask for.
+    pub permissions: crate::reglages::Permissions,
 }
 
 impl ClientData for Client {
     fn initialized(&self, _: ClientId) {}
-    fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
+
+    /// A death of protocol fault is journaled with who it was (the pid) and
+    /// why: the forced binds of the doors the settings keep shut say so
+    /// (SEC-2), the ordinary faults of the clients say what they died of.
+    fn disconnected(&self, _: ClientId, raison: DisconnectReason) {
+        let DisconnectReason::ProtocolError(faute) = raison else {
+            return;
+        };
+        match crate::permissions::refusal_of(&faute.message) {
+            Some(refus) => warn!(pid = self.pid, faute = %faute.message, "{refus}"),
+            None => warn!(
+                pid = self.pid,
+                faute = %faute.message,
+                "client tué pour une faute de protocole sur {}",
+                faute.object_interface
+            ),
+        }
+    }
 }

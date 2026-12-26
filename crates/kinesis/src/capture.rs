@@ -24,6 +24,14 @@
 //! plain (not turned) output only, the region and window ones go through
 //! shared memory; a client that hands over a wrong buffer gets `failed` and
 //! the compositor carries on.
+//!
+//! The doors (SEC-2): the `permissions` settings say who may capture. The
+//! ext family hides its managers from the refused clients — the client
+//! filter of their globals, the same door the security contexts use — while
+//! the wlr manager, served by hand here, stands in the open and words its
+//! refusal at the bind: the client dies cleanly (QUA-3), told why, and the
+//! journal names who asked. The details, and why the two doors differ, are
+//! told at `permissions.rs`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -55,6 +63,7 @@ use smithay::wayland::image_copy_capture::{
 };
 use smithay::wayland::shm::{BufferData, with_buffer_contents_mut};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use tracing::warn;
 
 use crate::etat::Kinesis;
 
@@ -80,12 +89,22 @@ pub struct Captures {
 
 impl Captures {
     /// Lays the ext family down: the source managers and the capture
-    /// manager, their globals advertised to every client.
+    /// manager. Their globals hide from the clients the settings refuse
+    /// (SEC-2): the client filter is the door the library gives them.
     pub fn new(affichage: &DisplayHandle) -> Self {
         Self {
-            sources_sorties: OutputCaptureSourceState::new::<Kinesis>(affichage),
-            sources_fenetres: ToplevelCaptureSourceState::new::<Kinesis>(affichage),
-            copie: ImageCopyCaptureState::new::<Kinesis>(affichage),
+            sources_sorties: OutputCaptureSourceState::new_with_filter::<Kinesis, _>(
+                affichage,
+                crate::permissions::capture_filter(),
+            ),
+            sources_fenetres: ToplevelCaptureSourceState::new_with_filter::<Kinesis, _>(
+                affichage,
+                crate::permissions::capture_filter(),
+            ),
+            copie: ImageCopyCaptureState::new_with_filter::<Kinesis, _>(
+                affichage,
+                crate::permissions::capture_filter(),
+            ),
             sessions: Vec::new(),
             copies: Vec::new(),
             dommages: BTreeMap::new(),
@@ -158,17 +177,38 @@ pub struct GestionScreencopy;
 impl GlobalDispatch2<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1, Kinesis>
     for GestionScreencopy
 {
+    /// The bind of a refused client (SEC-2) is answered here and now: the
+    /// manager is born only to be errored on — the client dies cleanly
+    /// (QUA-3), told why, and the journal names who asked. The other
+    /// clients get their manager as always.
     fn bind(
         &self,
         _: &mut Kinesis,
         _: &DisplayHandle,
-        _: &Client,
+        client: &Client,
         resource: New<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1>,
         data_init: &mut DataInit<'_, Kinesis>,
     ) {
+        if let Some(donnees) = client.get_data::<crate::etat::Client>()
+            && !donnees.permissions.capture.granted()
+        {
+            warn!(
+                pid = donnees.pid,
+                protocole = "zwlr_screencopy_manager_v1",
+                "la capture d'écran est refusée à ce client (SEC-2)"
+            );
+            data_init.post_error(
+                resource,
+                0u32,
+                "capture d'écran refusée par la configuration (SEC-2)",
+            );
+            return;
+        }
         data_init.init(resource, GestionScreencopy);
     }
 
+    // The manager stands in the open: everyone is told it exists, the
+    // refusal is worded at the bind, where the asking client is known.
     fn can_view(&self, _: &Client) -> bool {
         true
     }

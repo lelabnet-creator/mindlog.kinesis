@@ -149,6 +149,16 @@ kinesis.config({
     -- Faux : Xwayland les met à l'échelle de l'écran lui-même.
     pixels_bruts = true,
   },
+  -- Les portes des protocoles sensibles (SEC-2). Lu à la connexion de chaque
+  -- client : ceux déjà là gardent leur décision, les suivants prennent la
+  -- nouvelle, sans rien relancer. Chaque refus est journalisé.
+  -- Valeurs : "tout_droit" ou "refuser".
+  permissions = {
+    capture = "tout_droit", -- zwlr_screencopy et la famille ext-image-copy-capture (PRO-2)
+    clavier_virtuel = "tout_droit", -- les claviers virtuels des méthodes de saisie (PRO-1)
+    pointeur_virtuel = "tout_droit", -- les pointeurs virtuels (PRO-1)
+    entrees = "refuser", -- capture des entrées : jamais servi (décision wlr/gtk) ; "tout_droit" n'ouvre rien
+  },
 })
 
 -- Les raccourcis. Dans le bac à sable, `Super` appartient à la session hôte :

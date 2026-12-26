@@ -34,6 +34,9 @@ pub struct Banc {
     pub dossier: PathBuf,
     kinesis: Child,
     socket: PathBuf,
+    /// The journal of Kinesis: what it said, kept beside it, read by the
+    /// essais that judge a line of it (SEC-2).
+    journal: PathBuf,
 }
 
 impl Banc {
@@ -113,13 +116,17 @@ impl Banc {
         };
         let configuration = format!("{configuration}{fin}");
         fs::write(dossier.join("kinesis.lua"), configuration).unwrap();
+        // The journal of Kinesis is kept in the bench: the essais that judge
+        // a line of it read it here, and a failed essai prints it.
+        let journal = dossier.join("journal-kinesis");
         let mut kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"));
         kinesis
             .args(["--sans-fenetre", taille, "--ecrans", &ecrans.to_string()])
             .env("XDG_RUNTIME_DIR", &dossier)
             .env("KINESIS_CONFIG", dossier.join("kinesis.lua"))
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DISPLAY");
+            .env_remove("DISPLAY")
+            .stderr(File::create(&journal).unwrap());
         if !x11 {
             kinesis.env("KINESIS_SANS_X11", "1");
         }
@@ -128,6 +135,7 @@ impl Banc {
             socket: dossier.join("kinesis-wayland-1.sock"),
             dossier,
             kinesis,
+            journal,
         };
         wait_for("Kinesis répond", || {
             if let Some(statut) = banc.kinesis.try_wait().unwrap() {
@@ -248,12 +256,42 @@ impl Banc {
         );
         Image::load(&fichier)
     }
+
+    /// What Kinesis said so far, its journal written in the bench, without
+    /// the colors it writes for a terminal: the essais judge the text.
+    pub fn journal(&self) -> String {
+        let texte = fs::read_to_string(&self.journal).unwrap_or_default();
+        let mut net = String::with_capacity(texte.len());
+        let mut caracteres = texte.chars().peekable();
+        while let Some(c) = caracteres.next() {
+            if c == '\x1b' && caracteres.peek() == Some(&'[') {
+                // An escape sequence: up to the letter that ends it.
+                for suite in caracteres.by_ref() {
+                    if suite.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                net.push(c);
+            }
+        }
+        net
+    }
 }
 
 impl Drop for Banc {
     fn drop(&mut self) {
         let _ = self.kinesis.kill();
         let _ = self.kinesis.wait();
+        // The essai failed: its judge needs the journal, which is about to
+        // be wiped out with the bench.
+        if std::thread::panicking() {
+            eprintln!(
+                "--- journal de Kinesis ({}) ---\n{}",
+                self.journal.display(),
+                self.journal()
+            );
+        }
         let _ = fs::remove_dir_all(&self.dossier);
     }
 }
