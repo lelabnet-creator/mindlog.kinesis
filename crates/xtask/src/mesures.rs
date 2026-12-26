@@ -423,7 +423,7 @@ fn campaign(racine: &Path, cible: Cible) -> Result<Cote> {
 /// from the spawn of QEMU to the first image on the screen. The machine
 /// is killed as soon as the image is seen.
 fn boot(racine: &Path, cible: Cible) -> Result<f64> {
-    let machine = Machine::launch(racine, &cible.arguments(), MATERIEL)?;
+    let machine = Machine::launch_with_memory(racine, &cible.arguments(), MATERIEL, "8G")?;
     if let Cible::Hyprland = cible {
         // The machine already copied the arguments; Hyprland's own file
         // has to be there before systemd starts it — the exchange is
@@ -446,7 +446,7 @@ fn boot(racine: &Path, cible: Cible) -> Result<f64> {
 /// The live session of one compositor: the same gestures in the same
 /// order as the other compositor's, the numbers coming out of them.
 fn session(racine: &Path, cible: Cible, cote: &mut Cote) -> Result<()> {
-    let machine = Machine::launch(racine, &cible.arguments(), MATERIEL)?;
+    let machine = Machine::launch_with_memory(racine, &cible.arguments(), MATERIEL, "8G")?;
     let resultat = drive_session(&machine, cible, cote);
     let journal = machine.console_log();
     drop(machine);

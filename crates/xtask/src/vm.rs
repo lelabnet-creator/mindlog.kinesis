@@ -64,7 +64,18 @@ impl Machine {
 
     /// Starts the machine and runs Kinesis with these arguments.
     pub fn start(racine: &Path, arguments: &[&str], materiel: Materiel) -> Result<Self> {
-        let mut machine = Self::launch(racine, arguments, materiel)?;
+        Self::start_with_memory(racine, arguments, materiel, "2G")
+    }
+
+    /// The same, with the guest memory sized for the campaign: twenty-one
+    /// kitty instances under llvmpipe eat more than the 2G of the tests.
+    pub fn start_with_memory(
+        racine: &Path,
+        arguments: &[&str],
+        materiel: Materiel,
+        memoire: &str,
+    ) -> Result<Self> {
+        let mut machine = Self::launch_with_memory(racine, arguments, materiel, memoire)?;
         machine.wait_until_ready()?;
         Ok(machine)
     }
@@ -74,6 +85,16 @@ impl Machine {
     /// is not Kinesis's (the measures name Hyprland there). The spawn
     /// instant, the start of every boot measure, is [`Machine::spawn_instant`].
     pub fn launch(racine: &Path, arguments: &[&str], materiel: Materiel) -> Result<Self> {
+        Self::launch_with_memory(racine, arguments, materiel, "2G")
+    }
+
+    /// The same, with the guest memory sized for the campaign.
+    pub fn launch_with_memory(
+        racine: &Path,
+        arguments: &[&str],
+        materiel: Materiel,
+        memoire: &str,
+    ) -> Result<Self> {
         let statut = Command::new(env!("CARGO"))
             .args(["build", "--quiet", "-p", "kinesis", "-p", "kinesis-amorce"])
             .current_dir(racine)
@@ -103,11 +124,11 @@ impl Machine {
         let mut qemu = Command::new("qemu-system-x86_64");
         qemu.args(["-nodefaults", "-no-user-config", "-no-reboot"])
             .args(["-machine", "q35,accel=kvm", "-cpu", "host"])
-            .args(["-smp", "4", "-m", "2G", "-nic", "none"])
+            .args(["-smp", "4", "-m", memoire, "-nic", "none"])
             // Memory the machine's screen can read directly.
             .args([
                 "-object",
-                "memory-backend-memfd,id=memoire,size=2G,share=on",
+                &format!("memory-backend-memfd,id=memoire,size={memoire},share=on"),
             ])
             .args(["-machine", "memory-backend=memoire"])
             .arg("-kernel")
