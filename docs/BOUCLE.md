@@ -53,7 +53,7 @@ Branche `lot-5`, partie de `lot-4`. Démonstration : les idées de driftwm — l
 | Ticket | Attendu | État |
 |---|---|---|
 | DRI-1 | plan libre sans cases — passage de mode sans perdre de position | fait : profil du mode flottant (les flottantes portent pose/gestes/états), conversion dans `Ecran::relayout` — bascule sans perte au pixel depuis dwindle/master/scrolling, groupes entiers ; propriétés hasard (60 graines × 300 gestes, 4 rangements) ; essai banc `libre.rs` ; écarts : pas de duel (Hyprland 0.57 n'a pas de layout libre), ouverture au centre, groupes refusés en libre |
-| DRI-2 | zoom net (noyau : plus proche pixel à 50 %) | à faire |
+| DRI-2 | zoom net (noyau : plus proche pixel à 50 %) | fait : le sampler au plus proche pixel dans les deux sens, étapes sous 100 % (50, 75) parcourues et refermées en descendant ; essai du damier à 50 % — les deux couleurs présentes, écart-type ≥ 15 par canal (pas d'aplanissement en gris), régression du zoom 2× identique (A11Y-1) ; dans `zoomnet.rs` |
 | DRI-3 | aimantation des fenêtres en grappes | à faire |
 | DRI-4 | favoris de lieu, exportés comme espaces | à faire |
 | DRI-5 | fenêtres en veille (vignette qui relance) | à faire |
@@ -155,7 +155,7 @@ Terminé le 2026-12-21. Branche `lot-1`. Démonstration : trois écrans virtuels
 | MLG-754 | P4 état du HDR | fait : GLES seul, voir `docs/HDR.md` |
 | MLG-749 | SBX-6 machine virtuelle | fait : `cargo xtask vm`, 1,4 s |
 | MLG-751 | P1 session DRM sur NVIDIA | prêt à essayer : `cargo xtask session` depuis une console (Ctrl + Alt + F3) ; attend l'utilisateur |
-| MLG-755 | P5 mesures de référence | attend l'utilisateur |
+| MLG-755 | P5 mesures de référence | fait : `cargo xtask mesures` — les six chiffres mesurés Hyprland vs Kinesis dans la même VM à l'identique, même charge QUA-1 (20 kitty en mouvement), verdict : Kinesis égal ou bat (13 ms/16 sous charge, 0 image perdue contre 26, mémoire 148/219 Mio, démarrage 4,0/9,5 s) ; `docs/mesures.md` porte la méthode et le tableau, rejouables ; écart : le GPU métal (RTX 3070 réel) se mesure chez l'utilisateur |
 
 ## Journal
 
