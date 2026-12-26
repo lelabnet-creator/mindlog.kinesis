@@ -17,6 +17,11 @@ kinesis.config({
     bordure = 2,
     entre = 5, -- vide autour de chaque tuile, là où elle a une voisine
     autour = 20, -- vide entre les tuiles et le bord de l'écran
+    -- L'aimantation du plan libre (DRI-3) : distance, en pixels, sous
+    -- laquelle le bord d'une fenêtre glissée s'aimante au bord d'une
+    -- voisine — et au-delà de laquelle une fenêtre collée s'arrache. 0
+    -- l'éteint ; les autres plans n'y sont pas soumis.
+    aimant = 8,
     active = "#73edc2",
     inactive = "#2a3134",
   },

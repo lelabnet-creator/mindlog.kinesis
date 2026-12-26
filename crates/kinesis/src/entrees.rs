@@ -942,6 +942,7 @@ impl Kinesis {
                 haut: point.y < milieu.y,
             },
             rangee: place.etat == Etat::Rangee,
+            retenue: (0.0, 0.0),
         });
     }
 
@@ -962,7 +963,7 @@ impl Kinesis {
             if place.is_some_and(|place| place.etat == Etat::Rangee) {
                 self.detach_tile(prise.souris);
             }
-            self.monde.push((delta.x, delta.y));
+            prise.retenue = self.monde.drag((delta.x, delta.y), prise.retenue);
         }
         prise.souris = souris;
         self.prise = Some(prise);

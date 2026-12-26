@@ -10,6 +10,7 @@
 mod cases;
 mod ecran;
 mod geometrie;
+mod grappes;
 mod monde;
 pub mod tuiles;
 mod voisinage;

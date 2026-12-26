@@ -179,6 +179,11 @@ pub struct Fenetres {
     pub bordure: u8,
     pub entre: u8,
     pub autour: u8,
+    /// The capture distance of the free plan magnetism (DRI-3), in pixels:
+    /// how close the edge of a dragged window must come to another's before
+    /// they snap together, and how far a glued one must be pulled before it
+    /// tears off. Zero, no magnetism; the tiled layouts never look at it.
+    pub aimant: u8,
     pub active: Couleur,
     pub inactive: Couleur,
 }
@@ -208,6 +213,7 @@ impl Reglages {
             bordure: fenetres.bordure.into(),
             entre: f64::from(fenetres.entre).into(),
             autour: f64::from(fenetres.autour).into(),
+            aimant: f64::from(fenetres.aimant),
             dwindle: self.dwindle.clone(),
             maitre: self.maitre.clone(),
             defilant: self.defilant.clone(),
@@ -578,6 +584,7 @@ impl Default for Fenetres {
             bordure: 2,
             entre: 5,
             autour: 20,
+            aimant: 8,
             active: Couleur::rgb(0x73, 0xed, 0xc2),
             inactive: Couleur::rgb(0x2a, 0x31, 0x34),
         }

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::grappes::{self, Aimant};
 use crate::tuiles::{Coin, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
 use crate::voisinage::{Candidate, neighbor};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
@@ -328,7 +329,9 @@ impl Ecran {
         trouvee.map(|(_, boite)| *boite)
     }
 
-    pub(crate) fn set_floating_box(&mut self, fenetre: Fenetre, boite: Rect) {
+    /// Lays a floating window at this box, over the plan's own choice: the
+    /// compositor's rules of placement, and the tests.
+    pub fn set_floating_box(&mut self, fenetre: Fenetre, boite: Rect) {
         if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
             self.flottantes[rang].1 = boite;
         }
@@ -1095,12 +1098,37 @@ impl Ecran {
             .resize(porte, (dx, dy), coin, &self.zone, regles);
     }
 
-    /// Pushes the active one by `dx` and `dy` pixels, if it floats.
+    /// Pushes the active one by `dx` and `dy` pixels, if it floats: exactly
+    /// that, whatever the layout.
     pub fn push(&mut self, (dx, dy): (f64, f64)) {
         let active = self.active();
         if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| Some(*f) == active) {
             *boite = boite.translate(dx, dy);
         }
+    }
+
+    /// Drags the active one with the mouse, if it floats. On the free plan
+    /// the drag is a gesture of its own (DRI-3): the cluster the active one
+    /// is glued to comes along — pushed ahead, carried sideways, torn off
+    /// when the pull stretches the glue too far — and it snaps onto the
+    /// neighbors it passes near.
+    ///
+    /// `retenue` is what the magnet added at the previous move of the same
+    /// gesture, zero at first; the one to hand to the next is returned.
+    pub fn drag(&mut self, delta: (f64, f64), retenue: (f64, f64), regles: &Regles) -> (f64, f64) {
+        if regles.rangement != Rangement::Libre {
+            self.push(delta);
+            return (0.0, 0.0);
+        }
+        let Some(active) = self.active() else {
+            return (0.0, 0.0);
+        };
+        let aimant = Aimant {
+            seuil: regles.aimant,
+            ecart_x: regles.entre.gauche + regles.entre.droite,
+            ecart_y: regles.entre.haut + regles.entre.bas,
+        };
+        grappes::drag(&mut self.flottantes, active, delta, retenue, &aimant)
     }
 
     /// Makes the active one float, or tiles it. `voulue` is the size it asks

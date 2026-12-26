@@ -331,12 +331,15 @@ fn a_fractional_scale_says_and_renders_on_the_second_monitor() {
             ((f64::from(y - vue.1)) * 1.25).round() as i32,
         )
     };
-    let around = on_pixel(nested.place());
-    let rendered = nested.image();
-    let seen = capture(&banc, 2);
-    assert_eq!((seen.largeur, seen.hauteur), (1280, 800));
-    let trouvee = find_image(&seen, &rendered, around);
-    assert!(trouvee.is_some(), "l'image du client est nette à 1.25");
+    // The client has drawn its new image before the screen shows it: under
+    // load, a capture may still hold the frame before.
+    wait_for("l'image du client est nette à 1.25", || {
+        let around = on_pixel(nested.place());
+        let rendered = nested.image();
+        let seen = capture(&banc, 2);
+        assert_eq!((seen.largeur, seen.hauteur), (1280, 800));
+        find_image(&seen, &rendered, around).is_some()
+    });
 }
 
 #[test]

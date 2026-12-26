@@ -16,6 +16,7 @@ mod dialogues;
 mod doctor;
 mod espace;
 mod evenements;
+mod grappes;
 mod groupes;
 mod hyprctl;
 mod hyprctlbinaire;

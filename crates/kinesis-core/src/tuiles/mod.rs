@@ -36,6 +36,10 @@ pub struct Regles {
     /// Between two tiles, and between the tiles and the edge of the screen.
     pub entre: Marges,
     pub autour: Marges,
+    /// How close the edge of a dragged window must come to another's for
+    /// the free plan to snap them together (DRI-3). Zero, the free plan
+    /// carries no magnetism; the tiled layouts never look at it.
+    pub aimant: f64,
     pub dwindle: ReglesDwindle,
     pub maitre: ReglesMaitre,
     pub defilant: ReglesDefilant,
@@ -48,6 +52,7 @@ impl Default for Regles {
             bordure: 1.0,
             entre: 5.0.into(),
             autour: 20.0.into(),
+            aimant: 8.0,
             dwindle: ReglesDwindle::default(),
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),

@@ -108,6 +108,8 @@ pub struct FenetrePrise {
     pub coin: Coin,
     /// It was tiled: it will be again, where it is dropped.
     pub rangee: bool,
+    /// What the magnet of the free plan added to the last move (DRI-3).
+    pub retenue: (f64, f64),
 }
 
 /// The frames of one output: those the card composed, and those the

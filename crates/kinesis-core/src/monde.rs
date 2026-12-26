@@ -985,6 +985,17 @@ impl Monde {
         }
     }
 
+    /// Drags the active one with the mouse: see [`Ecran::drag`]. A pinned
+    /// one belongs to no plan, nothing attracts it.
+    pub fn drag(&mut self, delta: (f64, f64), retenue: (f64, f64)) -> (f64, f64) {
+        if self.epinglee_active.is_some() {
+            self.push(delta);
+            return (0.0, 0.0);
+        }
+        let (ecran, regles) = self.visible();
+        ecran.drag(delta, retenue, &regles)
+    }
+
     pub fn toggle_float(&mut self, voulue: (f64, f64), souris: Point) {
         let (ecran, regles) = self.visible();
         ecran.toggle_float(voulue, souris, &regles);

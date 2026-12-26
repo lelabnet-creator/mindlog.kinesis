@@ -28,6 +28,9 @@
 ---@field entre? integer
 ---Vide entre les tuiles et le bord de l'écran, de 0 à 255 pixels.
 ---@field autour? integer
+---Distance de capture de l'aimantation du plan libre (DRI-3), de 0 à 255
+---pixels : 0 l'éteint, les autres plans n'y sont pas soumis.
+---@field aimant? integer
 ---Bordure de la fenêtre active.
 ---@field active? kinesis.Couleur
 ---Bordure des autres.

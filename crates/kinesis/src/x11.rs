@@ -257,6 +257,7 @@ impl Kinesis {
                 haut: souris.y + self.view().y < milieu.y,
             },
             rangee: place.etat == kinesis_core::Etat::Rangee,
+            retenue: (0.0, 0.0),
         });
     }
 
