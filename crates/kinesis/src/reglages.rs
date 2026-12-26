@@ -164,8 +164,7 @@ pub struct Decor {
     pub opacite_pleine: f32,
     /// The shadow cast behind every window, floating or tiled.
     pub ombre: Ombre,
-    /// The blur of what lies behind a translucent window. Held, not drawn
-    /// yet: the pass still waits (REN-1).
+    /// The blur of what lies behind a translucent window (REN-1).
     pub flou: Flou,
 }
 
@@ -212,8 +211,8 @@ pub struct Flou {
 }
 
 /// The declared animations: the curves of `hl.curve`, and the leaves of
-/// `hl.animation` that name one. The windows are not animated yet (REN-1):
-/// the declarations are held here, ready for when they are.
+/// `hl.animation` that name one. The opening of the windows runs on them
+/// (REN-1).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Animations {
@@ -236,12 +235,14 @@ pub enum Courbe {
 }
 
 /// One animation of Hyprland: a leaf of the tree, its curve and its speed.
+/// What a leaf leaves out, the parent says — `None` here, and the opening
+/// walks up to `windows`, then `global`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Feuille {
-    pub actif: bool,
-    pub vitesse: f32,
-    pub courbe: String,
-    pub style: String,
+    pub actif: Option<bool>,
+    pub vitesse: Option<f32>,
+    pub courbe: Option<String>,
+    pub style: Option<String>,
 }
 
 /// A color `#rrggbb`, in components from 0 to 1.
@@ -456,16 +457,17 @@ impl Default for Ombre {
     }
 }
 
+// Les valeurs de Hyprland 0.57.2 (ConfigValues.cpp), qui Kinesis rend.
 impl Default for Flou {
     fn default() -> Self {
         Self {
-            actif: false,
+            actif: true,
             taille: 8,
             passes: 1,
             luminosite: 1.0,
-            contraste: 1.0,
-            bruit: 0.0,
-            vibrance: 0.0,
+            contraste: 0.8916,
+            bruit: 0.0117,
+            vibrance: 0.1696,
             vibrance_sombre: 0.0,
             special: false,
             nouvelles_optimisations: true,

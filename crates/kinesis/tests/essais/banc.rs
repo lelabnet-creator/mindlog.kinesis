@@ -80,13 +80,38 @@ impl Banc {
         Self::with_x11(taille, ecrans, configuration, false)
     }
 
+    /// A bench of this size with this configuration, where the opening of
+    /// the windows is left on: the one essai that judges the opening itself
+    /// (REN-1).
+    pub fn with_animations(taille: &str, configuration: &str) -> Self {
+        Self::bench(taille, 1, configuration, false, true)
+    }
+
     /// The same, with X11 served or silent.
     pub fn with_x11(taille: &str, ecrans: u32, configuration: &str, x11: bool) -> Self {
+        Self::bench(taille, ecrans, configuration, x11, false)
+    }
+
+    fn bench(taille: &str, ecrans: u32, configuration: &str, x11: bool, animations: bool) -> Self {
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
-        let dossier =
-            std::env::temp_dir().join(format!("kinesis-banc-{}-{rang}", std::process::id()));
+        // Un nom court: les chemins des sockets Unix plafonnent à 107
+        // caractères, et le TMPDIR du poste est déjà long.
+        let dossier = std::env::temp_dir().join(format!("kb-{}-{rang}", std::process::id()));
         fs::create_dir(&dossier).unwrap();
         fs::set_permissions(&dossier, fs::Permissions::from_mode(0o700)).unwrap();
+        // The opening of the windows is told off, once and for all: the
+        // essais judge the images of windows that have landed, and the
+        // oracle nested in them runs with its animations off as well
+        // (REN-1). The one essai that judges the opening itself asks for it
+        // to stay on.
+        // Sans saut de ligne final: des essais ajoutent une ligne à la fin
+        // et comptent sur un fichier qui ne finit pas par une ligne vide.
+        let fin = if animations {
+            ""
+        } else {
+            "\nhl.config({ animations = { enabled = false } })"
+        };
+        let configuration = format!("{configuration}{fin}");
         fs::write(dossier.join("kinesis.lua"), configuration).unwrap();
         let mut kinesis = Command::new(env!("CARGO_BIN_EXE_kinesis"));
         kinesis

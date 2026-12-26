@@ -221,8 +221,7 @@ fn instances_and_the_newest_one_without_a_signature() {
         .join("hypr")
         .join(signature(&banc))
         .join(".socket.sock");
-    std::os::unix::fs::symlink(reel, imitee.join(".socket.sock")).unwrap();
-
+    std::os::unix::fs::symlink(&reel, imitee.join(".socket.sock")).unwrap();
     let (code, sortie) = run(&banc, &["instances"]);
     assert_eq!(code, 0, "{sortie}");
     let attendue = format!(

@@ -22,6 +22,13 @@ const FOND: u32 = 0xff_20_60_a0;
 const BORD: u32 = 0xff_ff_a0_40;
 const EPAISSEUR: i32 = 4;
 
+/// The checkerboard the patterned window draws: a dark red and an amber,
+/// in squares of this side — enough structure for a blur to be seen moving
+/// it (REN-1).
+const MOTIF: u32 = 0xff_90_30_20;
+const MOTIF_AUTRE: u32 = 0xff_f0_d0_60;
+const CASE_MOTIF: i32 = 32;
+
 /// What the client and its drawing share with the thread that waits for
 /// its events: whether to commit the same image again at every frame the
 /// compositor lets go, and the last image, to commit it without redrawing.
@@ -59,6 +66,16 @@ pub struct Fenetre {
 impl Fenetre {
     /// Opens a window on this Wayland socket. When it returns, it is drawn.
     pub fn open(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
+        Self::drawn_with(socket, nom, taille, false)
+    }
+
+    /// Opens a window that draws a checkerboard instead of the plain field:
+    /// a backdrop with structure, for the blur to be judged on (REN-1).
+    pub fn open_patterned(socket: &Path, nom: &str, taille: Taille) -> Result<Self> {
+        Self::drawn_with(socket, nom, taille, true)
+    }
+
+    fn drawn_with(socket: &Path, nom: &str, taille: Taille, motif: bool) -> Result<Self> {
         let flux = UnixStream::connect(socket)
             .with_context(|| format!("connexion à {}", socket.display()))?;
         let connexion = Connection::from_socket(flux.try_clone()?)?;
@@ -93,6 +110,7 @@ impl Fenetre {
             shm,
             surface: surface.clone(),
             taille,
+            motif,
             proposee: (0, 0),
             dessinee: None,
             fermee: false,
@@ -175,6 +193,8 @@ struct Client {
     shm: wl_shm::WlShm,
     surface: wl_surface::WlSurface,
     taille: Taille,
+    /// True: the checkerboard instead of the plain field and its rim.
+    motif: bool,
     /// The last proposed size; zero means “up to you”.
     proposee: (i32, i32),
     dessinee: Option<(i32, i32)>,
@@ -215,11 +235,16 @@ impl Client {
         let mut pixels = Vec::new();
         for y in 0..hauteur {
             for x in 0..largeur {
-                let bord = x < EPAISSEUR
-                    || y < EPAISSEUR
-                    || x >= largeur - EPAISSEUR
-                    || y >= hauteur - EPAISSEUR;
-                pixels.extend_from_slice(&if bord { BORD } else { FOND }.to_le_bytes());
+                if self.motif {
+                    let case = (x / CASE_MOTIF + y / CASE_MOTIF) % 2 == 0;
+                    pixels.extend_from_slice(&if case { MOTIF } else { MOTIF_AUTRE }.to_le_bytes());
+                } else {
+                    let bord = x < EPAISSEUR
+                        || y < EPAISSEUR
+                        || x >= largeur - EPAISSEUR
+                        || y >= hauteur - EPAISSEUR;
+                    pixels.extend_from_slice(&if bord { BORD } else { FOND }.to_le_bytes());
+                }
             }
         }
         let mut fichier = anonymous_file()?;

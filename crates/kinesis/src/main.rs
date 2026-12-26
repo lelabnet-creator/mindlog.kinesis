@@ -4,6 +4,7 @@
 //! `cargo xtask sandbox`), or alone on the screen (`--session`).
 
 mod actions;
+mod animations;
 mod annonce;
 mod base;
 mod capture;
@@ -20,6 +21,7 @@ mod etrangers;
 mod evenements;
 mod fenetres;
 mod fiches;
+mod flou;
 mod hl;
 mod hote;
 mod hyprctl;

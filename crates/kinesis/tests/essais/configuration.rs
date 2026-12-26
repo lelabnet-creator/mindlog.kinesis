@@ -63,11 +63,22 @@ fn a_fault_shows_up_and_changes_nothing() {
         ("while true do end", "tourne sans fin"),
     ] {
         fs::write(&fichier, texte).unwrap();
-        wait_for("la faute est dite", || {
-            banc.state()
-                .erreur
-                .is_some_and(|erreur| erreur.contains(attendu))
-        });
+        // Une patience plus grande que celle de `wait_for`: la course du
+        // cas « tourne sans fin » demande à Kinesis plusieurs secondes de
+        // son processeur avant de dire la faute, et le vérificateur sert
+        // tous les paquets à la fois.
+        let depart = Instant::now();
+        while !banc
+            .state()
+            .erreur
+            .is_some_and(|erreur| erreur.contains(attendu))
+        {
+            assert!(
+                depart.elapsed() < Duration::from_secs(25),
+                "trop long : la faute est dite ({attendu})"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(is_red(&banc), "l'ancienne configuration reste");
         // The banner is there: its dark background, over the red.
         let image = banc.capture();

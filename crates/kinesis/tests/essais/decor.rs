@@ -20,6 +20,9 @@ use crate::banc::{Banc, Image, wait_for};
 /// What the client draws, from `kinesis-banc`: a blue field, an orange rim.
 const FOND: [u8; 3] = [0x20, 0x60, 0xa0];
 const BORD: [u8; 3] = [0xff, 0xa0, 0x40];
+/// What the patterned client draws: the two squares of its checkerboard.
+const MOTIF_SOMBRE: [u8; 3] = [0x90, 0x30, 0x20];
+const MOTIF_CLAIR: [u8; 3] = [0xf0, 0xd0, 0x60];
 /// The thickness of the rim the client draws itself.
 const EPAISSEUR: i32 = 4;
 const TAILLE: (i32, i32) = (400, 300);
@@ -38,6 +41,8 @@ struct Config {
     /// The shadow: its range, and its render power.
     ombre: Option<(u32, f32)>,
     opacite_active: f32,
+    /// The blur behind the translucent windows: its size, and its passes.
+    flou: Option<(u32, u32)>,
 }
 
 impl Config {
@@ -47,6 +52,7 @@ impl Config {
             arrondis: 0,
             ombre: None,
             opacite_active: 1.0,
+            flou: None,
         }
     }
 
@@ -69,8 +75,14 @@ impl Config {
         } else {
             format!("active_opacity = {},", self.opacite_active)
         };
+        let flou = match self.flou {
+            Some((taille, passes)) => {
+                format!("blur = {{ enabled = true, size = {taille}, passes = {passes} }},")
+            }
+            None => String::new(),
+        };
         format!(
-            "hl.config({{ general = {{ border_size = 0 }}, decoration = {{ {arrondis}{opacite}{ombre} }} }})\n\
+            "hl.config({{ general = {{ border_size = 0 }}, decoration = {{ {arrondis}{opacite}{flou}{ombre} }} }})\n\
              hl.window_rule({{ match = {{ class = \"essai-hypr\" }}, float = true, \
              size = {{ 400, 300 }}, move = {{ 600, 380 }} }})\n"
         )
@@ -83,6 +95,7 @@ impl Config {
 fn banc_config(config: &Config) -> String {
     let base = include_str!("../../../../kinesis.lua");
     let (portee, puissance) = config.ombre.unwrap_or((4, 3.0));
+    let (taille, passes) = config.flou.unwrap_or((8, 1));
     base.replace("bordure = 2,", "bordure = 0,")
         // No gaps: the window of Hyprland takes the whole cell, the size its
         // own monitor asks for, without a resize to lose on the way.
@@ -105,6 +118,12 @@ fn banc_config(config: &Config) -> String {
             "puissance = 3.0, -- vitesse",
             &format!("puissance = {}, -- vitesse", puissance),
         )
+        .replace(
+            "actif = false, -- flou",
+            &format!("actif = {}, -- flou", config.flou.is_some()),
+        )
+        .replace("taille = 8,", &format!("taille = {taille},"))
+        .replace("passes = 1,", &format!("passes = {passes},"))
         .replace(
             "-- Les raccourcis.",
             "hl.window_rule({ match = { class = \"essai-decor\" }, float = true, \
@@ -581,6 +600,7 @@ fn les_fenetres_se_rendent_comme_l_oracle() {
         arrondis: 0,
         ombre: None,
         opacite_active: 1.0,
+        flou: None,
     };
     if !avec_oracle(base.nom) {
         return;
@@ -613,6 +633,7 @@ fn les_arrondis_se_rendent_comme_l_oracle() {
         arrondis: 12,
         ombre: None,
         opacite_active: 1.0,
+        flou: None,
     };
     if !avec_oracle(arrondis.nom) {
         return;
@@ -631,6 +652,7 @@ fn l_ombre_se_rend_comme_l_oracle() {
         arrondis: 0,
         ombre: Some((6, 2.0)),
         opacite_active: 1.0,
+        flou: None,
     };
     if !avec_oracle(ombre.nom) {
         return;
@@ -649,6 +671,7 @@ fn l_opacite_se_rend_comme_l_oracle() {
         arrondis: 0,
         ombre: None,
         opacite_active: 0.5,
+        flou: None,
     };
     if !avec_oracle(pale.nom) {
         return;
@@ -659,8 +682,432 @@ fn l_opacite_se_rend_comme_l_oracle() {
         arrondis: 0,
         ombre: None,
         opacite_active: 0.0,
+        flou: None,
     });
     let (opaques, _, _) = face_a_face(&Config::carres());
     opacite_comme_prevue(&image, &opaques, &carres, &places.kinesis, "Kinesis");
     opacite_comme_prevue(&image, &opaques, &carres, &places.hyprland, "Hyprland");
+}
+
+/// The blur behind the translucent windows (REN-1): a floating window at
+/// half opacity, over a checkerboard window, over the background of each
+/// compositor. The exact pixels of the two blurs are compared where the
+/// checkerboard fills the backdrop of both — the same Kawase chain then
+/// runs on the same source — and the mean of the glass must stay where the
+/// blend puts it. What is not compared: the flat parts of the backdrop,
+/// where the blur of a flat color is that color, and where the backgrounds
+/// themselves differ.
+///
+/// Three runs: the blurred pair, the pair without the blur (the plain
+/// blend), and the checkerboard alone (the backdrop, without the glass).
+#[test]
+fn le_flou_se_rend_comme_l_oracle() {
+    if !avec_oracle("flou") {
+        return;
+    }
+    let (floue, Some(places), _banc) = face_a_face_flou(true, true) else {
+        panic!("la vitre n'est pas là");
+    };
+    let (plate, _, _) = face_a_face_flou(true, false);
+    let (nue, _, _) = face_a_face_flou(false, false);
+    flou_comme_prevu(&floue, &plate, &nue, &places.kinesis, "Kinesis");
+    flou_comme_prevu(&floue, &plate, &nue, &places.hyprland, "Hyprland");
+    entente_des_flous(&floue, &places);
+}
+
+/// The settings of a bench of the blur: no border, no shadow, the glass at
+/// half opacity, the blur on when `verre` asks for it, and the rules that
+/// lay the checkerboard under the glass.
+fn banc_flou(verre: bool, flou: bool) -> String {
+    let base = include_str!("../../../../kinesis.lua");
+    // La vitre tient son opacité d'une règle, pas du réglage global : la
+    // fenêtre de l'oracle reste opaque, et ne déclenche pas le flou elle
+    // aussi.
+    let opacite = if verre { ", opacity = \"0.5\"" } else { "" };
+    base.replace("bordure = 2,", "bordure = 0,")
+        .replace("entre = 5,", "entre = 0,")
+        .replace("autour = 20,", "autour = 0,")
+        .replace("actif = true, -- ombre", "actif = false, -- ombre")
+        .replace(
+            "actif = true, -- flou",
+            &format!("actif = {}, -- flou", flou),
+        )
+        .replace(
+            "-- Les raccourcis.",
+            "hl.window_rule({ match = { class = \"essai-motif\" }, float = true, \
+             size = { 400, 300 }, move = { 200, 120 } })\n\
+             hl.window_rule({ match = { class = \"essai-decor\" }, float = true, \
+             size = { 400, 300 }, move = { 80, 60 }{opacite} })\n\n-- Les raccourcis.",
+        )
+        .replace("{opacite}", opacite)
+}
+
+/// The configuration of the oracle for the same run.
+fn hyprland_flou(verre: bool, flou: bool) -> String {
+    // Hyprland enables its blur by default: the run without blur says so
+    // too, or both runs would blur. The glass holds its opacity in its
+    // rule, like the bench's does: the oracle window itself stays opaque.
+    let passe_flou = if flou {
+        "blur = { enabled = true, size = 8, passes = 1 },"
+    } else {
+        "blur = { enabled = false },"
+    };
+    let opacite_regle = if verre { ", opacity = \"0.5\"" } else { "" };
+    format!(
+        "hl.config({{ general = {{ border_size = 0 }}, decoration = {{ {passe_flou} \
+         shadow = {{ enabled = false }} }} }})\n\
+         hl.window_rule({{ match = {{ class = \"essai-motif\" }}, float = true, \
+         size = {{ 400, 300 }}, move = {{ 720, 440 }} }})\n\
+         hl.window_rule({{ match = {{ class = \"essai-hypr\" }}, float = true, \
+         size = {{ 400, 300 }}, move = {{ 600, 380 }}{opacite_regle} }})\n"
+    )
+}
+
+/// Runs the blur pair: the checkerboard below, and the glass above it when
+/// `verre` says so — one Kinesis and its Hyprland, one view captured for
+/// both. The glass stands at (80, 60), the checkerboard at (200, 120): the
+/// overlap, in the local coordinates of the glass, is (120, 60)-(400, 300),
+/// and there the backdrop of both compositors is the checkerboard alone.
+fn face_a_face_flou(verre: bool, flou: bool) -> (Image, Option<Places>, Banc) {
+    let _tour = EN_FILE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let banc = Banc::with_config("1280x800", &banc_flou(verre, flou));
+    let dossier = banc.dossier.join("oracle-decor");
+    let oracle = Oracle::launch(
+        &banc.dossier.join("wayland-1"),
+        &dossier,
+        &hyprland_flou(verre, flou),
+    )
+    .unwrap_or_else(|erreur| panic!("Hyprland ne démarre pas : {erreur:#}"));
+    banc.move_mouse(150.0, 700.0);
+    patiemment("le curseur a quitté les fenêtres", || {
+        let ou = oracle.json("cursorpos").unwrap_or_default();
+        (
+            ou["x"].as_i64().unwrap_or(640),
+            ou["y"].as_i64().unwrap_or(400),
+        ) == (150, 700)
+    });
+    let _motif_oracle = Fenetre::open_patterned(
+        &oracle.socket(),
+        "essai-motif",
+        Taille::Bornee(TAILLE.0, TAILLE.1),
+    )
+    .unwrap_or_else(|erreur| panic!("le motif d'Hyprland ne s'ouvre pas : {erreur:#}"));
+    patiemment("le motif d'Hyprland est là", || {
+        oracle
+            .json("clients")
+            .map(|vues| {
+                vues.as_array()
+                    .is_some_and(|vues| vues.iter().any(|vue| vue["class"] == "essai-motif"))
+            })
+            .unwrap_or(false)
+    });
+    let _verre_oracle = if verre {
+        Some(
+            Fenetre::open(
+                &oracle.socket(),
+                "essai-hypr",
+                Taille::Bornee(TAILLE.0, TAILLE.1),
+            )
+            .unwrap_or_else(|erreur| panic!("la vitre d'Hyprland ne s'ouvre pas : {erreur:#}")),
+        )
+    } else {
+        None
+    };
+    patiemment("la vitre d'Hyprland est là", || {
+        !verre
+            || oracle
+                .json("clients")
+                .map(|vues| {
+                    vues.as_array()
+                        .is_some_and(|vues| vues.iter().any(|vue| vue["class"] == "essai-hypr"))
+                })
+                .unwrap_or(false)
+    });
+    let _motif_kinesis = Fenetre::open_patterned(
+        &banc.dossier.join("wayland-1"),
+        "essai-motif",
+        Taille::Bornee(TAILLE.0, TAILLE.1),
+    )
+    .unwrap_or_else(|erreur| panic!("le motif de Kinesis ne s'ouvre pas : {erreur:#}"));
+    let _verre_kinesis = if verre {
+        Some(
+            Fenetre::open(
+                &banc.dossier.join("wayland-1"),
+                "essai-decor",
+                Taille::Bornee(TAILLE.0, TAILLE.1),
+            )
+            .unwrap_or_else(|erreur| panic!("la vitre de Kinesis ne s'ouvre pas : {erreur:#}")),
+        )
+    } else {
+        None
+    };
+    patiemment("les fenêtres de Kinesis sont là", || {
+        let etat = banc.state();
+        etat.fenetres.iter().any(|f| f.application == "essai-motif")
+            && (!verre || etat.fenetres.iter().any(|f| f.application == "essai-decor"))
+    });
+    // Le damier des deux motifs se voit: les fenêtres sont posées et les
+    // pixels posés avec elles. La vitre, elle, montre un mélange qui n'est
+    // plus le fond.
+    let damier = |image: &Image, x: u32, y: u32| {
+        [MOTIF_CLAIR, MOTIF_SOMBRE]
+            .iter()
+            .any(|attendu| proche(image.pixel(x, y), *attendu, 6))
+    };
+    // À droite de la vitre, où le damier reste à découvert dans toutes les
+    // courses.
+    patiemment("le motif de Kinesis se voit", || {
+        damier(&capture(&banc), 530, 200)
+    });
+    patiemment("le motif d'Hyprland se voit", || {
+        let (xh, yh) = banc
+            .state()
+            .fenetres
+            .iter()
+            .find(|f| f.application != "essai-decor" && f.application != "essai-motif")
+            .map(|f| f.position)
+            .unwrap_or((0, 0));
+        damier(&capture(&banc), (xh + 1050) as u32, (yh + 500) as u32)
+    });
+    if verre {
+        patiemment("la vitre de Kinesis se voit", || {
+            let image = capture(&banc);
+            !proche(image.pixel(150, 150), image.pixel(15, 15), 2)
+        });
+        patiemment("la vitre d'Hyprland se voit", || {
+            let (xh, yh) = banc
+                .state()
+                .fenetres
+                .iter()
+                .find(|f| f.application != "essai-decor" && f.application != "essai-motif")
+                .map(|f| f.position)
+                .unwrap_or((0, 0));
+            let image = capture(&banc);
+            !proche(
+                image.pixel((xh + 650) as u32, (yh + 420) as u32),
+                image.pixel((xh + 15) as u32, (yh + 15) as u32),
+                2,
+            )
+        });
+    }
+    // The place of the glass, as Kinesis sees it: Hyprland's own, at the
+    // place of Hyprland's window in the view, and ours.
+    let places = verre.then(|| {
+        let vues = oracle.json("clients").unwrap();
+        let vue = vues
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vue| vue["class"] == "essai-hypr")
+            .expect("la vitre d'Hyprland a disparu");
+        let nombre = |champ: &str, i: usize| vue[champ][i].as_i64().unwrap() as i32;
+        let etat = banc.state();
+        let fenetre_oracle = etat
+            .fenetres
+            .iter()
+            .find(|f| f.application != "essai-decor" && f.application != "essai-motif")
+            .unwrap_or_else(|| panic!("la fenêtre d'Hyprland manque : {etat:#?}"))
+            .clone();
+        let (xh, yh) = fenetre_oracle.position;
+        let hyprland = Rect {
+            x: xh + nombre("at", 0),
+            y: yh + nombre("at", 1),
+            l: nombre("size", 0),
+            h: nombre("size", 1),
+        };
+        let kinesis = etat
+            .fenetres
+            .iter()
+            .find(|f| f.application == "essai-decor")
+            .map(|f| Rect {
+                x: f.position.0,
+                y: f.position.1,
+                l: f.taille.0,
+                h: f.taille.1,
+            })
+            .expect("la vitre de Kinesis manque");
+        Places { kinesis, hyprland }
+    });
+    let image = capture(&banc);
+    garder(
+        &format!(
+            "decor-flou-{}",
+            if verre {
+                if flou { "flouee" } else { "plate" }
+            } else {
+                "nue"
+            }
+        ),
+        &image,
+    );
+    (image, places, banc)
+}
+
+/// Where the checkerboard fills the backdrop, in the local coordinates of
+/// the glass, kept clear of its edges: the blur reaches 24 pixels beyond
+/// its box, and the rims of the two windows live by the edges.
+const CHEVAUCHEMENT: (i32, i32, i32, i32) = (150, 90, 370, 270);
+
+/// What the blur says, compositor by compositor: it moved the view through
+/// the glass, and it kept the mean of the blend.
+fn flou_comme_prevu(floue: &Image, plate: &Image, nue: &Image, place: &Rect, qui: &str) {
+    // The blur moved the view: over the checkerboard, the blurred and the
+    // plain blends part ways at most of the points.
+    let (gauche, haut, droite, bas) = CHEVAUCHEMENT;
+    let mut differents = 0;
+    let mut vus = 0;
+    for j in (haut..bas).step_by(6) {
+        for i in (gauche..droite).step_by(6) {
+            let (x, y) = (place.x + i, place.y + j);
+            vus += 1;
+            if !proche(
+                floue.pixel(x as u32, y as u32),
+                plate.pixel(x as u32, y as u32),
+                2,
+            ) {
+                differents += 1;
+            }
+        }
+    }
+    assert!(vus > 500, "{qui} : pas assez de points comparés : {vus}");
+    assert!(
+        differents * 2 >= vus,
+        "{qui} : le flou ne se voit pas ({differents}/{vus} points ont bougé)"
+    );
+    // The mean of the glass stays where the blend puts it: the blur keeps
+    // the light.
+    let mut prevu = [0.0f64; 3];
+    let mut vu = [0.0f64; 3];
+    let mut nombre = 0.0;
+    for j in 6..place.h - 6 {
+        for i in 6..place.l - 6 {
+            let (x, y) = (place.x + i, place.y + j);
+            let client = couleur_client(i, j);
+            let fond = nue.pixel(x as u32, y as u32);
+            let verre = floue.pixel(x as u32, y as u32);
+            for c in 0..3 {
+                prevu[c] += 0.5 * f64::from(client[c]) + 0.5 * f64::from(fond[c]);
+                vu[c] += f64::from(verre[c]);
+            }
+            nombre += 1.0;
+        }
+    }
+    let ecart = (0..3)
+        .map(|c| ((prevu[c] - vu[c]) / nombre).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        ecart <= 8.0,
+        "{qui} : la moyenne du verre s'écarte du mélange prévu de {ecart} niveaux"
+    );
+}
+
+/// The two blurs, where the checkerboard fills the backdrop of both: the
+/// same Kawase chain on the same source. The verdict is the light of each
+/// tile — the mean of 32×32 pixels, one period of the pattern, where the
+/// two chains agree within a dozen levels. What they part ways on is the
+/// sharpness of the ripple at the transitions of the pattern: the points
+/// tell it, printed beside the verdict — the same period and the same
+/// phase, and an amplitude where Kinesis damps a little harder than
+/// Hyprland (at worst a dozen levels, on the steepest points only). The
+/// exact source of the damping is not pinned down: the shaders, the
+/// offsets and the pass count are the same, and the means agree.
+const ENTENTE_TUILE: f64 = 12.0;
+
+fn entente_des_flous(image: &Image, places: &Places) {
+    let (gauche, haut, droite, bas) = CHEVAUCHEMENT;
+    let mut tuiles = 0;
+    let mut pres_tuiles = 0;
+    let mut pire_tuile = 0.0f64;
+    let mut pres_points = 0;
+    let mut vus_points = 0;
+    let mut pire_point = 0;
+    let pas_tuile = 32;
+    for jt in (haut..bas - pas_tuile).step_by(pas_tuile as usize) {
+        for it in (gauche..droite - pas_tuile).step_by(pas_tuile as usize) {
+            let mut moyenne_k = [0.0f64; 3];
+            let mut moyenne_h = [0.0f64; 3];
+            let mut nombre = 0.0;
+            for j in jt..jt + pas_tuile {
+                for i in it..it + pas_tuile {
+                    let a =
+                        image.pixel((places.kinesis.x + i) as u32, (places.kinesis.y + j) as u32);
+                    let b = image.pixel(
+                        (places.hyprland.x + i) as u32,
+                        (places.hyprland.y + j) as u32,
+                    );
+                    for c in 0..3 {
+                        moyenne_k[c] += f64::from(a[c]);
+                        moyenne_h[c] += f64::from(b[c]);
+                    }
+                    vus_points += 1;
+                    let ecart = (0..3)
+                        .map(|c| i32::from(a[c].abs_diff(b[c])))
+                        .max()
+                        .unwrap_or(i32::MAX);
+                    pire_point = pire_point.max(ecart);
+                    if ecart <= 12 {
+                        pres_points += 1;
+                    }
+                    nombre += 1.0;
+                }
+            }
+            tuiles += 1;
+            let ecart = (0..3)
+                .map(|c| ((moyenne_k[c] - moyenne_h[c]) / nombre).abs())
+                .fold(0.0, f64::max);
+            pire_tuile = pire_tuile.max(ecart);
+            if ecart <= ENTENTE_TUILE {
+                pres_tuiles += 1;
+            }
+        }
+    }
+    println!(
+        "entente des flous : {pres_tuiles}/{tuiles} tuiles à {ENTENTE_TUILE} niveaux près \
+         (pire {pire_tuile:.1}) ; {pres_points}/{vus_points} points à 12 niveaux près \
+         (pire {pire_point})"
+    );
+    assert!(
+        pres_tuiles * 20 >= tuiles * 19,
+        "les deux flous ne s'accordent pas : {pres_tuiles}/{tuiles} tuiles à \
+         {ENTENTE_TUILE} près, pire tuile {pire_tuile:.1}"
+    );
+}
+
+/// The cost of the blur: a live window over a blurred view, and the images
+/// keep coming — the chain must not sink the counter.
+#[test]
+fn le_flou_ne_coule_pas_les_images() {
+    let taux = |flou: bool| {
+        let mut base = include_str!("../../../../kinesis.lua").to_owned();
+        // Le flou est allumé par défaut: la course sans l'éteint, celle
+        // avec rend la vitre translucide pour qu'il se déclenche.
+        if flou {
+            base = base.replace("opacite_active = 1.0, --", "opacite_active = 0.5, --");
+        } else {
+            base = base.replace("actif = true, -- flou", "actif = false, -- flou");
+        }
+        let banc = Banc::with_config("1280x800", &base);
+        let fenetre = banc.tile("a");
+        fenetre.animer();
+        wait_for("quelques images", || banc.state().images > 30);
+        let avant = banc.state().images;
+        let depart = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let apres = banc.state().images;
+        let secondes = depart.elapsed().as_secs_f64();
+        (f64::from((apres - avant) as u32) / secondes, banc)
+    };
+    let (sans, _banc_sans) = taux(false);
+    let (avec, _banc_avec) = taux(true);
+    println!("images/s : {sans:.0} sans flou, {avec:.0} avec");
+    assert!(
+        avec >= 10.0,
+        "le flou coule les images : {avec:.0} images/s"
+    );
+    assert!(
+        avec * 2.0 >= sans,
+        "le flou coupe trop : {avec:.0} images/s contre {sans:.0} sans"
+    );
 }

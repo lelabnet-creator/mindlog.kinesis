@@ -79,6 +79,9 @@ pub struct Suivie {
     /// (REN-1).
     pub actif: bool,
     pub ouverte: Option<Instant>,
+    /// The first time it was placed: the opening animation runs from there
+    /// (REN-1).
+    pub apparue: Option<Instant>,
 }
 
 /// The size, the state and the told state of a configuration.
@@ -265,7 +268,10 @@ impl Suivie {
         jugement.fullscreen().or(demande)
     }
 
-    fn will_float(&self) -> bool {
+    /// Floating, by its rules or its own demands: it is what decides the
+    /// source of the blur, the way the new optimizations of Hyprland do
+    /// (REN-1).
+    pub(crate) fn will_float(&self) -> bool {
         let voulu = self.jugement.flotte;
         voulu.unwrap_or_else(|| self.has_parent() || self.has_fixed_size())
     }
@@ -400,6 +406,7 @@ impl Kinesis {
             opacite: 1.0,
             actif: false,
             ouverte: None,
+            apparue: None,
         });
     }
 
@@ -819,6 +826,8 @@ impl Kinesis {
             suivie.ouverte = Some(Instant::now());
             suivie.jugement = jugement;
             if premiere {
+                // The opening animation runs from this very placement (REN-1).
+                suivie.apparue = Some(suivie.ouverte.unwrap_or_else(Instant::now));
                 let (classe, titre) = suivie.names();
                 suivie.annonces = (classe.clone(), titre.clone());
                 Some((suivie.identity(), classe, titre))

@@ -70,13 +70,13 @@ kinesis.config({
       brut = false, -- vrai : un bord net, sans fondu
     },
     flou = {
-      actif = false, -- flou derrière les fenêtres translucides ; à venir (REN-1)
+      actif = true, -- flou derrière les fenêtres translucides (REN-1)
       taille = 8,
       passes = 1,
       luminosite = 1.0,
-      contraste = 1.0,
-      bruit = 0.0,
-      vibrance = 0.0,
+      contraste = 0.8916,
+      bruit = 0.0117,
+      vibrance = 0.1696,
       vibrance_sombre = 0.0,
       special = false,
       nouvelles_optimisations = true,
@@ -90,8 +90,9 @@ kinesis.config({
   },
   animations = {
     actives = true,
-    -- Les courbes de hl.curve, et les feuilles de hl.animation, tenues ici.
-    -- Les fenêtres ne sont pas animées encore (REN-1).
+    -- Les courbes de hl.curve, et les feuilles de hl.animation. Les
+    -- fenêtres s'ouvrent avec : fondu d'apparition et popin, sur la courbe
+    -- de `windowsIn` (REN-1).
     courbes = {},
     feuilles = {},
   },

@@ -827,6 +827,10 @@ mod tests {
         let vieille = racine.join("signe_1_1");
         fs::create_dir_all(&vieille).unwrap();
         fs::write(vieille.join(".socket.sock"), "").unwrap();
+        // Les dates de modification avancent par tick: une pause pour que
+        // la seconde création soit vraiment la plus récente, même quand le
+        // processeur sert plusieurs paquets à la fois.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         let recente = racine.join("signe_2_2");
         fs::create_dir_all(&recente).unwrap();
         fs::write(recente.join(".socket.sock"), "").unwrap();

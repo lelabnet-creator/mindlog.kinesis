@@ -414,23 +414,36 @@ impl Configuration {
                 masse: nombre(table, "mass") as f32,
             },
             _ => {
+                // Les points d'un tableau Lua: des tables à clés numériques
+                // ({ 0.1, 0.3 }), pas des champs nommés.
                 let points = table.field("points").unwrap_or(&Valeur::Rien);
-                let point = |rang: usize| {
-                    liste(points)
-                        .get(rang)
-                        .map(|point| (nombre(point, "1"), nombre(point, "2")))
+                let coordonnee = |point: &Valeur, rang: i64| {
+                    let Valeur::Table(paires) = point else {
+                        return 0.0;
+                    };
+                    paires
+                        .iter()
+                        .find(|(cle, _)| *cle == Valeur::Entier(rang))
+                        .and_then(|(_, valeur)| hl::number(Some(valeur)))
                         .unwrap_or_default()
                 };
-                Courbe::Bezier([point(0), point(1)])
+                let point = |rang: i64| {
+                    liste(points)
+                        .get(rang.saturating_sub(1) as usize)
+                        .map(|point| (coordonnee(point, 1), coordonnee(point, 2)))
+                        .unwrap_or_default()
+                };
+                Courbe::Bezier([point(1), point(2)])
             }
         };
         self.reglages.animations.courbes.insert(nom, courbe);
         Ok(())
     }
 
-    /// `hl.animation({ leaf = "windows", enabled = true, speed = 5,
-    /// bezier = "nom" })`: one leaf of the animation tree. Held: the windows
-    /// of Kinesis are not animated yet (REN-1).
+    /// `hl.animation({ leaf = "windowsIn", enabled = true, speed = 5,
+    /// bezier = "nom" })`: one leaf of the animation tree. What the leaf
+    /// says is kept; what it leaves out stays `None`, and the parent will be
+    /// asked (REN-1).
     fn animation(&mut self, appel: &Appel) -> hl::Lu<()> {
         let table = appel.arguments.first().unwrap_or(&Valeur::Rien);
         let feuille = table
@@ -442,17 +455,19 @@ impl Configuration {
             table
                 .field(champ)
                 .and_then(Valeur::as_text)
-                .unwrap_or_default()
-                .to_owned()
+                .map(str::to_owned)
         };
         self.reglages.animations.feuilles.insert(
             feuille,
             Feuille {
-                actif: !matches!(table.field("enabled"), Some(Valeur::Logique(false))),
-                vitesse: hl::number(table.field("speed")).unwrap_or(1.0) as f32,
+                actif: match table.field("enabled") {
+                    Some(Valeur::Logique(oui)) => Some(*oui),
+                    _ => None,
+                },
+                vitesse: hl::number(table.field("speed")).map(|nombre| nombre as f32),
                 courbe: match table.field("bezier").or_else(|| table.field("spring")) {
-                    Some(Valeur::Texte(nom)) => nom.clone(),
-                    _ => String::new(),
+                    Some(Valeur::Texte(nom)) => Some(nom.clone()),
+                    _ => None,
                 },
                 style: texte("style"),
             },

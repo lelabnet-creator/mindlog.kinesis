@@ -776,6 +776,71 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         "decor.ombre.brut",
         Passage::Logique,
     ),
+    // The blur behind the translucent windows (REN-1).
+    (
+        "decoration.blur.enabled",
+        "decor.flou.actif",
+        Passage::Logique,
+    ),
+    ("decoration.blur.size", "decor.flou.taille", Passage::Tel),
+    ("decoration.blur.passes", "decor.flou.passes", Passage::Tel),
+    (
+        "decoration.blur.brightness",
+        "decor.flou.luminosite",
+        Passage::Tel,
+    ),
+    (
+        "decoration.blur.contrast",
+        "decor.flou.contraste",
+        Passage::Tel,
+    ),
+    ("decoration.blur.noise", "decor.flou.bruit", Passage::Tel),
+    (
+        "decoration.blur.vibrancy",
+        "decor.flou.vibrance",
+        Passage::Tel,
+    ),
+    (
+        "decoration.blur.vibrancy_darkness",
+        "decor.flou.vibrance_sombre",
+        Passage::Tel,
+    ),
+    (
+        "decoration.blur.special",
+        "decor.flou.special",
+        Passage::Logique,
+    ),
+    (
+        "decoration.blur.new_optimizations",
+        "decor.flou.nouvelles_optimisations",
+        Passage::Logique,
+    ),
+    (
+        "decoration.blur.ignore_opacity",
+        "decor.flou.ignore_opacite",
+        Passage::Logique,
+    ),
+    ("decoration.blur.xray", "decor.flou.xray", Passage::Logique),
+    (
+        "decoration.blur.popups",
+        "decor.flou.popups",
+        Passage::Logique,
+    ),
+    (
+        "decoration.blur.popups_ignorealpha",
+        "decor.flou.popups_ignorealpha",
+        Passage::Tel,
+    ),
+    (
+        "decoration.blur.input_methods",
+        "decor.flou.saisie",
+        Passage::Logique,
+    ),
+    (
+        "decoration.blur.input_methods_ignorealpha",
+        "decor.flou.saisie_ignorealpha",
+        Passage::Tel,
+    ),
     ("animations.enabled", "animations.actives", Passage::Logique),
     ("input.kb_layout", "clavier.disposition", Passage::Tel),
     ("input.kb_variant", "clavier.variante", Passage::Tel),

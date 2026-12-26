@@ -790,6 +790,13 @@ impl Kinesis {
             ressort.avancer(dt);
             en_route |= !ressort.conclure();
         }
+        // The opening of a window keeps the images coming until it lands
+        // (REN-1).
+        en_route |= crate::animations::quelqu_un_anime(
+            &self.fenetres,
+            &self.configuration.reglages.animations,
+            maintenant,
+        );
         self.derniere_image = en_route.then_some(maintenant);
         en_route
     }

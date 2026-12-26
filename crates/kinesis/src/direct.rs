@@ -141,11 +141,17 @@ impl Kinesis {
             // The one covering everything: a full screen in name, not a
             // floating window that happens to fill the screen, not one
             // pinned to a view that drifts over it, not one a rule made
-            // translucent.
+            // translucent, and not one still going through its opening — the
+            // screen would read it at a size it does not have (REN-1).
             if trouve.is_some()
                 || place.etat != Etat::Pleine(Plein::Entier)
                 || place.epinglee
                 || suivie.opacite != 1.0
+                || crate::animations::quelqu_un_anime(
+                    std::slice::from_ref(suivie),
+                    &self.configuration.reglages.animations,
+                    std::time::Instant::now(),
+                )
             {
                 return None;
             }

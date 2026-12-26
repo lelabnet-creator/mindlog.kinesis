@@ -16,6 +16,7 @@ use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
+use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::utils::CropRenderElement;
 use smithay::backend::renderer::gles::element::{PixelShaderElement, TextureShaderElement};
 use smithay::backend::renderer::gles::{
@@ -37,7 +38,7 @@ use smithay::wayland::session_lock::LockSurface;
 use tracing::info;
 
 /// What is seen if the background ever fails.
-const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
+pub(crate) const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
 
 /// What is seen while the session is locked: a plain black, which hides the
 /// whole desktop — also the one of a lock whose client died, when no surface
@@ -54,6 +55,9 @@ smithay::backend::renderer::element::render_elements! {
     Ombre=crate::decor::Quad,
     /// The contents of a window, with its corners cut.
     Decore=TextureShaderElement,
+    /// A texture drawn as it is: the blurred view under a translucent
+    /// window, or the whole of a window while it opens (REN-1).
+    Flou=TextureRenderElement<GlesTexture>,
     Curseur=curseur::Element,
     Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
@@ -227,6 +231,7 @@ impl Kinesis {
                 fond: &self.fond[rang],
                 habillage: self.habillage.as_ref(),
                 decor: &self.configuration.reglages.decor,
+                animations: &self.configuration.reglages.animations,
                 annonce: if principale {
                     self.annonce
                         .as_ref()
@@ -380,6 +385,7 @@ impl Kinesis {
             &self.fond[rang],
             self.habillage.as_ref(),
             &self.configuration.reglages.decor,
+            &self.configuration.reglages.animations,
             annonce,
             couches,
             self.verrouille,
@@ -424,6 +430,8 @@ pub(crate) struct Scene<'a> {
     /// programs refused to compile: the plain path for every window.
     habillage: Option<&'a crate::decor::Habillage>,
     decor: &'a reglages::Decor,
+    /// The declared animations (REN-1): the opening of the windows.
+    animations: &'a reglages::Animations,
     annonce: Option<&'a annonce::Dessin>,
     /// The desktop layers, fixed in front of the view.
     couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
@@ -449,6 +457,7 @@ impl<'a> Scene<'a> {
         fond: &'a Fond,
         habillage: Option<&'a crate::decor::Habillage>,
         decor: &'a reglages::Decor,
+        animations: &'a reglages::Animations,
         annonce: Option<&'a annonce::Dessin>,
         couches: Vec<(Couche, u8, Rectangle<i32, Logical>)>,
         verrouille: bool,
@@ -463,6 +472,7 @@ impl<'a> Scene<'a> {
             fond,
             habillage,
             decor,
+            animations,
             annonce,
             couches,
             verrouille,
@@ -526,8 +536,11 @@ impl Scene<'_> {
         for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau >= 2) {
             self.layer_elements(moteur, couche, place, &mut elements);
         }
-        for (suivie, place) in visible_windows(self.espace, self.fenetres) {
-            self.window_elements(moteur, suivie, place, &mut elements);
+        // The windows, from the highest to the lowest: each one is told what
+        // stands under it, for the blur that shows them through (REN-1).
+        let visibles: Vec<_> = visible_windows(self.espace, self.fenetres).collect();
+        for (rang, (suivie, place)) in visibles.iter().enumerate() {
+            self.window_elements(moteur, suivie, *place, &visibles[rang + 1..], &mut elements);
         }
         for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau < 2) {
             self.layer_elements(moteur, couche, place, &mut elements);
@@ -562,11 +575,85 @@ impl Scene<'_> {
         moteur: &mut GlesRenderer,
         suivie: &Suivie,
         place: Place,
+        dessous: &[(&Suivie, Place)],
         elements: &mut Vec<Element>,
     ) {
-        // A dressed window brings its own shadow, its corners and its ring
-        // (REN-1); the others stay on the plain path.
-        if let Some(pieces) = crate::decor::fenetre_decoree(
+        // A window whose opening still runs is drawn apart: the whole of it
+        // at its goal, again at the box of the instant (REN-1).
+        let maintenant = std::time::Instant::now();
+        let recit = crate::animations::ouverture(self.animations);
+        let animee = recit
+            .as_ref()
+            .zip(suivie.apparue)
+            .and_then(|(recit, depuis)| {
+                crate::decor::en_ouverture(
+                    &place,
+                    crate::animations::pas(depuis, recit, maintenant),
+                    recit,
+                    self.vue,
+                    self.echelle,
+                )
+            });
+        let mut pieces = match animee {
+            Some(animee) => crate::decor::fenetre_en_ouverture(
+                moteur,
+                self.habillage,
+                self.decor,
+                suivie,
+                place,
+                self.vue,
+                self.echelle,
+                animee,
+            ),
+            None => crate::decor::fenetre_decoree(
+                moteur,
+                self.habillage,
+                self.decor,
+                suivie,
+                place,
+                self.vue,
+                self.echelle,
+            ),
+        }
+        .unwrap_or_else(|| {
+            // A dressed window brings its own shadow, its corners and its
+            // ring (REN-1); the others stay on the plain path.
+            crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle)
+        });
+        // The blurred view for under the window, when the blur is on and the
+        // window lets it show through: over its shadow, under its contents.
+        let pointe = animee.map_or(1.0, |animee| animee.pointe);
+        if self.decor.flou.actif && suivie.opacite < 1.0 {
+            let boite = animee.map_or_else(
+                || crate::direct::rect_ecran(&place, self.vue, self.echelle),
+                |animee| animee.boite,
+            );
+            if let Some(couvert) = self.flou_sous(moteur, suivie, boite, dessous, pointe)
+                && !pieces.is_empty()
+            {
+                // The shadow, drawn last in the list, stands first in the
+                // draw: the blur goes in front of it, behind the rest.
+                let rang = pieces.len()
+                    - pieces
+                        .iter()
+                        .rev()
+                        .take_while(|piece| matches!(piece, Element::Ombre(_)))
+                        .count();
+                pieces.insert(rang, couvert);
+            }
+        }
+        elements.extend(pieces);
+    }
+
+    /// The pieces of a window, as the scene draws it when nothing of the
+    /// blur concerns it: its own decor, or the plain path.
+    fn pieces_simples(
+        &self,
+        moteur: &mut GlesRenderer,
+        suivie: &Suivie,
+        place: Place,
+    ) -> Vec<Element> {
+        crate::decor::fenetre_decoree(
             moteur,
             self.habillage,
             self.decor,
@@ -574,17 +661,62 @@ impl Scene<'_> {
             place,
             self.vue,
             self.echelle,
-        ) {
-            elements.extend(pieces);
-            return;
+        )
+        .unwrap_or_else(|| {
+            crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle)
+        })
+    }
+
+    /// The blurred view for under this window: what stands behind it — the
+    /// background, the layers under the windows, and the windows below —
+    /// drawn again this very image, blurred, at the box of the window
+    /// (REN-1).
+    fn flou_sous(
+        &self,
+        moteur: &mut GlesRenderer,
+        suivie: &Suivie,
+        boite: Rectangle<i32, Physical>,
+        dessous: &[(&Suivie, Place)],
+        pointe: f32,
+    ) -> Option<Element> {
+        let habillage = self.habillage?;
+        let flou = &self.decor.flou;
+        // The strength of the blurred view: the fade of the opening when the
+        // blur ignores the opacity of the window, the fade times the opacity
+        // when it does not — the `blurA` of Hyprland.
+        let alpha = if flou.ignore_opacite {
+            pointe
+        } else {
+            suivie.opacite * pointe
+        };
+        // What stands behind, in the order of the scene — from the closest
+        // to the farthest, so the painter that follows the list backwards
+        // draws the background first and the windows below over it. The
+        // windows below are what the backdrop scope of Hyprland captures;
+        // the new optimizations tell the tiled windows apart — they take
+        // the precomputed blur of the background alone, the floating ones
+        // the live blur of everything under them.
+        let mut derriere = Vec::new();
+        let live = !flou.nouvelles_optimisations || suivie.will_float();
+        if live {
+            for (autre, place_autre) in dessous {
+                derriere.extend(self.pieces_simples(moteur, autre, *place_autre));
+            }
         }
-        elements.extend(crate::direct::fenetre_elements(
+        for (couche, _, lieu) in self.couches.iter().filter(|(_, niveau, _)| *niveau < 2) {
+            self.layer_elements(moteur, couche, lieu, &mut derriere);
+        }
+        derriere.push(Element::from(self.fond.element.clone()));
+        crate::flou::piece(
             moteur,
-            suivie,
-            place,
-            self.vue,
+            &habillage.flou,
+            flou,
+            &derriere,
+            boite,
+            self.plein.size,
             self.echelle,
-        ));
+            alpha,
+        )
     }
 }
 

@@ -1,5 +1,6 @@
-//! The decor of the windows (REN-1): the rounded corners, the border ring
-//! and the shadow.
+//! The decor of the windows (REN-1): the rounded corners, the border ring,
+//! the shadow, the blur behind the translucent ones, and the opening they
+//! all go through.
 //!
 //! Hyprland carves the corners of its windows in the fragment shader of each
 //! surface, and draws the border and the shadow as quads around them, with
@@ -10,10 +11,23 @@
 //! background, so the cut cannot be painted over — and the shadow and the
 //! border are quads drawn by their own programs.
 //!
+//! A window opens the way Hyprland opens it: it fades in and pops in from a
+//! few pixels about the center of its tile, along the curve the leaves of
+//! `hl.animation` declare ([`crate::animations`]). While it runs, the whole
+//! window is rendered apart at its goal and drawn again at the box of the
+//! instant, the way the transformed windows of Hyprland are.
+//!
 //! What is honestly not done, and says so:
 //!
-//! - the blur of what lies behind a translucent window: the settings are
-//!   held (`decor.flou`), the pass still waits (REN-1, next lap);
+//! - the blur of a window whose own buffer is translucent while its opacity
+//!   is one: the blur wakes on the opacity (and the fade of the opening),
+//!   the way the rules of Hyprland make theirs; the windows whose pixels
+//!   alone are see-through keep the plain view behind them;
+//! - the variants of the blur of Hyprland 0.57 beyond the Kawase (`variant`
+//!   0), the `xray` mode, and the blur of the popups and the input methods;
+//!   the settings are held, the passes are not drawn;
+//! - the closing of the windows, the moves of `slide` and `gnome`, and the
+//!   fade of the layers and of the borders: the opening alone is animated;
 //! - the mouse through a curved corner: Hyprland lets it fall onto the
 //!   window below (`isInCurvedCorner`), Kinesis still aims at the square
 //!   window.
@@ -29,7 +43,7 @@ use smithay::backend::renderer::gles::{
     UniformName, UniformType,
 };
 use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
-use smithay::backend::renderer::{Bind, ContextId, Offscreen};
+use smithay::backend::renderer::{Bind, ContextId, Offscreen, Renderer};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
@@ -47,6 +61,8 @@ pub struct Habillage {
     pub bord: GlesPixelProgram,
     /// The cut of the corners, over the texture of a window's contents.
     pub decoupe: GlesTexProgram,
+    /// The blur behind the translucent windows (REN-1).
+    pub flou: crate::flou::Passe,
 }
 
 /// Hyprland clamps its powers like this, and its rounding grows with the
@@ -94,10 +110,12 @@ impl Habillage {
                 ],
             )
             .context("shader des coins")?;
+        let flou = crate::flou::Passe::new(moteur).context("shaders du flou")?;
         Ok(Self {
             ombre,
             bord,
             decoupe,
+            flou,
         })
     }
 }
@@ -492,4 +510,169 @@ fn anneau(
         suivie.opacite,
         uniforms,
     )))
+}
+
+/// A window while its opening still runs (REN-1): what it is drawn as, and
+/// where.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Animee {
+    /// The box it is drawn at, in pixels of the view: smaller than its own
+    /// while it pops in, held about the center of the goal box.
+    pub boite: Rectangle<i32, Physical>,
+    /// Where the curve stands: the fade of the whole window, from 0 to 1.
+    pub pointe: f32,
+}
+
+/// The opening of this window at this instant. None when it is done: the
+/// window then goes through the plain paths.
+#[allow(clippy::needless_pass_by_value)]
+pub(crate) fn en_ouverture(
+    place: &Place,
+    pas: crate::animations::Pas,
+    recit: &crate::animations::Ouverture,
+    vue: Point<i32, Physical>,
+    echelle: f64,
+) -> Option<Animee> {
+    if pas.finie {
+        return None;
+    }
+    let fois = Scale::from(echelle);
+    // The goal box, in pixels of the view.
+    let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
+    let but = Rectangle::new(coin - vue, place.boite.size.to_physical_precise_round(fois));
+    if but.size.w < 1 || but.size.h < 1 {
+        return None;
+    }
+    // The size the popin starts from: the part of the style of the goal
+    // size, held to at least five logical pixels and to the goal size — the
+    // clamp of Hyprland — about the center of the goal box.
+    let part = crate::animations::part_du_style(&recit.style);
+    let debut = Size::<i32, Logical>::from((
+        ((f64::from(place.boite.size.w) * part).round() as i32).clamp(5, place.boite.size.w.max(1)),
+        ((f64::from(place.boite.size.h) * part).round() as i32).clamp(5, place.boite.size.h.max(1)),
+    ));
+    let pointe = f64::from(pas.pointe.clamp(0.0, 1.0));
+    let taille = Size::from((
+        (f64::from(debut.w) + (f64::from(but.size.w) - f64::from(debut.w)) * pointe).round() as i32,
+        (f64::from(debut.h) + (f64::from(but.size.h) - f64::from(debut.h)) * pointe).round() as i32,
+    ));
+    let taille = taille.clamp(Size::from((1, 1)), but.size);
+    let centre = but.loc + but.size.downscale(2);
+    Some(Animee {
+        boite: Rectangle::new(centre - taille.downscale(2), taille),
+        pointe: pas.pointe,
+    })
+}
+
+/// The whole of one window while it opens (REN-1): everything it shows at
+/// its goal — contents, menus, flat border — rendered apart into a texture
+/// and drawn again at the box of the instant, scaled about the center, with
+/// the corners cut there and the shadow behind. None, and the plain path
+/// draws it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fenetre_en_ouverture(
+    moteur: &mut GlesRenderer,
+    habillage: Option<&Habillage>,
+    decor: &reglages::Decor,
+    suivie: &Suivie,
+    place: Place,
+    vue: Point<i32, Physical>,
+    echelle: f64,
+    animee: Animee,
+) -> Option<Vec<Piece>> {
+    let fois = Scale::from(echelle);
+    let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
+    let but = Rectangle::new(coin - vue, place.boite.size.to_physical_precise_round(fois));
+    if but.size.w < 1 || but.size.h < 1 {
+        return None;
+    }
+    // The window at its goal, into a texture: the plain pieces, built under
+    // `coin` so they fill it from its own corner.
+    let pieces = direct::fenetre_elements_sous(moteur, suivie, place, vue, echelle, coin, true);
+    let mut texture: GlesTexture = moteur
+        .create_buffer(Fourcc::Abgr8888, (but.size.w, but.size.h).into())
+        .ok()?;
+    {
+        let mut cible = moteur.bind(&mut texture).ok()?;
+        let mut suivi = OutputDamageTracker::new(but.size, echelle, Transform::Normal);
+        suivi
+            .render_output(moteur, &mut cible, 0, &pieces, [0.0, 0.0, 0.0, 0.0])
+            .ok()?;
+    }
+    // The draw of the instant: the texture read whole, drawn at the box of
+    // the instant — `src` carries pixels, like the cut of the corners does,
+    // and `size` the true logical size of the box.
+    let rendu = TextureRenderElement::from_texture_with_damage(
+        Id::new(),
+        moteur.context_id(),
+        animee.boite.loc.to_f64(),
+        texture,
+        1,
+        Transform::Normal,
+        Some(animee.pointe),
+        Some(Rectangle::<f64, Logical>::from_size(
+            Size::<f64, Logical>::from((but.size.w as f64, but.size.h as f64)),
+        )),
+        Some(Size::from((
+            (f64::from(animee.boite.size.w) / echelle).round() as i32,
+            (f64::from(animee.boite.size.h) / echelle).round() as i32,
+        ))),
+        None,
+        DamageSnapshot::empty(),
+        Kind::Unspecified,
+    );
+    // The radius of the corners, at the size of the instant: it grows with
+    // the window, the way the rounding of Hyprland does on its transformed
+    // windows.
+    let puissance = decor
+        .puissance_arrondis
+        .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
+    let arrondis =
+        (f64::from(decor.arrondis) * (f64::from(puissance) / 2.0) * echelle).round() as i32;
+    let partie = f64::from(animee.boite.size.w) / f64::from(but.size.w);
+    let rayon_anime = (f64::from(arrondis) * partie).round().max(0.0) as f32;
+    let element = if arrondis > 0 {
+        let habillage = habillage?;
+        Piece::Decore(TextureShaderElement::new(
+            rendu,
+            habillage.decoupe.clone(),
+            vec![
+                Uniform::new(
+                    "taille",
+                    [animee.boite.size.w as f32, animee.boite.size.h as f32],
+                ),
+                Uniform::new("rayon", rayon_anime),
+                Uniform::new("puissance", puissance),
+            ],
+        ))
+    } else {
+        Piece::Flou(rendu)
+    };
+    let mut elements = vec![element];
+    // The shadow follows the box of the instant, and fades with it.
+    let muree = suivie.jugement.border().is_none_or(|b| b > 0.0);
+    if let Some(habillage) = habillage
+        && decor.ombre.actif
+        && muree
+    {
+        let teinte = if suivie.actif {
+            decor.ombre.couleur
+        } else {
+            decor.ombre.couleur_inactive.unwrap_or(decor.ombre.couleur)
+        };
+        if teinte.0[3] > 0.001 {
+            let arrondis_anime = (f64::from(arrondis) * partie).round().max(0.0) as i32;
+            elements.push(Piece::Ombre(ombre(
+                &habillage.ombre,
+                decor,
+                teinte,
+                &animee.boite,
+                arrondis_anime,
+                suivie.bord,
+                echelle,
+                suivie.opacite * animee.pointe,
+            )));
+        }
+    }
+    Some(elements)
 }

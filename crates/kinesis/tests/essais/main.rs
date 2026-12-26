@@ -2,6 +2,7 @@
 
 mod abonnement;
 mod affichage;
+mod animations;
 mod applications;
 mod banc;
 mod capture;
