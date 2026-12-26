@@ -13,11 +13,7 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 
 ## Reprise
 
-**Reprise pour un autre agent (lue en premier)** — état au 2026-12-26, branche `lot-4`, dernier commit `7faa50e`+ (le lot 4 roule) :
-1. **Le travail en vol est dans DEUX stashes** (l'agent AFF-5 a été arrêté avant un redémarrage demandé par l'utilisateur) : `stash@{0}` = `crates/kinesis/src/tearing.rs` (nouveau module, non suivi), `stash@{1}` = les 5 fichiers modifiés (etat/hl/main/reglages/regles). Pour reprendre : `git stash pop stash@{0}` puis `git stash pop stash@{1}` (dans cet ordre — pop le plus récent d'abord évite les conflits d'index), finir le ticket AFF-5 (serve tearing-control, décision d'affichage immédiat branchée au direct d'AFF-4, VRR par écran/règle via properties DRM, essais), puis porte et commit. Le disque EXTERN16T peut être démonté après un reboot : `udisksctl mount -b /dev/sda1` si `$TMPDIR` externe voulu.
-2. **La boucle** : ticket suivant dans la file ci-dessous (restent AFF-6, A11Y-1, PAR-1 — PAR-1 ferme le lot). Un ticket = un agent → ma vérification → porte verte → BOUCLE/Plane → commit.
-3. **Un bac de DÉMO tourne** depuis le worktree `$TMPDIR/demo-lot3` (commit `7ba7844`, pour montrer à l'utilisateur le lot 3) avec hyprdesk dedans — le laisser vivre ou le fermer (`pkill -x kinesis ; pkill -x hyprdesk ; git worktree remove $TMPDIR/demo-lot3`). Ne le confonds pas avec les bacs d'essai.
-4. **Fils parallèles flakés sous charge** (connus au journal) : le test de durée Lua, les duels oracle, les VM QEMU en parallèle — verts en isolement et à `--test-threads=2`, la porte les met déjà à part.
+**Reprise pour un autre agent (lue en premier)** — état au 2026-12-26, branche `lot-5` (partie de `lot-4`), les 8 tickets DRI-* créés dans Plane et la file ci-dessous. La boucle tourne : un ticket = un agent → vérification → porte verte → BOUCLE/Plane → commit. Les stashes d'AFF-5 ont été repris et le ticket est clos dans le lot 4.
 
 **Le lot 4 est clos** (le 2026-12-26, en autonomie complète) : onze tickets faits sur `lot-4` (FEN-3, REN-1 en deux tours, RAN-2, REN-2, PRO-3, SEC-2, ENT-3, AFF-5, AFF-6, A11Y-1, PAR-1), chacun committé avec sa porte verte. **Le lot 5 est ouvert** (branche `lot-5`, tickets DRI-* dans Plane). Restent écrits pour l'utilisateur : les verdicts matériels (NVIDIA, écran HDR, Orca au poste, Steam/Java), l'exception purity de Xwayland, les notes amont P6, la bascule. Avant le lot 4 : la passe d'anglais du code est sur `lot-2` (`857766a`), `cargo deny` est dans la porte.
 
