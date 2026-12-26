@@ -178,7 +178,7 @@ fn a_cut_loses_nothing_validated() {
     {
         let base = Base::open(&database_path(&dossier)).unwrap();
         assert_eq!(base.check().unwrap(), Vec::<String>::new());
-        assert_eq!(base.schema_version().unwrap(), 2);
+        assert_eq!(base.schema_version().unwrap(), 3);
         assert_eq!(
             base.rows()
                 .unwrap()
@@ -445,4 +445,38 @@ fn the_text_is_taken_back_byte_for_byte() {
         "{}",
         sujet.request("getoption input:kb_options")
     );
+}
+
+/// The favorites outlive a raw cut (DRI-4): the screen is there again, in
+/// its cell, under its name, and one goes back to it with its lens.
+#[test]
+fn a_favorite_outlives_a_cut() {
+    let mut sujet = Sujet::open(folder("hl.config({ general = { border_size = 1 } })\n"));
+    let colonne = |sujet: &Sujet| {
+        let socket = sujet.dossier.join("kinesis-wayland-1.sock");
+        match kinesis_ipc::request(&socket, &kinesis_ipc::Demande::Etat) {
+            Ok(Reponse::Etat(etat)) => (etat.numero, etat.ecran.0, etat.zoom),
+            autre => panic!("{autre:?}"),
+        }
+    };
+    // Two screens further, so the place is not the one a new screen takes.
+    for demande in [
+        "hl.dsp.focus({ workspace = 2 })",
+        "hl.dsp.focus({ workspace = 3 })",
+        "kinesis.dsp.zoom_in()",
+        r#"kinesis.dsp.bookmark.save("loin")"#,
+    ] {
+        assert_eq!(sujet.request(&format!("dispatch {demande}")), "ok");
+    }
+    let avant = colonne(&sujet);
+    assert_eq!((avant.0, avant.1), (3, 2));
+    sujet.cut();
+    sujet.start();
+    assert_eq!(colonne(&sujet), (1, 0, 1.0));
+    assert!(sujet.request("workspaces").contains("(loin)"));
+    assert_eq!(
+        sujet.request(r#"dispatch kinesis.dsp.bookmark.go("loin")"#),
+        "ok"
+    );
+    assert_eq!(colonne(&sujet), avant);
 }

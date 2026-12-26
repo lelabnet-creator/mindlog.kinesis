@@ -7,6 +7,7 @@ use kinesis_config::{Appel, Valeur};
 use kinesis_core::{Plein, Sens};
 use serde_json::{Value as Json, json};
 
+use crate::favoris::Geste;
 use crate::regles::{self, Attentes, Cm, Effet};
 
 /// Why a call is not applied.
@@ -28,6 +29,8 @@ pub enum Action {
     Fonction(u64),
     Naviguer(Sens),
     Aller(Lieu),
+    /// Keeps, recalls or forgets the favorite of this name (DRI-4).
+    Favori(Geste, String),
     Activer(Cible),
     Deplacer(Sens),
     Echanger(Sens),
@@ -446,6 +449,21 @@ impl Action {
             "zoom_in" => Self::Zoom(true),
             "zoom_out" => Self::Zoom(false),
             "pan" => Self::Prendre(Prise::Vue),
+            // The favorites of place (DRI-4), ours alone.
+            "bookmark.save" | "bookmark.go" | "bookmark.forget" => {
+                let favori = texte()?;
+                // Its name is the one of a workspace: one that reads as a
+                // number or as `previous` could never be gone to.
+                if Lieu::parse(&favori.as_str().into()) != Ok(Lieu::Nomme(favori.clone())) {
+                    return fault(format!("{favori} ne peut pas nommer un favori"));
+                }
+                let geste = match nom {
+                    "bookmark.save" => Geste::Garder,
+                    "bookmark.go" => Geste::Rappeler,
+                    _ => Geste::Oublier,
+                };
+                Self::Favori(geste, favori)
+            }
             "focus" => {
                 if let Some(sens) = direction(premier)? {
                     Self::Naviguer(sens)

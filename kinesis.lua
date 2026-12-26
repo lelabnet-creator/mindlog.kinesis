@@ -240,3 +240,8 @@ kinesis.bind(mod .. " + mouse:273", dsp.window.resize(), { mouse = true })
 -- étape par étape, puis revenir à 100 %.
 kinesis.bind(mod .. " + Z", dsp.zoom_in())
 kinesis.bind(mod .. " + SHIFT + Z", dsp.zoom_out())
+
+-- Un favori de lieu (DRI-4) : SHIFT garde ce qu'on regarde, sans SHIFT on y
+-- revient, chaque fenêtre à sa place. Autant de noms que de touches.
+kinesis.bind(mod .. " + SHIFT + B", dsp.bookmark.save("favori"))
+kinesis.bind(mod .. " + B", dsp.bookmark.go("favori"))

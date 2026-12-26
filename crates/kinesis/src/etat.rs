@@ -255,6 +255,8 @@ pub struct Kinesis {
     pub precedent: u32,
     /// The names given to the screens.
     pub noms: BTreeMap<u32, String>,
+    /// The favorites of place, by name (DRI-4).
+    pub favoris: BTreeMap<String, crate::favoris::Favori>,
     /// The shown windows, from the last active to the oldest.
     pub recentes: Vec<kinesis_core::Fenetre>,
     /// A gesture bears on another window than the active one: nothing is
@@ -537,6 +539,7 @@ impl Kinesis {
             lances: Vec::new(),
             connus: BTreeSet::new(),
             noms: BTreeMap::new(),
+            favoris: BTreeMap::new(),
             recentes: Vec::new(),
             en_visee: false,
             surface,

@@ -433,3 +433,27 @@ fn a_mode_change_keeps_every_window_and_the_pinned_one() {
         assert_eq!(&apres[fenetre], boite, "fermeture : f{}", fenetre.0);
     }
 }
+
+/// A window that leaves a special workspace stands in one place only, even
+/// when it goes to the very screen that carried the special.
+#[test]
+fn a_window_leaves_its_special_workspace_for_good() {
+    for vers in [1, 2] {
+        let mut monde = Monde::new(PLAN, Regles::default());
+        monde.open(Fenetre(1), MILIEU, true);
+        monde.send_to_special(Fenetre(1), "magic");
+        monde.send_to(Fenetre(1), vers);
+        assert_eq!(monde.workspace_of(Fenetre(1)), Some(Ok(vers)));
+        assert_eq!(monde.specials().count(), 0, "le spécial vide a survécu");
+    }
+    let mut monde = Monde::new(PLAN, Regles::default());
+    monde.open(Fenetre(1), MILIEU, true);
+    for nom in ["magic", "magic", "autre"] {
+        monde.send_to_special(Fenetre(1), nom);
+        let ou: Vec<_> = monde
+            .specials()
+            .map(|(nom, _, e)| (nom, e.windows().len()))
+            .collect();
+        assert_eq!(ou, [(nom, 1)]);
+    }
+}

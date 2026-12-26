@@ -352,6 +352,27 @@ function kinesis.dsp.zoom_in() end
 ---@return HL.Dispatcher
 function kinesis.dsp.zoom_out() end
 
+---Les favoris de lieu (DRI-4). Un favori nomme aussi son espace de travail :
+---`hyprctl workspaces` le montre, et `workspace = "name:…"` y mène.
+kinesis.dsp.bookmark = {}
+
+---Garde l'écran actif sous ce nom : ses fenêtres à leur place, sa case et le
+---niveau de la loupe. Un écran n'a qu'un favori : le dernier l'emporte.
+---@param nom string
+---@return HL.Dispatcher
+function kinesis.dsp.bookmark.save(nom) end
+
+---Retourne à ce favori et lui rend sa vue : les fenêtres parties y reviennent
+---à leur place, celles qui sont venues depuis y restent.
+---@param nom string
+---@return HL.Dispatcher
+function kinesis.dsp.bookmark.go(nom) end
+
+---Oublie ce favori, et le nom qu'il donnait à son espace.
+---@param nom string
+---@return HL.Dispatcher
+function kinesis.dsp.bookmark.forget(nom) end
+
 ---Change des réglages. Ceux qu'on ne nomme pas gardent leur valeur.
 ---@param reglages kinesis.Reglages
 function kinesis.config(reglages) end

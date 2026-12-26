@@ -37,7 +37,23 @@ const SCHEMA: &[&str] = &[
          cle TEXT NOT NULL, \
          ancienne TEXT, \
          nouvelle TEXT NOT NULL)",
+    "CREATE TABLE favori (\
+         nom TEXT PRIMARY KEY NOT NULL, \
+         numero INTEGER NOT NULL, \
+         colonne INTEGER NOT NULL, \
+         ligne INTEGER NOT NULL, \
+         zoom REAL NOT NULL)",
 ];
+
+/// A favorite of place: a name, its screen, its cell and the lens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Favori {
+    pub nom: String,
+    pub numero: u32,
+    pub colonne: i32,
+    pub ligne: i32,
+    pub zoom: f64,
+}
 
 /// An access to the settings database.
 pub struct Base {
@@ -268,6 +284,54 @@ impl Base {
             requete.run_ignore_rows()?;
             Ok(())
         })
+    }
+
+    /// Replaces the favorites by these: all of them, or none.
+    pub fn write_favorites(&self, favoris: &[Favori]) -> Resultat<()> {
+        self.with_transaction(|| {
+            self.connexion.execute("DELETE FROM favori")?;
+            for favori in favoris {
+                let mut requete = self.connexion.prepare(
+                    "INSERT INTO favori (nom, numero, colonne, ligne, zoom) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                )?;
+                let entier = |valeur: i64| Value::Numeric(Numeric::Integer(valeur));
+                let valeurs = [
+                    Value::build_text(favori.nom.clone()),
+                    entier(favori.numero.into()),
+                    entier(favori.colonne.into()),
+                    entier(favori.ligne.into()),
+                    Value::from_f64(favori.zoom),
+                ];
+                for (rang, valeur) in (1..).zip(valeurs) {
+                    if let Some(rang) = NonZero::new(rang) {
+                        requete.bind_at(rang, valeur)?;
+                    }
+                }
+                requete.run_ignore_rows()?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The favorites, by name.
+    pub fn favorites(&self) -> Resultat<Vec<Favori>> {
+        let lignes = self
+            .connexion
+            .prepare("SELECT nom, numero, colonne, ligne, zoom FROM favori ORDER BY nom")?
+            .run_collect_rows()?;
+        Ok(lignes
+            .iter()
+            .filter_map(|ligne| {
+                Some(Favori {
+                    nom: ligne.first()?.to_text()?.to_owned(),
+                    numero: ligne.get(1)?.to_string().parse().ok()?,
+                    colonne: ligne.get(2)?.to_string().parse().ok()?,
+                    ligne: ligne.get(3)?.to_string().parse().ok()?,
+                    zoom: ligne.get(4)?.to_string().parse().ok()?,
+                })
+            })
+            .collect())
     }
 
     /// Writes the whole database as text: one `key = value` line per

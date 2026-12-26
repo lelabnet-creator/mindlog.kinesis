@@ -199,7 +199,9 @@ impl Kinesis {
                 .and_then(kinesis_core::Ecran::fullscreen)
                 .map_or(0, |(_, comment)| fullscreen_level(Etat::Pleine(comment))),
             derniere: derniere.map(|f| (Cible::address(f.numero.0), f.names().1)),
-            permanent: permanents.any(|lieu| self.find_screen(&lieu) == Some(numero)),
+            // A favorite is a place one goes back to: empty, it stays listed.
+            permanent: permanents.any(|lieu| self.find_screen(&lieu) == Some(numero))
+                || self.favoris.values().any(|f| f.lieu.numero == numero),
             rangement: match self.monde.rules_for(numero).rangement {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",

@@ -87,6 +87,7 @@ impl Kinesis {
                 } else if !nom.is_empty() {
                     self.noms.insert(numero, nom.clone());
                 }
+                self.rename_favorite(numero, nom);
             }
             Action::Renumeroter(lieu, voulu) => {
                 let numero = self.existing_screen(lieu)?;
@@ -102,6 +103,7 @@ impl Kinesis {
                 self.connus.insert(*voulu);
                 let nom = self.noms.remove(&numero);
                 self.noms.extend(nom.map(|nom| (*voulu, nom)));
+                self.renumber_favorite(numero, *voulu);
             }
             // Not now: this gesture may come from the configuration it is
             // about to replace.
@@ -114,6 +116,7 @@ impl Kinesis {
                 return Ok(());
             }
             Action::Naviguer(sens) => self.monde.navigate(*sens),
+            Action::Favori(geste, nom) => self.play_favorite(*geste, nom)?,
             Action::Aller(Lieu::Special(nom)) => {
                 // The special workspace of the active screen: shown if it was
                 // not, and left alone if it was, like `changeWorkspace`.

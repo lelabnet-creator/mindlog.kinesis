@@ -20,6 +20,7 @@ mod entrees;
 mod etat;
 mod etrangers;
 mod evenements;
+mod favoris;
 mod fenetres;
 mod fiches;
 mod flou;
@@ -246,6 +247,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     configuration::watch_config(&boucle, &mut kinesis)?;
     base::open(&mut kinesis);
     base::reapply(&mut kinesis);
+    kinesis.read_favorites();
     for programme in &programmes {
         kinesis.launch(programme, Vec::new())?;
     }

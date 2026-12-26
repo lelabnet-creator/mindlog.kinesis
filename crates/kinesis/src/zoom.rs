@@ -159,7 +159,12 @@ impl crate::etat::Kinesis {
             self.dire_zoom(facteur);
             return;
         };
-        if voulu == facteur {
+        self.set_zoom(voulu);
+    }
+
+    /// Puts the lens at this level, and says it if that changes anything.
+    pub fn set_zoom(&mut self, voulu: f64) {
+        if voulu == self.zoom.facteur {
             return;
         }
         self.zoom.facteur = voulu;

@@ -1218,8 +1218,9 @@ mod tests {
         assert!(configuration.sans_effet.is_empty());
         // Les raccourcis de la configuration livrée : les flèches et leurs
         // envois, les chiffres et le Home, le terminal et les gestes de
-        // fenêtre, la souris — et les deux pas de la loupe (A11Y-1).
-        assert_eq!(configuration.raccourcis.len(), 12 + 18 + 1 + 8 + 3 + 2);
+        // fenêtre, la souris, les deux pas de la loupe (A11Y-1) — et le
+        // favori qu'on garde et qu'on rappelle (DRI-4).
+        assert_eq!(configuration.raccourcis.len(), 12 + 18 + 1 + 8 + 3 + 2 + 2);
         let origine = serde_json::to_value(&configuration.reglages).unwrap();
         for (groupe, contenu) in origine.as_object().unwrap() {
             for (nom, valeur) in contenu.as_object().unwrap() {

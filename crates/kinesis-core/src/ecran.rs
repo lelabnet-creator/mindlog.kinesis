@@ -130,6 +130,56 @@ impl Ecran {
         }
     }
 
+    /// This screen, as it was remembered, brought up to date (DRI-4): the
+    /// windows `vivantes` no longer holds have left it, and those of
+    /// `present` it did not know come in, at the box they float at, or
+    /// tiled where there is room. The keyboard goes back where it was.
+    pub(crate) fn recalled(
+        &self,
+        present: &Self,
+        vivantes: &[Fenetre],
+        (cadre, reserve): (Rect, Marges),
+        regles: &Regles,
+    ) -> Self {
+        let mut ecran = self.clone();
+        for fenetre in &self.recentes {
+            if !vivantes.contains(fenetre) {
+                ecran.close(*fenetre, regles);
+            }
+        }
+        ecran.relayout(cadre, reserve, regles);
+        ecran.groupes_verrouilles = present.groupes_verrouilles;
+        let (active, pleine) = (ecran.active(), ecran.pleine);
+        let milieu = cadre.center();
+        for fenetre in &present.recentes {
+            if ecran.contains(*fenetre) {
+                continue;
+            }
+            // A group made since then comes in whole; one whose other
+            // members have a place of their own here comes apart.
+            let membres = present.group_of_members(*fenetre);
+            let ensemble = membres.len() > 1 && membres.iter().all(|m| !self.contains(*m));
+            let tete = if ensemble { membres[0] } else { *fenetre };
+            ecran.receive(tete, present.floating_box(tete), milieu, regles);
+            if ensemble {
+                ecran.add_group(
+                    membres,
+                    present.group_of(tete).map_or(tete, |g| g.1.actif()),
+                );
+            }
+            if let Some(a_jamais) = present.muettes.get(fenetre) {
+                ecran.muettes.insert(*fenetre, *a_jamais);
+            }
+        }
+        if let Some(active) = active {
+            ecran.focus(active);
+        }
+        if let Some((fenetre, plein)) = pleine {
+            ecran.cover(fenetre, Some(plein));
+        }
+        ecran
+    }
+
     /// Gives every tiled window to the free plan: it keeps the box it shows
     /// now, gaps and border taken off, and floats — nothing moves on the
     /// plan, since a floating box holds the very pixels it showed as a tile.

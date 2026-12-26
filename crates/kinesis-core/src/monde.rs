@@ -58,6 +58,29 @@ pub struct Visee {
     dans: Option<(Numero, Option<Fenetre>)>,
 }
 
+/// A place one wants to find again (DRI-4): a screen, its cell, and what it
+/// looked like.
+#[derive(Debug, Clone)]
+pub struct Favori {
+    pub numero: Numero,
+    pub case: Case,
+    /// The screen as it was. Absent for a place read from the disk: its
+    /// windows died with the session.
+    memoire: Option<Ecran>,
+}
+
+impl Favori {
+    /// A place without a memory of its windows.
+    #[must_use]
+    pub fn bare(numero: Numero, case: Case) -> Self {
+        Self {
+            numero,
+            case,
+            memoire: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Monde {
     plan: Plan,
@@ -218,6 +241,12 @@ impl Monde {
             .values()
             .find(|special| special.ecran.contains(fenetre))
             .map(|special| special.moniteur)
+    }
+
+    /// The screen that holds this window itself: not the one that carries
+    /// its special workspace, unlike [`Self::screen_of`].
+    fn holder_of(&self, fenetre: Fenetre) -> Option<Numero> {
+        self.screens().find(|e| e.2.contains(fenetre)).map(|e| e.0)
     }
 
     /// What designates the workspace a window is on: a screen number, or
@@ -412,6 +441,56 @@ impl Monde {
             }
             self.place_screen(numero, case);
         }
+    }
+
+    /// The active screen, to be found again as it is.
+    #[must_use]
+    pub fn bookmark(&self) -> Favori {
+        Favori {
+            numero: self.actif,
+            case: self.cell_of(self.actif).unwrap_or_default(),
+            memoire: self.screen(self.actif).cloned(),
+        }
+    }
+
+    /// Creates the screen of a favorite if it is gone: in its cell if it is
+    /// free, else like any new screen.
+    pub fn prepare_favorite(&mut self, favori: &Favori) {
+        if !self.lieux.contains_key(&favori.numero) && self.screen_at(favori.case).is_none() {
+            self.place_screen(favori.numero, favori.case);
+        }
+        self.prepare(favori.numero);
+    }
+
+    /// Goes back to a favorite, and gives it back its look: the windows it
+    /// held come back from wherever they went, each in its place. Those that
+    /// closed are forgotten, those that came since stay. The pinned ones
+    /// belong to no screen: they stay pinned.
+    pub fn recall(&mut self, favori: &Favori) {
+        self.prepare_favorite(favori);
+        let numero = favori.numero;
+        if let Some(memoire) = &favori.memoire {
+            let mut vivantes = memoire.windows().to_vec();
+            vivantes.retain(|f| !self.is_pinned(*f) && self.screen_of(*f).is_some());
+            for fenetre in &vivantes {
+                let ici = self.screen(numero).is_some_and(|e| e.contains(*fenetre));
+                if !ici {
+                    // A closing without a death: it leaves its group, and an
+                    // emptied special workspace dies.
+                    let muette = self.muettes.contains(fenetre);
+                    self.close(*fenetre);
+                    if muette {
+                        self.muettes.insert(*fenetre);
+                    }
+                }
+            }
+            let place = (self.screen_rect(), self.reserve);
+            let regles = self.rules_for(numero).clone();
+            if let Some(lieu) = self.lieux.get_mut(&numero) {
+                lieu.ecran = memoire.recalled(&lieu.ecran, &vivantes, place, &regles);
+            }
+        }
+        self.goto(numero);
     }
 
     /// Performs these gestures in another screen, without going there.
@@ -675,19 +754,25 @@ impl Monde {
             };
             let dedans = special.ecran.contains(fenetre);
             special.ecran.close(fenetre, &regles);
-            if dedans && special.ecran.is_empty() {
-                // Its last window is gone: it dies, like at Hyprland's. If
-                // it was shown, whoever listens will hear about it.
-                let montree = self.montrees.values().any(|montre| *montre == nom);
-                self.videe |= montree;
-                if montree {
-                    self.montrees.retain(|_, montre| montre != &nom);
-                }
-                self.speciaux.remove(&nom);
-                self.venues
-                    .retain(|venue| *venue != Venue::Special(nom.clone()));
+            if dedans {
+                // If it was shown, whoever listens will hear about it.
+                self.videe |= self.bury_if_empty(&nom);
             }
         }
+    }
+
+    /// A special workspace whose last window is gone dies, like at
+    /// Hyprland's. True if it was shown.
+    fn bury_if_empty(&mut self, nom: &str) -> bool {
+        if self.special(nom).is_none_or(|ecran| !ecran.is_empty()) {
+            return false;
+        }
+        let montree = self.montrees.values().any(|montre| montre == nom);
+        self.montrees.retain(|_, montre| montre != nom);
+        self.speciaux.remove(nom);
+        self.venues
+            .retain(|venue| !matches!(venue, Venue::Special(autre) if autre == nom));
+        montree
     }
 
     /// Gives the keyboard to a window, and goes to its screen. A window of a
@@ -791,6 +876,12 @@ impl Monde {
     /// Sends a window to this named special workspace, created if needed on
     /// the active screen, without going there.
     pub fn send_to_special(&mut self, fenetre: Fenetre, nom: &str) {
+        // A pinned one belongs to the view: it stays there, as when it is
+        // sent to a screen. And one that is there already has no way to go.
+        let depuis = self.special_of(fenetre).map(str::to_owned);
+        if self.is_pinned(fenetre) || depuis.as_deref() == Some(nom) {
+            return;
+        }
         if !self.speciaux.contains_key(nom) {
             self.venues.push(Venue::Special(nom.to_owned()));
             let ecran = Ecran::new(self.screen_rect(), self.reserve, self.rules_for(self.actif));
@@ -822,6 +913,9 @@ impl Monde {
                 .ecran;
             ecran.receive(membres[0], None, centre, &regles);
             ecran.add_group(&membres, actif);
+            if let Some(depuis) = depuis {
+                self.videe |= self.bury_if_empty(&depuis);
+            }
             return;
         }
         let boite = self.detach_from_anywhere(fenetre);
@@ -832,6 +926,9 @@ impl Monde {
             .unwrap_or_else(|| unreachable!())
             .ecran;
         ecran.receive(fenetre, boite, centre, &regles);
+        if let Some(depuis) = depuis {
+            self.videe |= self.bury_if_empty(&depuis);
+        }
     }
 
     /// The tab order of this window's group, wherever its screen is;
@@ -896,7 +993,7 @@ impl Monde {
     /// Removes a window from wherever it is, without giving its place to
     /// another. Returns the box it floated at.
     fn detach_from_anywhere(&mut self, fenetre: Fenetre) -> Option<Rect> {
-        if let Some(numero) = self.screen_of(fenetre)
+        if let Some(numero) = self.holder_of(fenetre)
             && let Some(lieu) = self.lieux.get_mut(&numero)
         {
             let regles = lieu.regles.clone().unwrap_or_else(|| self.regles.clone());
@@ -918,18 +1015,20 @@ impl Monde {
 
     fn carry(&mut self, fenetre: Fenetre, vers: Numero, point: Option<Point>) {
         let point = point.unwrap_or(self.screen_rect().center());
-        let depuis = self.screen_of(fenetre);
-        if depuis == Some(vers) || !self.lieux.contains_key(&vers) {
+        let ici = self.holder_of(fenetre);
+        let special = self.special_of(fenetre).map(str::to_owned);
+        let nulle_part = ici.is_none() && special.is_none();
+        if nulle_part || ici == Some(vers) || !self.lieux.contains_key(&vers) {
             return;
         }
-        let Some(lieu) = depuis.and_then(|numero| self.lieux.get_mut(&numero)) else {
-            return;
-        };
-        let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-        let boite = lieu.ecran.detach(fenetre, regles);
+        let boite = self.detach_from_anywhere(fenetre);
         if let Some(lieu) = self.lieux.get_mut(&vers) {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
             lieu.ecran.receive(fenetre, boite, point, regles);
+        }
+        if let Some(special) = special {
+            // The gesture that empties it says itself that it is gone.
+            self.bury_if_empty(&special);
         }
     }
 
