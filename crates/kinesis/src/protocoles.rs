@@ -30,7 +30,6 @@ use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional
 use smithay::wayland::input_method::{InputMethodHandler, PopupSurface as PopupSaisie};
 use smithay::wayland::text_input::TextInputActivation;
 use smithay::wayland::output::OutputHandler;
-use smithay::wayland::pointer_constraints::PointerConstraintsHandler;
 use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
 use smithay::wayland::selection::data_device::{
     DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
@@ -67,6 +66,9 @@ impl CompositorHandler for Kinesis {
         // The explicit sync: the commits with acquire points are held until
         // the card signals them (AFF-3).
         crate::synchronisation::surveille(surface);
+        // The commit timestamps: the commits with an hour are held until
+        // then (PRO-3).
+        surveille_horaire(surface);
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -82,6 +84,63 @@ impl CompositorHandler for Kinesis {
         self.arrange_layers();
         self.initial_configure(surface);
         self.redraw();
+    }
+}
+
+/// Watches a surface from its birth: a commit that carries a presentation
+/// hour (PRO-3) is held until then. A held commit never reaches the commit
+/// handler — nothing would wake the compositor at that hour — so the hook
+/// below lays the wake-up itself.
+pub(crate) fn surveille_horaire(surface: &WlSurface) {
+    use smithay::wayland::compositor::add_pre_commit_hook;
+    add_pre_commit_hook::<Kinesis, _>(surface, |kinesis, _, surface| {
+        kinesis.holds_until_deadline(surface);
+    });
+}
+
+impl Kinesis {
+    /// Holds this commit until the presentation hour it carries: the timer
+    /// wakes the compositor when the hour comes, the held update applies,
+    /// and the image says again what the client committed. A client that
+    /// never reaches its hour holds its own window, never the compositor.
+    pub(crate) fn holds_until_deadline(&mut self, surface: &WlSurface) {
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        use smithay::utils::{Clock, Monotonic, Time};
+        use smithay::wayland::commit_timing::{
+            CommitTimerBarrierStateUserData, CommitTimerStateUserData,
+        };
+        use smithay::wayland::compositor::add_blocker;
+
+        let horodatage = with_states(surface, |etats| {
+            etats
+                .data_map
+                .get::<CommitTimerStateUserData>()?
+                .borrow_mut()
+                .timestamp
+                .take()
+        });
+        let Some(horodatage) = horodatage else {
+            return;
+        };
+        let barriere = with_states(surface, |etats| {
+            etats
+                .data_map
+                .get_or_insert(CommitTimerBarrierStateUserData::default)
+                .lock()
+                .unwrap()
+                .register(horodatage)
+        });
+        add_blocker(surface, barriere);
+        let maintenant = Clock::<Monotonic>::new().now();
+        let deadline: Time<Monotonic> = horodatage.into();
+        let reste = Time::elapsed(&maintenant, deadline);
+        let _ = self.boucle.insert_source(
+            Timer::from_duration(reste),
+            move |_, (), kinesis: &mut Kinesis| {
+                kinesis.commit_timer_echu();
+                TimeoutAction::Drop
+            },
+        );
     }
 }
 
@@ -435,7 +494,6 @@ impl BufferHandler for Kinesis {
 
 impl DndGrabHandler for Kinesis {}
 impl OutputHandler for Kinesis {}
-impl PointerConstraintsHandler for Kinesis {}
 impl TabletSeatHandler for Kinesis {
     type ToolFocus = WlSurface;
 }

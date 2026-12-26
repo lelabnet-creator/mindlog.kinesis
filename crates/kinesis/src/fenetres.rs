@@ -32,6 +32,10 @@ use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
 pub struct Place {
     pub boite: Rectangle<i32, Logical>,
     pub etat: Etat,
+    /// The height of the title bar drawn right above the box (REN-2): the
+    /// client begins under it, and the gestures of the band belong to us.
+    /// Zero, there is none.
+    pub barre: u32,
     /// Under a full screen, or behind the visible tab of its group: neither
     /// drawn, nor clickable, and told not visible.
     pub cachee: bool,
@@ -82,6 +86,12 @@ pub struct Suivie {
     /// The first time it was placed: the opening animation runs from there
     /// (REN-1).
     pub apparue: Option<Instant>,
+    /// When the title band was last pressed (REN-2): a second press within
+    /// the double click is the maximize gesture.
+    pub barre_clic: Option<Instant>,
+    /// The button of the mouse the title band took and has not seen again:
+    /// its release stays ours, the client never hears of it.
+    pub barre_tenue: Option<u32>,
 }
 
 /// The size, the state and the told state of a configuration.
@@ -168,6 +178,27 @@ fn adjusted_box(boite: &Rect, commune: f64, bord: f64, pseudo: Option<(f64, f64)
         _ => entiere,
     };
     entiere.inset(bord.into())
+}
+
+/// The height of the title bar a window in this state carries (REN-2). None
+/// on a full screen — Hyprland leaves it the whole screen — and none in a
+/// group of more than one: the band of a group is its strip of tabs, which
+/// waits for its own pass (REN-2 bis). A band taller than its window asks
+/// for nothing: [`boite_sous_barre`], at the placing, keeps at least a pixel
+/// to the client, and the band is simply not drawn then.
+pub fn hauteur_barre(barre: &crate::reglages::Barre, etat: Etat, groupee: bool) -> u32 {
+    if !barre.actif || barre.hauteur == 0 || groupee || etat == Etat::Pleine(Plein::Entier) {
+        return 0;
+    }
+    barre.hauteur
+}
+
+/// The client box under a title bar of this height: the band takes the top.
+/// None when the window is too small to keep a pixel under it: no band
+/// either, the window keeps everything.
+fn boite_sous_barre(boite: Rect, barre: u32) -> Option<Rect> {
+    let barre = f64::from(barre);
+    (boite.h > barre + 1.0).then(|| Rect::new(boite.x, boite.y + barre, boite.l, boite.h - barre))
 }
 
 impl Suivie {
@@ -407,6 +438,8 @@ impl Kinesis {
             actif: false,
             ouverte: None,
             apparue: None,
+            barre_clic: None,
+            barre_tenue: None,
         });
     }
 
@@ -649,15 +682,41 @@ impl Kinesis {
                     let entier = Rect::new(0.0, 0.0, plan.largeur, plan.hauteur);
                     (Etat::Pleine(Plein::Entier), Some(entier))
                 }
-                Some(plein) => (
-                    Etat::Pleine(plein),
-                    boite.map(|boite| adjusted_box(&boite, commune, bord, None)),
-                ),
+                Some(plein) => {
+                    let barre = hauteur_barre(
+                        &self.configuration.reglages.decor.barre,
+                        Etat::Pleine(plein),
+                        false,
+                    );
+                    (
+                        Etat::Pleine(plein),
+                        boite.map(|boite| {
+                            let coupee = adjusted_box(&boite, commune, bord, None);
+                            if barre > 0 {
+                                boite_sous_barre(coupee, barre).unwrap_or(coupee)
+                            } else {
+                                coupee
+                            }
+                        }),
+                    )
+                }
                 None => {
                     let pseudo = calcul(&jugement.taille).filter(|_| jugement.pseudo);
+                    let barre = hauteur_barre(
+                        &self.configuration.reglages.decor.barre,
+                        Etat::Rangee,
+                        false,
+                    );
                     (
                         Etat::Rangee,
-                        boite.map(|boite| adjusted_box(&boite, commune, bord, pseudo)),
+                        boite.map(|boite| {
+                            let coupee = adjusted_box(&boite, commune, bord, pseudo);
+                            if barre > 0 {
+                                boite_sous_barre(coupee, barre).unwrap_or(coupee)
+                            } else {
+                                coupee
+                            }
+                        }),
                     )
                 }
             }
@@ -1061,6 +1120,10 @@ impl Kinesis {
             let commune = commune.bordure;
             let bord = suivie.jugement.border().unwrap_or(commune);
             suivie.bord = bord.round() as i32;
+            // The title bar (REN-2): its band takes the top of the tile, the
+            // client begins under it.
+            let groupee = self.monde.group_of_anywhere(pose.fenetre).len() > 1;
+            let barre = hauteur_barre(&self.configuration.reglages.decor.barre, pose.etat, groupee);
             let boite = match pose.etat {
                 Etat::Rangee => {
                     if suivie.pseudo == Some((0.0, 0.0)) {
@@ -1073,9 +1136,15 @@ impl Kinesis {
                 Etat::Pleine(Plein::Maximise) => adjusted_box(&pose.boite, commune, bord, None),
                 _ => pose.boite,
             };
+            let (boite, barre) = if barre > 0 {
+                boite_sous_barre(boite, barre).map_or((boite, 0), |coupee| (coupee, barre))
+            } else {
+                (boite, 0)
+            };
             let place = Place {
                 boite: to_rectangle(&boite),
                 etat: pose.etat,
+                barre,
                 cachee: pose.cachee,
                 masquee: pose.masquee,
                 epinglee: posee.ecran.is_none(),
@@ -1192,7 +1261,9 @@ impl Kinesis {
 
     /// What the mouse touches at this point of the plane: a window, and the
     /// surface that receives the gesture, with its position. Out of its place,
-    /// a window receives nothing; its menus, yes.
+    /// a window receives nothing; its menus, yes — and a menu over the title
+    /// band wins over the band itself, the way `hyprbars` leaves the popups
+    /// their clicks (REN-2).
     pub fn beneath(&self, point: Point<f64, Logical>) -> Option<Dessous> {
         self.visible_windows().find_map(|(suivie, place)| {
             let bord = suivie.bord;
@@ -1205,12 +1276,23 @@ impl Kinesis {
                     dans.then(|| sous(WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE))
                         .flatten()
                 });
+            // The title band, right above the client (REN-2): ours, when no
+            // surface of the window stands over it.
+            let bande = place.barre > 0
+                && surface.is_none()
+                && Rectangle::new(
+                    place.boite.loc - Point::from((0, place.barre as i32)),
+                    Size::from((place.boite.size.w, place.barre as i32)),
+                )
+                .to_f64()
+                .contains(point);
             let mut avec_bord = place.boite;
             avec_bord.loc -= (bord, bord).into();
             avec_bord.size += (2 * bord, 2 * bord).into();
-            (surface.is_some() || avec_bord.to_f64().contains(point)).then(|| Dessous {
+            (surface.is_some() || bande || avec_bord.to_f64().contains(point)).then(|| Dessous {
                 numero: suivie.numero,
                 surface: surface.map(|(surface, d)| (surface, (d + origine).to_f64())),
+                bande,
             })
         })
     }
@@ -1279,4 +1361,7 @@ pub enum Viser {
 pub struct Dessous {
     pub numero: Numero,
     pub surface: Option<(WlSurface, Point<f64, Logical>)>,
+    /// The title band of the window (REN-2): the point is on the band, not
+    /// on the client nor on one of its menus.
+    pub bande: bool,
 }

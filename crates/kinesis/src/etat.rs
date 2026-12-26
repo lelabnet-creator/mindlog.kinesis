@@ -27,15 +27,23 @@ use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::utils::{Logical, Physical, Point, Size};
+use smithay::wayland::alpha_modifier::AlphaModifierState;
+use smithay::wayland::commit_timing::CommitTimingManagerState;
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::fifo::FifoManagerState;
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::input_method::InputMethodManagerState;
 use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::pointer_constraints::PointerConstraintsState;
+use smithay::wayland::pointer_warp::PointerWarpManager;
+use smithay::wayland::presentation::PresentationState;
+use smithay::wayland::relative_pointer::RelativePointerManagerState;
+use smithay::wayland::security_context::{SecurityContext, SecurityContextState};
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::selection::wlr_data_control::DataControlState;
@@ -136,6 +144,9 @@ pub struct Kinesis {
     /// and undressed, and say so.
     pub habillage: Option<crate::decor::Habillage>,
     pub images: u64,
+    /// The count of the frames the presentation feedback already told about
+    /// (PRO-3): each presented frame carries the next one.
+    pub serie_presentation: u64,
     /// The frames of each output, in the order of the outputs: those the
     /// card composed, and those the display read in a client's own buffer
     /// (AFF-4).
@@ -293,6 +304,20 @@ pub struct Kinesis {
     /// The capture protocols: what their clients copy, screen by screen and
     /// window by window.
     pub captures: crate::capture::Captures,
+    /// The presentation feedback: what tells each committing client when its
+    /// frame reached the screen, and at which rhythm (PRO-3).
+    pub(crate) _presentation: PresentationState,
+    /// The pointer warps the clients ask for (PRO-3).
+    pub(crate) _deformation: PointerWarpManager,
+    /// The pointer constraints: locks and confinements (PRO-3).
+    pub(crate) _contraintes: PointerConstraintsState,
+    /// The security contexts: the sandboxed clients that connect through a
+    /// listener of another client (PRO-3).
+    pub(crate) _contextes: SecurityContextState,
+    /// The DRM lease device, when a card can be lent from (PRO-3). Nothing is
+    /// ever leasable while the bench renders in software: the clients get the
+    /// refusal, never a lease.
+    pub leases: Option<crate::lease::Bail>,
     /// The database of settings written by the tools, if there is one.
     pub base: Option<kinesis_base::Base>,
     /// The process holding the request being served, to tell who writes.
@@ -319,6 +344,13 @@ pub struct Kinesis {
     _entree_texte: TextInputManagerState,
     /// The input methods that may connect (`zwp_input_method_manager_v2`).
     _methodes_saisie: InputMethodManagerState,
+    // The protocols that Smithay serves whole, once their global is laid
+    // down (PRO-3): the relative moves, the fifo of the updates, the commit
+    // timestamps, the alpha multiplier.
+    _relatifs: RelativePointerManagerState,
+    _fifos: FifoManagerState,
+    _temps_commis: CommitTimingManagerState,
+    _modificateurs_alpha: AlphaModifierState,
 }
 
 impl Kinesis {
@@ -361,10 +393,11 @@ impl Kinesis {
         // The explicit sync: its global lives on the card of the screen when
         // we hold it, on the first render node that can watch the points
         // otherwise (AFF-3).
-        let syncobj = crate::synchronisation::Syncobj::open(
-            &poignee,
-            surface.screen().map(|ecran| ecran.device_fd().clone()),
-        );
+        let carte = surface.screen().map(|ecran| ecran.device_fd().clone());
+        let syncobj = crate::synchronisation::Syncobj::open(&poignee, carte.clone());
+        // The DRM lease device, on the same card. Without one, there is no
+        // global at all (PRO-3).
+        let leases = crate::lease::Bail::open(&poignee, carte);
 
         let reglages = Reglages::default();
         let ressort = Ressort::immobile(0.0, reglages.mouvement.raideur);
@@ -409,6 +442,27 @@ impl Kinesis {
         // write into them.
         let entree_texte = TextInputManagerState::new::<Self>(&poignee);
         let methodes_saisie = InputMethodManagerState::new::<Self, _>(&poignee, |_| true);
+        // The presentation feedback, on the monotonic clock — the one of the
+        // frames (PRO-3).
+        let presentation = PresentationState::new::<Self>(&poignee, 1);
+        // The pointer warps, locks and confinements (PRO-3).
+        let deformation = PointerWarpManager::new::<Self>(&poignee);
+        let contraintes = PointerConstraintsState::new::<Self>(&poignee);
+        // The security contexts: a client that lent a listener is never shown
+        // the manager itself, or a lent client could lend again (PRO-3).
+        let contextes = SecurityContextState::new::<Self, _>(&poignee, |client| {
+            client
+                .get_data::<Client>()
+                .is_none_or(|donnees| donnees.contexte.is_none())
+        });
+        // The ones Smithay serves whole, once bound (PRO-3). The commit
+        // timers alone come unmanaged: a held commit never reaches the
+        // commit handler, so the wake-up at the asked hour is laid down by
+        // our own commit hook (see `holds_until_deadline`).
+        let relatifs = RelativePointerManagerState::new::<Self>(&poignee);
+        let fifos = FifoManagerState::new::<Self>(&poignee);
+        let temps_commis = CommitTimingManagerState::unmanaged::<Self>(&poignee);
+        let modificateurs_alpha = AlphaModifierState::new::<Self>(&poignee);
 
         let mut mut_kinesis = Self {
             demarrage: Instant::now(),
@@ -428,6 +482,7 @@ impl Kinesis {
             fond,
             habillage,
             images: 0,
+            serie_presentation: 0,
             rendus: vec![SortieRendus::default()],
             espace,
             monde,
@@ -502,6 +557,11 @@ impl Kinesis {
             espaces_wlr: Default::default(),
             gestion_ecran: Default::default(),
             captures,
+            _presentation: presentation,
+            _deformation: deformation,
+            _contraintes: contraintes,
+            _contextes: contextes,
+            leases,
             base: None,
             qui_ecrit: None,
             annule: false,
@@ -517,6 +577,10 @@ impl Kinesis {
             _echelles: FractionalScaleManagerState::new::<Self>(&poignee),
             _entree_texte: entree_texte,
             _methodes_saisie: methodes_saisie,
+            _relatifs: relatifs,
+            _fifos: fifos,
+            _temps_commis: temps_commis,
+            _modificateurs_alpha: modificateurs_alpha,
             affichage: poignee,
         };
         // The screens asked for at startup, beside the first one.
@@ -863,6 +927,9 @@ fn listen_wayland(
 #[derive(Default)]
 pub struct Client {
     pub compositeur: CompositorClientState,
+    /// The security context the client came through, when it connected on a
+    /// listener another client lent (PRO-3). The ordinary clients have none.
+    pub contexte: Option<SecurityContext>,
 }
 
 impl ClientData for Client {

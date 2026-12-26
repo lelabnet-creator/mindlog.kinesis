@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -27,10 +27,32 @@ use wayland_protocols::ext::session_lock::v1::client::{
 use wayland_protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1, ext_workspace_handle_v1, ext_workspace_manager_v1,
 };
+use wayland_protocols::wp::alpha_modifier::v1::client::{
+    wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1,
+};
+use wayland_protocols::wp::commit_timing::v1::client::{
+    wp_commit_timer_v1, wp_commit_timing_manager_v1,
+};
+use wayland_protocols::wp::drm_lease::v1::client::{
+    wp_drm_lease_connector_v1, wp_drm_lease_device_v1, wp_drm_lease_request_v1, wp_drm_lease_v1,
+};
+use wayland_protocols::wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
 };
+use wayland_protocols::wp::pointer_constraints::zv1::client::{
+    zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
+};
+use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1;
+use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
+use wayland_protocols::wp::relative_pointer::zv1::client::{
+    zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
+};
+use wayland_protocols::wp::security_context::v1::client::{
+    wp_security_context_manager_v1, wp_security_context_v1,
+};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
@@ -68,7 +90,7 @@ hl.bind("ALT + RIGHT", hl.dsp.focus({ direction = "right" }))
 "#;
 
 /// What Kinesis told this client, in order.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum Dit {
     Inactif,
     Verrouille,
@@ -101,6 +123,38 @@ enum Dit {
     ClavierEntree,
     /// The seat's keyboard left this client.
     ClavierSorti,
+    /// A frame of this client reached the screen (PRO-3): when (the
+    /// monotonic clock), at which rhythm (nanoseconds), and which count.
+    Presente {
+        tv_sec: u64,
+        tv_nsec: u32,
+        refresh: u32,
+        serie: u64,
+    },
+    /// A relative move of the mouse (PRO-3): the delta it carried.
+    Relatif {
+        dx: f64,
+        dy: f64,
+    },
+    /// The seat's pointer entered a surface of this client (PRO-3).
+    PointeurEntre {
+        serie: u32,
+    },
+    /// The seat's pointer moved over a surface of this client (PRO-3).
+    PointeurBouge {
+        x: f64,
+        y: f64,
+    },
+    /// The seat's pointer left every surface of this client (PRO-3).
+    PointeurSorti,
+    /// The pointer constraint answered (PRO-3): it holds the pointer.
+    ContrainteActive,
+    /// The pointer constraint gave the pointer back (PRO-3).
+    ContrainteRetiree,
+    /// The DRM lease device told the card to speak of (PRO-3).
+    BailOuvert,
+    /// A connector offered to lease (PRO-3): none is expected at the bench.
+    BailConnecteur,
 }
 
 /// A workspace seen by ext-workspace: its handle, and the name that arrived
@@ -146,6 +200,8 @@ struct Etat {
     /// The keyboard this client asked on the seat, to see who holds the
     /// keyboard focus.
     clavier_client: Option<wl_keyboard::WlKeyboard>,
+    /// The pointer this client asked on the seat, to see where it goes.
+    pointeur_client: Option<wl_pointer::WlPointer>,
     /// The hardware of drawing: the layer shows itself there.
     shm: wl_shm::WlShm,
     serie_couche: Option<u32>,
@@ -166,11 +222,60 @@ struct Etat {
     /// progress.
     tete: Option<zwlr_output_head_v1::ZwlrOutputHeadV1>,
     configuration: Option<zwlr_output_configuration_v1::ZwlrOutputConfigurationV1>,
+    // — The PRO-3 clients. —
+    /// The shell of our own window: the essais of the pointer and of the
+    /// alpha need a real window at a known place.
+    base: Option<xdg_wm_base::XdgWmBase>,
+    /// Our window: its toplevel, its xdg surface, its surface, and the
+    /// serial of its last configure.
+    fenetre_toplevel: Option<xdg_toplevel::XdgToplevel>,
+    fenetre_xdg: Option<xdg_surface::XdgSurface>,
+    fenetre: Option<wl_surface::WlSurface>,
+    serie_fenetre: Option<u32>,
+    /// The open layer (for the essais that commit at known moments).
+    couche: Option<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1>,
+    surface_couche: Option<wl_surface::WlSurface>,
+    hauteur_couche: u32,
+    /// The relative pointer: the deltas of the moves.
+    relatif: Option<zwp_relative_pointer_v1::ZwpRelativePointerV1>,
+    /// The enter serial of the pointer, for the warps.
+    serie_pointeur: Option<u32>,
+    /// The pointer constraint we asked: a lock or a confinement.
+    contrainte: Option<zwp_locked_pointer_v1::ZwpLockedPointerV1>,
+    confinement: Option<zwp_confined_pointer_v1::ZwpConfinedPointerV1>,
+    /// The presentation manager, and the feedback waiting for the next
+    /// commit.
+    presentation: Option<wp_presentation::WpPresentation>,
+    /// The commit timer of our layer.
+    minuteur: Option<wp_commit_timer_v1::WpCommitTimerV1>,
+    /// The presentation feedback waiting for the next commit.
+    retour: Option<wp_presentation_feedback::WpPresentationFeedback>,
+    /// The alpha multiplier surface of our window.
+    modificateur_alpha: Option<wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1>,
+    /// The DRM lease device, when Kinesis can name a card.
+    bail: Option<wp_drm_lease_device_v1::WpDrmLeaseDeviceV1>,
+    /// The lease request under way.
+    demande_lease: Option<wp_drm_lease_request_v1::WpDrmLeaseRequestV1>,
+    /// The connectors the lease device offers: none at the bench.
+    connecteurs: u32,
+    /// The images drawn, alive so the server may read them again.
+    dessins: Vec<wl_buffer::WlBuffer>,
+    /// The close ends of the lent security contexts, alive so the contexts
+    /// live.
+    fermetures: Vec<UnixStream>,
+    /// The lease objects asked, alive until the answer.
+    dessins_lease: Vec<wp_drm_lease_v1::WpDrmLeaseV1>,
 }
 
 impl Sujet {
     fn open(socket: &Path) -> Self {
         let flux = UnixStream::connect(socket).unwrap();
+        Self::de_flux(flux)
+    }
+
+    /// A client on this already-open stream: the one the security contexts
+    /// send, through the listener of another client.
+    fn de_flux(flux: UnixStream) -> Self {
         let connexion = Connection::from_socket(flux).unwrap();
         let (objets, file) =
             wayland_client::globals::registry_queue_init::<Etat>(&connexion).unwrap();
@@ -210,6 +315,29 @@ impl Sujet {
             espaces: BTreeMap::new(),
             manager_espaces: None,
             poignees_espaces: Vec::new(),
+            base: None,
+            fenetre_toplevel: None,
+            fenetre_xdg: None,
+            fenetre: None,
+            serie_fenetre: None,
+            couche: None,
+            surface_couche: None,
+            hauteur_couche: 0,
+            relatif: None,
+            serie_pointeur: None,
+            contrainte: None,
+            confinement: None,
+            presentation: None,
+            minuteur: None,
+            retour: None,
+            modificateur_alpha: None,
+            bail: None,
+            demande_lease: None,
+            connecteurs: 0,
+            pointeur_client: None,
+            dessins: Vec::new(),
+            fermetures: Vec::new(),
+            dessins_lease: Vec::new(),
         };
         let mut sujet = Self { file, etat };
         sujet.roundtrip();
@@ -595,6 +723,371 @@ impl Sujet {
         }
         panic!("pas de jeton d'activation");
     }
+
+    // — The PRO-3 clients. —
+
+    /// True when this global is advertised to us.
+    fn has_global(&self, nom: &str) -> bool {
+        self.etat
+            .objets
+            .contents()
+            .with_list(|globals| globals.iter().any(|global| global.interface == nom))
+    }
+
+    /// Our own window, of this size: announced as its only accepted size, it
+    /// floats — a known box, for the pointer and the alpha to be judged on.
+    fn window(&mut self, nom: &str, largeur: u32, hauteur: u32, teinte: [u8; 3]) {
+        {
+            let Self { file, etat } = self;
+            let base: xdg_wm_base::XdgWmBase = etat.bind_global(1..=6);
+            let surface = etat.compositeur.create_surface(&etat.poignee, ());
+            // The surface rides with its xdg surface: the configure of an
+            // older window must never draw into the new one.
+            let xdg = base.get_xdg_surface(&surface, &etat.poignee, surface.clone());
+            etat.base = Some(base);
+            let toplevel = xdg.get_toplevel(&etat.poignee, ());
+            toplevel.set_app_id(nom.into());
+            toplevel.set_title(nom.into());
+            toplevel.set_min_size(largeur as i32, hauteur as i32);
+            toplevel.set_max_size(largeur as i32, hauteur as i32);
+            surface.commit();
+            etat.fenetre_toplevel = Some(toplevel);
+            etat.fenetre_xdg = Some(xdg);
+            etat.fenetre = Some(surface);
+            etat.serie_fenetre = None;
+            // The drawing waits for the configure: it goes through the event.
+            let (fichier, taille, _) = flat_fill(largeur, hauteur, teinte);
+            let pool: wl_shm_pool::WlShmPool =
+                etat.shm
+                    .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
+            let tampon: wl_buffer::WlBuffer = pool.create_buffer(
+                0,
+                largeur as i32,
+                hauteur as i32,
+                largeur as i32 * 4,
+                wl_shm::Format::Argb8888,
+                &etat.poignee,
+                (),
+            );
+            etat.dessins.push(tampon);
+            file.roundtrip(etat).unwrap();
+        }
+        let limite = Instant::now() + Duration::from_secs(5);
+        while self.etat.serie_fenetre.is_none() && Instant::now() < limite {
+            self.roundtrip();
+        }
+        assert!(
+            self.etat.serie_fenetre.is_some(),
+            "pas de configuration pour la fenêtre"
+        );
+        // The image was attached in the configure event: one more turn to
+        // flush it, or the commit never leaves.
+        self.roundtrip();
+    }
+
+    /// Draws our window again: a new image of this tint, attached and
+    /// committed — one more update for the presentation feedback or the
+    /// alpha to ride on.
+    fn redraw_window(&mut self, largeur: u32, hauteur: u32, teinte: [u8; 3]) {
+        let Self { file, etat } = self;
+        let (fichier, taille, _) = flat_fill(largeur, hauteur, teinte);
+        let pool: wl_shm_pool::WlShmPool =
+            etat.shm
+                .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
+        let tampon: wl_buffer::WlBuffer = pool.create_buffer(
+            0,
+            largeur as i32,
+            hauteur as i32,
+            largeur as i32 * 4,
+            wl_shm::Format::Argb8888,
+            &etat.poignee,
+            (),
+        );
+        etat.fenetre.as_ref().unwrap().attach(Some(&tampon), 0, 0);
+        etat.fenetre.as_ref().unwrap().commit();
+        etat.dessins.push(tampon);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Opens a top layer of this height, and waits for its configure: from
+    /// there, commits happen at the moments the essai chooses.
+    fn open_layer(&mut self, hauteur: u32) {
+        {
+            let Self { file, etat } = self;
+            let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 = etat.bind_global(1..=4);
+            let surface = etat.compositeur.create_surface(&etat.poignee, ());
+            let couche = manager.get_layer_surface(
+                &surface,
+                Some(&etat.sortie),
+                zwlr_layer_shell_v1::Layer::Top,
+                "essai".into(),
+                &etat.poignee,
+                (),
+            );
+            use zwlr_layer_surface_v1::Anchor;
+            couche.set_anchor(Anchor::Top.union(Anchor::Left).union(Anchor::Right));
+            couche.set_size(0, hauteur);
+            couche.set_exclusive_zone(hauteur as i32);
+            surface.commit();
+            etat.couche = Some(couche);
+            etat.surface_couche = Some(surface);
+            etat.hauteur_couche = hauteur;
+            etat.serie_couche = None;
+            file.roundtrip(etat).unwrap();
+        }
+        let limite = Instant::now() + Duration::from_secs(5);
+        while self.etat.serie_couche.is_none() && Instant::now() < limite {
+            self.roundtrip();
+        }
+        let serie = self
+            .etat
+            .serie_couche
+            .expect("pas de configuration pour la couche");
+        self.etat.couche.as_ref().unwrap().ack_configure(serie);
+        self.roundtrip();
+    }
+
+    /// The same, anchored at the bottom of the view: a second layer that
+    /// must not fight the first for the same pixels.
+    fn open_layer_bas(&mut self, hauteur: u32) {
+        {
+            let Self { file, etat } = self;
+            let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 = etat.bind_global(1..=4);
+            let surface = etat.compositeur.create_surface(&etat.poignee, ());
+            let couche = manager.get_layer_surface(
+                &surface,
+                Some(&etat.sortie),
+                zwlr_layer_shell_v1::Layer::Top,
+                "essai".into(),
+                &etat.poignee,
+                (),
+            );
+            use zwlr_layer_surface_v1::Anchor;
+            couche.set_anchor(Anchor::Bottom.union(Anchor::Left).union(Anchor::Right));
+            couche.set_size(0, hauteur);
+            couche.set_exclusive_zone(hauteur as i32);
+            surface.commit();
+            etat.couche = Some(couche);
+            etat.surface_couche = Some(surface);
+            etat.hauteur_couche = hauteur;
+            etat.serie_couche = None;
+            file.roundtrip(etat).unwrap();
+        }
+        let limite = Instant::now() + Duration::from_secs(5);
+        while self.etat.serie_couche.is_none() && Instant::now() < limite {
+            self.roundtrip();
+        }
+        let serie = self
+            .etat
+            .serie_couche
+            .expect("pas de configuration pour la couche");
+        self.etat.couche.as_ref().unwrap().ack_configure(serie);
+        self.roundtrip();
+    }
+
+    /// Draws this tint on the open layer. When a fifo order is given, it is
+    /// told just before the commit, like the protocol wants.
+    fn draw_layer(&mut self, teinte: [u8; 3], fifo: Option<(&wp_fifo_v1::WpFifoV1, Fifo)>) {
+        let Self { file, etat } = self;
+        if let Some((fifo, ordre)) = fifo {
+            match ordre {
+                Fifo::Poser => fifo.set_barrier(),
+                Fifo::Attendre => fifo.wait_barrier(),
+            }
+        }
+        let hauteur = etat.hauteur_couche;
+        let (fichier, taille, _) = flat_fill(1280, hauteur, teinte);
+        let pool: wl_shm_pool::WlShmPool =
+            etat.shm
+                .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
+        let tampon: wl_buffer::WlBuffer = pool.create_buffer(
+            0,
+            1280,
+            hauteur as i32,
+            1280 * 4,
+            wl_shm::Format::Argb8888,
+            &etat.poignee,
+            (),
+        );
+        etat.surface_couche
+            .as_ref()
+            .unwrap()
+            .attach(Some(&tampon), 0, 0);
+        etat.surface_couche.as_ref().unwrap().commit();
+        etat.dessins.push(tampon);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Binds the fifo manager, and hangs a fifo on this surface.
+    fn fifo_of(&mut self, surface: &wl_surface::WlSurface) -> wp_fifo_v1::WpFifoV1 {
+        let Self { file, etat } = self;
+        let manager: wp_fifo_manager_v1::WpFifoManagerV1 = etat.bind_global(1..=1);
+        let fifo = manager.get_fifo(surface, &etat.poignee, ());
+        file.roundtrip(etat).unwrap();
+        fifo
+    }
+
+    /// Binds the commit timing manager, and hangs a timer on this surface.
+    fn timer_of(&mut self, surface: &wl_surface::WlSurface) -> wp_commit_timer_v1::WpCommitTimerV1 {
+        let Self { file, etat } = self;
+        let manager: wp_commit_timing_manager_v1::WpCommitTimingManagerV1 = etat.bind_global(1..=1);
+        let minuteur = manager.get_timer(surface, &etat.poignee, ());
+        file.roundtrip(etat).unwrap();
+        etat.minuteur = Some(minuteur);
+        file.roundtrip(etat).unwrap();
+        etat.minuteur.as_ref().unwrap().clone()
+    }
+
+    /// Asks the presentation feedback for the next commit of our window.
+    fn ask_presentation(&mut self, surface: &wl_surface::WlSurface) {
+        let Self { file, etat } = self;
+        if etat.presentation.is_none() {
+            etat.presentation = Some(etat.bind_global(1..=2));
+        }
+        etat.retour = Some(etat.presentation.as_ref().unwrap().feedback(
+            surface,
+            &etat.poignee,
+            (),
+        ));
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Hangs a relative pointer on the seat's pointer: the deltas arrive.
+    fn relative_pointer(&mut self) {
+        let Self { file, etat } = self;
+        let manager: zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1 =
+            etat.bind_global(1..=1);
+        let pointeur = etat
+            .pointeur_client
+            .as_ref()
+            .expect("pas de pointeur du siège")
+            .clone();
+        etat.relatif = Some(manager.get_relative_pointer(&pointeur, &etat.poignee, ()));
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Asks for the pointer to be warped to this place of this surface, at
+    /// this enter serial.
+    fn warp_pointer(&mut self, surface: &wl_surface::WlSurface, x: u32, y: u32, serie: u32) {
+        let Self { file, etat } = self;
+        let deformation: wp_pointer_warp_v1::WpPointerWarpV1 = etat.bind_global(1..=1);
+        let pointeur = etat
+            .pointeur_client
+            .as_ref()
+            .expect("pas de pointeur du siège");
+        deformation.warp_pointer(surface, pointeur, x as f64, y as f64, serie);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Locks the pointer in place on this surface: it freezes.
+    fn lock_pointer(
+        &mut self,
+        surface: &wl_surface::WlSurface,
+        vie: zwp_pointer_constraints_v1::Lifetime,
+    ) {
+        let Self { file, etat } = self;
+        let manager: zwp_pointer_constraints_v1::ZwpPointerConstraintsV1 = etat.bind_global(1..=1);
+        let pointeur = etat
+            .pointeur_client
+            .as_ref()
+            .expect("pas de pointeur du siège");
+        etat.contrainte =
+            Some(manager.lock_pointer(surface, pointeur, None, vie, &etat.poignee, ()));
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Confines the pointer to this surface: it may not leave it.
+    fn confine_pointer(
+        &mut self,
+        surface: &wl_surface::WlSurface,
+        vie: zwp_pointer_constraints_v1::Lifetime,
+    ) {
+        let Self { file, etat } = self;
+        let manager: zwp_pointer_constraints_v1::ZwpPointerConstraintsV1 = etat.bind_global(1..=1);
+        let pointeur = etat
+            .pointeur_client
+            .as_ref()
+            .expect("pas de pointeur du siège");
+        etat.confinement =
+            Some(manager.confine_pointer(surface, pointeur, None, vie, &etat.poignee, ()));
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Destroys the constraint we hold: the pointer follows the mouse again.
+    fn release_constraint(&mut self) {
+        let Self { file, etat } = self;
+        if let Some(constraint) = etat.contrainte.take() {
+            constraint.destroy();
+        }
+        if let Some(confinement) = etat.confinement.take() {
+            confinement.destroy();
+        }
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Sets the alpha multiplier of this surface: it renders this much
+    /// opaque.
+    fn set_alpha(&mut self, surface: &wl_surface::WlSurface, facteur: u32) {
+        let Self { file, etat } = self;
+        let manager: wp_alpha_modifier_v1::WpAlphaModifierV1 = etat.bind_global(1..=1);
+        let modificateur = manager.get_surface(surface, &etat.poignee, ());
+        modificateur.set_multiplier(facteur);
+        etat.modificateur_alpha = Some(modificateur);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Lends a listening socket to Kinesis, as a security context: the
+    /// clients that connect on it carry this identity. The close end stays
+    /// with us — the compositor watches it, and its closing ends the
+    /// context.
+    fn lend_context(&mut self, chemin: &Path, moteur: &str, appli: &str) {
+        let Self { file, etat } = self;
+        let manager: wp_security_context_manager_v1::WpSecurityContextManagerV1 =
+            etat.bind_global(1..=1);
+        let ecoute = UnixListener::bind(chemin).expect("écouteur du contexte");
+        let (proche, loin) = UnixStream::pair().expect("descripteur de fermeture");
+        etat.fermetures.push(loin);
+        let contexte: wp_security_context_v1::WpSecurityContextV1 =
+            manager.create_listener(ecoute.as_fd(), proche.as_fd(), &etat.poignee, ());
+        contexte.set_sandbox_engine(moteur.into());
+        contexte.set_app_id(appli.into());
+        contexte.commit();
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// Listens to the DRM lease device: its card, and the connectors it
+    /// offers to lease.
+    fn listen_lease(&mut self) -> bool {
+        if !self.has_global("wp_drm_lease_device_v1") {
+            return false;
+        }
+        let Self { file, etat } = self;
+        etat.bail = Some(etat.bind_global(1..=1));
+        file.roundtrip(etat).unwrap();
+        true
+    }
+
+    /// Asks for a lease, and sends it. With no connector to name, the
+    /// request is empty: the protocol refuses it — the answer comes at the
+    /// next reading of the events.
+    fn request_lease(&mut self) {
+        let etat = &mut self.etat;
+        let bail = etat.bail.as_ref().unwrap();
+        let demande: wp_drm_lease_request_v1::WpDrmLeaseRequestV1 =
+            bail.create_lease_request(&etat.poignee, ());
+        let lease: wp_drm_lease_v1::WpDrmLeaseV1 = demande.submit(&etat.poignee, ());
+        etat.demande_lease = Some(demande);
+        etat.dessins_lease.push(lease);
+    }
+}
+
+/// The fifo order told before a commit.
+#[derive(Clone, Copy)]
+enum Fifo {
+    /// This update carries the barrier the next one will wait for.
+    Poser,
+    /// This update waits for the barrier of the one before.
+    Attendre,
 }
 
 impl Etat {
@@ -1406,9 +1899,202 @@ impl Dispatch<wl_seat::WlSeat, ()> for Etat {
         if let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(capacites),
         } = evenement
-            && capacites.contains(wl_seat::Capability::Keyboard)
         {
-            etat.clavier_client = Some(siege.get_keyboard(poignee, ()));
+            if capacites.contains(wl_seat::Capability::Keyboard) {
+                etat.clavier_client = Some(siege.get_keyboard(poignee, ()));
+            }
+            if capacites.contains(wl_seat::Capability::Pointer) {
+                etat.pointeur_client = Some(siege.get_pointer(poignee, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &wl_pointer::WlPointer,
+        evenement: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            wl_pointer::Event::Enter { serial, .. } => {
+                etat.serie_pointeur = Some(serial);
+                etat.dits.push(Dit::PointeurEntre { serie: serial });
+            }
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                etat.dits.push(Dit::PointeurBouge {
+                    x: surface_x,
+                    y: surface_y,
+                });
+            }
+            wl_pointer::Event::Leave { .. } => etat.dits.push(Dit::PointeurSorti),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        base: &xdg_wm_base::XdgWmBase,
+        evenement: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = evenement {
+            base.pong(serial);
+            let _ = etat;
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for Etat {
+    fn event(
+        etat: &mut Self,
+        xdg: &xdg_surface::XdgSurface,
+        evenement: xdg_surface::Event,
+        surface: &wl_surface::WlSurface,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = evenement {
+            xdg.ack_configure(serial);
+            // Only the configure of the window being opened draws: the ones
+            // of the older windows are answered, nothing more.
+            if etat.fenetre_xdg.as_ref() != Some(xdg) {
+                return;
+            }
+            etat.serie_fenetre = Some(serial);
+            // The one image prepared at the opening goes up at once.
+            if let Some(tampon) = etat.dessins.last() {
+                surface.attach(Some(tampon), 0, 0);
+                surface.commit();
+            }
+        }
+    }
+}
+
+impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
+        evenement: zwp_relative_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion { dx, dy, .. } = evenement {
+            etat.dits.push(Dit::Relatif { dx, dy });
+        }
+    }
+}
+
+impl Dispatch<zwp_locked_pointer_v1::ZwpLockedPointerV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwp_locked_pointer_v1::ZwpLockedPointerV1,
+        evenement: zwp_locked_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            zwp_locked_pointer_v1::Event::Locked => {
+                etat.dits.push(Dit::ContrainteActive);
+            }
+            zwp_locked_pointer_v1::Event::Unlocked => {
+                etat.dits.push(Dit::ContrainteRetiree);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_confined_pointer_v1::ZwpConfinedPointerV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwp_confined_pointer_v1::ZwpConfinedPointerV1,
+        evenement: zwp_confined_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            zwp_confined_pointer_v1::Event::Confined => {
+                etat.dits.push(Dit::ContrainteActive);
+            }
+            zwp_confined_pointer_v1::Event::Unconfined => {
+                etat.dits.push(Dit::ContrainteRetiree);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        evenement: wp_presentation_feedback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation_feedback::Event::Presented {
+            tv_sec_hi,
+            tv_sec_lo,
+            tv_nsec,
+            refresh,
+            seq_hi,
+            seq_lo,
+            ..
+        } = evenement
+        {
+            etat.dits.push(Dit::Presente {
+                tv_sec: ((tv_sec_hi as u64) << 32) | tv_sec_lo as u64,
+                tv_nsec,
+                refresh,
+                serie: ((seq_hi as u64) << 32) | seq_lo as u64,
+            });
+        }
+    }
+}
+
+impl Dispatch<wp_drm_lease_device_v1::WpDrmLeaseDeviceV1, ()> for Etat {
+    wayland_client::event_created_child!(
+        Etat,
+        wp_drm_lease_device_v1::WpDrmLeaseDeviceV1,
+        [
+            wp_drm_lease_device_v1::EVT_CONNECTOR_OPCODE => (
+                wp_drm_lease_connector_v1::WpDrmLeaseConnectorV1,
+                ()
+            ),
+        ]
+    );
+
+    fn event(
+        etat: &mut Self,
+        _: &wp_drm_lease_device_v1::WpDrmLeaseDeviceV1,
+        evenement: wp_drm_lease_device_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            wp_drm_lease_device_v1::Event::DrmFd { .. } => etat.dits.push(Dit::BailOuvert),
+            wp_drm_lease_device_v1::Event::Connector { .. } => {
+                etat.connecteurs += 1;
+                etat.dits.push(Dit::BailConnecteur);
+            }
+            _ => {}
         }
     }
 }
@@ -1472,6 +2158,22 @@ delegate_noop!(Etat: ignore wl_shm::WlShm);
 delegate_noop!(Etat: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Etat: ignore wl_buffer::WlBuffer);
 delegate_noop!(Etat: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+delegate_noop!(Etat: ignore xdg_toplevel::XdgToplevel);
+delegate_noop!(Etat: ignore wp_presentation::WpPresentation);
+delegate_noop!(Etat: ignore wp_fifo_manager_v1::WpFifoManagerV1);
+delegate_noop!(Etat: ignore wp_fifo_v1::WpFifoV1);
+delegate_noop!(Etat: ignore wp_commit_timing_manager_v1::WpCommitTimingManagerV1);
+delegate_noop!(Etat: ignore wp_commit_timer_v1::WpCommitTimerV1);
+delegate_noop!(Etat: ignore wp_alpha_modifier_v1::WpAlphaModifierV1);
+delegate_noop!(Etat: ignore wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1);
+delegate_noop!(Etat: ignore wp_pointer_warp_v1::WpPointerWarpV1);
+delegate_noop!(Etat: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
+delegate_noop!(Etat: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
+delegate_noop!(Etat: ignore wp_security_context_manager_v1::WpSecurityContextManagerV1);
+delegate_noop!(Etat: ignore wp_security_context_v1::WpSecurityContextV1);
+delegate_noop!(Etat: ignore wp_drm_lease_connector_v1::WpDrmLeaseConnectorV1);
+delegate_noop!(Etat: ignore wp_drm_lease_request_v1::WpDrmLeaseRequestV1);
+delegate_noop!(Etat: ignore wp_drm_lease_v1::WpDrmLeaseV1);
 
 /// A layer-shell layer sits at the top of the screen and draws itself there.
 #[test]
@@ -1658,5 +2360,478 @@ fn output_management_announces_and_passes() {
     sujet.test_configuration();
     wait_for("la configuration passée", || {
         sujet.said(&|dit| matches!(dit, Dit::ConfigurationEcran(true)))
+    });
+}
+
+// — PRO-3 : les protocoles restants. —
+
+/// The presentation feedback of one surface, as (seconds, nanoseconds,
+/// refresh in nanoseconds, count of the frame).
+fn presentes(sujet: &Sujet) -> Vec<(u64, u32, u32, u64)> {
+    sujet
+        .etat
+        .dits
+        .iter()
+        .filter_map(|dit| match dit {
+            Dit::Presente {
+                tv_sec,
+                tv_nsec,
+                refresh,
+                serie,
+            } => Some((*tv_sec, *tv_nsec, *refresh, *serie)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A frame of this client reaches the screen: the presentation feedback says
+/// when — the monotonic clock —, at which rhythm, and which count, and each
+/// new frame says more.
+#[test]
+fn the_frames_are_presented() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.open_layer(40);
+    let surface = sujet.etat.surface_couche.as_ref().unwrap().clone();
+    // One frame: its feedback answers.
+    sujet.ask_presentation(&surface);
+    sujet.draw_layer([255, 40, 40], None);
+    wait_for("la première image présentée", || {
+        sujet.roundtrip();
+        !presentes(&sujet).is_empty()
+    });
+    let (premiere_sec, premiere_nsec, refresh, premiere_serie) = presentes(&sujet)[0];
+    // The rhythm is the one of the screen: sixty images a second, told in
+    // nanoseconds — 16 666 666 and a third, rounded down.
+    assert!(
+        refresh.abs_diff(16_666_666) <= 10,
+        "rythme annoncé {refresh} au lieu de celui d'un écran à 60 Hz"
+    );
+    // A second frame: the clock moves forward, the count climbs.
+    sujet.ask_presentation(&surface);
+    sujet.draw_layer([40, 40, 255], None);
+    wait_for("la seconde image présentée", || {
+        sujet.roundtrip();
+        presentes(&sujet).len() >= 2
+    });
+    let (seconde_sec, seconde_nsec, _, seconde_serie) = presentes(&sujet)[1];
+    assert!(
+        (seconde_sec, seconde_nsec) > (premiere_sec, premiere_nsec),
+        "l'heure de la seconde image ne suit pas la première"
+    );
+    assert!(
+        seconde_serie > premiere_serie,
+        "le compte des images n'a pas monté"
+    );
+}
+
+/// A move of the virtual mouse reads as a relative motion on the window it
+/// crosses: the deltas follow the true path, one move, one delta.
+#[test]
+fn the_relative_moves_are_told() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    sujet.virtual_pointer();
+    sujet.relative_pointer();
+    // The first move only enters the window: no place of before, no delta.
+    sujet.move_pointer(640, 400);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    // Two moves: the deltas tell the difference with the place of before.
+    sujet.etat.dits.clear();
+    sujet.move_pointer(690, 420);
+    wait_for("le premier delta", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| {
+            matches!(dit, Dit::Relatif { dx, dy } if (dx - 50.0).abs() < 0.5 && (dy - 20.0).abs() < 0.5)
+        })
+    });
+    sujet.etat.dits.clear();
+    sujet.move_pointer(790, 520);
+    wait_for("le second delta", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| {
+            matches!(dit, Dit::Relatif { dx, dy } if (dx - 100.0).abs() < 0.5 && (dy - 100.0).abs() < 0.5)
+        })
+    });
+}
+
+/// A client asks the cursor to jump inside its own window: it jumps, and
+/// the client sees itself. A wish outside the surface is dropped.
+#[test]
+fn the_pointer_warps_on_demand() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    let surface = sujet.etat.fenetre.as_ref().unwrap().clone();
+    sujet.virtual_pointer();
+    // The pointer must rest on the asking surface first.
+    sujet.move_pointer(640, 400);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    let serie = sujet.etat.serie_pointeur.expect("pas de série d'entrée");
+    sujet.warp_pointer(&surface, 10, 20, serie);
+    wait_for("le pointeur déplacé", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurBouge { x, y } if *x == 10.0 && *y == 20.0))
+    });
+    // A wish outside the surface is refused: no move follows it, and the
+    // compositor holds — the client asked nonsense, not a crash.
+    sujet.etat.dits.clear();
+    sujet.warp_pointer(&surface, 5_000, 20, serie);
+    std::thread::sleep(Duration::from_millis(300));
+    sujet.roundtrip();
+    assert!(
+        !sujet.said(&|dit| matches!(dit, Dit::PointeurBouge { x, .. } if *x > 400.0)),
+        "le pointeur est sorti de la fenêtre à la demande"
+    );
+    assert!(
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat
+        )
+        .is_ok(),
+        "le compositeur n'a pas tenu le refus du warp"
+    );
+}
+
+/// The fifo holds the updates in line: a second update that asks to wait
+/// for the barrier of the first only shows once the first was presented —
+/// and a client that waits for nothing is not left hanging.
+#[test]
+fn the_fifo_orders_the_updates() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.open_layer(60);
+    let surface = sujet.etat.surface_couche.as_ref().unwrap().clone();
+    let fifo = sujet.fifo_of(&surface);
+    // First update: it carries the barrier.
+    sujet.draw_layer([255, 40, 40], Some((&fifo, Fifo::Poser)));
+    wait_for("la première teinte posée", || {
+        banc.capture().pixel(10, 10) == [255, 40, 40]
+    });
+    // Second update: it waits for the barrier — already answered, since the
+    // first was presented. It shows in its turn.
+    sujet.draw_layer([40, 40, 255], Some((&fifo, Fifo::Attendre)));
+    wait_for("la seconde teinte passée", || {
+        banc.capture().pixel(10, 10) == [40, 40, 255]
+    });
+    // A client that waits for a barrier nobody set: the commit goes
+    // through, nothing hangs.
+    let mut patient = Sujet::open(&banc.dossier.join("wayland-1"));
+    patient.open_layer_bas(1);
+    let couche_patient = patient.etat.surface_couche.as_ref().unwrap().clone();
+    let fifo_patient = patient.fifo_of(&couche_patient);
+    patient.draw_layer([90, 200, 90], Some((&fifo_patient, Fifo::Attendre)));
+    wait_for("l'attente passée sans barrière", || {
+        banc.capture().pixel(10, 799) == [90, 200, 90]
+    });
+    drop(patient);
+    // A second fifo on the same surface is a protocol error: the compositor
+    // kills the faulty client, and stands.
+    let mut fautif = Sujet::open(&banc.dossier.join("wayland-1"));
+    let surface_fautif = fautif.etat.surface.clone();
+    fautif.fifo_of(&surface_fautif);
+    {
+        let Sujet { file, etat } = &mut fautif;
+        let manager: wp_fifo_manager_v1::WpFifoManagerV1 = etat.bind_global(1..=1);
+        manager.get_fifo(&etat.surface, &etat.poignee, ());
+        let resultat = file.roundtrip(etat);
+        assert!(resultat.is_err(), "le second fifo n'a pas été refusé");
+    }
+    drop(fautif);
+    wait_for("le compositeur tient", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
+}
+
+/// A commit that asks for an hour is presented at that hour, and not
+/// before: the held update shows once the clock passed, and its feedback
+/// says an hour at or after the one asked.
+///
+/// The protocol version served here (v1) carries no `commit_timing_state`
+/// event — it exists in no published version: the contract of v1 is the
+/// hold itself, and that is what is judged.
+#[test]
+fn the_commit_waits_for_its_timestamp() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.open_layer(40);
+    let surface = sujet.etat.surface_couche.as_ref().unwrap().clone();
+    sujet.draw_layer([255, 40, 40], None);
+    wait_for("la teinte de départ posée", || {
+        banc.capture().pixel(10, 10) == [255, 40, 40]
+    });
+    // The hour asked: four hundred milliseconds from now, on the monotonic
+    // clock — the one the compositor presents with.
+    let minuteur = sujet.timer_of(&surface);
+    let maintenant = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let cible_brute = maintenant.tv_nsec as u64 + 400_000_000;
+    let cible_sec = maintenant.tv_sec as u64 + cible_brute / 1_000_000_000;
+    let cible_nsec = (cible_brute % 1_000_000_000) as u32;
+    minuteur.set_timestamp(
+        (cible_sec >> 32) as u32,
+        (cible_sec & 0xffff_ffff) as u32,
+        cible_nsec,
+    );
+    sujet.ask_presentation(&surface);
+    sujet.draw_layer([40, 200, 40], None);
+    // Not yet: the old tint still holds the screen.
+    std::thread::sleep(Duration::from_millis(150));
+    sujet.roundtrip();
+    assert!(
+        banc.capture().pixel(10, 10) == [255, 40, 40],
+        "l'attente de l'heure n'a pas tenu"
+    );
+    // Then it comes, at or after the hour asked.
+    wait_for("l'heure passée et l'image venue", || {
+        sujet.roundtrip();
+        presentes(&sujet)
+            .iter()
+            .any(|(sec, nsec, _, _)| (*sec, *nsec) >= (cible_sec, cible_nsec))
+    });
+    wait_for("la teinte de l'heure posée", || {
+        banc.capture().pixel(10, 10) == [40, 200, 40]
+    });
+    // A client that sets two timestamps for one commit is a protocol error:
+    // the compositor kills it, and stands.
+    let mut fautif = Sujet::open(&banc.dossier.join("wayland-1"));
+    fautif.open_layer(1);
+    let couche_fautif = fautif.etat.surface_couche.as_ref().unwrap().clone();
+    let minuteur_fautif = fautif.timer_of(&couche_fautif);
+    minuteur_fautif.set_timestamp(0, 1, 0);
+    minuteur_fautif.set_timestamp(0, 2, 0);
+    let resultat = fautif.file.roundtrip(&mut fautif.etat);
+    assert!(resultat.is_err(), "le double horodatage n'a pas été refusé");
+    drop(fautif);
+    wait_for("le compositeur tient", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
+}
+
+/// The alpha multiplier dims a window to the asked share: over a known red,
+/// a half-opaque blue reads as half of each — the pixel says so.
+#[test]
+fn the_alpha_multiplier_shows_through() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    // Two clients, one window each: the same floating box, the second on
+    // top of the first.
+    let mut rouge = Sujet::open(&banc.dossier.join("wayland-1"));
+    rouge.window("dessous", 400, 300, [255, 0, 0]);
+    let mut bleu = Sujet::open(&banc.dossier.join("wayland-1"));
+    bleu.window("dessus", 400, 300, [0, 0, 255]);
+    wait_for("le bleu posé sur le rouge", || {
+        banc.capture().pixel(640, 400) == [0, 0, 255]
+    });
+    let surface = bleu.etat.fenetre.as_ref().unwrap().clone();
+    // Half of everything: blue at half over red at full.
+    bleu.set_alpha(&surface, u32::MAX / 2);
+    bleu.redraw_window(400, 300, [0, 0, 255]);
+    wait_for("la moitié d'opacité", || {
+        let pixel = banc.capture().pixel(640, 400);
+        pixel[0].abs_diff(128) <= 4 && pixel[1] <= 4 && pixel[2].abs_diff(128) <= 4
+    });
+}
+
+/// A confinement holds the pointer inside its window: the mouse asks for
+/// far away, the pointer stays and the window never loses it; the destroy
+/// of the constraint hands the pointer back. A second constraint on the
+/// same surface is a protocol error, and the compositor stands.
+#[test]
+fn the_pointer_stays_in_the_confinement() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    let surface = sujet.etat.fenetre.as_ref().unwrap().clone();
+    sujet.virtual_pointer();
+    sujet.move_pointer(640, 400);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    sujet.confine_pointer(&surface, zwp_pointer_constraints_v1::Lifetime::Persistent);
+    wait_for("le confinement actif", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ContrainteActive))
+    });
+    // The mouse asks for the corners of the screen: the pointer does not
+    // follow, the window keeps it.
+    sujet.etat.dits.clear();
+    sujet.move_pointer(30, 760);
+    std::thread::sleep(Duration::from_millis(300));
+    sujet.roundtrip();
+    assert!(
+        !sujet.said(&|dit| matches!(dit, Dit::PointeurSorti)),
+        "le pointeur a quitté la fenêtre malgré le confinement"
+    );
+    // A lock freezes the pointer on the spot, until it is destroyed. The
+    // destroy says nothing to the client — the object is gone by its own
+    // hand — but the pointer follows the mouse again, and the leave says so.
+    sujet.release_constraint();
+    sujet.lock_pointer(&surface, zwp_pointer_constraints_v1::Lifetime::Persistent);
+    wait_for("le verrou actif", || {
+        sujet.roundtrip();
+        // The lock wakes at once: the pointer rests inside already.
+        sujet.said(&|dit| matches!(dit, Dit::ContrainteActive))
+    });
+    sujet.etat.dits.clear();
+    sujet.move_pointer(30, 760);
+    std::thread::sleep(Duration::from_millis(300));
+    sujet.roundtrip();
+    assert!(
+        !sujet.said(&|dit| matches!(dit, Dit::PointeurSorti)),
+        "le pointeur a quitté la fenêtre malgré le verrou"
+    );
+    sujet.release_constraint();
+    // Free again: this time the leave comes.
+    sujet.move_pointer(30, 760);
+    wait_for("le pointeur rendu à la souris", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurSorti))
+    });
+    // Misuse: a second constraint on the same surface is refused by the
+    // protocol — the client dies, the compositor holds.
+    let mut fautif = Sujet::open(&banc.dossier.join("wayland-1"));
+    fautif.window("fautif", 400, 300, [200, 40, 40]);
+    {
+        let Sujet { file, etat } = &mut fautif;
+        let manager: zwp_pointer_constraints_v1::ZwpPointerConstraintsV1 = etat.bind_global(1..=1);
+        let surface = etat.fenetre.as_ref().unwrap().clone();
+        let pointeur = etat
+            .pointeur_client
+            .as_ref()
+            .expect("pas de pointeur du siège");
+        manager.confine_pointer(
+            &surface,
+            pointeur,
+            None,
+            zwp_pointer_constraints_v1::Lifetime::Persistent,
+            &etat.poignee,
+            (),
+        );
+        file.roundtrip(etat).unwrap();
+        let pointeur = etat
+            .pointeur_client
+            .as_ref()
+            .expect("pas de pointeur du siège");
+        manager.confine_pointer(
+            &surface,
+            pointeur,
+            None,
+            zwp_pointer_constraints_v1::Lifetime::Persistent,
+            &etat.poignee,
+            (),
+        );
+        let resultat = file.roundtrip(etat);
+        assert!(
+            resultat.is_err(),
+            "la double contrainte n'a pas été refusée"
+        );
+    }
+    drop(fautif);
+    wait_for("le compositeur tient", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
+    });
+}
+
+/// The clients that come through a security context arrive with their
+/// identity, and never see the manager itself — so no client may lend
+/// listeners on and on. The ordinary clients stay welcome: Kinesis reads
+/// the context, it is not a door.
+#[test]
+fn the_sandboxed_clients_come_with_their_context() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    let chemin = banc.dossier.join("contexte.sock");
+    sujet.lend_context(&chemin, "essai-sable", "fenetre-essai");
+    // A client connects through the lent listener: it is accepted, and it
+    // works.
+    let flux = UnixStream::connect(&chemin).expect("connexion par le contexte");
+    let mut invite = Sujet::de_flux(flux);
+    assert!(
+        !invite.has_global("wp_security_context_manager_v1"),
+        "le gestionnaire des contextes est visible d'un client de contexte"
+    );
+    invite
+        .etat
+        .compositeur
+        .create_surface(&invite.etat.poignee, ())
+        .commit();
+    invite.roundtrip();
+    // The lender stands, and the compositor too.
+    sujet.roundtrip();
+    assert!(
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat
+        )
+        .is_ok(),
+        "le compositeur n'a pas tenu le client de contexte"
+    );
+}
+
+/// The DRM lease device speaks of a card when there is one, and lends
+/// nothing: no connector is offered, and a lease request is refused. A
+/// client that asks the impossible is answered — the compositor holds.
+#[test]
+fn the_lease_refuses_cleanly() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    if !sujet.listen_lease() {
+        // No card to speak of on this machine: the absence is the answer,
+        // and the compositor stands.
+        eprintln!("drm-lease non essayé : aucune carte à nommer ici");
+        assert!(
+            kinesis_ipc::request(
+                &banc.dossier.join("kinesis-wayland-1.sock"),
+                &kinesis_ipc::Demande::Etat
+            )
+            .is_ok()
+        );
+        return;
+    }
+    wait_for("la carte annoncée", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::BailOuvert))
+    });
+    // The `done` of the device follows the connectors it offers: with none,
+    // nothing more comes.
+    std::thread::sleep(Duration::from_millis(100));
+    sujet.roundtrip();
+    assert_eq!(
+        sujet.etat.connecteurs, 0,
+        "un connecteur a été offert à la location alors que rien n'est louable"
+    );
+    // An empty lease request: the protocol refuses it on the spot.
+    sujet.request_lease();
+    let resultat = sujet.file.roundtrip(&mut sujet.etat);
+    assert!(
+        resultat.is_err(),
+        "la demande de bail vide n'a pas été refusée"
+    );
+    drop(sujet);
+    wait_for("le compositeur tient", || {
+        kinesis_ipc::request(
+            &banc.dossier.join("kinesis-wayland-1.sock"),
+            &kinesis_ipc::Demande::Etat,
+        )
+        .is_ok()
     });
 }

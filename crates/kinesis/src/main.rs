@@ -25,6 +25,7 @@ mod flou;
 mod hl;
 mod hote;
 mod hyprctl;
+mod lease;
 mod partage;
 mod peripheriques;
 mod pilotage;

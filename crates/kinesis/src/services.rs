@@ -7,14 +7,16 @@
 
 use kinesis_core::Fenetre as Numero;
 use smithay::backend::input::{
-    AbsolutePositionEvent, Event as EvenementEntree, InputEvent, KeyboardKeyEvent,
+    AbsolutePositionEvent, Event as EvenementEntree, InputEvent, InputTime, KeyboardKeyEvent,
     PointerButtonEvent,
 };
+use smithay::input::pointer::PointerHandle;
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+use smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{IsAlive, SERIAL_COUNTER};
+use smithay::utils::{IsAlive, Logical, Point as PointSmithay, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::compositor::get_parent;
 use smithay::wayland::foreign_toplevel_list::{
     ForeignToplevelListHandler, ForeignToplevelListState,
@@ -22,6 +24,13 @@ use smithay::wayland::foreign_toplevel_list::{
 use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
 use smithay::wayland::input_method::InputMethodSeat;
+use smithay::wayland::pointer_constraints::{
+    ConstraintRemove, PointerConstraintsHandler, with_pointer_constraint,
+};
+use smithay::wayland::pointer_warp::PointerWarpHandler;
+use smithay::wayland::security_context::{
+    SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
+};
 use smithay::wayland::selection::wlr_data_control::{DataControlHandler, DataControlState};
 use smithay::wayland::session_lock::{
     LockSurface, LockSurfaceConfigure, SessionLockHandler, SessionLockManagerState, SessionLocker,
@@ -31,8 +40,9 @@ use smithay::wayland::virtual_pointer::{VirtualPointerBackend, VirtualPointerHan
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
+use tracing::{info, warn};
 
-use crate::etat::Kinesis;
+use crate::etat::{Client, Kinesis};
 
 impl Kinesis {
     /// An input just arrived: idleness starts over from there, the screen
@@ -331,5 +341,135 @@ impl XdgActivationHandler for Kinesis {
         let numero = suivie.numero;
         self.monde.focus(numero);
         self.arrange();
+    }
+}
+
+impl PointerWarpHandler for Kinesis {
+    /// A client asks the cursor to jump inside its own window (PRO-3). It is
+    /// honored only while the pointer already rests on the asking surface —
+    /// a client may not steal the cursor from elsewhere — and only to a
+    /// position inside the surface: outside, the wish is dropped. While the
+    /// session is locked, the cursor does not move at all.
+    fn warp_pointer(
+        &mut self,
+        surface: WlSurface,
+        _: WlPointer,
+        pos: PointSmithay<f64, Logical>,
+        _: Serial,
+    ) {
+        if self.verrouille {
+            return;
+        }
+        let Some(pointeur) = self.siege.get_pointer() else {
+            return;
+        };
+        if pointeur.current_focus().as_ref() != Some(&surface) {
+            return;
+        }
+        let Some(boite) = self.surface_extent(&surface) else {
+            return;
+        };
+        if pos.x < 0.0 || pos.y < 0.0 || pos.x >= boite.size.w || pos.y >= boite.size.h {
+            return;
+        }
+        // The wish is a place of the surface: on the view, it sits at the
+        // origin of the surface plus this difference.
+        let cible = boite.loc + pos;
+        self.move_pointer(cible, InputTime::now());
+    }
+}
+
+impl PointerConstraintsHandler for Kinesis {
+    /// A lock or a confinement born while its surface already holds the
+    /// pointer wakes at once, if the pointer is inside the region it
+    /// watches. The others wake when the move brings the pointer into it.
+    fn new_constraint(&mut self, surface: &WlSurface, pointeur: &PointerHandle<Self>) {
+        if self.verrouille {
+            return;
+        }
+        let Some(point) = self.pointer_point_on_surface(surface) else {
+            return;
+        };
+        with_pointer_constraint(surface, pointeur, |constraint| {
+            if let Some(constraint) = constraint
+                && !constraint.is_active()
+                && constraint
+                    .region()
+                    .is_none_or(|region| region.contains(point))
+            {
+                constraint.activate();
+            }
+        });
+    }
+
+    /// A constraint gone. The lock hands the cursor back where it was
+    /// before, when the client had said where that was: nothing to do for
+    /// the rest, the pointer follows the mouse again from now on.
+    fn remove_constraint(&mut self, _: &WlSurface, _: &PointerHandle<Self>, _: ConstraintRemove) {}
+}
+
+impl Kinesis {
+    /// Where the pointer rests on this surface, in surface coordinates, when
+    /// it rests on it at all.
+    fn pointer_point_on_surface(&self, surface: &WlSurface) -> Option<PointSmithay<i32, Logical>> {
+        let pointeur = self.siege.get_pointer()?;
+        if pointeur.current_focus().as_ref() != Some(surface) {
+            return None;
+        }
+        let sur_vue = pointeur.current_location() - self.view();
+        let boite = self.surface_extent(surface)?;
+        Some((sur_vue - boite.loc).to_i32_round())
+    }
+
+    /// The box of this surface on the view: where its origin sits, and how
+    /// large it is. A window is asked at its place; a layer, at its own
+    /// geometry. The menus follow their parent and are left out.
+    pub(crate) fn surface_extent(&self, surface: &WlSurface) -> Option<Rectangle<f64, Logical>> {
+        for suivie in &self.fenetres {
+            if suivie.surface().is_some_and(|s| s.as_ref() == surface) {
+                let place = suivie.place?;
+                let geometry = suivie.fenetre.geometry();
+                let origine = place.boite.loc - geometry.loc;
+                return Some(Rectangle::new(origine.to_f64(), geometry.size.to_f64()));
+            }
+        }
+        let carte = smithay::desktop::layer_map_for_output(self.sortie());
+        for couche in carte.layers() {
+            if couche.wl_surface() == surface {
+                return carte.layer_geometry(couche).map(Rectangle::to_f64);
+            }
+        }
+        None
+    }
+}
+
+/// The security contexts (PRO-3): a client lent a listener, and the clients
+/// that connect on it carry its context with them. The policy of Kinesis is
+/// the one of an ordinary desktop: a context is a label the compositor
+/// reads, never a door it closes — the refusals stay a decision of the
+/// security work (QUA-3, SEC-1), not of the protocol plumbing. What is true
+/// already: a client that came through a context never sees the manager
+/// itself, so no client may lend listeners on and on.
+impl SecurityContextHandler for Kinesis {
+    fn context_created(
+        &mut self,
+        source: SecurityContextListenerSource,
+        contexte: SecurityContext,
+    ) {
+        info!(
+            moteur = contexte.sandbox_engine.as_deref().unwrap_or("-"),
+            appli = contexte.app_id.as_deref().unwrap_or("-"),
+            instance = contexte.instance_id.as_deref().unwrap_or("-"),
+            "contexte de sécurité posé : les clients de ce écouteur le porteront"
+        );
+        let _ = self.boucle.insert_source(source, move |flux, (), kinesis| {
+            let donnees = std::sync::Arc::new(Client {
+                contexte: Some(contexte.clone()),
+                ..Default::default()
+            });
+            if let Err(erreur) = kinesis.affichage.insert_client(flux, donnees) {
+                warn!(%erreur, "client du contexte refusé");
+            }
+        });
     }
 }

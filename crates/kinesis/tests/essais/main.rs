@@ -5,6 +5,7 @@ mod affichage;
 mod animations;
 mod applications;
 mod banc;
+mod barres;
 mod capture;
 mod configuration;
 mod decor;

@@ -179,6 +179,31 @@
 ---@field ombre? kinesis.Ombre
 ---Le flou derrière les fenêtres translucides ; à venir (REN-1).
 ---@field flou? kinesis.Flou
+---La barre de titre au-dessus des fenêtres (REN-2).
+---@field barre? kinesis.Barre
+
+---La barre de titre d'une fenêtre, comme le module hyprbars de Hyprland la
+---dessine ; éteinte, les fenêtres gardent leur allure d'avant.
+---@class kinesis.Barre
+---@field actif? boolean
+---Hauteur de la bande, en pixels logiques.
+---@field hauteur? integer
+---Les boutons, alignés depuis le bord droit : `fermer`, `maximiser`.
+---@field boutons? string[]
+---Couleur de fond de la bande ; l'alpha parle (`#rrggbbaa`).
+---@field couleur_fond? string
+---Couleur du texte du titre.
+---@field couleur_texte? string
+---Taille du texte du titre, en pixels logiques.
+---@field taille_texte? integer
+---Faux, la bande ne porte pas le titre de la fenêtre.
+---@field texte? boolean
+---Côté d'un bouton, en pixels logiques.
+---@field taille_bouton? integer
+---Marge aux deux bouts de la bande.
+---@field marge? integer
+---Marge entre deux boutons.
+---@field marge_boutons? integer
 
 ---L'ombre d'une fenêtre, comme Hyprland la dessine.
 ---@class kinesis.Ombre

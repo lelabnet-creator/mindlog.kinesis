@@ -98,6 +98,18 @@ kinesis.config({
       saisie = false,
       saisie_ignorealpha = 0.2,
     },
+    barre = {
+      actif = false, -- barres de titre au-dessus des fenêtres, comme hyprbars (REN-2)
+      hauteur = 15, -- en pixels logiques
+      boutons = { "fermer", "maximiser" }, -- alignés depuis le bord droit
+      couleur_fond = "#33333388", -- de la bande ; l'alpha parle
+      couleur_texte = "#ffffff",
+      taille_texte = 10, -- du titre, en pixels logiques
+      texte = true, -- la bande porte le titre de la fenêtre
+      taille_bouton = 10, -- côté d'un bouton, en pixels logiques
+      marge = 7, -- aux deux bouts de la bande
+      marge_boutons = 5, -- entre deux boutons
+    },
   },
   animations = {
     actives = true,

@@ -25,15 +25,22 @@ use smithay::backend::renderer::gles::{
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::desktop::{Space, Window};
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+use smithay::reexports::wayland_server::Resource as _;
 use smithay::utils::{
-    Buffer as Tampon, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
+    Buffer as Tampon, Clock, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Transform,
 };
+use smithay::wayland::seat::WaylandFocus as _;
 
 use crate::annonce::{self, Annonce};
-use crate::etat::Kinesis;
+use crate::etat::{Client, Kinesis};
 use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::{curseur, reglages};
 use smithay::desktop::LayerSurface as Couche;
+use smithay::wayland::commit_timing::CommitTimerBarrierStateUserData;
+use smithay::wayland::compositor::with_states;
+use smithay::wayland::fifo::FifoBarrierCachedState;
+use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
 use smithay::wayland::session_lock::LockSurface;
 use tracing::info;
 
@@ -313,6 +320,23 @@ impl Kinesis {
         }
 
         let temps = self.demarrage.elapsed();
+        // PRO-3: the committing clients learn what their frame became. An
+        // update that was held for a fifo barrier or a commit timestamp and
+        // just applied counts as new: it redraws.
+        let delivres = self.tell_committing_clients(temps);
+        let a_delivrer = !delivres.is_empty();
+        let affichage = self.affichage.clone();
+        for client in delivres {
+            let etat = crate::x11::compositor_state_of(&client)
+                .map(|etat| etat as &smithay::wayland::compositor::CompositorClientState)
+                .unwrap_or_else(|| {
+                    &client
+                        .get_data::<Client>()
+                        .expect("client sans données")
+                        .compositeur
+                });
+            etat.blocker_cleared(self, &affichage);
+        }
         for une in &self.sorties {
             let poignee = une.poignee.clone();
             for fenetre in self.espace.elements() {
@@ -327,13 +351,148 @@ impl Kinesis {
                 Some(poignee.clone())
             });
         }
-        if en_route {
+        if en_route || a_delivrer {
             self.redraw();
         } else {
             self.refresh_pointer_focus();
         }
         self.publish_view();
         Ok(())
+    }
+
+    /// The side of a shown frame the committing clients read (PRO-3): the
+    /// fifo barrier of the update just presented signals, so a client that
+    /// held its next update for it may go on; the commit timers whose
+    /// deadline is past release, so the update they held applies; the
+    /// presentation feedbacks carry when the frame reached the screen, at
+    /// which rhythm, and the count of the frame. The time speaks the
+    /// monotonic clock, counted from the start of Kinesis. Returns the
+    /// clients of the updates that just got applied.
+    fn tell_committing_clients(
+        &mut self,
+        temps: Duration,
+    ) -> Vec<smithay::reexports::wayland_server::Client> {
+        let _ = temps;
+        // The hour the presentation clients read: the monotonic clock of the
+        // system, the one they measured their requests with — not the
+        // origin of Kinesis that the frame callbacks use.
+        let monotone = {
+            let ts = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+            Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+        };
+        let sortie = self.sorties[0].poignee.clone();
+        // The rhythm of the screen, in a duration: millihertz to nanoseconds.
+        let refresh =
+            Duration::from_nanos((1_000_000_000_000.0 / self.surface.refresh_rate() as f64) as u64);
+        let serie = self.serie_presentation.wrapping_add(1);
+        self.serie_presentation = serie;
+        let mut delivres: Vec<smithay::reexports::wayland_server::Client> = Vec::new();
+        for surface in self.presented_surfaces() {
+            // Only a signaled barrier or a released timer means a held
+            // update just applied: the rest of the frame tells the clients
+            // nothing their commit handlers would need.
+            let delivre = with_states(&surface, |etats| {
+                // The fifo: the barrier of the shown update signals.
+                let fifo = etats
+                    .cached_state
+                    .get::<FifoBarrierCachedState>()
+                    .current()
+                    .barrier
+                    .take();
+                let mut tenu = fifo.is_some();
+                if let Some(barriere) = fifo {
+                    barriere.signal();
+                }
+                // The commit timers: the deadlines past release.
+                if let Some(horloges) = etats.data_map.get::<CommitTimerBarrierStateUserData>() {
+                    tenu |= horloges
+                        .lock()
+                        .unwrap()
+                        .signal_until(Clock::<Monotonic>::new().now());
+                }
+                tenu
+            });
+            // The presentation feedback of this commit, then.
+            let avis = with_states(&surface, |etats| {
+                std::mem::take(
+                    &mut etats
+                        .cached_state
+                        .get::<PresentationFeedbackCachedState>()
+                        .current()
+                        .callbacks,
+                )
+            });
+            for feedback in avis {
+                feedback.presented(
+                    &sortie,
+                    monotone,
+                    Refresh::fixed(refresh),
+                    serie,
+                    wp_presentation_feedback::Kind::Vsync,
+                );
+            }
+            if delivre
+                && let Some(client) = surface.client()
+                && delivres.iter().all(|connu| connu.id() != client.id())
+            {
+                delivres.push(client);
+            }
+        }
+        delivres
+    }
+
+    /// The surfaces whose image was just presented: those of the windows and
+    /// of the layers — the same ones the frame callbacks go to.
+    pub(crate) fn presented_surfaces(
+        &self,
+    ) -> Vec<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> {
+        let mut surfaces: Vec<_> = self
+            .espace
+            .elements()
+            .filter_map(|fenetre| fenetre.wl_surface().map(|surface| surface.into_owned()))
+            .collect();
+        surfaces.extend(
+            self.layers()
+                .into_iter()
+                .map(|(couche, _, _)| couche.wl_surface().clone()),
+        );
+        surfaces
+    }
+
+    /// A commit timestamp came due (PRO-3): the updates it held apply, and
+    /// the image says again what the clients committed. Called by the timer
+    /// laid down at the commit; the deadlines past release — the other ones
+    /// still wait for their hour.
+    pub(crate) fn commit_timer_echu(&mut self) {
+        let maintenant = Clock::<Monotonic>::new().now();
+        let mut delivres: Vec<smithay::reexports::wayland_server::Client> = Vec::new();
+        for surface in self.presented_surfaces() {
+            let tire = with_states(&surface, |etats| {
+                etats
+                    .data_map
+                    .get::<CommitTimerBarrierStateUserData>()
+                    .is_some_and(|horloges| horloges.lock().unwrap().signal_until(maintenant))
+            });
+            if tire && let Some(client) = surface.client() {
+                delivres.push(client);
+            }
+        }
+        if delivres.is_empty() {
+            return;
+        }
+        let affichage = self.affichage.clone();
+        for client in delivres {
+            let etat = crate::x11::compositor_state_of(&client)
+                .map(|etat| etat as &smithay::wayland::compositor::CompositorClientState)
+                .unwrap_or_else(|| {
+                    &client
+                        .get_data::<Client>()
+                        .expect("client sans données")
+                        .compositeur
+                });
+            etat.blocker_cleared(self, &affichage);
+        }
+        self.redraw();
     }
 
     /// Writes the view as a PNG. Rendered apart, outside of the host window:
@@ -617,15 +776,38 @@ impl Scene<'_> {
         }
         .unwrap_or_else(|| {
             // A dressed window brings its own shadow, its corners and its
-            // ring (REN-1); the others stay on the plain path.
-            crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle)
+            // ring (REN-1); the others stay on the plain path — with the
+            // title band on top when they carry one (REN-2): its pieces
+            // need no program of the decor but the band's own, and they
+            // degrade to a plain color without it.
+            let mut plain =
+                crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle);
+            let barre = crate::decor::pieces_barre(
+                moteur,
+                self.habillage,
+                self.decor,
+                suivie,
+                place,
+                self.vue,
+                self.echelle,
+            );
+            // The band over the contents: the painter follows the list
+            // backwards, so it comes first.
+            plain.splice(0..0, barre);
+            plain
         });
         // The blurred view for under the window, when the blur is on and the
         // window lets it show through: over its shadow, under its contents.
         let pointe = animee.map_or(1.0, |animee| animee.pointe);
         if self.decor.flou.actif && suivie.opacite < 1.0 {
             let boite = animee.map_or_else(
-                || crate::direct::rect_ecran(&place, self.vue, self.echelle),
+                || {
+                    // The box the window is drawn over, band included
+                    // (REN-2): the translucent band lets the blurred view
+                    // show through it as well.
+                    let dessinee = crate::decor::boite_dessinee(&place, self.echelle);
+                    Rectangle::new(dessinee.loc - self.vue, dessinee.size)
+                },
                 |animee| animee.boite,
             );
             if let Some(couvert) = self.flou_sous(moteur, suivie, boite, dessous, pointe)
@@ -646,7 +828,8 @@ impl Scene<'_> {
     }
 
     /// The pieces of a window, as the scene draws it when nothing of the
-    /// blur concerns it: its own decor, or the plain path.
+    /// blur concerns it: its own decor, or the plain path — with its title
+    /// band on top when it carries one (REN-2).
     fn pieces_simples(
         &self,
         moteur: &mut GlesRenderer,
@@ -663,7 +846,19 @@ impl Scene<'_> {
             self.echelle,
         )
         .unwrap_or_else(|| {
-            crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle)
+            let mut plain =
+                crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle);
+            let barre = crate::decor::pieces_barre(
+                moteur,
+                self.habillage,
+                self.decor,
+                suivie,
+                place,
+                self.vue,
+                self.echelle,
+            );
+            plain.splice(0..0, barre);
+            plain
         })
     }
 

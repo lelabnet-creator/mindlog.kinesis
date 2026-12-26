@@ -31,10 +31,38 @@
 //! - the mouse through a curved corner: Hyprland lets it fall onto the
 //!   window below (`isInCurvedCorner`), Kinesis still aims at the square
 //!   window.
+//!
+//! The title bands (REN-2) close this list with their own honest gaps,
+//! against what the `hyprbars` module of Hyprland does:
+//!
+//! - the band does not go through the opening animation: a window fades in
+//!   without its band, which is there when the window has landed — the
+//!   whole window while it opens is drawn by the plain path, and the band
+//!   is not part of it;
+//! - a window of a group of more than one carries no band: the band of a
+//!   group is its strip of tabs, which waits for its own pass (REN-2 bis),
+//!   and drawing a title over the visible tab would be lying twice;
+//! - the blur of a translucent band (`bar_blur`), the weight and the font
+//!   of the title (`bar_text_weight`, `bar_text_font`: the bitmap font of
+//!   the session is the only one there is), the alignment of the title and
+//!   of the buttons (`bar_text_align`, `bar_buttons_alignment`: centered,
+//!   right), the hover states of the buttons (`icon_on_hover`,
+//!   `buttons_on_hover`), custom buttons (`hyprbars.add_button`), the
+//!   window rules of hyprbars (`no_bar`, `bar_color`, `title_color`) and
+//!   `bar_precedence_over_border`: none of these are taken;
+//! - the glyphs of the buttons are drawn by us — a cross, a square — the
+//!   bitmap font carrying none of the glyphs hyprbars lets its buttons
+//!   show.
 
 use anyhow::{Context, Result};
+use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
 use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
+};
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::element::TextureShaderElement;
@@ -63,6 +91,8 @@ pub struct Habillage {
     pub decoupe: GlesTexProgram,
     /// The blur behind the translucent windows (REN-1).
     pub flou: crate::flou::Passe,
+    /// The title band of a window, and its buttons (REN-2).
+    pub bande: GlesPixelProgram,
 }
 
 /// Hyprland clamps its powers like this, and its rounding grows with the
@@ -111,11 +141,24 @@ impl Habillage {
             )
             .context("shader des coins")?;
         let flou = crate::flou::Passe::new(moteur).context("shaders du flou")?;
+        let bande = moteur
+            .compile_custom_pixel_shader(
+                include_str!("../shaders/bande.frag"),
+                &[
+                    UniformName::new("taille", UniformType::_2f),
+                    UniformName::new("rayon", UniformType::_1f),
+                    UniformName::new("puissance", UniformType::_1f),
+                    UniformName::new("coins_bas", UniformType::_1f),
+                    UniformName::new("couleur", UniformType::_3f),
+                ],
+            )
+            .context("shader de la bande de titre")?;
         Ok(Self {
             ombre,
             bord,
             decoupe,
             flou,
+            bande,
         })
     }
 }
@@ -224,22 +267,409 @@ impl RenderElement<GlesRenderer> for Quad {
     }
 }
 
-/// True when this window is dressed: it has corners to cut, or a shadow to
-/// cast. A full screen window, like an undressed one, stays square and casts
-/// nothing: it covers its screen whole, the way Hyprland leaves it.
+/// True when this window is dressed: it has corners to cut, a shadow to
+/// cast, or a title band to draw (REN-2). A full screen window, like an
+/// undressed one, stays square and casts nothing: it covers its screen
+/// whole, the way Hyprland leaves it.
 fn habillee(suivie: &Suivie, place: &Place, decor: &reglages::Decor) -> bool {
     if place.etat == Etat::Pleine(Plein::Entier) {
         return false;
     }
     let muree = suivie.jugement.border().is_none_or(|b| b > 0.0);
-    decor.arrondis > 0 || (decor.ombre.actif && muree)
+    decor.arrondis > 0 || place.barre > 0 || (decor.ombre.actif && muree)
 }
 
-/// The whole of one window as rendering pieces, dressed (REN-1): its shadow
-/// behind, its contents with the corners cut above, and its border following
-/// the arcs. None, this window keeps the plain path of
-/// [`direct::fenetre_elements`]: square corners, flat border sides, no
-/// shadow.
+/// The box a window is drawn over, in pixels of the plane: the client box,
+/// grown at the top by its title band (REN-2). The shadow, the ring and the
+/// blurred view behind the window all hold this one.
+pub(crate) fn boite_dessinee(place: &Place, echelle: f64) -> Rectangle<i32, Physical> {
+    let fois = Scale::from(echelle);
+    let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
+    let taille = place.boite.size.to_physical_precise_round(fois);
+    let bande = bande_pixels(place.barre, echelle);
+    Rectangle::new(
+        coin - Point::from((0, bande)),
+        Size::from((taille.w, taille.h + bande)),
+    )
+}
+
+/// The height of the title band, in pixels of the screen.
+fn bande_pixels(barre: u32, echelle: f64) -> i32 {
+    ((f64::from(barre) * echelle).round() as i32).max(0)
+}
+
+/// A title band seen from the plane (REN-2): where it stands, and where its
+/// buttons stand within it, all in pixels of the screen. The drawing and
+/// the gestures read this one layout, so a click lands where a pixel is.
+pub(crate) struct Bande {
+    /// The band itself, above the client box.
+    pub place: Rectangle<i32, Physical>,
+    /// Each button, and its square in the band.
+    pub boutons: Vec<(reglages::BoutonBarre, Rectangle<i32, Physical>)>,
+    /// The padding between the buttons, in pixels of the screen: the click
+    /// of a button takes it in as well, the way hyprbars takes its own.
+    pub marge_boutons: i32,
+}
+
+/// The band of a window, from its place and the settings. None when the
+/// window carries none, or when its width is nothing.
+pub(crate) fn bande_de(place: &Place, barre: &reglages::Barre, echelle: f64) -> Option<Bande> {
+    if place.barre == 0 {
+        return None;
+    }
+    let boite = place.boite.to_physical_precise_round(Scale::from(echelle));
+    let hauteur = bande_pixels(place.barre, echelle);
+    if boite.size.w <= 0 {
+        return None;
+    }
+    let place = Rectangle::new(
+        boite.loc - Point::from((0, hauteur)),
+        Size::from((boite.size.w, hauteur)),
+    );
+    Some(Bande {
+        place,
+        boutons: boutons_barre(barre, hauteur, boite.size.w, echelle),
+        marge_boutons: (f64::from(barre.marge_boutons) * echelle).round() as i32,
+    })
+}
+
+/// Where each button stands, counted from the right edge of the band the
+/// way hyprbars lays its own out (renderBarButtons): the first one at the
+/// padding, the next ones after their own square and the padding between
+/// the buttons, all held to the middle of the band.
+fn boutons_barre(
+    barre: &reglages::Barre,
+    hauteur: i32,
+    largeur: i32,
+    echelle: f64,
+) -> Vec<(reglages::BoutonBarre, Rectangle<i32, Physical>)> {
+    let cote = ((f64::from(barre.taille_bouton) * echelle).round() as i32).max(1);
+    let pas = (f64::from(barre.marge_boutons) * echelle).round() as i32;
+    let marge = (f64::from(barre.marge) * echelle).round() as i32;
+    let mut decalage = marge;
+    barre
+        .boutons
+        .iter()
+        .map(|bouton| {
+            let place = Rectangle::new(
+                Point::from((largeur - decalage - cote, (hauteur - cote) / 2)),
+                Size::from((cote, cote)),
+            );
+            decalage += cote + pas;
+            (*bouton, place)
+        })
+        .collect()
+}
+
+/// Which button this point of the band touches: the square of the button,
+/// grown toward the window by the padding between the buttons, the way
+/// hyprbars takes its clicks (doButtonPress).
+pub(crate) fn bouton_sous(
+    bande: &Bande,
+    point: Point<i32, Physical>,
+) -> Option<reglages::BoutonBarre> {
+    let relatif = point - bande.place.loc;
+    bande
+        .boutons
+        .iter()
+        .find(|(_, place)| {
+            let frappe = Rectangle::new(
+                place.loc - Point::from((bande.marge_boutons, 0)),
+                place.size + Size::from((bande.marge_boutons, 0)),
+            );
+            frappe.contains(relatif)
+        })
+        .map(|(bouton, _)| *bouton)
+}
+
+/// The radius of the contents of a window, computed the way Hyprland does:
+/// it grows with the power, to keep the roundness one sees (REN-1).
+fn rayon_contenu(decor: &reglages::Decor, echelle: f64) -> i32 {
+    let puissance = decor
+        .puissance_arrondis
+        .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
+    ((f64::from(decor.arrondis) * (f64::from(puissance) / 2.0) * echelle).round() as i32).max(0)
+}
+
+/// The pieces of a title band (REN-2): the band itself, its title and its
+/// buttons, at their place on the view. They come first in the list of a
+/// window: the painter walks the list backwards, so they end up over the
+/// contents — the band must cover the arcs the corners of the contents cut
+/// at their top (REN-1), the way the bar of hyprbars stretches down over
+/// the top of its own window.
+pub(crate) fn pieces_barre(
+    moteur: &mut GlesRenderer,
+    habillage: Option<&Habillage>,
+    decor: &reglages::Decor,
+    suivie: &Suivie,
+    place: Place,
+    vue: Point<i32, Physical>,
+    echelle: f64,
+) -> Vec<Piece> {
+    let Some(bande) = bande_de(&place, &decor.barre, echelle) else {
+        return Vec::new();
+    };
+    let lieu = bande.place.loc - vue;
+    let mut pieces = Vec::new();
+    let arrondis = rayon_contenu(decor, echelle);
+    let bord = (f64::from(suivie.bord) * echelle).round() as i32;
+    // The radius of the outside of the window: the rounding, plus the
+    // border — the one hyprbars holds its bar at. The band reaches down
+    // over the client by exactly it, far enough to cover the arcs the
+    // contents cut.
+    let rayon_dehors = (arrondis + bord).max(0);
+    let haut = bande.place.size.h + rayon_dehors;
+    let [fr, fg_, fb, fa] = decor.barre.couleur_fond.0;
+    let place_bande = Rectangle::new(lieu, Size::from((bande.place.size.w, haut)));
+    // The list of a scene goes from the closest to the farthest and the
+    // painter follows it backwards: the title and the buttons come first —
+    // they stand over the band — and the band last of the three, over the
+    // contents but under its own glyphs.
+    let cote = ((f64::from(decor.barre.taille_bouton) * echelle).round() as i32).max(1);
+    // The title, held between the paddings and the buttons of both sides,
+    // centered in what is left, the way hyprbars holds its own
+    // (renderBarTitle). The alignment of hyprbars (`bar_text_align`) is not
+    // taken: centered, like its default.
+    if decor.barre.texte {
+        let pas = (f64::from(decor.barre.marge_boutons) * echelle).round() as i32;
+        let nombre = bande.boutons.len() as i32;
+        let boutons_total = pas * (nombre + 1) + nombre * cote;
+        if let Some((dessin, lieu_titre)) = titre_barre(
+            &suivie.names().1,
+            &decor.barre,
+            decor.barre.couleur_texte.0,
+            bande.place.size.w,
+            bande.place.size.h,
+            boutons_total,
+            echelle,
+        ) && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+            moteur,
+            (lieu + lieu_titre).to_f64(),
+            &dessin,
+            Some(suivie.opacite),
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            pieces.push(Piece::Annonce(element));
+        }
+    }
+    // The buttons, from the right edge, each one a filled circle carrying
+    // its glyph.
+    let cote = ((f64::from(decor.barre.taille_bouton) * echelle).round() as i32).max(1);
+    for (bouton, place_bouton) in &bande.boutons {
+        if let Some(dessin) = bouton_barre(*bouton, cote)
+            && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+                moteur,
+                (lieu + place_bouton.loc).to_f64(),
+                &dessin,
+                Some(suivie.opacite),
+                None,
+                None,
+                Kind::Unspecified,
+            )
+        {
+            pieces.push(Piece::Annonce(element));
+        }
+    }
+    match habillage {
+        Some(habillage) if fa * suivie.opacite > 0.001 => {
+            let puissance = decor
+                .puissance_arrondis
+                .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
+            let uniforms = vec![
+                Uniform::new("taille", [place_bande.size.w as f32, haut as f32]),
+                Uniform::new("rayon", rayon_dehors as f32),
+                Uniform::new("puissance", puissance),
+                Uniform::new("coins_bas", 0.0f32),
+                Uniform::new("couleur", [fr, fg_, fb]),
+            ];
+            pieces.push(Piece::Ombre(Quad::new(
+                habillage.bande.clone(),
+                place_bande,
+                vec![place_bande],
+                fa * suivie.opacite,
+                uniforms,
+            )));
+        }
+        _ => {
+            // No programs of the decor: a square band, the plain color. The
+            // contents themselves went to the plain path as well, so the
+            // square corners cover exactly what stands under them.
+            pieces.push(Piece::from(SolidColorRenderElement::new(
+                Id::new(),
+                place_bande,
+                CommitCounter::default(),
+                Color32F::new(fr, fg_, fb, fa) * suivie.opacite,
+                Kind::Unspecified,
+            )));
+        }
+    }
+    pieces
+}
+
+/// The background of a button of the band, and the color of its glyph: the
+/// two buttons of the example of hyprbars, and the rule it reads the color
+/// of the glyph with (renderBarButtonsText).
+fn teinte_bouton(bouton: reglages::BoutonBarre) -> ([f32; 3], [f32; 3]) {
+    let fond = match bouton {
+        reglages::BoutonBarre::Fermer => [1.0, 0.25, 0.25], // rgb(ff4040)
+        reglages::BoutonBarre::Maximiser => [0.93, 0.93, 0.07], // rgb(eeee11)
+    };
+    // Under a dark button the glyph is white, over a light one it is black.
+    let clair = fond.iter().sum::<f32>() < 1.0;
+    let glyph = if clair { [1.0; 3] } else { [0.0; 3] };
+    (fond, glyph)
+}
+
+/// The coverage of a band between two distances, softened on one pixel on
+/// each side, the way the shaders of the decor soften their edges.
+fn entre(loin: f32, pres: f32, distance: f32) -> f32 {
+    (loin - distance).clamp(0.0, 1.0) * (distance - pres).clamp(0.0, 1.0)
+}
+
+/// The image of one button: a filled circle, the way hyprbars fills its own
+/// (round of half the button, power two), carrying the glyph of its gesture
+/// — a cross for closing, a square for covering — since the bitmap font
+/// carries none of the glyphs hyprbars lets its buttons show.
+fn bouton_barre(bouton: reglages::BoutonBarre, cote: i32) -> Option<MemoryRenderBuffer> {
+    if cote <= 0 {
+        return None;
+    }
+    let (fond, glyph) = teinte_bouton(bouton);
+    let (largeur, hauteur) = (cote as usize, cote as usize);
+    let centre = (largeur as f32 - 1.0) / 2.0;
+    let bord_cercle = largeur as f32 / 2.0;
+    let epaisseur = (largeur as f32 / 5.0).max(1.0);
+    // The glyph stays clear of the edge of the circle, at the scale of the
+    // icon of hyprbars (0.62 of the button).
+    const PORTION: f32 = 0.62;
+    let demi = bord_cercle * PORTION;
+    let mut pixels = Vec::with_capacity(largeur * hauteur * 4);
+    for y in 0..hauteur {
+        for x in 0..largeur {
+            let (dx, dy) = (x as f32 - centre, y as f32 - centre);
+            let distance = (dx * dx + dy * dy).sqrt();
+            let cercle = (bord_cercle - 0.5 - distance).clamp(0.0, 1.0);
+            let forme = match bouton {
+                reglages::BoutonBarre::Fermer => {
+                    // Two diagonals crossing at the center.
+                    let diagonale = (dx - dy).abs().min((dx + dy).abs()) / std::f32::consts::SQRT_2;
+                    let dehors = (demi + 0.5 - dx.abs().max(dy.abs())).clamp(0.0, 1.0);
+                    (epaisseur / 2.0 + 0.5 - diagonale).clamp(0.0, 1.0) * dehors
+                }
+                reglages::BoutonBarre::Maximiser => {
+                    // A square outline, of this half side and thickness.
+                    entre(demi + 0.5, demi - epaisseur - 0.5, dx.abs().max(dy.abs()))
+                }
+            }
+            .clamp(0.0, 1.0);
+            // The glyph over the circle, premultiplied.
+            let a = cercle;
+            let pixel = [
+                (glyph[0] * forme + fond[0] * (1.0 - forme)) * a,
+                (glyph[1] * forme + fond[1] * (1.0 - forme)) * a,
+                (glyph[2] * forme + fond[2] * (1.0 - forme)) * a,
+                a,
+            ];
+            pixels.extend_from_slice(&[
+                (pixel[0] * 255.0) as u8,
+                (pixel[1] * 255.0) as u8,
+                (pixel[2] * 255.0) as u8,
+                (pixel[3] * 255.0) as u8,
+            ]);
+        }
+    }
+    Some(MemoryRenderBuffer::from_slice(
+        &pixels,
+        Fourcc::Abgr8888,
+        (largeur as i32, hauteur as i32),
+        1,
+        Transform::Normal,
+        None,
+    ))
+}
+
+/// The title of a window, rasterized for its band: a premultiplied buffer
+/// of glyphs in the color of the text, cut at the width the band leaves
+/// them — the paddings and the buttons of both sides, the way hyprbars
+/// holds its title (renderBarTitle) — and centered in what is left.
+#[allow(clippy::too_many_arguments)]
+fn titre_barre(
+    titre: &str,
+    barre: &reglages::Barre,
+    teinte: [f32; 3],
+    largeur: i32,
+    hauteur: i32,
+    boutons_total: i32,
+    echelle: f64,
+) -> Option<(MemoryRenderBuffer, Point<i32, Physical>)> {
+    let vise = (f64::from(barre.taille_texte) * echelle).round() as usize;
+    let corps = [
+        RasterHeight::Size16,
+        RasterHeight::Size20,
+        RasterHeight::Size24,
+        RasterHeight::Size32,
+    ]
+    .into_iter()
+    .find(|corps| corps.val() >= vise)
+    .unwrap_or(RasterHeight::Size32);
+    let chasse = get_raster_width(FontWeight::Regular, corps);
+    let raster = corps.val();
+    if chasse == 0 || largeur <= 0 || hauteur <= 0 {
+        return None;
+    }
+    let marge = ((f64::from(barre.marge) * echelle).round() as i32).max(0);
+    // The width the text may take: the band, less the paddings and the
+    // buttons of both sides.
+    let dispo = largeur - 2 * (marge + boutons_total);
+    let nombre = (dispo / chasse as i32).max(0) as usize;
+    let texte: String = titre.chars().take(nombre).collect();
+    if texte.is_empty() {
+        return None;
+    }
+    let (largeur_texte, hauteur_texte) = (texte.chars().count() * chasse, raster);
+    let mut pixels = vec![0u8; largeur_texte * hauteur_texte * 4];
+    for (rang, lettre) in texte.chars().enumerate() {
+        let Some(dessin) = get_raster(lettre, FontWeight::Regular, corps)
+            .or_else(|| get_raster('?', FontWeight::Regular, corps))
+        else {
+            continue;
+        };
+        for (dy, ligne) in dessin.rows().enumerate() {
+            for (dx, force) in ligne.iter().enumerate() {
+                let case = ((dy * largeur_texte) + rang * chasse + dx) * 4;
+                let Some(pixel) = pixels.get_mut(case..case + 4) else {
+                    continue;
+                };
+                let force = f32::from(*force) / 255.0;
+                for (composante, voulue) in pixel.iter_mut().zip(teinte).take(3) {
+                    *composante = (voulue * force * 255.0) as u8;
+                }
+                pixel[3] = (force * 255.0) as u8;
+            }
+        }
+    }
+    let dessin = MemoryRenderBuffer::from_slice(
+        &pixels,
+        Fourcc::Abgr8888,
+        (largeur_texte as i32, hauteur_texte as i32),
+        1,
+        Transform::Normal,
+        None,
+    );
+    // Centered between the paddings and the buttons, held to the middle of
+    // the band the way hyprbars holds its own (yOffset).
+    let x = marge + boutons_total + ((dispo - largeur_texte as i32) / 2).max(0);
+    let y = ((hauteur - hauteur_texte as i32) / 2).max(0);
+    Some((dessin, Point::from((x, y))))
+}
+
+/// The whole of one window as rendering pieces, dressed (REN-1, REN-2): its
+/// title band on top, its shadow behind, its contents with the corners cut
+/// above, and its border following the arcs. None, this window keeps the
+/// plain path of [`direct::fenetre_elements`]: square corners, flat border
+/// sides, no shadow.
 pub(crate) fn fenetre_decoree(
     moteur: &mut GlesRenderer,
     habillage: Option<&Habillage>,
@@ -258,14 +688,19 @@ pub(crate) fn fenetre_decoree(
         .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
     // The radius of the contents, the way Hyprland computes it: it grows
     // with the power, to keep the roundness one sees.
-    let arrondis =
-        (f64::from(decor.arrondis) * (f64::from(puissance) / 2.0) * echelle).round() as i32;
+    let arrondis = rayon_contenu(decor, echelle);
     // No border here when the window has none: a phantom ring of one pixel
     // would paint over the corners.
     let bord = (f64::from(suivie.bord) * echelle).round() as i32;
     let fois = Scale::from(echelle);
     let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
     let boite = Rectangle::new(coin - vue, place.boite.size.to_physical_precise_round(fois));
+    // The box the whole window is drawn over: with a title band, it grows
+    // at the top (REN-2), and the shadow and the ring follow it.
+    let dessinee = Rectangle::new(
+        boite_dessinee(&place, echelle).loc - vue,
+        boite.size + Size::from((0, bande_pixels(place.barre, echelle))),
+    );
     let muree = suivie.jugement.border().is_none_or(|b| b > 0.0);
     // The shadow, if there is one. The list of a scene goes from the closest
     // to the farthest and the painter follows it backwards: the shadow,
@@ -283,7 +718,7 @@ pub(crate) fn fenetre_decoree(
                     &habillage.ombre,
                     decor,
                     teinte,
-                    &boite,
+                    &dessinee,
                     arrondis,
                     bord,
                     echelle,
@@ -292,7 +727,10 @@ pub(crate) fn fenetre_decoree(
             })
         })
         .flatten();
-    let mut elements = Vec::new();
+    // The title band first: the painter follows the list backwards, so it
+    // ends up over the contents and covers the arcs their corners cut
+    // (REN-2).
+    let mut elements = pieces_barre(moteur, Some(habillage), decor, suivie, place, vue, echelle);
 
     if arrondis > 0 {
         // The contents, rendered apart at their own corner: they come back
@@ -305,13 +743,22 @@ pub(crate) fn fenetre_decoree(
         )?);
         if bord > 0
             && muree
-            && let Some(anneau) = anneau(&habillage.bord, suivie, &boite, bord, arrondis, puissance)
+            && let Some(anneau) = anneau(
+                &habillage.bord,
+                suivie,
+                &dessinee,
+                bord,
+                arrondis,
+                puissance,
+            )
         {
             elements.push(anneau);
         }
     } else {
-        // Corners square, shadow only: the plain pieces, flat border with
-        // them, at their place on the view.
+        // Corners square, shadow only: the plain pieces, at their place on
+        // the view. The flat border wraps the drawn box — with a title
+        // band, the band and the client together — so it is drawn here when
+        // the plain path would have drawn it around the client alone.
         let pieces = direct::fenetre_elements_sous(
             moteur,
             suivie,
@@ -319,9 +766,12 @@ pub(crate) fn fenetre_decoree(
             vue,
             echelle,
             Point::from((0, 0)),
-            true,
+            place.barre == 0,
         );
         elements.extend(pieces);
+        if place.barre > 0 && bord > 0 && muree {
+            elements.extend(suivie.cadre.elements(dessinee, bord).map(Piece::from));
+        }
     }
     if let Some(ombre) = ombre_portee {
         elements.push(Piece::Ombre(ombre));

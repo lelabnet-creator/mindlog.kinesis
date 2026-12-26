@@ -3,17 +3,20 @@
 use std::time::{Duration, Instant};
 
 use kinesis_core::Etat;
+use kinesis_core::Plein;
 use kinesis_core::tuiles::Coin;
 use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, Layout, XkbConfig};
-use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
+use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Scale};
 use smithay::wayland::input_method::InputMethodSeat;
+use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::text_input::TextInputSeat;
 
 use crate::etat::{FenetrePrise, Glisse, Kinesis, Tenue};
-use crate::hl::{Action, Cible, Prise};
+use crate::hl::{Action, Bascule, Cible, Prise};
 use crate::raccourcis::{self, Cran, Frappe, Modificateurs, Touche};
 use crate::reglages::Clavier;
 use crate::saisie::Ecrit;
@@ -21,8 +24,31 @@ use crate::saisie::Ecrit;
 /// The evdev code of the left button.
 pub const BOUTON_GAUCHE: u32 = 0x110;
 
+/// What a pointer constraint leaves of a mouse move: everything, nothing,
+/// or the axes that stay inside.
+#[derive(Default, PartialEq, Debug)]
+enum Garde {
+    #[default]
+    Libre,
+    Immobilise,
+    Confine {
+        x: bool,
+        y: bool,
+    },
+}
+
+/// True when this axis of the move may go through: it did not move, or its
+/// end stays inside the box, from this start and over this width.
+fn axe_libre(debut: f64, largeur: f64, vise: f64, tenu: f64) -> bool {
+    vise == tenu || (vise >= debut && vise < debut + largeur)
+}
+
 /// Below this delay, the wheel does not replay a shortcut: Hyprland's rule.
 const ENTRE_DEUX_CRANS: Duration = Duration::from_millis(300);
+
+/// Two presses of the title band closer than this are a double click, the
+/// delay hyprbars keeps for its own (`/* Arbitrary delay I found suitable */`).
+const DOUBLE_CLIC: Duration = Duration::from_millis(400);
 
 /// The console asked for by Ctrl + Alt + F1 to F12. No configuration takes
 /// these keys: it is the emergency exit.
@@ -354,7 +380,8 @@ impl Kinesis {
 
     /// The mouse goes to this position of the view.
     pub fn move_pointer(&mut self, sur_vue: Point<f64, Logical>, temps: InputTime) {
-        let bougee = self.souris.replace(sur_vue) != Some(sur_vue);
+        let ancien = self.souris.replace(sur_vue);
+        let bougee = ancien != Some(sur_vue);
         if bougee {
             self.note_activity();
         }
@@ -398,7 +425,104 @@ impl Kinesis {
             return;
         };
         let position = sur_vue + self.view();
-        let vise = self.pick_at(position);
+        let avant = ancien.map_or(position, |avant| avant + self.view());
+        // What a constraint of the surface the pointer rests on leaves of
+        // the move (PRO-3): a lock freezes the pointer in place, a
+        // confinement keeps every axis that would leave inside. The target
+        // of the move may lie outside the surface — that is the whole point
+        // of a confinement — so the constraint is asked where the pointer
+        // is, not where the mouse wants to go. A constraint is asleep while
+        // the pointer rests outside the region it watches.
+        let mut garde = Garde::Libre;
+        let mut tenue: Option<(WlSurface, Point<f64, Logical>)> = None;
+        if let Some(surface) = pointeur.current_focus()
+            && let Some(etendue) = self.surface_extent(&surface)
+        {
+            let loc = etendue.loc;
+            // The box of a confinement without region is the surface itself,
+            // computed before the lock of the constraint: this closure holds
+            // the states of the surface, and reading the geometry of the
+            // surface takes the same lock.
+            let boite_surface = Rectangle::new(loc, etendue.size);
+            with_pointer_constraint(&surface, &pointeur, |constraint| {
+                let Some(constraint) = constraint else {
+                    return;
+                };
+                if !constraint.is_active() {
+                    return;
+                }
+                // The constraint holds when the pointer already rests where
+                // it watches: outside, it sleeps and the move goes free.
+                let local = (avant - loc).to_i32_round();
+                if constraint
+                    .region()
+                    .is_some_and(|region| !region.contains(local))
+                {
+                    return;
+                }
+                garde = match &*constraint {
+                    PointerConstraint::Locked(_) => Garde::Immobilise,
+                    PointerConstraint::Confined(_) => {
+                        // One axis at a time: the axis that would leave the
+                        // region — or, without one, the surface — keeps
+                        // still.
+                        let boite = match constraint.region() {
+                            Some(region) if !region.rects.is_empty() => {
+                                let ajoutes = region
+                                    .rects
+                                    .iter()
+                                    .fold(None::<Rectangle<i32, Logical>>, |union, (_, rect)| {
+                                        Some(match union {
+                                            Some(union) => union.merge(*rect),
+                                            None => *rect,
+                                        })
+                                    })
+                                    .expect("au moins un rectangle");
+                                Rectangle::new(loc + ajoutes.loc.to_f64(), ajoutes.size.to_f64())
+                            }
+                            _ => boite_surface,
+                        };
+                        Garde::Confine {
+                            x: axe_libre(boite.loc.x, boite.size.w, position.x, avant.x),
+                            y: axe_libre(boite.loc.y, boite.size.h, position.y, avant.y),
+                        }
+                    }
+                };
+            });
+            if garde != Garde::Libre {
+                tenue = Some((surface, loc));
+            }
+        }
+        let cible = match garde {
+            Garde::Libre => position,
+            Garde::Immobilise => avant,
+            Garde::Confine { x, y } => Point::new(
+                if x { position.x } else { avant.x },
+                if y { position.y } else { avant.y },
+            ),
+        };
+        // The relative move the clients read: the difference with the last
+        // place, told before the move itself (PRO-3). The first move has no
+        // place of before, and says nothing. A held pointer reads the raw
+        // move on its own surface — a lock freezes the pointer, not the
+        // reading of the mouse.
+        let ecart = ancien.map_or_else(|| Point::from((0.0, 0.0)), |avant| sur_vue - avant);
+        if garde != Garde::Libre && cible == avant {
+            if ecart != Point::from((0.0, 0.0)) {
+                pointeur.relative_motion(
+                    self,
+                    tenue.clone(),
+                    &RelativeMotionEvent {
+                        delta: ecart,
+                        delta_unaccel: ecart,
+                        time: temps,
+                    },
+                );
+            }
+            pointeur.frame(self);
+            return;
+        }
+        let vise = self.pick_at(cible);
         if self.configuration.reglages.souris.suivre
             && bougee
             && !pointeur.is_grabbed()
@@ -416,13 +540,52 @@ impl Kinesis {
             Some(crate::fenetres::Viser::Fenetre(dessous)) => dessous.surface,
             None => None,
         };
+        let focus_relatif = if garde == Garde::Libre {
+            dessous.clone()
+        } else {
+            tenue.clone()
+        };
+        if ecart != Point::from((0.0, 0.0)) {
+            pointeur.relative_motion(
+                self,
+                focus_relatif,
+                &RelativeMotionEvent {
+                    delta: ecart,
+                    delta_unaccel: ecart,
+                    time: temps,
+                },
+            );
+        }
+        // What the clients see of the focus: the true aim when free; the
+        // surface that holds the pointer when it does — the clamp keeps the
+        // pointer inside it, so it never left.
+        let focus = if garde == Garde::Libre {
+            dessous
+        } else {
+            tenue
+        };
         let mouvement = MotionEvent {
-            location: position,
+            location: cible,
             serial: SERIAL_COUNTER.next_serial(),
             time: temps,
         };
-        pointeur.motion(self, dessous, &mouvement);
+        pointeur.motion(self, focus.clone(), &mouvement);
         pointeur.frame(self);
+        // A constraint whose region now holds the pointer wakes up: it was
+        // waiting for the pointer to come to it.
+        if let Some((surface, loc)) = &focus {
+            let point = (cible - *loc).to_i32_round();
+            with_pointer_constraint(surface, &pointeur, |constraint| {
+                if let Some(constraint) = constraint
+                    && !constraint.is_active()
+                    && constraint
+                        .region()
+                        .is_none_or(|region| region.contains(point))
+                {
+                    constraint.activate();
+                }
+            });
+        }
     }
 
     /// The scene moved under a still mouse: it touches something else.
@@ -475,6 +638,17 @@ impl Kinesis {
         let avale = self.trigger(bouton, Touche::Bouton(bouton), enfonce, modificateurs);
         if !enfonce {
             self.release_grab(bouton);
+            // The release of a press the title band took (REN-2): ours,
+            // both sides — the client never hears either, the way hyprbars
+            // cancels the down it took.
+            if let Some(suivie) = self
+                .fenetres
+                .iter_mut()
+                .find(|f| f.barre_tenue == Some(bouton))
+            {
+                suivie.barre_tenue = None;
+                return;
+            }
         }
         if avale {
             return;
@@ -490,6 +664,14 @@ impl Kinesis {
                     self.clavier_de_couche = None;
                     self.monde.focus(dessous.numero);
                     self.arrange();
+                    // A click in the title band (REN-2) is ours: it closes,
+                    // it covers, or it takes the window — and stays ours.
+                    if dessous.bande && self.geste_barre(dessous.numero, bouton) {
+                        if let Some(suivie) = self.by_number(dessous.numero) {
+                            suivie.barre_tenue = Some(bouton);
+                        }
+                        return;
+                    }
                 }
                 // An interactive layer (open panel, assistant) takes the
                 // keyboard when clicked, and keeps it: a rearrangement must
@@ -513,6 +695,78 @@ impl Kinesis {
         };
         pointeur.button(self, &clic);
         pointeur.frame(self);
+    }
+
+    /// A press in the title band of this window (REN-2), the way hyprbars
+    /// takes its own (handleDownEvent): on a button, the gesture of the
+    /// button; on a second press within the double click, the window is
+    /// covered maximized, or brought back; elsewhere the press arms the
+    /// drag of the window, which the moves of the mouse carry. The press
+    /// never reaches the client. True when the band took it.
+    fn geste_barre(&mut self, numero: kinesis_core::Fenetre, bouton: u32) -> bool {
+        let Some(place) = self
+            .fenetres
+            .iter()
+            .find(|f| f.numero == numero)
+            .and_then(|f| f.place)
+        else {
+            return false;
+        };
+        let echelle = self.scale();
+        let Some(bande) =
+            crate::decor::bande_de(&place, &self.configuration.reglages.decor.barre, echelle)
+        else {
+            return false;
+        };
+        let point =
+            (self.mouse_or_center() + self.view()).to_physical_precise_round(Scale::from(echelle));
+        if !bande.place.contains(point) {
+            return false;
+        }
+        // On a button: its gesture, on the window it stands on — the one
+        // the click just activated.
+        if let Some(bouton_barre) = crate::decor::bouton_sous(&bande, point) {
+            match bouton_barre {
+                crate::reglages::BoutonBarre::Fermer => {
+                    self.perform(&Action::Fermer(Cible::Numero(numero.0)));
+                }
+                crate::reglages::BoutonBarre::Maximiser => self.couvre_barre(numero),
+            }
+            return true;
+        }
+        // A second press in the band within the double click: maximized, or
+        // back — the command hyprbars' own example puts behind its double
+        // click (`fullscreen 1`).
+        let maintenant = Instant::now();
+        let deja = self
+            .fenetres
+            .iter()
+            .find(|f| f.numero == numero)
+            .and_then(|f| f.barre_clic)
+            .is_some_and(|dernier| maintenant.duration_since(dernier) < DOUBLE_CLIC);
+        if deja {
+            if let Some(suivie) = self.by_number(numero) {
+                suivie.barre_clic = None;
+            }
+            self.couvre_barre(numero);
+            return true;
+        }
+        if let Some(suivie) = self.by_number(numero) {
+            suivie.barre_clic = Some(maintenant);
+        }
+        // Elsewhere in the band: the window goes with the mouse, the same
+        // gesture a drag bind holds (hyprbars begins its own at the first
+        // move; the prise does the same, the first move carrying it).
+        self.grab(Prise::Fenetre, bouton);
+        true
+    }
+
+    /// Covers this window maximized, or uncovers it, when it is the active
+    /// one — the double click and the maximize button of the band.
+    fn couvre_barre(&mut self, numero: kinesis_core::Fenetre) {
+        if self.monde.active() == Some(numero) {
+            self.perform(&Action::Couvrir(Plein::Maximise, Bascule::Inverser));
+        }
     }
 
     /// The wheel or the touchpad scrolls.

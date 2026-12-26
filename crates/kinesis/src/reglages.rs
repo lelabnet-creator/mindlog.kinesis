@@ -170,6 +170,45 @@ pub struct Decor {
     pub ombre: Ombre,
     /// The blur of what lies behind a translucent window (REN-1).
     pub flou: Flou,
+    /// The title bars drawn over the windows (REN-2), the way `hyprbars`
+    /// draws them.
+    pub barre: Barre,
+}
+
+/// A title bar (REN-2): a band over each window, carrying its title and two
+/// buttons, the way the `hyprbars` module of Hyprland draws and handles
+/// them. Off, the windows keep the plain look of before.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Barre {
+    pub actif: bool,
+    /// The height of the band, in logical pixels (hyprbars `bar_height`).
+    pub hauteur: u32,
+    /// The buttons, in the order they line up from the aligned edge.
+    pub boutons: Vec<BoutonBarre>,
+    /// The background of the band, alpha allowed (hyprbars `bar_color`).
+    pub couleur_fond: CouleurAlpha,
+    /// The color of the title text (hyprbars `col.text`).
+    pub couleur_texte: Couleur,
+    /// The size of the title text, in logical pixels (`bar_text_size`).
+    pub taille_texte: u32,
+    /// False, the band carries no title (`bar_title_enabled`).
+    pub texte: bool,
+    /// The side of a square button, in logical pixels (button `size`).
+    pub taille_bouton: u32,
+    /// The padding at the ends of the band (hyprbars `bar_padding`).
+    pub marge: u32,
+    /// The padding between two buttons (`bar_button_padding`).
+    pub marge_boutons: u32,
+}
+
+/// A button of a title bar. The two of hyprbars' own example: closing the
+/// window, and covering its screen maximized.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoutonBarre {
+    Fermer,
+    Maximiser,
 }
 
 /// The shadow of a window, the way Hyprland draws it.
@@ -443,6 +482,26 @@ impl Default for Decor {
             opacite_pleine: 1.0,
             ombre: Ombre::default(),
             flou: Flou::default(),
+            barre: Barre::default(),
+        }
+    }
+}
+
+// The defaults of hyprbars (main.cpp of the module), the bar itself off:
+// the plain windows of before stay the rule.
+impl Default for Barre {
+    fn default() -> Self {
+        Self {
+            actif: false,
+            hauteur: 15,
+            boutons: vec![BoutonBarre::Fermer, BoutonBarre::Maximiser],
+            couleur_fond: CouleurAlpha::argb(0x88, 0x33, 0x33, 0x33),
+            couleur_texte: Couleur::rgb(0xff, 0xff, 0xff),
+            taille_texte: 10,
+            texte: true,
+            taille_bouton: 10,
+            marge: 7,
+            marge_boutons: 5,
         }
     }
 }
