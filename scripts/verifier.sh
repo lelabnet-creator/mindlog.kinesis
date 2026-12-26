@@ -23,7 +23,10 @@ cargo xtask purity >"$journaux/purity" 2>&1 &
 purete=$!
 for paquet in crates/*/; do
     paquet=$(basename "$paquet")
-    cargo test --locked -p "$paquet" -- "${apart[@]/#/--skip=}" >"$journaux/$paquet" 2>&1 &
+    # Les machines virtuelles de xtask se jouent à la fin, une seule fois.
+    cibles=()
+    [ "$paquet" != xtask ] || cibles=(--lib --bins)
+    cargo test --locked -p "$paquet" "${cibles[@]}" -- "${apart[@]/#/--skip=}" >"$journaux/$paquet" 2>&1 &
     suites[$paquet]=$!
 done
 echec=0
