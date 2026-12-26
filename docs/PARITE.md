@@ -147,7 +147,206 @@ poste ne l'annonce dans son EDID, et Hyprland le dit de même.
    large ne montre rien de la fenêtre. Écart joué sur la vraie session,
    avec l'utilisateur.
 
-### Ce qui ferait changer quelque chose
+#
+## Fenêtres : groupes en onglets et espace spécial (FEN-3, REN-2 bis)
+
+**Servi** : groupes (toggle/into/out/cycle/swap/lock/auto-group — sémantique
+prise à l'oracle), un groupe de N compte pour un occupant ; espace spécial
+`special:magic` par écran (créé à la volée, `activespecial` avant/après le
+focus selon le chemin, détruit s'il se vide de lui-même, survit caché vide) ;
+barre d'onglets rendue copie pixel de l'oracle (21 px, cellules égales,
+actif/inactif/verrouillé) ; clic d'onglet montre le membre et donne le
+clavier. Le duel hyprctl passe **sans** la tolérance des 21 px : l'écart
+FEN-3 du duel est refermé.
+
+### Écarts restants, avec décision
+
+1. **`toggle_float` sur une fenêtre groupée** : sans effet chez nous,
+   Hyprland fait flotter le groupe entier. **Décision (2026-12-26, PAR-1) :
+   imitée au lot 5** (ticket DRI-grappes, avec l'aimantation) — la
+   sémantique de groupe flottant touche le modèle et le rendu ensemble.
+2. **La géométrie de dissolution d'un groupe de N>1** peut différer de
+   Hyprland (les membres re-tuilent dans l'ordre des onglets ; chez eux le
+   layout décide). **Décision : l'égalité des événements est le contrat ;
+   la géométrie de dissolution n'est pas comparée par les duels et reste
+   nôtre**, tant qu'aucun scénario d'oracle ne la joue.
+3. **Les réglages `group.*`** (`auto_group`, `insert_after_current`,
+   `focus_removed_window`, `group_bar`) sont acceptés mais nos valeurs
+   restent les défauts. **Décision : les valeurs d'Hyprland portées au
+   lot 5**, avec le duel qui les tire (les défauts actuels sont les siens
+   — la parité des défauts est déjà vraie).
+4. **L'habillage des onglets** (couleur du membre actif, style hyprbars
+   complet) est rendu ; restent `bar_blur` et les polices configurables :
+   **décision : refusé sans flou de bande** (REN-1 n'en a pas) et fonte
+   bitmap unique (QUA-6, Rust pur) — noté identique.
+
+## Entrées (ENT-1)
+
+**Servi** : classification evdev (clavier/souris/pavé tactile MT),
+`hl.device` par appareil, dispositions par clavier qui parle, hot-plug
+inotify, pavé deux doigts + taps.
+
+### Écarts restants, avec décision
+
+1. **Le pincement et les gestes ≥ 3 doigts** (`hl.gesture`) ne sont pas
+   lus. **Décision : lot 5** (DRI-8 « coins actifs et gestes », avec les
+   même slots MT déjà lus).
+2. **`accel_profile` accepté sans courbe** (tout est flat), `sensitivity`
+   linéaire. **Décision : la courbe libinput n'est pas portée en Rust pur
+   disponible ; le facteur reste** — à reprendre si un utilisateur le
+   mesure (personne ne l'a relevé dans le corpus).
+3. **Les ~20 champs `hl.device` sans équivalent evdev brut** (`scroll_points`,
+   `active_area_*`, `rotation`…) : acceptés, avis « sans effet ». **Décision :
+   ils restent acceptés sans effet** — leur effet chez Hyprland passe par
+   libinput, que le projet remplace ; chacun est nommé dans l'avis.
+4. **Un seul siège** : répétition et verr.num suivent le clavier qui parle.
+   **Décision : accepté** — deux claviers simultanés à dispositions
+   différentes est un cas que le banc ne peut même pas construire.
+
+## Saisie de texte (ENT-2)
+
+**Servi** : text-input v3 + input-method v2, compose kbvm (´+e → é), arbitrage
+IM/Kinesis.
+
+### Écarts restants, avec décision
+
+1. **fcitx5 en GTK/Qt/Electron** se joue au poste (fcitx5 absent de la
+   machine — un substitut répond à son nom ; les clients de test parlent le
+   même contrat et passent). **Décision : jugé au poste à la reprise** ;
+   rien de plus à coder tant que le poste ne dit pas le contraire.
+2. **Les fenêtres de candidats IM** (`zwp_input_popup_surface_v2`) sont
+   gardées mais non dessinées. **Décision : dessinées au lot 5** (même
+   chemin de rendu que les menus, `parent_geometry` existe).
+3. **Les IM imposant leur keymap** ne sont pas re-décodés. **Décision :
+   accepté** — fcitx5 n'en envoie pas ; le cas attend un IM réel au poste.
+
+## Verrouillage et secours (SEC-1, SÛR-1)
+
+**Servi** : verrou qui survit à la mort de hyprlock (noir plein, saisie
+bloquée, reprise par un second verrou), surfaces de verrou rendues,
+secours systemd (rapport de plantage daté, relance, garde anti-boucle,
+console tty2).
+
+### Écarts restants, avec décision
+
+1. **Le pointeur n'est pas livré à la surface du verrou** (focus None,
+   boutons avalés) — un hyprlock à éléments cliquables ne les recevrait
+   pas. **Décision : livré au lot 5** (même chemin que `viser`, le
+   verrou est une surface comme une autre pour le pointeur).
+2. **Pas de watchdog `sd_notify`** (la surveillance est la relance sur
+   échec + la garde). **Décision : refusé pour l'instant** — un watchdog
+   tuerait un compositeur sain suspendu (AFF-1) ; à reprendre si un
+   blocage réel sans panique se manifeste.
+3. **tty2 est bash direct, sans pile PAM.** **Décision : accepté** — la
+   console de secours n'authentifie rien (elle est root par amorce, hors
+   session graphique).
+4. **Le retour vers Hyprland** se joue chez l'utilisateur (sa console d'un
+   autre VT reste le vrai secours). **Décision : documenté au poste** —
+   la VM n'a pas de second Hyprland à rendre.
+
+## XWayland (X11-1)
+
+**Servi** : Xwayland lancé dans tous les modes, fenêtres X11 comme les
+autres, presse-papiers et sélection primaire deux sens, force_zero_scaling,
+session DRM essayée.
+
+### Écarts restants, avec décision
+
+1. **Steam et une application Java** ne sont pas jouables en essai
+   automatisé. **Décision : écart littéral assumé, joué au poste** — tout
+   ce qui est prouvable sans eux (tuile, clavier, presse-papiers, netteté,
+   fermeture, session DRM) l'est.
+2. **DND X11↔Wayland non essayé** ; **décoration serveur X11 non dessinée**
+   (bordure Kinesis seulement) ; **`xwayland.enabled`,
+   `create_abstract_socket`, `use_nearest_neighbor` sans effet** ;
+   **`X11Wm::new_selection` ne flush pas** (contourné par roundtrip).
+   **Décisions : DND au lot 5** ; décoration serveur refusée (le décor
+   Kinesis est celui du lot) ; les trois champs restent acceptés sans
+   effet (les défauts d'Hyprland les laissent off) ; le flush est noté
+   P6 (notre fork de smithay le fermera).
+
+## Protocoles restants (PRO-3)
+
+**Servi et essayé** : presentation-time, relative-pointer, pointer-warp,
+fifo, commit-timing (timer calloop), alpha-modifier (vérifié au pixel),
+pointer-constraints (verrou + confinement), security-context, drm-lease
+(refus propre au banc).
+
+### Écarts restants, avec décision
+
+1. **`commit_timing_state`** n'existe dans aucune version publiée de
+   commit-timing v1 : **l'essai juge le contrat réel** (tenue jusqu'à
+   l'heure, présentation ≥) — décision : rien à faire.
+2. **`drm-lease` en réel** attend une vraie carte qui loue (le banc
+   logiciel n'a rien à louer ; virtio-gpu ne sait pas). **Décision :
+   mesuré à la session réelle**, avec l'utilisateur.
+3. **pointer-warp : le numéro de série d'entrée n'est pas vérifié**
+   (smithay ne l'expose pas au handler). **Décision : accepté** — honoré
+   sous le focus + position dedans, documenté.
+4. **L'échappatoire des contraintes** (la touche qui déconfine) est une
+   politique de composition : **décision : raccourci configurable au
+   lot 5**, avec `hl.gesture`.
+5. **Les protocoles hyprland-*** : hyprdesk n'en lie aucun (grep sources
+   et binaires). **Décision : rien à implémenter** — la voie portails
+   wlr/gtk actée couvre (DEPENDANCES-HYPRLAND §2).
+
+## Accessibilité (A11Y-1)
+
+**Servi et essayé** : zoom d'écran (étapes, plus proche pixel, le point
+sous le pointeur ne bouge pas, avis annoncé), mouvement réduit
+(animations coupées, caméra directe), focus annoncé (foreign-toplevel +
+états corrigés).
+
+### Écarts restants, avec décision
+
+1. **Orca suit le focus** se joue au poste (AT-SPI va aux applications ;
+   le bus de session du bac est absent à dessein). **Décision : jugé au
+   poste à la reprise**, tout ce que Kinesis fournit est servi et prouvé.
+2. **Les fenêtres de candidats IM** non dessinées : **lot 5** (rendu).
+3. **Le flou : variantes non-Kawase, `xray`, flou des popups et
+   `input_methods`, `special`, `proportional`** : réglages tenus, passes
+   non dessinées. **Décision : le noyau Kawase porté est celui de
+   Hyprland 0.57 ; les variantes attendent un besoin réel mesuré**
+   (personne dans le corpus ne les règle) — noté identique.
+4. **L'ondulation du flou amortit un peu plus fort chez nous** sur les
+   transitions raides (pire ~23 niveaux). **Décision : écart accepté et
+   écrit** — shaders, offsets et passes identiques ; la source du
+   lissage supplémentaire n'est pas cernée, le critère « flou qui se
+   voit et ne coûte pas » est tenu.
+5. **Les fermetures et feuilles `fade*`/`borderangle` non animées** ;
+   styles `slide`/`gnome` en popin. **Décision : lot 5** (les ouvertures
+   d'abord, jugées ; les fermetures suivent le même chemin).
+6. **La souris à travers les coins courbés** vise la fenêtre carrée.
+   **Décision : lot 5** (`isInCurvedCorner` de Hyprland, une fonction).
+7. **`cursor.zoom_factor`** est mappé et sert de loupe : **servi**.
+8. **Les fenêtres translucides par leur seul tampon (opacité 1) ne
+   déclenchent pas le flou** : **décision : accepté** — Hyprland lui-même
+   déclenche sur l'opacité annoncée ; le cas attend un client qui
+   l'annonce.
+
+## Réglages acceptés sans effet (récapitulatif des décisions)
+
+- **Couleurs** : `render.use_fp16` (pas de second tampon à demander),
+  `render.cm_enabled`, `render.fp16_sdr_tf`, `render.non_shader_cm*`,
+  `render.ctm_animation`, `render.icc_vcgt_enabled` (le protocole attend
+  smithay — écart 2 de la section couleurs), `experimental.*`, `quirks.*`.
+  **Décision : acceptés, sans effet, datés** — chacun nomme le smithay
+  qui les porterait.
+- **Entrées** : les ~20 champs `hl.device` sans équivalent evdev brut
+  (décision ENT-1 ci-dessus).
+- **XWayland** : `enabled`, `create_abstract_socket`,
+  `use_nearest_neighbor` (décision X11-1 ci-dessus).
+
+## Ce qui se juge chez l'utilisateur (recapitulatif)
+
+- **NVIDIA réel** : dix cycles de veille (AFF-1), sans scintillement
+  (AFF-3), compteur de composition à zéro (AFF-4), un jeu qui arme VRR
+  seul (AFF-5) — `cargo xtask session` depuis une console.
+- **Un écran HDR branché** : la vidéo juste (AFF-6).
+- **Orca au poste** : le focus suivi (A11Y-1).
+- **Steam et une application Java** : XWayland en vraie grandeur (X11-1).
+
+## Ce qui ferait changer quelque chose
 
 - Un écran HDR branché : le critère littéral se joue, les luminances se
   remplissent, `Colorspace`/`max bpc` s'écrivent, la valeur des pixels
