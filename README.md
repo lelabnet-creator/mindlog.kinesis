@@ -1,153 +1,146 @@
-# mindlog.Kinesis
+# Kinesis
 
-> **Move through your workspace.**
+[Version française](README.fr.md)
 
-Kinesis est un bureau spatial pour Linux : un compositeur Wayland où l'écran devient une fenêtre sur un espace beaucoup plus vaste. On ne change pas de bureau, on s'y déplace.
+[![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+![Rust 1.99+](https://img.shields.io/badge/Rust-1.99%2B-dea584)
+![Wayland](https://img.shields.io/badge/Wayland-compositor-73edc2)
 
-**État : premiers pas.** Kinesis tourne dans une fenêtre, ou seul sur l'écran d'une machine virtuelle, ouvre de vraies applications et glisse d'un écran virtuel à l'autre. Tout le reste est décrit ici, et détaillé en attendus vérifiables dans [docs/ATTENDUS.md](docs/ATTENDUS.md).
+**Move through your workspace.** Kinesis is a spatial Wayland compositor in
+Rust: your screen becomes a window onto a much larger plane. You do not switch
+desktops, you travel between them.
 
-## Essayer
+![Kinesis at 75 %: a virtual screen with three tiled windows in the middle, its neighbors on the edges of the view](docs/images/plane.png)
+
+> **Early software.** Kinesis runs in a window, and as a full session in a
+> virtual machine. It has not been validated as a daily session on real
+> hardware yet, NVIDIA included. There is no package. Try it, do not move in.
+
+[The idea](#the-idea) · [hyprdesk](#kinesis-and-hyprdesk) · [Smithay](#kinesis-and-smithay) · [Hyprland](#compatible-with-hyprland) · [Try it](#try-it) · [Status](#status)
+
+## The idea
+
+On a usual desktop, windows pile up and workspaces are numbers. In Kinesis,
+each activity has a **place**: code in the center, documentation on the left,
+monitoring above. You find an application because you remember where it is.
+
+- **Virtual screens have a fixed position** on an unbounded plane, and never
+  move on their own. Automatic tiling only happens inside a screen.
+- **The view is a camera.** It glides freely, then snaps to the nearest screen.
+- **Zoom out and the picture changes.** From 150 % down to 10 %, window text
+  gives way to titles, then to a map of everything.
+- **The atlas** (`Alt + A` in the sandbox) shows every screen at once, in live
+  thumbnails. Drag a window from one to another.
+- **Motion is one setting:** calm, lively or cinema. Typing never waits for an
+  animation, and a window at rest is perfectly sharp.
+
+![The atlas: three virtual screens and their windows, among the free places of the plane](docs/images/atlas.png)
+
+## Kinesis and hyprdesk
+
+[hyprdesk](https://github.com/jacquesh82/hyprdesk) is a complete desktop in
+Rust: bar, dock, launcher, widgets, notifications, settings, login and lock
+screens, portals. It was built for Hyprland. The two are sister projects and
+split the work:
+
+| | Role |
+|---|---|
+| **Kinesis** | The compositor: windows, screens, input, rendering, animation |
+| **hyprdesk** | The desktop: everything you see and click around your windows |
+
+Kinesis speaks the language hyprdesk already knows: the `hl.*` Lua
+configuration, `hyprctl` and its sockets. In a virtual machine with Hyprland's
+programs removed, hyprdesk's login screen runs on Kinesis, accepts a password
+and opens the desktop.
+
+![hyprdesk's login screen running on Kinesis, in a virtual machine without Hyprland](docs/images/login-hyprdesk.png)
+
+The matching changes in hyprdesk are not in a release yet. The desktop for
+Kinesis will ship as its own package, **kinesis_desktop**, from the same code;
+hyprdesk remains the desktop for Hyprland.
+
+## Kinesis and Smithay
+
+Kinesis is built on [Smithay](https://github.com/Smithay/smithay), the Rust
+library of building blocks for Wayland compositors. Smithay is not a
+compositor, and Kinesis would not exist without it.
+
+| From Smithay | Added by Kinesis |
+|---|---|
+| Wayland protocol handling, surfaces, popups, seats | The plane, the camera, virtual screens, navigation |
+| DRM/KMS and EGL backends, the GLES renderer, damage tracking | Layouts, groups, decorations, blur, shaders, semantic zoom, atlas |
+| The XWayland window manager base | Lua configuration, settings database, IPC, `hyprctl` |
+| | Protocols Smithay does not serve, written by hand |
+
+Smithay is pinned to a commit of its main branch. Kinesis also replaces two C
+libraries with Rust: the `xkbcommon` crate is reimplemented on
+[kbvm](https://github.com/mahkoh/kbvm), and input devices are read through
+`evdev`. **No C, C++ or assembly is compiled or linked**, and
+`cargo xtask purity` checks it; only the system's graphics drivers are loaded
+at run time.
+
+## Compatible with Hyprland
+
+Kinesis is its own implementation and does not need Hyprland installed; the few
+names and texts it borrows are in [CREDITS.md](CREDITS.md). Compatibility is measured, not assumed: the same scenario is played on an
+isolated Hyprland 0.57.2 and on Kinesis, and the answers are compared. Known
+gaps are listed one by one in [docs/PARITE.md](docs/PARITE.md) (in French).
 
 ```sh
-cargo xtask sandbox            # ouvre Kinesis dans une fenêtre, isolé de la session
-cargo xtask sandbox --suivre   # recompile et relance à chaque enregistrement
-cargo xtask msg etat           # interroge ou pilote le bac ouvert (ecran, capture, lancer…)
-cargo xtask demo               # joue le cahier de tests (docs/CAHIER-DE-TESTS.md), test par test
-cargo xtask comparer tuiles    # Kinesis et Hyprland côte à côte, même scénario
-cargo xtask vm                 # Kinesis seul maître de l'écran, dans une machine virtuelle
-hyprctl clients                # depuis un terminal ouvert dans Kinesis : comme chez Hyprland
-kinesis check                  # ce qu'Hyprland refuserait dans ta configuration
-scripts/verifier.sh            # format, analyse, tests, pureté
+kinesis check ~/.config/hypr/hyprland.lua   # what works, what is refused
 ```
 
-Pour partir d'une configuration Hyprland existante, copier [exemples/kinesis-hyprdesk.lua](exemples/kinesis-hyprdesk.lua) en `~/.config/kinesis/kinesis.lua` : elle est lue telle quelle, et les réglages propres à Kinesis restent à part.
+## Try it
 
-Dans le bac : `Alt` + flèches change d'écran, `Alt` + glisser déplace la vue, `Alt` + `Origine` revient au départ, `Alt` + `Entrée` ouvre un terminal, `Alt` + `Q` ferme la fenêtre. Le bac a ses propres dossiers temporaires, effacés à la fermeture, et ne parle ni à Hyprland ni au bus D-Bus de la session.
+You need Rust 1.99 or later, `bubblewrap`, `kitty`, and a running Wayland
+session.
 
-## L'idée
-
-Sur un bureau classique, les fenêtres s'empilent et les espaces de travail portent des numéros. Dans Kinesis, chaque activité a un **lieu** : le code au centre, la documentation à gauche, les échanges à droite, la supervision au-dessus. On retrouve une application parce qu'on se souvient d'où elle est.
-
-Trois partis pris :
-
-- **Spatial :** les écrans virtuels ont une position fixe sur un plan sans limites.
-- **Vivant :** l'espace réagit aux gestes et montre ce qui s'y passe.
-- **Utilisable huit heures par jour :** l'effet ne passe jamais avant la lecture.
-
-## Le modèle
-
-```
-Espace (« Développement »)
-└── Plan : des cases (colonne, ligne), trous permis
-    └── Écran virtuel : occupe une case
-        └── Fenêtres : rangées automatiquement dans leur écran
+```sh
+git clone https://github.com/lelabnet-creator/mindlog.kinesis
+cd mindlog.kinesis
+cargo xtask sandbox      # Kinesis in a window, isolated from your session
+cargo xtask demo         # plays the guided test book, scene by scene
+cargo xtask vm           # Kinesis alone on the screen of a virtual machine (QEMU)
 ```
 
-- **Les écrans ne bougent jamais seuls.** Le rangement automatique agit uniquement à l'intérieur d'un écran, pour préserver la mémoire spatiale.
-- **La vue est une caméra.** Elle glisse librement, puis s'aimante sur l'écran le plus proche.
-- **Les favoris** (Docs, Code, Design) mènent directement à un écran.
+In the sandbox: `Alt` + arrows moves between windows then screens,
+`Alt` + `Enter` opens a terminal, `Alt` + `Q` closes the window, `Alt` + `A`
+opens the atlas, `Alt` + `Home` goes back to the start.
 
-## Un espace vivant
+Settings live in one commented file, [kinesis.lua](kinesis.lua), applied as
+soon as it is saved.
 
-**Tout mouvement répond à un geste ou porte une information.**
+## Status
 
-| Élément | Comportement |
+| Working, covered by tests | Not there yet |
 |---|---|
-| Fond | Plusieurs profondeurs en parallaxe, qui s'étirent avec la vitesse et s'éclairent autour du curseur |
-| Fenêtres | Se matérialisent à l'ouverture, s'inclinent avec l'élan, se dissolvent à la fermeture |
-| Focus | Quatre crochets lumineux qui voyagent d'une fenêtre à l'autre |
-| Arrivée sur un écran | Une onde parcourt la grille |
-| Notification | Une lueur traverse l'espace depuis son écran d'origine jusqu'à la vue |
+| Tiling (`dwindle`, `master`, scrolling, free), groups, special workspaces | Validation on real hardware, NVIDIA in particular |
+| Zoom, atlas, place favorites, sleeping windows, session restore | A package |
+| Several screens, hotplug, HiDPI, X11 applications | HDR on a real HDR screen |
+| Screen sharing, session lock, touchpad gestures, input methods | Night light: color tables are received, not applied |
 
-Garde-fous :
+Next: a single database, `kinesis.db`, for the whole configuration, which
+kinesis_desktop will extend.
 
-- Toute animation peut être interrompue, et la frappe ne l'attend jamais.
-- Une fenêtre immobile est parfaitement nette et droite.
-- Chaque effet se désactive séparément.
-- Trois niveaux règlent l'intensité : **Calme**, **Vivant** (par défaut) et **Cinéma**.
+## Repository
 
-## Le zoom sémantique
-
-S'éloigner ne réduit pas seulement les fenêtres : leur représentation change.
-
-| Zoom | Ce que l'on voit |
+| Crate | Role |
 |---|---|
-| 150 % | Une seule application, en concentration |
-| 100 % | L'écran virtuel, pleinement interactif |
-| 75 % | L'écran et ses voisins |
-| 50 % | Des aperçus simplifiés |
-| 25 % | Des icônes, des titres et des indicateurs |
-| 10 % | La carte complète des activités |
+| `kinesis` | The compositor: protocols, rendering, shaders, input |
+| `kinesis-core` | Plane, screens, layouts; knows nothing about Wayland |
+| `kinesis-motion` | Springs, momentum, curves |
+| `kinesis-config` | The Lua engine and the `hl.*` and `kinesis.*` APIs |
+| `kinesis-base` | The settings database, on [Turso](https://github.com/tursodatabase/turso) |
+| `kinesis-ipc`, `hyprctl` | Control sockets and the command line |
+| `kinesis-banc`, `kinesis-amorce`, `xtask` | Test bench, virtual machine, tools |
 
-Le titre et l'identité des applications sont fournis par Wayland. Des informations plus fines, comme l'état d'un terminal ou le nombre de messages, demanderont une intégration dédiée.
+`scripts/verifier.sh` runs everything: format, lints, tests, virtual machines,
+purity and licenses. Code comments are in English; the documentation, the
+commits and most identifiers are in French.
 
-## Interactions prévues
+## Credits and license
 
-| Geste | Action |
-|---|---|
-| `Super` + souris | Parcourir l'espace |
-| `Super` + molette | Zoomer |
-| `Super` + flèches | Fenêtre suivante, puis écran voisin une fois au bord |
-| `Super` + `Maj` + flèches | Déplacer la fenêtre |
-| `Super` + `Espace` | Palette de commandes |
-| `Super` + `Tab` | Carte globale |
-| `Super` + `F` | Concentration sur une application |
-| `Super` + `P` | Garder une fenêtre dans le champ de vision |
-
-La touche principale est configurable. En développement, Kinesis tourne dans une fenêtre et utilise `Alt`.
-
-## Composants
-
-- **Atlas :** la carte interactive de l'espace, avec miniatures en direct.
-- **Pulse :** les événements et notifications directionnelles.
-- **Command :** le lanceur et les commandes.
-- **Focus :** la gestion de l'attention.
-- **Orbit :** un menu radial autour du curseur.
-
-Ils apparaissent au besoin, puis libèrent l'écran.
-
-## Identité visuelle
-
-- **Matières :** graphite et verre fumé, profondeur discrète.
-- **Formes :** angles biseautés, contours fins.
-- **Couleurs :** vert menthe pour le focus et la sélection, orange réservé aux alertes. Ce sont les teintes de la maquette ; elles viendront d'un thème modifiable.
-- **Typographie :** géométrique, lisible, technique.
-
-## Architecture prévue
-
-Tout est en Rust, sans bibliothèque C liée (`cargo xtask purity`) : seuls les pilotes graphiques sont chargés à l'exécution. Le compositeur s'appuie sur [Smithay](https://github.com/Smithay/smithay), figé sur un commit, dont un fork remplacera les dépendances C.
-
-| Crate | Rôle |
-|---|---|
-| `kinesis-core` | Plan, caméra, navigation, rangement ; sans dépendance à Wayland |
-| `kinesis-motion` | Ressorts, ondes, élan ; testable seul |
-| `kinesis-ipc` | Pilotage par socket Unix |
-| `kinesis-config` | Configuration Lua, réglages dans Turso Database (à venir) |
-| `kinesis-hypr` | Compatibilité Hyprland, pour hyprdesk (à venir) |
-| `kinesis` | Protocoles Wayland, rendu, shaders, entrées |
-
-La caméra possède dès le départ une position `x, y, z`. Les fenêtres restent sur le plan `z = 0` ; la troisième dimension prépare une éventuelle évolution vers la réalité étendue.
-
-### Rendu : 100 % GLES
-
-Le rendu passe exclusivement par le moteur GLES de Smithay : un seul contexte GL, des shaders en GLSL, et les textures des fenêtres importées par EGL en `dmabuf`, sans copie. Pas de Vulkan ni de `wgpu` dans le chemin de rendu ; si iced est adopté un jour pour les superpositions, ce sera sa variante CPU (tiny-skia), rendue dans une texture GL. Chaque effet reste un shader 2D isolé dans un module fin, pour qu'une future bascule soit mécanique.
-
-Vulkan ne reviendrait que sur deux signaux : un chemin de rendu sanctionné — wgpu devra d'abord savoir importer les dmabufs ([gfx-rs/wgpu #2320](https://github.com/gfx-rs/wgpu/issues/2320), suivi dans [Smithay #928](https://github.com/Smithay/smithay/issues/928)) — ou un besoin réel : HDR, réalité étendue (OpenXR est Vulkan-first). Cible de pilotes : Mesa d'abord (Intel, AMD), NVIDIA ensuite.
-
-## Feuille de route
-
-- [ ] **1. Socle et mouvement :** Kinesis dans une fenêtre, fond vivant, vraies applications, déplacement entre trois écrans virtuels.
-- [ ] **2. Écrans et fenêtres :** rangement automatique animé, navigation complète au clavier.
-- [ ] **3. Zoom et Atlas :** zoom sémantique et carte en direct.
-- [ ] **4. Session réelle :** démarrage sans bureau hôte, plusieurs moniteurs, applications X11, verrouillage.
-- [ ] **5. Composants :** Pulse, Command, Focus et niveau Cinéma, puis Orbit et la réalité étendue.
-
-L'étape 1 est décisive : si se déplacer n'est pas un plaisir, la sensation sera retravaillée avant toute nouvelle fonction.
-
-## Inspirations
-
-[driftwm](https://github.com/malbiruk/driftwm) explore déjà le bureau sur plan infini, avec élan, favoris et une vue par moniteur. Kinesis s'en inspire et s'en écarte par ses écrans virtuels aimantés, son rangement automatique, son zoom sémantique et son espace réactif.
-
-## Licence
-
-GPL-3.0-or-later. Tout code repris d'un autre projet conservera ses mentions d'auteur et sera listé dans `CREDITS.md`.
+GPL-3.0-or-later. Code and texts taken from other projects are listed in
+[CREDITS.md](CREDITS.md) with their licenses. The infinite plane owes a lot to
+[driftwm](https://github.com/malbiruk/driftwm). Kinesis is not affiliated with
+Smithay or Hyprland.
