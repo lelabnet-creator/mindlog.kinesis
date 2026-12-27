@@ -43,17 +43,18 @@ pub struct Vus {
 }
 
 impl Reperes {
-    /// What shows now, and whether it still moves. `anime`, false, says that
-    /// nothing may.
+    /// What shows now, and whether it still moves. `lenteur` says how many
+    /// times longer each lasts; None, that nothing may move.
     pub fn advance(
         &mut self,
         reglages: &reglages::Reperes,
-        anime: bool,
+        lenteur: Option<f32>,
         maintenant: Instant,
     ) -> (Vus, bool) {
         let part = |depuis: &mut Option<Instant>, permis: bool, duree: Duration| {
             let ecoule = maintenant.saturating_duration_since((*depuis)?);
-            if !permis || !anime || ecoule >= duree {
+            let duree = duree.mul_f32(lenteur.unwrap_or(0.0));
+            if !permis || ecoule >= duree {
                 *depuis = None;
                 return None;
             }
@@ -62,10 +63,11 @@ impl Reperes {
         let crochets = part(&mut self.crochets, reglages.crochets, CROCHETS);
         let onde = part(&mut self.onde, reglages.onde, ONDE);
         let depuis = self.urgente.filter(|_| reglages.lueur);
+        let souffle_entier = SOUFFLE.mul_f32(lenteur.unwrap_or(0.0));
         let souffle = depuis
             .map(|depuis| maintenant.saturating_duration_since(depuis))
-            .filter(|ecoule| anime && *ecoule < SOUFFLE * SOUFFLES)
-            .map(|ecoule| (TAU * ecoule.as_secs_f32() / SOUFFLE.as_secs_f32()).sin());
+            .filter(|ecoule| *ecoule < souffle_entier * SOUFFLES)
+            .map(|ecoule| (TAU * ecoule.as_secs_f32() / souffle_entier.as_secs_f32()).sin());
         let vus = Vus {
             crochets,
             onde,
@@ -170,7 +172,7 @@ mod tests {
         let debut = Instant::now();
         let apres = debut + Duration::from_millis(100);
         let vus = |reglages: &reglages::Reperes| {
-            let (vus, bouge) = reperes(debut).advance(reglages, true, apres);
+            let (vus, bouge) = reperes(debut).advance(reglages, Some(1.0), apres);
             assert!(bouge);
             [
                 vus.crochets.is_some(),
@@ -199,8 +201,11 @@ mod tests {
             ..Vus::default()
         };
         // Without motion, at once; with it, after a few breaths.
-        assert_eq!(reperes(debut).advance(&tout, false, debut), (reste, false));
+        assert_eq!(reperes(debut).advance(&tout, None, debut), (reste, false));
         let tard = debut + SOUFFLE * SOUFFLES;
-        assert_eq!(reperes(debut).advance(&tout, true, tard), (reste, false));
+        assert_eq!(
+            reperes(debut).advance(&tout, Some(1.0), tard),
+            (reste, false)
+        );
     }
 }

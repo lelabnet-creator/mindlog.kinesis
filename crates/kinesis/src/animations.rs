@@ -78,13 +78,13 @@ fn parent_leaf(feuille: &str) -> Option<&'static str> {
 /// are off, the reduced motion of the accessibility holds (A11Y-1), or the
 /// leaf is.
 pub fn leaf(animations: &Animations, nom: &str) -> Option<Recit> {
-    if !animations.actives || animations.mouvement_reduit {
+    if !animations.actives || animations.still() {
         return None;
     }
     let mut lieu = Some(nom);
     let dite = loop {
         let Some(feuille) = lieu else {
-            return Some(Recit::default());
+            return Some(slowed(Recit::default(), animations.slowness()));
         };
         if let Some(dite) = animations.feuilles.get(feuille) {
             break dite;
@@ -107,11 +107,24 @@ pub fn leaf(animations: &Animations, nom: &str) -> Option<Recit> {
         .and_then(|nom| animations.courbes.get(nom))
         .copied()
         .unwrap_or(defaut.courbe);
-    Some(Recit {
+    let recit = Recit {
         vitesse: dite.vitesse.unwrap_or(defaut.vitesse).max(0.05),
         courbe,
         style: dite.style.clone().unwrap_or_default(),
-    })
+    };
+    Some(slowed(recit, animations.slowness()))
+}
+
+/// The same animation, so many times longer (VIV-3).
+fn slowed(mut recit: Recit, fois: f32) -> Recit {
+    recit.vitesse *= fois;
+    // A spring knows no speed: a softer one, damped as much, draws the same
+    // curve in more time.
+    if let Courbe::Ressort { raideur, frein, .. } = &mut recit.courbe {
+        *raideur /= fois * fois;
+        *frein /= fois;
+    }
+    recit
 }
 
 /// The part of its size a window pops in from: `popin 40%` starts at 40%,
@@ -465,12 +478,13 @@ pub fn hauteur_bezier(controle: [(f64, f64); 2], abscisse: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reglages::{Courbe, Feuille};
+    use crate::reglages::{Courbe, Feuille, Niveau};
     use std::collections::BTreeMap;
 
     fn animations(feuilles: &[(&str, Feuille)]) -> Animations {
         Animations {
             actives: true,
+            niveau: Niveau::Vivant,
             mouvement_reduit: false,
             courbes: BTreeMap::from([
                 (
@@ -674,5 +688,42 @@ mod tests {
         assert!(vitesse.abs() < 0.01, "{vitesse}");
         // La durée de pose couvre le ressort par défaut.
         assert!(duree_courbe(&courbe, 8.0) > Duration::from_millis(400));
+    }
+
+    #[test]
+    fn a_level_rules_every_leaf() {
+        let mut tout = animations(&[("windows", said(5.0, "linéaire", "slide"))]);
+        tout.courbes.insert(
+            "ressort".to_owned(),
+            Courbe::Ressort {
+                raideur: 80.0,
+                frein: 12.0,
+                masse: 1.0,
+            },
+        );
+        tout.feuilles
+            .insert("fade".to_owned(), said(5.0, "ressort", ""));
+        let depart = Instant::now();
+        let valeur = |tout: &Animations, nom, ms: f32| {
+            let recit = leaf(tout, nom).unwrap();
+            pas(
+                depart,
+                &recit,
+                depart + Duration::from_secs_f32(ms / 1000.0),
+            )
+            .pointe
+        };
+        let mut lent = tout.clone();
+        lent.niveau = Niveau::Cinema;
+        // The same curve, a little later; a spring as well as a bezier.
+        for nom in ["windowsIn", "fadeIn", "layersIn"] {
+            for ms in [40.0, 120.0, 300.0] {
+                let (un, autre) = (valeur(&tout, nom, ms), valeur(&lent, nom, ms * 1.6));
+                assert!((un - autre).abs() < 0.01, "{nom} {ms} : {un} {autre}");
+            }
+        }
+        lent.niveau = Niveau::Calme;
+        assert_eq!(leaf(&lent, "windowsIn"), None);
+        assert_eq!(leaf(&lent, "fadeIn"), None);
     }
 }

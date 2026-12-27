@@ -429,6 +429,9 @@
 ---Les animations déclarées : les courbes de `hl.curve`, les feuilles de
 ---`hl.animation`. Les fenêtres ne sont pas animées encore (REN-1).
 ---@class kinesis.Animations
+---Tout le mouvement d'un coup (VIV-3) : `calme` n'en laisse aucun que la main
+---ne mène, `cinema` prend son temps.
+---@field niveau? "calme"|"vivant"|"cinema"
 ---@field actives? boolean
 ---@field mouvement_reduit? boolean
 ---@field courbes? table<string, kinesis.Courbe>

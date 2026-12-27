@@ -412,7 +412,7 @@ impl Kinesis {
             Ok(fond) => self.fond.push(fond),
             Err(erreur) => warn!("fond de la sortie non créé : {erreur:#}"),
         }
-        let raideur = self.configuration.reglages.mouvement.raideur;
+        let raideur = self.configuration.reglages.camera_stiffness();
         self.sorties.push(Sortie {
             rang,
             numero,

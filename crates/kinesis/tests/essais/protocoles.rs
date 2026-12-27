@@ -100,6 +100,7 @@ mod couches;
 pub(crate) mod glisser;
 mod hyprlock;
 mod moniteurs;
+mod niveaux;
 mod reperes;
 
 /// The capture of the inputs of Hyprland, generated from the XML of the

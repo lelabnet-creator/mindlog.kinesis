@@ -934,7 +934,7 @@ impl Kinesis {
     pub fn apply_settings(&mut self, avant: &Reglages) {
         let reglages = &self.configuration.reglages;
         for ressort in self.sorties.iter_mut().flat_map(|une| &mut une.camera) {
-            ressort.raideur = reglages.mouvement.raideur;
+            ressort.raideur = reglages.camera_stiffness();
         }
         // The magnifier follows the setting: Hyprland lays its zoom down by
         // `cursor.zoom_factor` (A11Y-1), and a step the settings walk over
@@ -947,7 +947,7 @@ impl Kinesis {
         }
         // The reduced motion asks the camera to pose, where it stands: the
         // way it would look once settled, this very image (A11Y-1).
-        if reglages.animations.mouvement_reduit {
+        if reglages.animations.still() {
             for ressort in self.sorties.iter_mut().flat_map(|une| &mut une.camera) {
                 ressort.poser(ressort.cible, 0.0);
             }
@@ -982,7 +982,7 @@ impl Kinesis {
     pub fn release_view(&mut self, vitesse: (f64, f64)) {
         // The reduced motion keeps the view where the hand left it: a throw
         // is movement nobody asked to see (A11Y-1).
-        let vitesse = if self.configuration.reglages.animations.mouvement_reduit {
+        let vitesse = if self.configuration.reglages.animations.still() {
             (0.0, 0.0)
         } else {
             vitesse

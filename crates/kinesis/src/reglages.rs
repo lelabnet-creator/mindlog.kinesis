@@ -619,6 +619,8 @@ pub struct Flou {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Animations {
+    /// How much moves, all of it at once (VIV-3).
+    pub niveau: Niveau,
     pub actives: bool,
     /// The reduced motion of the accessibility (A11Y-1): true, nothing
     /// glides — a window that opens stands at once at its place, whatever
@@ -628,6 +630,51 @@ pub struct Animations {
     pub mouvement_reduit: bool,
     pub courbes: BTreeMap<String, Courbe>,
     pub feuilles: BTreeMap<String, Feuille>,
+}
+
+/// How much moves on the screen (VIV-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Niveau {
+    /// Nothing but what the hand leads.
+    Calme,
+    /// What the settings say, at their pace.
+    Vivant,
+    /// The same, taking its time.
+    Cinema,
+}
+
+impl Animations {
+    /// True when nothing may move by itself: the calm level, or the reduced
+    /// motion of the accessibility.
+    pub fn still(&self) -> bool {
+        self.mouvement_reduit || self.niveau == Niveau::Calme
+    }
+
+    /// How many times longer than told every motion lasts.
+    pub fn slowness(&self) -> f32 {
+        match self.niveau {
+            Niveau::Cinema => 1.6,
+            _ => 1.0,
+        }
+    }
+}
+
+impl Reglages {
+    /// The stiffness of the spring that leads the camera.
+    pub fn camera_stiffness(&self) -> f64 {
+        self.mouvement.raideur / f64::from(self.animations.slowness())
+    }
+
+    /// How fast the far layer of the background follows the view. In calm,
+    /// as fast as the near one: neither slides over the other.
+    pub fn parallax(&self) -> f32 {
+        if self.animations.still() {
+            1.0
+        } else {
+            self.fond.parallaxe
+        }
+    }
 }
 
 /// The screen magnifier of the accessibility (A11Y-1): the view drawn again,
@@ -1197,6 +1244,7 @@ impl Default for Animations {
         .collect();
         Self {
             actives: true,
+            niveau: Niveau::Vivant,
             mouvement_reduit: false,
             courbes,
             feuilles: BTreeMap::new(),

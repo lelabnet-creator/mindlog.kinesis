@@ -327,9 +327,10 @@ impl Suivie {
         if let Some(couleur) = moment.ombre.plain() {
             self.teinte_ombre = couleur;
         }
-        let anime = animations.actives && !animations.mouvement_reduit;
+        let anime = animations.actives && !animations.still();
+        let lenteur = anime.then(|| animations.slowness());
         let reperes = &reglages.decor.reperes;
-        let (vus, marquee) = self.reperes.advance(reperes, anime, maintenant);
+        let (vus, marquee) = self.reperes.advance(reperes, lenteur, maintenant);
         self.reperes_vus = vus;
         let seen = self.place.is_some_and(|p| !p.cachee && !p.masquee);
         let marquee = marquee
@@ -1305,7 +1306,7 @@ impl Kinesis {
         // The reduced motion of the accessibility (A11Y-1): the cameras pose
         // themselves on their screen this very image — no glide, no
         // in-between place.
-        self.aim_cameras(self.configuration.reglages.animations.mouvement_reduit);
+        self.aim_cameras(self.configuration.reglages.animations.still());
         self.report_changes();
         self.remember_session();
         self.redraw();

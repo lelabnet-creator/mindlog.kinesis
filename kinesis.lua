@@ -183,6 +183,10 @@ kinesis.config({
     },
   },
   animations = {
+    -- Tout le mouvement d'un coup (VIV-3) : "calme", rien ne bouge que ce que
+    -- la main mène ; "vivant", ce que disent ces réglages ; "cinema", la même
+    -- chose, en prenant son temps.
+    niveau = "vivant",
     actives = true,
     -- Le mouvement réduit de l'accessibilité (A11Y-1) : vrai, rien ne
     -- glisse — une fenêtre qui s'ouvre se pose aussitôt à sa place, et la

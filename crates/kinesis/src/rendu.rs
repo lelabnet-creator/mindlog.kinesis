@@ -162,6 +162,7 @@ impl Fond {
         echelle: f64,
         plan: Plan,
         teintes: &reglages::Fond,
+        parallaxe: f32,
     ) {
         if self.dessine == Some((vue, taille)) {
             return;
@@ -183,7 +184,7 @@ impl Fond {
             Uniform::new("proches", teintes.points_proches.0),
             Uniform::new("contour_couleur", teintes.contour.0),
             Uniform::new("contour_force", teintes.force_contour),
-            Uniform::new("parallaxe", teintes.parallaxe),
+            Uniform::new("parallaxe", parallaxe),
         ]);
     }
 }
@@ -209,8 +210,9 @@ impl Kinesis {
         let origine = vue.to_f64().to_logical(echelle).to_i32_round();
         self.espace.map_output(&poignee, origine);
         let plan = self.monde.plan();
-        let teintes = &self.configuration.reglages.fond;
-        self.fond[rang].follow(vue, une.vue(), echelle, plan, teintes);
+        let reglages = &self.configuration.reglages;
+        let (teintes, parallaxe) = (&reglages.fond, reglages.parallax());
+        self.fond[rang].follow(vue, une.vue(), echelle, plan, teintes, parallaxe);
     }
 
     /// Renders and shows an image: one per output, each one from its own

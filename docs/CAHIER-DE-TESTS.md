@@ -1115,6 +1115,55 @@ verifier active appel
 
 - [ ] Conforme
 
+### G13 · Calme, Vivant, Cinéma (VIV-3)
+
+**À voir :** les mêmes gestes trois fois : une fenêtre s'ouvre, la vue va à
+l'écran voisin et revient, la fenêtre se ferme. En « vivant », tout glisse ;
+en « cinéma », tout glisse plus lentement ; en « calme », chaque chose est là
+d'un coup, et le fond ne fait plus deux couches.
+
+À la main : en « calme », `Alt + glisser` mène toujours la vue, qui s'arrête
+où on la lâche. Le réglage est `animations.niveau`.
+
+```demo
+ouvrir a #12343b
+dire Vivant
+regler kinesis.config({ animations = { niveau = "vivant" } })
+ouvrir b #3b1f2b
+pause 1
+touches alt+2
+verifier ecran 2
+pause 1.5
+touches alt+1
+pause 1.5
+faire hl.dsp.window.close()
+verifier fenetres 1
+pause 1
+dire Cinéma : la même chose, en prenant son temps
+regler kinesis.config({ animations = { niveau = "cinema" } })
+ouvrir b #3b1f2b
+pause 1.5
+touches alt+2
+verifier ecran 2
+pause 2
+touches alt+1
+pause 2
+faire hl.dsp.window.close()
+verifier fenetres 1
+pause 1.5
+dire Calme : rien ne glisse
+regler kinesis.config({ animations = { niveau = "calme" } })
+ouvrir b #3b1f2b
+pause 1
+touches alt+2
+verifier ecran 2
+pause 1
+touches alt+1
+verifier ecran 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

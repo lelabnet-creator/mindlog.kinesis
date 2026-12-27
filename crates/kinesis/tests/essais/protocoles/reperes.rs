@@ -21,7 +21,7 @@ kinesis.config({ fond = {
 "##;
 
 /// One request on the socket of `hyprctl`.
-fn ask(banc: &Banc, demande: &str) -> String {
+pub(super) fn ask(banc: &Banc, demande: &str) -> String {
     let instances = std::fs::read_dir(banc.dossier.join("hypr")).unwrap();
     let mut prises = instances.map(|un| un.unwrap().path().join(".socket.sock"));
     let prise = prises
