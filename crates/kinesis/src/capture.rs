@@ -857,6 +857,7 @@ impl Kinesis {
             &self.configuration.reglages.animations,
             annonce,
             couches,
+            self.candidates(),
             self.verrouille,
             &self.surfaces_verrou,
             taille,

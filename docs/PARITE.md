@@ -324,7 +324,9 @@ sous le pointeur ne bouge pas, avis annoncé), mouvement réduit
 1. **Orca suit le focus** se joue au poste (AT-SPI va aux applications ;
    le bus de session du bac est absent à dessein). **Décision : jugé au
    poste à la reprise**, tout ce que Kinesis fournit est servi et prouvé.
-2. **Les fenêtres de candidats IM** non dessinées : **lot 5** (rendu).
+2. **Les fenêtres de candidats** sont dessinées et placées comme sous
+   Hyprland (QUO-8), sauf sous le verrou, où rien d'une autre application
+   ne se montre. **Décision : accepté.**
 3. **Sous les couches** (QUO-20), `hl.layer_rule` floute comme Hyprland
    (`blur`, `ignore_alpha`, `xray`) ; `blur_popups`, `dim_around`, `order`,
    `above_lock` et `no_screen_share` restent sans effet. **Pour les

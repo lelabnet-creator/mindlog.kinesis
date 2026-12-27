@@ -132,9 +132,11 @@ impl Kinesis {
         }) {
             return None;
         }
-        // So is the menu of an X11 program (QUO-21).
+        // So are the menu of an X11 program (QUO-21) and the candidates.
         let fois = Scale::from(echelle);
-        if crate::menus_x11::menus(&self.espace).any(|(_, boite)| {
+        let menus = crate::menus_x11::menus(&self.espace).map(|(_, boite)| boite);
+        let candidats = self.candidates().map(|(_, boite)| boite);
+        if menus.chain(candidats).any(|boite| {
             let mut boite = boite.to_physical_precise_round(fois);
             boite.loc -= vue;
             boite.overlaps(plein)

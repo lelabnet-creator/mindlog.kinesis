@@ -725,6 +725,8 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Protocoles du bureau et restants | PRO-1, PRO-3 | `protocoles` |
 | Capture d'écran et de fenêtre | PRO-2 | `capture` |
 | Saisie, touches mortes | ENT-2 | `saisie` |
+| Fenêtre de candidats | QUO-8 | `candidates` |
+| Barre cliquable sur chaque écran du plan | QUO-8 | `a_layer_answers` |
 | Verrouillage qui survit à un plantage | SEC-1 | `protocoles` |
 | Permissions | SEC-2 | `protocoles` |
 | Moniteurs, échelle, rotation, miroir | AFF-2 | `moniteurs` |

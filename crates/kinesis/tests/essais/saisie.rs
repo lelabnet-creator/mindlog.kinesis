@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::{GlobalList, GlobalListContents};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::text_input::zv3::client::{
@@ -21,7 +22,10 @@ use wayland_protocols::wp::text_input::zv3::client::{
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_misc::zwp_input_method_v2::client::{
     zwp_input_method_keyboard_grab_v2, zwp_input_method_manager_v2, zwp_input_method_v2,
+    zwp_input_popup_surface_v2,
 };
+
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 use crate::banc::{Banc, wait_for};
 
@@ -64,6 +68,12 @@ enum Dit {
     PriseRecue,
     /// A key seen by the keyboard grab: code, pressed.
     TouchePrise(u32, bool),
+    /// The cursor of the text, seen from the candidate window.
+    Curseur(i32, i32, i32, i32),
+    /// The mouse entered the candidate window.
+    SourisEntree,
+    /// The candidate window may draw its next image.
+    Image,
 }
 
 /// Presses and releases these keys, one after the other.
@@ -90,7 +100,7 @@ struct EtatChamp {
     /// The keyboard this client asked on the seat.
     clavier: Option<wl_keyboard::WlKeyboard>,
     /// The window of this client, drawn as a plain fill.
-    fenetre: Option<(wl_surface::WlSurface, xdg_surface::XdgSurface)>,
+    fenetre: Option<(wl_surface::WlSurface, Option<xdg_surface::XdgSurface>)>,
     dessinee: bool,
     /// The text field, once asked on the seat.
     champ: Option<zwp_text_input_v3::ZwpTextInputV3>,
@@ -102,6 +112,47 @@ struct EtatChamp {
 impl Champ {
     /// A client of the bench, with its window open and drawn.
     fn open(socket: &Path) -> Self {
+        Self::connect(socket, |etat| {
+            // A floating toplevel, which Kinesis activates on open.
+            let poignee = &etat.poignee;
+            let surface = etat.compositeur.create_surface(poignee, ());
+            let base: xdg_wm_base::XdgWmBase = etat.objets.bind(poignee, 1..=6, ()).unwrap();
+            let xdg = base.get_xdg_surface(&surface, poignee, ());
+            let toplevel = xdg.get_toplevel(poignee, ());
+            toplevel.set_app_id("champ".into());
+            toplevel.set_title("champ".into());
+            toplevel.set_min_size(400, 300);
+            toplevel.set_max_size(400, 300);
+            (surface, Some(xdg))
+        })
+    }
+
+    /// The same field in a launcher: a layer at the top left of the view,
+    /// that demands the keyboard.
+    fn open_launcher(socket: &Path) -> Self {
+        Self::connect(socket, |etat| {
+            let poignee = &etat.poignee;
+            let surface = etat.compositeur.create_surface(poignee, ());
+            let coquille: zwlr_layer_shell_v1::ZwlrLayerShellV1 =
+                etat.objets.bind(poignee, 1..=4, ()).unwrap();
+            let niveau = zwlr_layer_shell_v1::Layer::Overlay;
+            let nom = "lanceur".to_owned();
+            let couche = coquille.get_layer_surface(&surface, None, niveau, nom, poignee, ());
+            couche.set_size(400, 300);
+            couche.set_anchor(
+                zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left,
+            );
+            couche.set_keyboard_interactivity(
+                zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+            );
+            (surface, None)
+        })
+    }
+
+    fn connect(
+        socket: &Path,
+        ouvre: impl FnOnce(&EtatChamp) -> (wl_surface::WlSurface, Option<xdg_surface::XdgSurface>),
+    ) -> Self {
         let flux = UnixStream::connect(socket).unwrap();
         let connexion = Connection::from_socket(flux).unwrap();
         let (objets, file) =
@@ -123,15 +174,7 @@ impl Champ {
             lot: Vec::new(),
             dits: Vec::new(),
         };
-        // The window: a floating toplevel, which Kinesis activates on open.
-        let surface = etat.compositeur.create_surface(&poignee, ());
-        let base: xdg_wm_base::XdgWmBase = etat.objets.bind(&poignee, 1..=6, ()).unwrap();
-        let xdg = base.get_xdg_surface(&surface, &poignee, ());
-        let toplevel = xdg.get_toplevel(&poignee, ());
-        toplevel.set_app_id("champ".into());
-        toplevel.set_title("champ".into());
-        toplevel.set_min_size(400, 300);
-        toplevel.set_max_size(400, 300);
+        let (surface, xdg) = ouvre(&etat);
         surface.commit();
         etat.fenetre = Some((surface, xdg));
         let mut champ = Self { file, etat };
@@ -174,6 +217,14 @@ impl Champ {
         self.roundtrip();
     }
 
+    /// The text cursor is here in the window.
+    fn pose_le_curseur(&mut self, (x, y): (i32, i32)) {
+        let champ = self.etat.champ.as_ref().unwrap();
+        champ.set_cursor_rectangle(x, y, 2, 20);
+        champ.commit();
+        self.roundtrip();
+    }
+
     /// True when this client received a commit with exactly this text.
     fn a_recu(&self, texte: &str) -> bool {
         self.said(&|dit| matches!(dit, Dit::Commite(t) if t == texte))
@@ -183,7 +234,9 @@ impl Champ {
 impl Drop for Champ {
     fn drop(&mut self) {
         if let Some((surface, xdg)) = self.etat.fenetre.take() {
-            xdg.destroy();
+            if let Some(xdg) = xdg {
+                xdg.destroy();
+            }
             surface.destroy();
         }
     }
@@ -205,6 +258,11 @@ struct EtatMethode {
     methode: Option<zwp_input_method_v2::ZwpInputMethodV2>,
     /// Its keyboard grab, once taken.
     prise: Option<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2>,
+    /// The candidate window: its surface, and its role.
+    candidats: Option<(
+        wl_surface::WlSurface,
+        zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2,
+    )>,
     /// The serials of the `done` events, for the `commit` requests.
     serie: u32,
     dits: Vec<Dit>,
@@ -224,6 +282,7 @@ impl Methode {
             siege,
             methode: None,
             prise: None,
+            candidats: None,
             serie: 0,
             dits: Vec::new(),
         };
@@ -257,6 +316,28 @@ impl Methode {
     fn prend_le_clavier(&mut self) {
         let methode = self.etat.methode.as_ref().unwrap();
         self.etat.prise = Some(methode.grab_keyboard(&self.etat.poignee, ()));
+        self.roundtrip();
+    }
+
+    /// Shows the candidate window: red, of this size.
+    fn montre(&mut self, taille: (i32, i32)) {
+        let etat = &mut self.etat;
+        let poignee = &etat.poignee;
+        let shm: wl_shm::WlShm = etat.objets.bind(poignee, 1..=1, ()).unwrap();
+        let (surface, _) = etat.candidats.get_or_insert_with(|| {
+            let compositeur: wl_compositor::WlCompositor =
+                etat.objets.bind(poignee, 4..=6, ()).unwrap();
+            let surface = compositeur.create_surface(poignee, ());
+            let methode = etat.methode.as_ref().unwrap();
+            let role = methode.get_input_popup_surface(&surface, poignee, ());
+            etat.siege.get_pointer(poignee, ());
+            (surface, role)
+        });
+        let tampon = plain_buffer(&shm, poignee, taille, [0, 0, 255, 255]);
+        surface.attach(Some(&tampon), 0, 0);
+        surface.damage_buffer(0, 0, taille.0, taille.1);
+        surface.frame(poignee, ());
+        surface.commit();
         self.roundtrip();
     }
 
@@ -381,6 +462,115 @@ fn an_input_method_writes_through_the_field() {
         champ.said(&|dit| matches!(dit, Dit::ChampSorti))
     });
     drop(flou);
+}
+
+/// The candidates of the input method stand under the text cursor, or above
+/// it when there is no room below; the mouse reaches them without taking the
+/// keyboard from the field; and they leave with it.
+#[test]
+fn the_candidates_stand_under_the_text_cursor() {
+    const ROUGE: [u8; 3] = [255, 0, 0];
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut champ = Champ::open(&banc.dossier.join("wayland-1"));
+    champ.prepare();
+    let mut methode = Methode::open(&banc.dossier.join("wayland-1"));
+    methode.declare();
+    champ.ouvre_le_champ();
+    champ.pose_le_curseur((100, 50));
+    methode.montre((120, 60));
+    let [x, y, ..] = banc.place("champ");
+    // The four corners of the red, just inside; and just outside.
+    let stands = |(gauche, haut): (i32, i32), (largeur, hauteur): (i32, i32)| {
+        let image = banc.capture();
+        let rouge = |x: i32, y: i32| image.pixel(x as u32, y as u32) == ROUGE;
+        let (droite, bas) = (gauche + largeur, haut + hauteur);
+        rouge(gauche, haut)
+            && rouge(droite - 1, bas - 1)
+            && !rouge(gauche - 1, haut)
+            && !rouge(gauche, haut - 1)
+            && !rouge(droite, bas - 1)
+            && !rouge(droite - 1, bas)
+    };
+    wait_for("les candidats sous le curseur", || {
+        stands((x + 100, y + 70), (120, 60))
+    });
+    wait_for("le curseur et l'image dits à la méthode", || {
+        methode.roundtrip();
+        methode.etat.dits.contains(&Dit::Curseur(0, -20, 2, 20))
+            && methode.etat.dits.contains(&Dit::Image)
+    });
+
+    // The mouse picks a candidate: the keyboard stays with the field.
+    banc.move_mouse(f64::from(x + 150), f64::from(y + 100));
+    banc.button(272, true);
+    banc.button(272, false);
+    wait_for("la souris sur les candidats", || {
+        methode.roundtrip();
+        methode.etat.dits.contains(&Dit::SourisEntree)
+    });
+    champ.roundtrip();
+    assert!(!champ.etat.dits.contains(&Dit::ClavierSorti));
+
+    // The cursor goes down, and the window grows: above, there is room.
+    champ.pose_le_curseur((100, 250));
+    methode.montre((120, 400));
+    wait_for("les candidats au-dessus", || {
+        stands((x + 100, y + 250 - 400), (120, 400))
+    });
+    wait_for("le curseur vu du dessous", || {
+        methode.roundtrip();
+        methode.etat.dits.contains(&Dit::Curseur(0, 400, 2, 20))
+    });
+
+    // Another window takes the keyboard: nothing is left of them.
+    let autre = banc.tile("autre");
+    let point = ((x + 150) as u32, (y + 100) as u32);
+    wait_for("les candidats partis", || {
+        banc.capture().pixel(point.0, point.1) != ROUGE
+    });
+    // And they come back with it.
+    drop(autre);
+    wait_for("les candidats revenus", || {
+        champ.roundtrip();
+        methode.roundtrip();
+        champ.ouvre_le_champ();
+        banc.capture().pixel(point.0, point.1) == ROUGE
+    });
+}
+
+/// The field of a launcher, on another screen of the plan: the candidates
+/// follow the view, as the launcher does.
+#[test]
+fn the_candidates_of_a_launcher_stay_on_the_view() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let demande = kinesis_ipc::Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    };
+    assert_eq!(banc.request(&demande), kinesis_ipc::Reponse::Fait);
+    wait_for("l'écran voisin", || {
+        let etat = banc.state();
+        etat.ecran == (1, 0) && !etat.en_mouvement
+    });
+    let mut champ = Champ::open_launcher(&banc.dossier.join("wayland-1"));
+    champ.prepare();
+    let mut methode = Methode::open(&banc.dossier.join("wayland-1"));
+    methode.declare();
+    champ.ouvre_le_champ();
+    champ.pose_le_curseur((100, 50));
+    methode.montre((120, 60));
+    wait_for("les candidats sur le lanceur", || {
+        let image = banc.capture();
+        image.pixel(100, 70) == [255, 0, 0]
+            && image.pixel(219, 129) == [255, 0, 0]
+            && image.pixel(99, 70) != [255, 0, 0]
+            && image.pixel(100, 69) != [255, 0, 0]
+    });
+    banc.move_mouse(150.0, 100.0);
+    wait_for("la souris sur les candidats", || {
+        methode.roundtrip();
+        methode.etat.dits.contains(&Dit::SourisEntree)
+    });
 }
 
 /// A second input method on the seat is refused cleanly, and the first one
@@ -624,6 +814,24 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for EtatChamp {
     }
 }
 
+delegate_noop!(EtatChamp: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for EtatChamp {
+    fn event(
+        etat: &mut Self,
+        couche: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        evenement: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        poignee: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = evenement {
+            couche.ack_configure(serial);
+            etat.dessine(poignee);
+        }
+    }
+}
+
 impl Dispatch<xdg_surface::XdgSurface, ()> for EtatChamp {
     fn event(
         etat: &mut Self,
@@ -643,34 +851,34 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for EtatChamp {
 impl EtatChamp {
     /// Draws the window: a plain fill of tint, through shared memory.
     fn dessine(&mut self, poignee: &QueueHandle<Self>) {
-        const TEINTE: [u8; 4] = [40, 80, 160, 255];
-        let (largeur, hauteur) = (400, 300);
-        let mut pixels = vec![0u8; (largeur * hauteur * 4) as usize];
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            *pixel = TEINTE;
-        }
-        let mut fichier = anonymous_file();
-        fichier.write_all(&pixels).unwrap();
-        let reserve: wl_shm_pool::WlShmPool =
-            self.shm
-                .create_pool(fichier.as_fd(), largeur * hauteur * 4, poignee, ());
-        let tampon = reserve.create_buffer(
-            0,
-            largeur,
-            hauteur,
-            largeur * 4,
-            wl_shm::Format::Argb8888,
-            poignee,
-            (),
-        );
+        let tampon = plain_buffer(&self.shm, poignee, (400, 300), [40, 80, 160, 255]);
         if let Some((surface, _)) = &self.fenetre {
             surface.attach(Some(&tampon), 0, 0);
-            surface.damage_buffer(0, 0, largeur, hauteur);
+            surface.damage_buffer(0, 0, 400, 300);
             surface.commit();
         }
-        reserve.destroy();
         self.dessinee = true;
     }
+}
+
+/// A buffer of one color, through shared memory.
+fn plain_buffer<E>(
+    shm: &wl_shm::WlShm,
+    poignee: &QueueHandle<E>,
+    (largeur, hauteur): (i32, i32),
+    teinte: [u8; 4],
+) -> wl_buffer::WlBuffer
+where
+    E: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
+{
+    let pixels = teinte.repeat((largeur * hauteur) as usize);
+    let mut fichier = anonymous_file();
+    fichier.write_all(&pixels).unwrap();
+    let reserve = shm.create_pool(fichier.as_fd(), largeur * hauteur * 4, poignee, ());
+    let format = wl_shm::Format::Argb8888;
+    let tampon = reserve.create_buffer(0, largeur, hauteur, largeur * 4, format, poignee, ());
+    reserve.destroy();
+    tampon
 }
 
 /// An unnamed file, to share with the compositor.
@@ -771,6 +979,10 @@ impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for EtatMethode {
                 zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
                 ()
             ),
+            zwp_input_method_v2::REQ_GET_INPUT_POPUP_SURFACE_OPCODE => (
+                zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2,
+                ()
+            ),
         ]
     );
 
@@ -819,4 +1031,58 @@ impl Dispatch<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2, (
     }
 }
 
+impl Dispatch<zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2, ()> for EtatMethode {
+    fn event(
+        etat: &mut Self,
+        _: &zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2,
+        evenement: zwp_input_popup_surface_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_input_popup_surface_v2::Event::TextInputRectangle {
+            x,
+            y,
+            width,
+            height,
+        } = evenement
+        {
+            etat.dits.push(Dit::Curseur(x, y, width, height));
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for EtatMethode {
+    fn event(
+        etat: &mut Self,
+        _: &wl_pointer::WlPointer,
+        evenement: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(evenement, wl_pointer::Event::Enter { .. }) {
+            etat.dits.push(Dit::SourisEntree);
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for EtatMethode {
+    fn event(
+        etat: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        etat.dits.push(Dit::Image);
+    }
+}
+
 delegate_noop!(EtatMethode: ignore wl_seat::WlSeat);
+delegate_noop!(EtatMethode: ignore wl_compositor::WlCompositor);
+delegate_noop!(EtatMethode: ignore wl_shm::WlShm);
+delegate_noop!(EtatMethode: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(EtatMethode: ignore wl_buffer::WlBuffer);
+delegate_noop!(EtatMethode: ignore wl_surface::WlSurface);

@@ -30,6 +30,7 @@ use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{Space, Window};
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::Resource as _;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{
     Buffer as Tampon, Clock, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Transform,
 };
@@ -223,6 +224,7 @@ impl Kinesis {
         }
         self.frame_main();
         let couches = self.layers();
+        let candidats = self.candidates();
         // The damage of each output, for the captures waiting on it.
         let mut dommages: Vec<Option<Vec<Rectangle<i32, Physical>>>> =
             vec![None; self.sorties.len()];
@@ -354,6 +356,7 @@ impl Kinesis {
                 } else {
                     Vec::new()
                 },
+                candidats: candidats.clone(),
                 verrouille: self.verrouille,
                 surfaces_verrou: &self.surfaces_verrou,
                 plein: Rectangle::from_size(taille_vue),
@@ -481,15 +484,14 @@ impl Kinesis {
         }
         // The lock draws its next images like anyone: without its turn, the
         // password would be read but never shown (QUO-3).
-        for surface in self.surfaces_verrou.iter().filter(|s| s.alive()) {
+        // So does the candidate window.
+        let verrou = self.surfaces_verrou.iter().filter(|s| s.alive());
+        let candidats = self.candidates().map(|(surface, _)| surface);
+        for surface in verrou.map(|s| s.wl_surface().clone()).chain(candidats) {
             let poignee = self.sorties[0].poignee.clone();
-            send_frames_surface_tree(
-                surface.wl_surface(),
-                &poignee,
-                temps,
-                Some(Duration::ZERO),
-                |_, _| Some(poignee.clone()),
-            );
+            send_frames_surface_tree(&surface, &poignee, temps, Some(Duration::ZERO), |_, _| {
+                Some(poignee.clone())
+            });
         }
         if en_route || a_delivrer {
             self.redraw();
@@ -806,6 +808,7 @@ impl Kinesis {
             &self.configuration.reglages.animations,
             annonce,
             couches,
+            self.candidates(),
             self.verrouille,
             &self.surfaces_verrou,
             taille,
@@ -939,6 +942,8 @@ pub(crate) struct Scene<'a> {
     annonce: Option<&'a annonce::Dessin>,
     /// The desktop layers, fixed in front of the view.
     couches: Vec<CoucheMontree>,
+    /// The candidate window of the input method, on the plane (QUO-8).
+    candidats: Option<(WlSurface, Rectangle<i32, Logical>)>,
     /// True while the session is locked: the lock's surfaces cover
     /// everything, or the plain black of a lock whose client is gone.
     verrouille: bool,
@@ -965,6 +970,7 @@ impl<'a> Scene<'a> {
         animations: &'a reglages::Animations,
         annonce: Option<&'a annonce::Dessin>,
         couches: Vec<CoucheMontree>,
+        candidats: Option<(WlSurface, Rectangle<i32, Logical>)>,
         verrouille: bool,
         surfaces_verrou: &'a [LockSurface],
         taille: Size<i32, Physical>,
@@ -981,6 +987,7 @@ impl<'a> Scene<'a> {
             animations,
             annonce,
             couches,
+            candidats,
             verrouille,
             surfaces_verrou,
             plein: Rectangle::from_size(taille),
@@ -1035,6 +1042,19 @@ impl Scene<'_> {
             )
         {
             elements.push(Element::Annonce(annonce));
+        }
+        // The candidates of the input method, over everything (QUO-8).
+        if let Some((surface, boite)) = &self.candidats {
+            let fois = Scale::from(self.echelle);
+            let coin: Point<i32, Physical> = boite.loc.to_physical_precise_round(fois);
+            elements.extend(render_elements_from_surface_tree::<_, Element>(
+                moteur,
+                surface,
+                coin - self.vue,
+                fois,
+                1.0,
+                Kind::Unspecified,
+            ));
         }
         // The top layers (bar, dock, menus) go above the windows; the bottom
         // ones (background, screensaver) below, the way Hyprland does. The

@@ -95,6 +95,7 @@ impl CompositorHandler for Kinesis {
             self.refresh_locked_pointer();
         }
         self.initial_configure(surface);
+        self.tell_candidates();
         self.redraw();
     }
 }
@@ -404,22 +405,32 @@ impl TextInputActivation for Kinesis {
     }
 }
 
-/// The input methods, like fcitx5: what their candidate windows would do.
+/// The input methods, like fcitx5: their candidate window (QUO-8). Smithay
+/// calls these while it holds the input method: none may ask the seat for it.
 impl InputMethodHandler for Kinesis {
     fn new_popup(&mut self, surface: PopupSaisie) {
-        // The candidate window is kept, but has no place in the scene of the
-        // view yet: it stays invisible until the rendering learns its kind.
-        self.popups_saisie.push(surface);
+        self.sortie().enter(surface.wl_surface());
+        self.candidats = Some(crate::candidats::Candidats::new(surface));
+        self.redraw();
     }
 
     fn dismiss_popup(&mut self, surface: PopupSaisie) {
-        self.popups_saisie.retain(|posee| *posee != surface);
+        self.candidats
+            .take_if(|candidats| candidats.fenetre == surface);
+        self.redraw();
     }
 
-    fn popup_repositioned(&mut self, _: PopupSaisie) {}
+    fn popup_repositioned(&mut self, surface: PopupSaisie) {
+        // Smithay just told the cursor as the field counts it: ours, counted
+        // from the window, comes after.
+        self.candidats = Some(crate::candidats::Candidats::new(surface));
+        self.tell_candidates();
+        self.redraw();
+    }
 
     fn parent_geometry(&self, _: &WlSurface) -> Rectangle<i32, Logical> {
-        // Where the popup would stand, beside the focused field.
+        // `candidats.rs` asks the place of the field when it draws: the view
+        // and the windows move in between.
         Rectangle::default()
     }
 }

@@ -2658,6 +2658,36 @@ fn a_layer_sits_and_draws() {
     );
 }
 
+/// A layer stays on the view: the mouse finds it on every screen of the
+/// plan, not only on the first one.
+#[test]
+fn a_layer_answers_the_mouse_on_every_screen() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let _a = banc.tile("a");
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.virtual_pointer();
+    sujet.on_demand_layer(200, [40, 40, 255]);
+    wait_for("la couche configurée", || {
+        sujet.said(&|dit| matches!(dit, Dit::CoucheConfigure { hauteur: 200, .. }))
+    });
+    let demande = kinesis_ipc::Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    };
+    assert_eq!(banc.request(&demande), kinesis_ipc::Reponse::Fait);
+    wait_for("l'écran voisin", || {
+        let etat = banc.state();
+        etat.ecran == (1, 0) && !etat.en_mouvement
+    });
+    sujet.move_pointer(640, 100);
+    sujet.click(272, true);
+    sujet.click(272, false);
+    wait_for("le clavier à la couche", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ClavierEntree))
+    });
+}
+
 /// A layer with on-demand keyboard takes it at a click and keeps it: a
 /// rearrangement does not take it back, a click on a window does.
 #[test]
@@ -3009,6 +3039,42 @@ fn the_pointer_warps_on_demand() {
         .is_ok(),
         "le compositeur n'a pas tenu le refus du warp"
     );
+}
+
+/// The same jump on another screen of the plan, where the view no longer
+/// starts at zero; and a lock asked there wakes at once.
+#[test]
+fn the_pointer_warps_and_locks_on_the_second_screen() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let demande = kinesis_ipc::Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    };
+    assert_eq!(banc.request(&demande), kinesis_ipc::Reponse::Fait);
+    wait_for("l'écran voisin", || {
+        let etat = banc.state();
+        etat.ecran == (1, 0) && !etat.en_mouvement
+    });
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    let surface = sujet.etat.fenetre.as_ref().unwrap().clone();
+    sujet.virtual_pointer();
+    sujet.move_pointer(640, 400);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    let serie = sujet.etat.serie_pointeur.expect("pas de série d'entrée");
+    sujet.warp_pointer(&surface, 10, 20, serie);
+    wait_for("le pointeur déplacé", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurBouge { x, y } if *x == 10.0 && *y == 20.0))
+    });
+    sujet.lock_pointer(&surface, zwp_pointer_constraints_v1::Lifetime::Persistent);
+    wait_for("le verrou actif", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ContrainteActive))
+    });
 }
 
 /// The fifo holds the updates in line: a second update that asks to wait

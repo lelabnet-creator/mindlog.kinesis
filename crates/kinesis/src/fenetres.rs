@@ -14,6 +14,7 @@ use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::utils::{CommitCounter, with_renderer_surface_state};
+use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::{Space, Window, WindowSurfaceType, layer_map_for_output};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
 use smithay::reexports::wayland_server::Resource;
@@ -1559,20 +1560,30 @@ impl Kinesis {
     /// What the mouse touches at this point, layers included: those of the
     /// top (bar, assistant) first, then the windows, then those of the bottom
     /// — like in Hyprland. A layer that wants nothing under this point (its
-    /// input region is empty there) lets through.
+    /// input region is empty there) lets through. The point and the places are
+    /// those of the plane; the layers count from the corner of the view.
     pub fn pick_at(&self, point: Point<f64, Logical>) -> Option<Viser> {
+        // The candidates of the input method are over everything (QUO-8).
+        if let Some((surface, boite)) = self.candidates()
+            && let Some((surface, loc)) =
+                under_from_surface_tree(&surface, point, boite.loc, WindowSurfaceType::ALL)
+        {
+            return Some(Viser::Menu(surface, loc.to_f64()));
+        }
         let carte = layer_map_for_output(self.sortie());
+        let vue = self.view();
+        let sur_vue = point - vue;
         for niveau in [WlrLayer::Overlay, WlrLayer::Top] {
-            if let Some(couche) = carte.layer_under(niveau, point) {
+            if let Some(couche) = carte.layer_under(niveau, sur_vue) {
                 let Some(place) = carte.layer_geometry(couche) else {
                     continue;
                 };
-                let relatif = point - place.loc.to_f64();
+                let relatif = sur_vue - place.loc.to_f64();
                 let sorte = WindowSurfaceType::POPUP
                     | WindowSurfaceType::SUBSURFACE
                     | WindowSurfaceType::TOPLEVEL;
                 if let Some((surface, loc)) = couche.surface_under(relatif, sorte) {
-                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64()));
+                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64() + vue));
                 }
             }
         }
@@ -1583,16 +1594,16 @@ impl Kinesis {
             return Some(Viser::Fenetre(dessous));
         }
         for niveau in [WlrLayer::Bottom, WlrLayer::Background] {
-            if let Some(couche) = carte.layer_under(niveau, point) {
+            if let Some(couche) = carte.layer_under(niveau, sur_vue) {
                 let Some(place) = carte.layer_geometry(couche) else {
                     continue;
                 };
-                let relatif = point - place.loc.to_f64();
+                let relatif = sur_vue - place.loc.to_f64();
                 let sorte = WindowSurfaceType::POPUP
                     | WindowSurfaceType::SUBSURFACE
                     | WindowSurfaceType::TOPLEVEL;
                 if let Some((surface, loc)) = couche.surface_under(relatif, sorte) {
-                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64()));
+                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64() + vue));
                 }
             }
         }
@@ -1603,9 +1614,10 @@ impl Kinesis {
 /// What the mouse can touch under a point: a desktop layer, or a window.
 pub enum Viser {
     /// A layer: its surface that receives the gesture, and its position on
-    /// the screen.
+    /// the plane.
     Couche(WlSurface, Point<f64, Logical>),
-    /// A menu of an X11 program (QUO-21), and where it starts on the plane.
+    /// A menu of an X11 program (QUO-21) or the candidates of the input
+    /// method, and where it starts on the plane.
     Menu(WlSurface, Point<f64, Logical>),
     /// A window, with what it touches.
     Fenetre(Dessous),

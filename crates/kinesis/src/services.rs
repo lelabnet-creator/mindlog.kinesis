@@ -433,7 +433,7 @@ impl PointerWarpHandler for Kinesis {
         }
         // The wish is a place of the surface: on the view, it sits at the
         // origin of the surface plus this difference.
-        let cible = boite.loc + pos;
+        let cible = boite.loc + pos - self.view();
         self.move_pointer(cible, InputTime::now());
     }
 }
@@ -478,12 +478,11 @@ impl Kinesis {
         {
             return None;
         }
-        let sur_vue = pointeur.current_location() - self.view();
         let boite = self.surface_extent(surface)?;
-        Some((sur_vue - boite.loc).to_i32_round())
+        Some((pointeur.current_location() - boite.loc).to_i32_round())
     }
 
-    /// The box of this surface on the view: where its origin sits, and how
+    /// The box of this surface on the plane: where its origin sits, and how
     /// large it is. A window is asked at its place; a layer, at its own
     /// geometry. The menus follow their parent and are left out.
     pub(crate) fn surface_extent(&self, surface: &WlSurface) -> Option<Rectangle<f64, Logical>> {
@@ -498,7 +497,10 @@ impl Kinesis {
         let carte = smithay::desktop::layer_map_for_output(self.sortie());
         for couche in carte.layers() {
             if couche.wl_surface() == surface {
-                return carte.layer_geometry(couche).map(Rectangle::to_f64);
+                // The layers stay on the view, wherever it looks.
+                let mut boite = carte.layer_geometry(couche)?.to_f64();
+                boite.loc += self.view();
+                return Some(boite);
             }
         }
         None

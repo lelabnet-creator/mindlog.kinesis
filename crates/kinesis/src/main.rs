@@ -9,6 +9,7 @@ mod annonce;
 mod base;
 mod bords;
 mod bus;
+mod candidats;
 mod capture;
 mod capture_entrees;
 mod configuration;

@@ -307,8 +307,8 @@ pub struct Kinesis {
     /// The text entry: the compose table of the keyboard, and the keys it
     /// ate while a field of the focused surface was enabled.
     pub saisie: Saisie,
-    /// The candidate windows of the input methods, kept but not drawn yet.
-    pub popups_saisie: Vec<smithay::wayland::input_method::PopupSurface>,
+    /// The candidate window of the input method (QUO-8).
+    pub candidats: Option<crate::candidats::Candidats>,
 
     // The desktop services.
     /// Idleness: when nothing moves anymore, it says so.
@@ -661,7 +661,7 @@ impl Kinesis {
             publiees: Vec::new(),
             coquille_x11: XWaylandShellState::new::<Self>(&poignee),
             saisie: Saisie::new(),
-            popups_saisie: Vec::new(),
+            candidats: None,
             repos,
             inhibiteurs: HashSet::new(),
             verrou,
