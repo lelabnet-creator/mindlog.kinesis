@@ -5,12 +5,15 @@
 //! (`HYPDESK_BINAIRE` names it; failing that, the test gives up).
 //!
 //! hyprdesk expects a session environment: the bench lends it its Wayland
-//! socket, its request socket and isolated folders (QUA-4). What it is
-//! missing — session bus, portals — degrades, said in its journal.
+//! socket, its request socket, isolated folders (QUA-4) and a session bus of
+//! its own (QUO-3), which starts no service. The home of the user is hidden
+//! from it, and the only application it can launch is ours: a program that
+//! looks for its home in `/etc/passwd` would write in the real one.
 
 use std::io::Write as _;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::banc::{Banc, Image, hyprctl_binaire, wait_for};
@@ -22,14 +25,31 @@ fn binary() -> Option<PathBuf> {
     cible.exists().then_some(cible)
 }
 
-/// A bench with, next to it, an isolated hyprdesk session folder: its
-/// minimal hypr configuration, its data.
+/// What hyprdesk may call, besides our `hyprctl`: nothing that acts on the
+/// machine.
+const OUTILS: &[&str] = &["sh", "cat", "ls", "sleep", "fc-list", "notify-send"];
+
+/// The bus of the bench: everyone speaks to everyone, no service starts.
+const BUS: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=DOSSIER/bus</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"#;
+
+/// A bench with, next to it, an isolated hyprdesk session: its minimal hypr
+/// configuration, its data, its bus.
 struct Seance {
     banc: Banc,
-    hypr: PathBuf,
-    hyprdesk: Option<Child>,
-    /// The folder hyprdesk's PATH is made of: our `hyprctl` alone, without
-    /// the one of Hyprland.
+    /// The programs of the session, the bus first: stopped in reverse.
+    enfants: Vec<Child>,
+    /// The folder hyprdesk's PATH is made of: our `hyprctl` and harmless
+    /// tools, without anything of Hyprland.
     bin: PathBuf,
 }
 
@@ -38,53 +58,185 @@ impl Seance {
     /// the test first captures the bare view, then launches.
     fn open() -> Self {
         let banc = Banc::new();
-        // The session folder: hyprdesk will read its hypr configuration
-        // there and write its data there, out of the real session.
-        let hypr = banc.dossier.join("hypr-config");
-        std::fs::create_dir_all(hypr.join("hypr")).unwrap();
+        for dossier in [
+            "config/hypr",
+            "config/hyprdesk",
+            "maison",
+            "donnees",
+            "etat",
+            "cache",
+            "partage/applications",
+            "bin",
+        ] {
+            std::fs::create_dir_all(banc.dossier.join(dossier)).unwrap();
+        }
         std::fs::write(
-            hypr.join("hypr/hyprland.lua"),
+            banc.dossier.join("config/hypr/hyprland.lua"),
             "hl.config({ general = { gaps_in = 4 } })\n",
         )
         .unwrap();
-        for dossier in ["hyprdesk", "state/hyprdesk"] {
-            std::fs::create_dir_all(banc.dossier.join(dossier)).unwrap();
+        // The only application of the session says it was launched.
+        std::fs::write(
+            banc.dossier.join("partage/applications/essai-banc.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Essai du banc\nExec=/usr/bin/touch {}\n",
+                banc.dossier.join("lancee").display()
+            ),
+        )
+        .unwrap();
+        // The drivers, the icons and the types: read-only data.
+        for partage in ["vulkan", "glvnd", "icons", "fonts", "mime"] {
+            let vrai = Path::new("/usr/share").join(partage);
+            symlink(vrai, banc.dossier.join("partage").join(partage)).unwrap();
         }
         let bin = banc.dossier.join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        std::os::unix::fs::symlink(hyprctl_binaire(), bin.join("hyprctl")).unwrap();
+        symlink(hyprctl_binaire(), bin.join("hyprctl")).unwrap();
+        for outil in OUTILS {
+            symlink(Path::new("/usr/bin").join(outil), bin.join(outil)).unwrap();
+        }
+        let conf = banc.dossier.join("bus.conf");
+        let dossier = banc.dossier.to_string_lossy();
+        std::fs::write(&conf, BUS.replace("DOSSIER", &dossier)).unwrap();
+        let bus = Command::new("dbus-daemon")
+            .arg(format!("--config-file={}", conf.display()))
+            .arg("--nofork")
+            .spawn()
+            .unwrap();
+        wait_for("le bus du banc", || banc.dossier.join("bus").exists());
         Self {
             banc,
-            hypr,
-            hyprdesk: None,
+            enfants: vec![bus],
             bin,
         }
+    }
+
+    /// A program of the session: the home of the user hidden, the system bus
+    /// absent, the bench alone writable by name.
+    fn program(&self, programme: &Path) -> Command {
+        let dossier = &self.banc.dossier;
+        let depots = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .unwrap();
+        let mut commande = Command::new("/usr/bin/bwrap");
+        commande.args(["--die-with-parent", "--dev-bind", "/", "/"]);
+        if let Some(maison) = std::env::var_os("HOME") {
+            commande.arg("--tmpfs").arg(maison);
+        }
+        commande.arg("--ro-bind").arg(&depots).arg(&depots);
+        commande.arg("--bind").arg(dossier).arg(dossier);
+        commande
+            .arg("--")
+            .arg(programme)
+            .env_clear()
+            .env("LANG", "fr_FR.UTF-8")
+            .env("HOME", dossier.join("maison"))
+            .env("PATH", &self.bin)
+            .env("XDG_RUNTIME_DIR", dossier)
+            .env("WAYLAND_DISPLAY", "wayland-1")
+            .env("XDG_CURRENT_DESKTOP", "Hyprland")
+            .env(
+                "HYPRLAND_INSTANCE_SIGNATURE",
+                self.instance().file_name().unwrap(),
+            )
+            .env("XDG_CONFIG_HOME", dossier.join("config"))
+            .env("XDG_DATA_HOME", dossier.join("donnees"))
+            .env("XDG_STATE_HOME", dossier.join("etat"))
+            .env("XDG_CACHE_HOME", dossier.join("cache"))
+            .env("XDG_DATA_DIRS", dossier.join("partage"))
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", dossier.join("bus").display()),
+            )
+            .env(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                format!("unix:path={}", dossier.join("absent").display()),
+            )
+            .stdin(Stdio::null());
+        commande
     }
 
     fn start_hyprdesk(&mut self) {
         let Some(binaire) = binary() else {
             return;
         };
-        let hypr = self.hypr.clone();
-        let bin = self.bin.clone();
-        let enfant = Command::new(&binaire)
-            .arg("daemon")
-            .env("XDG_RUNTIME_DIR", &self.banc.dossier)
-            .env("WAYLAND_DISPLAY", "wayland-1")
-            .env(
-                "HYPRLAND_INSTANCE_SIGNATURE",
-                self.instance().file_name().unwrap(),
-            )
-            .env("XDG_CONFIG_HOME", hypr)
-            .env("XDG_DATA_HOME", self.banc.dossier.join("donnees"))
-            .env("XDG_STATE_HOME", self.banc.dossier.join("etat"))
-            .env("PATH", bin)
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
-            .env_remove("DISPLAY")
-            .stdin(std::process::Stdio::null())
-            .spawn()
+        let enfant = self.program(&binaire).arg("daemon").spawn().unwrap();
+        self.enfants.push(enfant);
+    }
+
+    /// hyprdesk in place, its first-start assistant closed.
+    fn with_hyprdesk() -> Self {
+        let mut seance = Self::open();
+        seance.start_hyprdesk();
+        seance.wait_long("l'assistant de hyprdesk", |s| s.layer("hyprdesk-wizard"));
+        // Mapped a moment before it listens: Escape again until it leaves.
+        seance.wait_long("l'assistant fermé", |s| {
+            s.strike(ECHAP);
+            std::thread::sleep(Duration::from_millis(300));
+            !s.layer("hyprdesk-wizard")
+        });
+        seance
+    }
+
+    /// `hyprdesk <arguments>`, to its end.
+    fn hyprdesk(&self, arguments: &[&str]) {
+        let sortie = self
+            .program(&binary().unwrap())
+            .args(arguments)
+            .output()
             .unwrap();
-        self.hyprdesk = Some(enfant);
+        assert!(
+            sortie.status.success(),
+            "hyprdesk {arguments:?} : {sortie:?}"
+        );
+    }
+
+    /// hyprdesk's debug build starts and draws slowly on a busy machine.
+    fn wait_long(&self, quoi: &str, condition: impl Fn(&Self) -> bool) {
+        let limite = Instant::now() + Duration::from_secs(30);
+        while !condition(self) {
+            assert!(Instant::now() < limite, "trop long : {quoi}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn layer(&self, nom: &str) -> bool {
+        self.hyprctl_request("layers").contains(&format!("({nom})"))
+    }
+
+    /// A key held as long as a finger does.
+    fn strike(&self, code: u32) {
+        self.banc.key(code, true);
+        std::thread::sleep(Duration::from_millis(50));
+        self.banc.key(code, false);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    fn click(&self, x: f64, y: f64) {
+        self.banc.move_mouse(x, y);
+        std::thread::sleep(Duration::from_millis(100));
+        self.banc.button(272, true);
+        std::thread::sleep(Duration::from_millis(50));
+        self.banc.button(272, false);
+    }
+
+    /// The buttons drawn in the accent of hyprdesk in this frame: the
+    /// first and the last, by the middle of their edge pixels.
+    fn accent_rows(
+        &self,
+        x: std::ops::Range<u32>,
+        y: std::ops::Range<u32>,
+    ) -> Vec<(u32, u32, u32)> {
+        let image = self.banc.capture();
+        y.filter_map(|y| {
+            let mut teints = x.clone().filter(|x| {
+                let [r, v, b] = image.pixel(*x, y);
+                b > 220 && (130..200).contains(&r) && (120..190).contains(&v)
+            });
+            let premier = teints.next()?;
+            Some((y, premier, teints.next_back().unwrap_or(premier)))
+        })
+        .collect()
     }
 
     /// The criterion of IPC-4: in this PATH, the only `hyprctl` is ours, the
@@ -133,11 +285,27 @@ impl Seance {
 
 impl Drop for Seance {
     fn drop(&mut self) {
-        if let Some(hyprdesk) = self.hyprdesk.as_mut() {
-            let _ = hyprdesk.kill();
-            let _ = hyprdesk.wait();
+        for enfant in self.enfants.iter_mut().rev() {
+            let _ = enfant.kill();
+            let _ = enfant.wait();
         }
     }
+}
+
+const ECHAP: u32 = 1;
+const ENTREE: u32 = 28;
+
+/// True if hyprdesk is built and its session can be isolated.
+fn playable() -> bool {
+    let outils = ["bwrap", "dbus-daemon", "notify-send"];
+    let pret = binary().is_some()
+        && outils
+            .iter()
+            .all(|outil| Path::new("/usr/bin").join(outil).exists());
+    if !pret {
+        eprintln!("hyprdesk non construit, ou bwrap, dbus-daemon, notify-send absents : non joué");
+    }
+    pret
 }
 
 /// hyprdesk's bar draws itself at the top of the bench's view, and stays
@@ -146,14 +314,10 @@ impl Drop for Seance {
 /// `hyprctl` is Kinesis's one, and hyprdesk runs whole with it.
 #[test]
 fn the_hyprdesk_bar_draws() {
-    let Some(_) = binary() else {
-        eprintln!("hyprdesk non construit : démonstration non jouée");
-        return;
-    };
-    let mut seance = Seance::open();
-    if binary().is_none() {
+    if !playable() {
         return;
     }
+    let mut seance = Seance::open();
     // The top of the view before hyprdesk: the background alone, no bar.
     let bande = |image: &Image| {
         (0..36)
@@ -169,9 +333,7 @@ fn the_hyprdesk_bar_draws() {
     seance.start_hyprdesk();
     // In the PATH hyprdesk received, the only hyprctl is ours.
     seance.assert_our_hyprctl_alone_in_the_path();
-    let Some(hyprdesk) = seance.hyprdesk.as_mut() else {
-        return;
-    };
+    let hyprdesk = seance.enfants.last_mut().unwrap();
     // hyprdesk alive after its startup.
     let limite = Instant::now() + Duration::from_secs(20);
     while Instant::now() < limite {
@@ -221,6 +383,151 @@ fn the_hyprdesk_bar_draws() {
         "la barre retombe : {tenues} échantillons tenus sur {}",
         apres.len()
     );
+}
+
+/// The launcher, typed into: the search takes the keyboard, and Enter starts
+/// the application found.
+#[test]
+fn its_search_launches_an_application() {
+    if !playable() {
+        return;
+    }
+    let seance = Seance::with_hyprdesk();
+    // Its first tip takes the keyboard away from the field when it leaves,
+    // under Hyprland too (MLG-791): a first search, closed, uses it up.
+    seance.hyprdesk(&["search"]);
+    seance.wait_long("la recherche", |s| s.layer("hyprdesk-search"));
+    std::thread::sleep(Duration::from_millis(800));
+    seance.strike(18);
+    std::thread::sleep(Duration::from_millis(300));
+    // The field, by its magnifier: a click gives it the keyboard back.
+    seance.click(560.0, 198.0);
+    for code in [31, 31] {
+        seance.strike(code);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    seance.strike(ENTREE);
+    let lancee = seance.banc.dossier.join("lancee");
+    seance.wait_long("l'application lancée", |_| lancee.exists());
+    seance.wait_long("la recherche se ferme", |s| !s.layer("hyprdesk-search"));
+}
+
+/// The menus of the bar open on a click, and close on a click elsewhere or
+/// on Escape.
+#[test]
+fn its_bar_menus_open_and_close() {
+    if !playable() {
+        return;
+    }
+    let seance = Seance::with_hyprdesk();
+    let ouvert = |s: &Seance| s.layer("hyprdesk-catcher");
+    seance.click(1258.0, 17.0);
+    seance.wait_long("le calendrier", ouvert);
+    seance.click(400.0, 600.0);
+    seance.wait_long("fermé d'un clic dehors", |s| !ouvert(s));
+    seance.click(82.0, 17.0);
+    seance.wait_long("le menu Fenêtres", ouvert);
+    seance.strike(ECHAP);
+    seance.wait_long("fermé par Échap", |s| !ouvert(s));
+}
+
+/// A notification sent over the bus shows, and its button answers the sender.
+#[test]
+fn its_notifications_answer_a_click() {
+    if !playable() {
+        return;
+    }
+    let seance = Seance::with_hyprdesk();
+    let mut envoi = seance
+        .program(Path::new("/usr/bin/notify-send"))
+        .args(["--action=oui=Accepter", "Bonjour", "Depuis le banc"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // First « Refuser | Autoriser », since hyprdesk does not know this
+    // sender, and below it the action. Once allowed, the action alone.
+    let boutons = |s: &Seance| s.accent_rows(890..1270, 60..380);
+    seance.wait_long("la notification", |s| boutons(s).len() > 30);
+    std::thread::sleep(Duration::from_millis(500));
+    let rangs = boutons(&seance);
+    let avant = rangs.len();
+    let (y, _, droite) = rangs[8];
+    seance.click(f64::from(droite - 8), f64::from(y));
+    seance.wait_long("l'expéditeur autorisé", |s| {
+        let reste = boutons(s).len();
+        reste > 10 && reste + 10 < avant
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let (y, gauche, _) = boutons(&seance)[8];
+    seance.click(f64::from(gauche + 8), f64::from(y));
+    let mut reponse = String::new();
+    std::io::Read::read_to_string(envoi.stdout.as_mut().unwrap(), &mut reponse).unwrap();
+    envoi.wait().unwrap();
+    assert_eq!(reponse.trim(), "oui");
+}
+
+/// Its settings open over the desktop and close; its bar and another one
+/// stack, and a window stands below both.
+#[test]
+fn its_settings_toggle_and_its_bar_stacks() {
+    if !playable() {
+        return;
+    }
+    let seance = Seance::with_hyprdesk();
+    let vue = |s: &Seance| {
+        let image = s.banc.capture();
+        let points = (60..780).step_by(20).flat_map(|y| {
+            let image = &image;
+            (400..1240).step_by(20).map(move |x| image.pixel(x, y))
+        });
+        points.collect::<Vec<_>>()
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let nu = vue(&seance);
+    let changes = |s: &Seance| vue(s).iter().zip(&nu).filter(|(a, b)| a != b).count();
+    seance.hyprdesk(&["toggle-settings"]);
+    seance.wait_long("les réglages", |s| changes(s) * 2 > nu.len());
+    seance.hyprdesk(&["toggle-settings"]);
+    seance.wait_long("les réglages refermés", |s| changes(s) * 20 < nu.len());
+
+    let socket = seance.banc.dossier.join("wayland-1");
+    let autre = super::protocoles::other_bar(&socket, 40);
+    let _fenetre = seance.banc.tile("a");
+    seance.wait_long("la fenêtre sous les deux barres", |s| {
+        s.banc.place("a")[1] >= 76
+    });
+    let couches = seance.hyprctl_request("layers");
+    assert!(couches.contains("1280x36 at 0,0"), "{couches}");
+    assert!(couches.contains("1280x40 at 0,36"), "{couches}");
+    drop(autre);
+    seance.wait_long("la place rendue", |s| s.banc.place("a")[1] < 76);
+}
+
+/// Its lock screen reads the password: without the keyboard, the session
+/// could not be opened again. The password is never sent: the failures would
+/// count on the account of the user.
+#[test]
+fn its_lock_reads_the_password() {
+    if !playable() {
+        return;
+    }
+    let mut seance = Seance::with_hyprdesk();
+    let verrou = seance.program(&binary().unwrap()).arg("lock").spawn();
+    seance.enfants.push(verrou.unwrap());
+    let blancs = |s: &Seance, y: std::ops::Range<u32>| {
+        let image = s.banc.capture();
+        y.flat_map(|y| (400..880).map(move |x| (x, y)))
+            .filter(|(x, y)| image.pixel(*x, *y).iter().all(|c| *c > 215))
+            .count()
+    };
+    // Its clock, then the dots of the password: more than a caret.
+    seance.wait_long("l'horloge du verrou", |s| blancs(s, 270..380) > 1000);
+    assert!(seance.hyprctl_request("activewindow").contains("Invalid"));
+    std::thread::sleep(Duration::from_millis(500));
+    for _ in 0..8 {
+        seance.strike(31);
+    }
+    seance.wait_long("le mot de passe s'inscrit", |s| blancs(s, 505..555) > 80);
 }
 
 /// Its list of tests passes whole: hyprdesk's init control, played from its

@@ -24,6 +24,7 @@ use smithay::backend::renderer::gles::{
 };
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen, Renderer as _, TextureFilter};
+use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{Space, Window};
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::Resource as _;
@@ -483,6 +484,18 @@ impl Kinesis {
                 Some(poignee.clone())
             });
         }
+        // The lock draws its next images like anyone: without its turn, the
+        // password would be read but never shown (QUO-3).
+        for surface in self.surfaces_verrou.iter().filter(|s| s.alive()) {
+            let poignee = self.sorties[0].poignee.clone();
+            send_frames_surface_tree(
+                surface.wl_surface(),
+                &poignee,
+                temps,
+                Some(Duration::ZERO),
+                |_, _| Some(poignee.clone()),
+            );
+        }
         if en_route || a_delivrer {
             self.redraw();
         } else {
@@ -692,8 +705,8 @@ impl Kinesis {
         delivres
     }
 
-    /// The surfaces whose image was just presented: those of the windows and
-    /// of the layers — the same ones the frame callbacks go to.
+    /// The surfaces whose image was just presented: those of the windows,
+    /// of the layers and of the lock — the same ones the frame callbacks go to.
     pub(crate) fn presented_surfaces(
         &self,
     ) -> Vec<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> {
@@ -706,6 +719,12 @@ impl Kinesis {
             self.layers()
                 .into_iter()
                 .map(|(couche, _, _)| couche.wl_surface().clone()),
+        );
+        surfaces.extend(
+            self.surfaces_verrou
+                .iter()
+                .filter(|surface| surface.alive())
+                .map(|surface| surface.wl_surface().clone()),
         );
         surfaces
     }

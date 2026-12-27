@@ -229,10 +229,8 @@ console tty2).
 
 ### Écarts restants, avec décision
 
-1. **Le pointeur n'est pas livré à la surface du verrou** (focus None,
-   boutons avalés) — un hyprlock à éléments cliquables ne les recevrait
-   pas. **Décision : livré au lot 5** (même chemin que `viser`, le
-   verrou est une surface comme une autre pour le pointeur).
+1. **Le pointeur est livré à la surface du verrou** depuis QUO-3 (clics et
+   molette compris) ; un bouton de hyprlock reste à essayer (QUO-7).
 2. **Pas de watchdog `sd_notify`** (la surveillance est la relance sur
    échec + la garde). **Décision : refusé pour l'instant** — un watchdog
    tuerait un compositeur sain suspendu (AFF-1) ; à reprendre si un

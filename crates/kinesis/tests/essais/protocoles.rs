@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::{GlobalList, GlobalListContents};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
-    wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
+    wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -138,6 +138,10 @@ enum Dit {
         largeur: u32,
         hauteur: u32,
     },
+    /// The time came to draw the next image.
+    Image,
+    /// A button of the mouse moved over this client.
+    Clic,
     /// The screen's power saving, told by the wlr protocol.
     Veille(zwlr_output_power_v1::Mode),
     /// The announced gamma table size.
@@ -455,6 +459,28 @@ impl Sujet {
     /// Locks the session and opens its surface there: configuration first,
     /// accepted, then shown.
     fn lock(&mut self) {
+        self.lock_unpainted();
+        self.paint_lock();
+    }
+
+    /// The first image of the lock surface.
+    fn paint_lock(&mut self) {
+        let Self { file, etat } = self;
+        let (fichier, taille, _) = flat_fill(1280, 800, [20, 60, 20]);
+        let reserve: wl_shm_pool::WlShmPool =
+            etat.shm
+                .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
+        let format = wl_shm::Format::Xrgb8888;
+        let tampon = reserve.create_buffer(0, 1280, 800, 1280 * 4, format, &etat.poignee, ());
+        etat.surface.attach(Some(&tampon), 0, 0);
+        etat.surface.damage(0, 0, 1280, 800);
+        etat.surface.commit();
+        etat.dessins.push(tampon);
+        file.roundtrip(etat).unwrap();
+    }
+
+    /// The lock and its configured surface, which shows nothing yet.
+    fn lock_unpainted(&mut self) {
         let Self { file, etat } = self;
         let manager: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = etat.bind_global(1..=1);
         etat.verrou = Some(manager.lock(&etat.poignee, ()));
@@ -1436,6 +1462,57 @@ fn a_clicked_layer_yields_the_keyboard_to_the_lock() {
     drop(b);
 }
 
+/// The lock is told when to draw its next image, or it would stay on its
+/// first one and never show the password being typed (hyprdesk, QUO-3). The
+/// mouse and its clicks reach it too, and nothing else.
+#[test]
+fn the_lock_draws_on_and_takes_the_mouse() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let a = banc.tile("a");
+    banc.move_mouse(300.0, 300.0);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.lock_unpainted();
+    for image in 1..=3 {
+        sujet.etat.surface.frame(&sujet.etat.poignee, ());
+        sujet.paint_lock();
+        wait_for("le tour de l'image suivante", || {
+            sujet.roundtrip();
+            let tours = sujet.etat.dits.iter().filter(|dit| **dit == Dit::Image);
+            tours.count() == image
+        });
+    }
+    wait_for("le clavier et la souris au verrou", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ClavierEntree))
+            && sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    banc.button(272, true);
+    banc.button(272, false);
+    banc.press_keys(&[30]);
+    wait_for("le clic et la touche au verrou", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Clic))
+            && sujet.said(&|dit| matches!(dit, Dit::ToucheRecue))
+    });
+    sujet.unlock();
+    wait_for("la souris quitte le verrou", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurSorti))
+    });
+    wait_for("le bureau revient", || {
+        banc.active().as_deref() == Some("a")
+    });
+    drop(a);
+}
+
+/// Another bar at the top of the screen, for the essais of hyprdesk: it
+/// stands as long as what is given back lives.
+pub(crate) fn other_bar(socket: &Path, hauteur: u32) -> Box<dyn std::any::Any> {
+    let mut sujet = Sujet::open(socket);
+    sujet.on_demand_layer(hauteur, [40, 40, 255]);
+    Box::new(sujet)
+}
+
 #[test]
 fn a_dead_lock_leaves_the_session_locked() {
     let banc = Banc::with_config("1280x800", CONFIG);
@@ -2129,6 +2206,19 @@ impl Dispatch<wl_seat::WlSeat, ()> for Etat {
     }
 }
 
+impl Dispatch<wl_callback::WlCallback, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        etat.dits.push(Dit::Image);
+    }
+}
+
 impl Dispatch<wl_pointer::WlPointer, ()> for Etat {
     fn event(
         etat: &mut Self,
@@ -2154,6 +2244,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Etat {
                 });
             }
             wl_pointer::Event::Leave { .. } => etat.dits.push(Dit::PointeurSorti),
+            wl_pointer::Event::Button { .. } => etat.dits.push(Dit::Clic),
             _ => {}
         }
     }

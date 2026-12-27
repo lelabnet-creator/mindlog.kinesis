@@ -411,8 +411,9 @@ impl Kinesis {
             self.note_activity();
         }
         if self.verrouille {
-            // While locked, the mouse only moves the cursor over the black:
-            // no window follows it, no client sees it.
+            // While locked, the mouse touches the lock and nothing else: no
+            // window follows it, no other client sees it.
+            let dessous = self.lock_beneath(sur_vue);
             if let Some(pointeur) = self.siege.get_pointer() {
                 let position = sur_vue + self.view();
                 let mouvement = MotionEvent {
@@ -420,7 +421,7 @@ impl Kinesis {
                     serial: SERIAL_COUNTER.next_serial(),
                     time: temps,
                 };
-                pointeur.motion(self, None, &mouvement);
+                pointeur.motion(self, dessous, &mouvement);
                 pointeur.frame(self);
             }
             return;
@@ -675,8 +676,19 @@ impl Kinesis {
         self.note_activity();
         let capture = self.inputs_captured();
         if self.verrouille {
-            // While locked, a click is swallowed: no shortcut, no
-            // activation, nothing reaches a client.
+            // While locked, a click goes to the lock under the mouse, or
+            // nowhere: no shortcut, no activation.
+            self.refresh_locked_pointer();
+            if let Some(pointeur) = self.siege.get_pointer() {
+                let clic = ButtonEvent {
+                    button: bouton,
+                    state: etat,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time: temps,
+                };
+                pointeur.button(self, &clic);
+                pointeur.frame(self);
+            }
             return;
         }
         let Some(pointeur) = self.siege.get_pointer() else {
@@ -871,7 +883,10 @@ impl Kinesis {
             return;
         };
         if self.verrouille {
-            // While locked, scrolling is swallowed like a click.
+            // While locked, scrolling goes where a click does.
+            self.refresh_locked_pointer();
+            pointeur.axis(self, trame);
+            pointeur.frame(self);
             return;
         }
         let cran = match trame.axis {

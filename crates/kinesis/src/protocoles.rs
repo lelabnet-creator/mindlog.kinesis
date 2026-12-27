@@ -82,6 +82,10 @@ impl CompositorHandler for Kinesis {
         }
         self.commit_layer(surface);
         self.arrange_layers();
+        if self.verrouille {
+            // The first image of a lock surface puts it under the mouse.
+            self.refresh_locked_pointer();
+        }
         self.initial_configure(surface);
         self.redraw();
     }

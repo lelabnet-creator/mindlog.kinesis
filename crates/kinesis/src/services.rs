@@ -10,7 +10,9 @@ use smithay::backend::input::{
     AbsolutePositionEvent, Event as EvenementEntree, InputEvent, InputTime, KeyboardKeyEvent,
     PointerButtonEvent,
 };
-use smithay::input::pointer::PointerHandle;
+use smithay::desktop::WindowSurfaceType;
+use smithay::desktop::utils::under_from_surface_tree;
+use smithay::input::pointer::{MotionEvent, PointerHandle};
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
@@ -117,6 +119,36 @@ impl Kinesis {
             .map(|surface| surface.wl_surface().clone())
     }
 
+    /// The lock surface under this point of the view, and where it starts in
+    /// the plane: while locked, the only thing the mouse may touch.
+    pub fn lock_beneath(
+        &self,
+        sur_vue: PointSmithay<f64, Logical>,
+    ) -> Option<(WlSurface, PointSmithay<f64, Logical>)> {
+        let surface = self.locked_surface()?;
+        let (dessous, decalage) =
+            under_from_surface_tree(&surface, sur_vue, (0, 0), WindowSurfaceType::ALL)?;
+        Some((dessous, self.view() + decalage.to_f64()))
+    }
+
+    /// Puts the mouse back on what it touches under the lock.
+    pub fn refresh_locked_pointer(&mut self) {
+        let (Some(pointeur), Some(souris)) = (self.siege.get_pointer(), self.souris) else {
+            return;
+        };
+        let dessous = self.lock_beneath(souris);
+        if pointeur.current_focus() == dessous.as_ref().map(|(surface, _)| surface.clone()) {
+            return;
+        }
+        let mouvement = MotionEvent {
+            location: souris + self.view(),
+            serial: SERIAL_COUNTER.next_serial(),
+            time: InputTime::now(),
+        };
+        pointeur.motion(self, dessous, &mouvement);
+        pointeur.frame(self);
+    }
+
     /// Reviews the lock from time to time. When the client that holds the
     /// session dies, the session stays locked — this is what ext-session-lock
     /// wants: the dead client's surfaces disappear, the view falls back to
@@ -192,9 +224,22 @@ impl SessionLockHandler for Kinesis {
         self.masquees.clear();
         self.glisse = None;
         self.prise = None;
+        // An open menu or a drag held the inputs: the lock takes them back,
+        // or the keys of the password would go to the menu.
+        let (serie, temps) = (SERIAL_COUNTER.next_serial(), InputTime::now());
+        if let Some(clavier) = self.siege.get_keyboard()
+            && clavier.is_grabbed()
+            && !self.siege.input_method().keyboard_grabbed()
+        {
+            clavier.unset_grab(self);
+        }
+        if let Some(pointeur) = self.siege.get_pointer() {
+            pointeur.unset_grab(self, serie, temps);
+        }
         // The surfaces of a defunct lock are gone with its client.
         self.surfaces_verrou.retain(|surface| surface.alive());
         self.grant_keyboard();
+        self.refresh_locked_pointer();
         self.redraw();
     }
 
@@ -239,6 +284,7 @@ impl Kinesis {
         self.verrou_actif = None;
         self.surfaces_verrou.clear();
         self.grant_keyboard();
+        self.refresh_pointer_focus();
         self.redraw();
     }
 }
