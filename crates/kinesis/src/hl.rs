@@ -151,6 +151,8 @@ pub enum Action {
     /// down (A11Y-1): an extension of ours — Hyprland drives its zoom by
     /// `cursor.zoom_factor` and a pinch gesture, not by a dispatcher.
     Zoom(bool),
+    /// The mouse goes free of the program that holds it (QUO-11).
+    LibererSouris,
     Recharger,
     Quitter,
 }
@@ -474,6 +476,7 @@ impl Action {
             // screen magnifier, walked through by a shortcut (A11Y-1).
             "zoom_in" => Self::Zoom(true),
             "zoom_out" => Self::Zoom(false),
+            "release_pointer" => Self::LibererSouris,
             "pan" => Self::Prendre(Prise::Vue),
             // The favorites of place (DRI-4), ours alone.
             "bookmark.save" | "bookmark.go" | "bookmark.forget" => {

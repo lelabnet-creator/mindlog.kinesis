@@ -431,7 +431,10 @@ impl<'a> Scene<'a> {
             }
             "souris" => {
                 let (l, h) = self.view_size()?;
-                self.move_mouse(nombre(0)? * l, nombre(1)? * h)?;
+                // Above 1, pixels: a window put somewhere is found again,
+                // whatever the size of the view.
+                let place = |part: f64, long: f64| if part > 1.0 { part } else { part * long };
+                self.move_mouse(place(nombre(0)?, l), place(nombre(1)?, h))?;
             }
             // So many fingers go so far, in pixels, and spread by so much.
             "doigts" => {

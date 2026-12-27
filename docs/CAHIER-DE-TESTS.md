@@ -983,6 +983,41 @@ pause 4
 
 - [ ] Conforme
 
+### G9 · Coins traversés par la souris, et souris libérée (QUO-11)
+
+**À voir :** « dessus » a de grands coins ronds. Quand le pointeur est dans un
+coin coupé, là où l'on voit « dessous », c'est « dessous » qui prend le
+clavier : sa bordure s'allume. Un peu plus à l'intérieur, c'est « dessus ».
+
+À la main, avec un jeu ou une machine virtuelle qui retient la souris :
+`ALT + Échap` la libère, un clic dans la fenêtre la lui rend.
+
+```demo
+regler hl.config({ general = { gaps_in = 0, gaps_out = 0, border_size = 5, col = { active_border = "rgb(ffb454)", inactive_border = "rgb(3a4a6a)" } }, decoration = { rounding = 90 }, input = { follow_mouse = 1 } })
+ouvrir dessous #1b4a3a
+ouvrir dessus #3a2a4a
+faire hl.dsp.window.float({ action = "on" })
+faire hl.dsp.window.resize({ x = 400, y = 400 })
+faire hl.dsp.window.center()
+pause 2
+souris 0.5 0.5
+dire Au milieu : « dessus » a le clavier
+pause 2
+dire Dans le coin coupé : c'est « dessous »
+faire hl.dsp.window.move({ x = 100, y = 100, window = "class:dessus" })
+souris 0.5 0.95
+pause 1
+souris 107 107
+pause 2
+verifier reponse j/activewindow => dessous
+dire Plus à l'intérieur : « dessus »
+souris 300 300
+pause 2
+verifier reponse j/activewindow => dessus
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

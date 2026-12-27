@@ -317,6 +317,10 @@ kinesis.bind(mod .. " + mouse:273", dsp.window.resize(), { mouse = true })
 kinesis.bind(mod .. " + Z", dsp.zoom_in())
 kinesis.bind(mod .. " + SHIFT + Z", dsp.zoom_out())
 
+-- Un programme retient la souris (un jeu, une machine virtuelle) : la
+-- libérer. Un clic dans sa fenêtre la lui rend (QUO-11).
+kinesis.bind(mod .. " + Escape", dsp.release_pointer())
+
 -- Un favori de lieu (DRI-4) : SHIFT garde ce qu'on regarde, sans SHIFT on y
 -- revient, chaque fenêtre à sa place. Autant de noms que de touches.
 kinesis.bind(mod .. " + SHIFT + B", dsp.bookmark.save("favori"))

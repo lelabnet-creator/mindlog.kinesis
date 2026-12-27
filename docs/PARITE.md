@@ -300,9 +300,9 @@ pointer-constraints (verrou + confinement), security-context, drm-lease
 3. **pointer-warp : le numéro de série d'entrée n'est pas vérifié**
    (smithay ne l'expose pas au handler). **Décision : accepté** — honoré
    sous le focus + position dedans, documenté.
-4. **L'échappatoire des contraintes** (la touche qui déconfine) est une
-   politique de composition : **décision : raccourci configurable au
-   lot 5**, pas encore fait.
+4. **L'échappatoire des contraintes** : `kinesis.dsp.release_pointer`,
+   sur `ALT + Échap`, libère la souris jusqu'au clic suivant dans la
+   fenêtre (QUO-11). **Décision : ajout à nous**, Hyprland n'en a pas.
 5. **Les protocoles hyprland-*** : hyprdesk n'en lie aucun (grep sources
    et binaires). **Décision : rien à implémenter** — la voie portails
    wlr/gtk actée couvre (DEPENDANCES-HYPRLAND §2), essayée avec Firefox et
@@ -341,8 +341,8 @@ sous le pointeur ne bouge pas, avis annoncé), mouvement réduit
    `fadeDpms`, `fadeGlow`, `shadowangle`, `glowangle`, `zoomFactor` et
    `monitorAdded` restent sans effet ; `workspaces*` est le ressort de la
    caméra. **Décision : écart ouvert.**
-6. **La souris à travers les coins courbés** vise la fenêtre carrée.
-   **Décision : lot 5** (`isInCurvedCorner` de Hyprland, une fonction).
+6. **La souris traverse les coins arrondis** et touche ce qu'on y voit
+   (QUO-11) ; Hyprland la garde sur la fenêtre. **Décision : écart voulu.**
 7. **`cursor.zoom_factor`** est mappé et sert de loupe : **servi**.
 8. **Les fenêtres translucides par leur seul tampon (opacité 1) ne
    déclenchent pas le flou** : **décision : accepté** — Hyprland lui-même

@@ -100,3 +100,48 @@ fn off_or_under_a_full_screen_nothing_moves() {
     banc.press_keys(&[56, 33]);
     arrives(&banc, 3);
 }
+
+/// A round corner shows what is behind it: the mouse goes there as well
+/// (QUO-11). Square, or full screen, the window keeps its corners.
+#[test]
+fn the_mouse_goes_through_a_round_corner() {
+    let banc = Banc::with_config(
+        "1280x800",
+        r#"
+hl.config({
+  general = { gaps_in = 0, gaps_out = 0, border_size = 4 },
+  decoration = { rounding = 40 },
+  input = { follow_mouse = 1 },
+})
+hl.window_rule({ match = { class = "dessus" }, float = true, size = { 400, 300 }, move = { 300, 200 } })
+"#,
+    );
+    let _dessous = banc.tile("dessous");
+    let _dessus = banc.window("dessus", (400, 300));
+    let touches = |x: f64, y: f64, attendue: &str| {
+        // From elsewhere: over the bottom window first, then there.
+        banc.move_mouse(100.0, 700.0);
+        wait_for("celle du dessous", || {
+            banc.active().as_deref() == Some("dessous")
+        });
+        banc.move_mouse(x, y);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(banc.active().as_deref(), Some(attendue), "en {x}, {y}");
+    };
+    // The arc has its center 40 pixels in: at its corner nothing is left, at
+    // 12 pixels of the diagonal the window begins, its border just before.
+    let coins = [(300.0, 200.0, 1.0, 1.0), (700.0, 200.0, -1.0, 1.0)];
+    let bas = [(300.0, 500.0, 1.0, -1.0), (700.0, 500.0, -1.0, -1.0)];
+    for (x, y, sx, sy) in coins.into_iter().chain(bas) {
+        for (d, attendue) in [
+            (2.0, "dessous"),
+            (7.0, "dessous"),
+            (10.5, "dessus"),
+            (14.0, "dessus"),
+        ] {
+            touches(x + sx * d, y + sy * d, attendue);
+        }
+        // Along the edge, past the arc.
+        touches(x + sx * 45.0, y + sy * 1.0, "dessus");
+    }
+}

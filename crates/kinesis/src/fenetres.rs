@@ -1701,10 +1701,11 @@ impl Kinesis {
         let mut fenetres = fenetres.by_ref().filter(|(f, _)| Some(f.numero) != sauf);
         fenetres.find_map(|(suivie, place)| {
             let bord = suivie.bord;
+            let coin = self.corner_at(suivie, &place, point);
             let origine = place.boite.loc - suivie.fenetre.geometry().loc;
             let relatif = point - origine.to_f64();
             let sous = |sorte| suivie.fenetre.surface_under(relatif, sorte);
-            let dans = place.boite.to_f64().contains(point);
+            let dans = coin == Coin::Aucun && place.boite.to_f64().contains(point);
             let surface =
                 sous(WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE).or_else(|| {
                     dans.then(|| sous(WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE))
@@ -1723,7 +1724,9 @@ impl Kinesis {
             let mut avec_bord = place.boite;
             avec_bord.loc -= (bord, bord).into();
             avec_bord.size += (2 * bord, 2 * bord).into();
-            (surface.is_some() || bande || avec_bord.to_f64().contains(point)).then(|| {
+            // What the corner cut away shows what is behind: so does the mouse.
+            let cadre = coin != Coin::Coupe && (bande || avec_bord.to_f64().contains(point));
+            (surface.is_some() || cadre).then(|| {
                 let dessous = Dessous {
                     numero: suivie.numero,
                     surface: surface.map(|(surface, d)| (surface, (d + origine).to_f64())),
@@ -1732,6 +1735,36 @@ impl Kinesis {
                 (dessous, suivie.hauteur)
             })
         })
+    }
+
+    /// What the round corners of this window leave at this point (QUO-11).
+    fn corner_at(&self, suivie: &Suivie, place: &Place, point: Point<f64, Logical>) -> Coin {
+        let decor = &self.configuration.reglages.decor;
+        let rayon = f64::from(crate::decor::rayon_contenu(decor, 1.0));
+        if rayon == 0.0 || place.etat == Etat::Pleine(Plein::Entier) {
+            return Coin::Aucun;
+        }
+        // The band and the window under it have their corners together.
+        let mut boite = place.boite.to_f64();
+        boite.loc.y -= f64::from(place.barre);
+        boite.size.h += f64::from(place.barre);
+        // How far past the center of the nearest corner, on each axis.
+        let depasse =
+            |x: f64, debut: f64, long: f64| (debut + rayon - x).max(x - debut - long + rayon);
+        let dx = depasse(point.x, boite.loc.x, boite.size.w);
+        let dy = depasse(point.y, boite.loc.y, boite.size.h);
+        if dx <= 0.0 || dy <= 0.0 {
+            return Coin::Aucun;
+        }
+        let puissance = f64::from(decor.puissance_arrondis.clamp(1.0, 10.0));
+        let loin = (dx.powf(puissance) + dy.powf(puissance)).powf(1.0 / puissance);
+        if loin <= rayon {
+            Coin::Aucun
+        } else if loin <= rayon + f64::from(suivie.bord) {
+            Coin::Bordure
+        } else {
+            Coin::Coupe
+        }
     }
 
     /// True if the first configure of this window remains to be sent.
@@ -1808,6 +1841,17 @@ pub enum Viser {
     Menu(WlSurface, Point<f64, Logical>),
     /// A window, with what it touches.
     Fenetre(Dessous),
+}
+
+/// Where a point falls in a round corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Coin {
+    /// Not in a corner, or inside its arc.
+    Aucun,
+    /// On the arc of the border.
+    Bordure,
+    /// Past it: nothing of the window is there.
+    Coupe,
 }
 
 /// What lies under a point.

@@ -3262,6 +3262,91 @@ fn the_alpha_multiplier_shows_through() {
     });
 }
 
+/// The user takes the mouse back from the program that holds it (QUO-11): a
+/// shortcut lifts a lock or a confinement, the program is told, and nothing
+/// it asks gives it the mouse again before a click in its window.
+#[test]
+fn a_shortcut_frees_the_held_mouse() {
+    let config =
+        format!("{CONFIG}\nkinesis.bind(\"ALT + Escape\", kinesis.dsp.release_pointer())\n");
+    let banc = Banc::with_config("1280x800", &config);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    let surface = sujet.etat.fenetre.as_ref().unwrap().clone();
+    sujet.virtual_pointer();
+    let hears = |sujet: &mut Sujet, quoi: &str, dit: &dyn Fn(&Dit) -> bool| {
+        wait_for(quoi, || {
+            sujet.roundtrip();
+            sujet.said(dit)
+        });
+    };
+    let vie = zwp_pointer_constraints_v1::Lifetime::Persistent;
+    for verrou in [true, false] {
+        sujet.move_pointer(640, 400);
+        hears(&mut sujet, "le pointeur entré", &|d| {
+            matches!(d, Dit::PointeurEntre { .. })
+        });
+        if verrou {
+            sujet.lock_pointer(&surface, vie);
+        } else {
+            sujet.confine_pointer(&surface, vie);
+        }
+        hears(&mut sujet, "la souris tenue", &|d| {
+            *d == Dit::ContrainteActive
+        });
+        sujet.etat.dits.clear();
+        banc.alt(&[1]);
+        hears(&mut sujet, "le programme prévenu", &|d| {
+            *d == Dit::ContrainteRetiree
+        });
+        // Free, it leaves; and comes back without being taken.
+        sujet.move_pointer(30, 760);
+        hears(&mut sujet, "la souris sortie", &|d| {
+            *d == Dit::PointeurSorti
+        });
+        sujet.move_pointer(640, 400);
+        sujet.move_pointer(650, 410);
+        std::thread::sleep(Duration::from_millis(200));
+        sujet.roundtrip();
+        assert!(
+            !sujet.said(&|d| *d == Dit::ContrainteActive),
+            "reprise sans clic"
+        );
+        // Asking anew does not help the program either.
+        sujet.release_constraint();
+        if verrou {
+            sujet.lock_pointer(&surface, vie);
+        } else {
+            sujet.confine_pointer(&surface, vie);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        sujet.roundtrip();
+        assert!(
+            !sujet.said(&|d| *d == Dit::ContrainteActive),
+            "reprise sur demande"
+        );
+        sujet.click(0x110, true);
+        sujet.click(0x110, false);
+        hears(&mut sujet, "la souris rendue", &|d| {
+            *d == Dit::ContrainteActive
+        });
+        sujet.etat.dits.clear();
+        sujet.move_pointer(30, 760);
+        std::thread::sleep(Duration::from_millis(200));
+        sujet.roundtrip();
+        assert!(
+            !sujet.said(&|d| *d == Dit::PointeurSorti),
+            "elle n'est plus tenue"
+        );
+        sujet.release_constraint();
+        sujet.move_pointer(30, 760);
+        hears(&mut sujet, "la souris sortie", &|d| {
+            *d == Dit::PointeurSorti
+        });
+        sujet.etat.dits.clear();
+    }
+}
+
 /// A confinement holds the pointer inside its window: the mouse asks for
 /// far away, the pointer stays and the window never loses it; the destroy
 /// of the constraint hands the pointer back. A second constraint on the

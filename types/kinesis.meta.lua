@@ -478,6 +478,11 @@ function kinesis.dsp.zoom_in() end
 ---@return HL.Dispatcher
 function kinesis.dsp.zoom_out() end
 
+---Libère la souris du programme qui la retient, un jeu ou une machine
+---virtuelle (QUO-11). Un clic dans sa fenêtre la lui rend.
+---@return HL.Dispatcher
+function kinesis.dsp.release_pointer() end
+
 ---Les favoris de lieu (DRI-4). Un favori nomme aussi son espace de travail :
 ---`hyprctl workspaces` le montre, et `workspace = "name:…"` y mène.
 kinesis.dsp.bookmark = {}

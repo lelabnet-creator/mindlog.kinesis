@@ -265,6 +265,9 @@ pub struct Kinesis {
     pub favoris: BTreeMap<String, crate::favoris::Favori>,
     /// The sleeping windows (DRI-5): their image holds their place.
     pub veilleuses: Vec<crate::veille::Veilleuse>,
+    /// The surface whose hold on the mouse was lifted, until it is clicked
+    /// (QUO-11).
+    pub souris_liberee: Option<WlSurface>,
     /// What is gone, and still fades out (QUO-10).
     pub departs: Vec<crate::departs::Depart>,
     /// The session, written as it goes (DRI-6).
@@ -589,6 +592,7 @@ impl Kinesis {
             favoris: BTreeMap::new(),
             veilleuses: Vec::new(),
             departs: Vec::new(),
+            souris_liberee: None,
             memoire: crate::reprise::Memoire::default(),
             rangement_choisi: None,
             recentes: Vec::new(),

@@ -767,16 +767,7 @@ impl Kinesis {
         // waiting for the pointer to come to it.
         if let Some((surface, loc)) = &focus {
             let point = (cible - *loc).to_i32_round();
-            with_pointer_constraint(surface, &pointeur, |constraint| {
-                if let Some(constraint) = constraint
-                    && !constraint.is_active()
-                    && constraint
-                        .region()
-                        .is_none_or(|region| region.contains(point))
-                {
-                    constraint.activate();
-                }
-            });
+            self.wake_constraint(surface, &pointeur, point);
         }
     }
 
@@ -929,6 +920,9 @@ impl Kinesis {
         };
         pointeur.button(self, &clic);
         pointeur.frame(self);
+        if enfonce {
+            self.hand_pointer_back();
+        }
     }
 
     /// A press in the title band of this window (REN-2), the way hyprbars

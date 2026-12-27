@@ -449,6 +449,27 @@ impl PointerConstraintsHandler for Kinesis {
         let Some(point) = self.pointer_point_on_surface(surface) else {
             return;
         };
+        self.wake_constraint(surface, pointeur, point);
+    }
+
+    /// A constraint gone. The lock hands the cursor back where it was
+    /// before, when the client had said where that was: nothing to do for
+    /// the rest, the pointer follows the mouse again from now on.
+    fn remove_constraint(&mut self, _: &WlSurface, _: &PointerHandle<Self>, _: ConstraintRemove) {}
+}
+
+impl Kinesis {
+    /// The constraint of this surface takes the pointer, at this point of it,
+    /// if it watches there — unless the user lifted it.
+    pub(crate) fn wake_constraint(
+        &self,
+        surface: &WlSurface,
+        pointeur: &PointerHandle<Self>,
+        point: PointSmithay<i32, Logical>,
+    ) {
+        if self.souris_liberee.as_ref() == Some(surface) {
+            return;
+        }
         with_pointer_constraint(surface, pointeur, |constraint| {
             if let Some(constraint) = constraint
                 && !constraint.is_active()
@@ -461,13 +482,38 @@ impl PointerConstraintsHandler for Kinesis {
         });
     }
 
-    /// A constraint gone. The lock hands the cursor back where it was
-    /// before, when the client had said where that was: nothing to do for
-    /// the rest, the pointer follows the mouse again from now on.
-    fn remove_constraint(&mut self, _: &WlSurface, _: &PointerHandle<Self>, _: ConstraintRemove) {}
-}
+    /// Lifts the hold of a program on the mouse (QUO-11). The program is
+    /// told; it takes the mouse again when its window is clicked, not before,
+    /// even if it asks.
+    pub fn release_pointer(&mut self) {
+        let Some(pointeur) = self.siege.get_pointer() else {
+            return;
+        };
+        let Some(surface) = pointeur.current_focus().map(|vise| vise.surface) else {
+            return;
+        };
+        let tenue = with_pointer_constraint(&surface, &pointeur, |constraint| {
+            let active = constraint.filter(|constraint| constraint.is_active());
+            active.map(|constraint| constraint.deactivate()).is_some()
+        });
+        if tenue {
+            self.souris_liberee = Some(surface);
+        }
+    }
 
-impl Kinesis {
+    /// A click on the surface that had lost the mouse gives it back.
+    pub(crate) fn hand_pointer_back(&mut self) {
+        let Some(surface) = self.souris_liberee.clone() else {
+            return;
+        };
+        if let Some(pointeur) = self.siege.get_pointer()
+            && let Some(point) = self.pointer_point_on_surface(&surface)
+        {
+            self.souris_liberee = None;
+            self.wake_constraint(&surface, &pointeur, point);
+        }
+    }
+
     /// Where the pointer rests on this surface, in surface coordinates, when
     /// it rests on it at all.
     fn pointer_point_on_surface(&self, surface: &WlSurface) -> Option<PointSmithay<i32, Logical>> {

@@ -60,6 +60,10 @@ impl Kinesis {
                 self.zoom_step(*avant);
                 return Ok(());
             }
+            Action::LibererSouris => {
+                self.release_pointer();
+                return Ok(());
+            }
             Action::SousMode(nom) => return self.switch_submode(nom),
             Action::Sur(cible, action) => {
                 let visee = self.target_window(cible)?;
