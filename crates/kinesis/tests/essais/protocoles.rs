@@ -98,6 +98,7 @@ use crate::banc::{Banc, Image, wait_for};
 
 mod couches;
 pub(crate) mod glisser;
+mod hyprlock;
 
 /// The capture of the inputs of Hyprland, generated from the XML of the
 /// sources: the very description the server serves (ENT-3), and the one

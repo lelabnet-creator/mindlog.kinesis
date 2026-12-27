@@ -734,7 +734,8 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
 | Menus, bulles et lanceurs X11 | QUO-21 | `x11::menus` |
 | Partage d'écran, enregistrement | QUO-16 | `portail::`, `capture::` |
-| Presse-papiers (`cliphist`), glisser X11 ↔ Wayland | QUO-6 | `x11` |
+| Presse-papiers (`cliphist`), glisser X11 ↔ Wayland | QUO-6, QUO-22 | `x11` |
+| Boutons du vrai hyprlock | QUO-7 | `protocoles::hyprlock` |
 | Raccourcis : accords, appui long, clic, glisse | QUO-4 | `raccourcis` |
 | Gestes, sur un pavé fabriqué par le noyau | QUO-4 | `gestes`, `cargo test -p xtask --test vm a_touchpad` |
 | Veille, consoles, plantage, périphériques | AFF-1, ENT-1, SÛR-1 | `cargo test -p xtask --test vm` |

@@ -238,7 +238,7 @@ console tty2).
 ### Écarts restants, avec décision
 
 1. **Le pointeur est livré à la surface du verrou** depuis QUO-3 (clics et
-   molette compris) ; un bouton de hyprlock reste à essayer (QUO-7).
+   molette compris) ; les boutons du vrai hyprlock répondent (QUO-7).
 2. **Pas de watchdog `sd_notify`** (la surveillance est la relance sur
    échec + la garde). **Décision : refusé pour l'instant** — un watchdog
    tuerait un compositeur sain suspendu (AFF-1) ; à reprendre si un
@@ -265,8 +265,7 @@ cliquables, sur tous les écrans (QUO-21).
    littéral assumé, à jouer au poste.** Une application Java (Swing), elle,
    est essayée : tuile, menu, choix à la souris.
 2. **Les menus X11 ne paraissent pas dans `hyprctl clients`**, où Hyprland
-   les liste ; **un texte lâché de X11 aussitôt sorti de sa fenêtre se
-   perd** (défaut de Smithay, QUO-22) ; **décoration serveur X11 non dessinée**
+   les liste ; **décoration serveur X11 non dessinée**
    (bordure Kinesis seulement) ; **`xwayland.enabled`,
    `create_abstract_socket`, `use_nearest_neighbor` sans effet** ;
    **`X11Wm::new_selection` ne flush pas** (contourné par roundtrip).
