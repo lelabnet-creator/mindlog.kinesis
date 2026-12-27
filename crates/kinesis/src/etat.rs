@@ -292,6 +292,8 @@ pub struct Kinesis {
     /// The display of Xwayland, known before it serves: a program launched
     /// with the session waits at its door, and does not leave without one.
     pub ecran_x11: Option<u32>,
+    /// What systemd was told of this session, to be taken back at its end.
+    pub publiees: Vec<String>,
     /// The shell protocol Xwayland binds to attach its windows: kept alive so
     /// its global stays advertised.
     pub coquille_x11: XWaylandShellState,
@@ -645,6 +647,7 @@ impl Kinesis {
             selection_primaire,
             x11: None,
             ecran_x11: None,
+            publiees: Vec::new(),
             coquille_x11: XWaylandShellState::new::<Self>(&poignee),
             saisie: Saisie::new(),
             popups_saisie: Vec::new(),

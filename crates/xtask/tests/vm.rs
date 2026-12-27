@@ -1124,3 +1124,59 @@ fn a_touchpad_plays_the_gestures_of_the_user() {
     });
     assert_eq!(joues(), "vue\napplis\nbureau\navis\nexpose\n");
 }
+
+/// The mouse alone is a change for who records the screen with its cursor
+/// (QUO-16).
+#[test]
+fn the_mouse_alone_feeds_a_recording() {
+    if !Path::new("/usr/bin/wf-recorder").exists() {
+        eprintln!("wf-recorder absent : enregistrement non essayé");
+        return;
+    }
+    let Some(machine) = session(true, false) else {
+        return;
+    };
+    machine.move_mouse(0.3, 0.5).unwrap();
+    let commande = "timeout -s INT 3 wf-recorder -c libx264 -f /echange/film.mkv \
+                    > /echange/journal-film 2>&1; echo fini > /echange/fini";
+    let commande = ["sh", "-c", commande].map(str::to_owned).to_vec();
+    machine.request(&Demande::Lancer(commande)).unwrap();
+    let existe = |nom: &str| machine.exchange().join(nom).exists();
+    wait_for(&machine, "l'enregistrement", || existe("film.mkv"));
+    // Told to stop, it leaves with the next image: a still screen has none.
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(!existe("fini"), "l'écran n'était pas immobile");
+    machine.move_mouse(0.6, 0.5).unwrap();
+    let limite = Instant::now() + Duration::from_secs(10);
+    while !existe("fini") {
+        assert!(Instant::now() < limite, "la souris seule n'est pas filmée");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The services of the user — the portals are some — find the session.
+#[test]
+fn the_user_manager_knows_the_session() {
+    let Some(machine) = session(true, true) else {
+        return;
+    };
+    let commande = "systemctl --user show-environment > /echange/env.part 2>&1; \
+                    mv /echange/env.part /echange/env";
+    let commande = ["sh", "-c", commande].map(str::to_owned).to_vec();
+    machine.request(&Demande::Lancer(commande)).unwrap();
+    let fichier = machine.exchange().join("env");
+    wait_for(&machine, "l'environnement", || fichier.exists());
+    let connu = fs::read_to_string(&fichier).unwrap();
+    for ligne in [
+        "WAYLAND_DISPLAY=wayland-",
+        "XDG_CURRENT_DESKTOP=kinesis",
+        "XDG_SESSION_TYPE=wayland",
+        "KINESIS_SOCKET=",
+    ] {
+        assert!(
+            connu.contains(ligne),
+            "{ligne} absent :\n{connu}\n{}",
+            machine.console_log()
+        );
+    }
+}

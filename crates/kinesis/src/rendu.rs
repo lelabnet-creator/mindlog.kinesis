@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use kinesis_core::Plan;
+use kinesis_core::{Fenetre as Numero, Plan};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Id;
@@ -23,7 +23,9 @@ use smithay::backend::renderer::gles::{
     GlesRenderer, GlesTarget, GlesTexture, Uniform, UniformName, UniformType,
 };
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{Bind, ExportMem, Offscreen, Renderer as _, TextureFilter};
+use smithay::backend::renderer::{
+    Bind, Color32F, ExportMem, Offscreen, Renderer as _, TextureFilter,
+};
 use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{Space, Window};
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
@@ -841,6 +843,86 @@ impl Kinesis {
     }
 }
 
+impl Kinesis {
+    /// The output whose scale a captured window is drawn at.
+    fn window_output(&self, numero: Numero) -> usize {
+        let ecran = self.monde.screen_of(numero);
+        ecran.map_or(0, |ecran| self.monitor_rank_of(ecran))
+    }
+
+    /// The size of the capture of this window: its own content, at the scale
+    /// of its screen. None when it shows nothing.
+    pub fn window_capture_size(&self, numero: Numero) -> Option<Size<i32, Physical>> {
+        let suivie = self.fenetres.iter().find(|une| une.numero == numero)?;
+        suivie.place.as_ref()?;
+        let echelle = self.sorties[self.window_output(numero)].echelle();
+        let taille = suivie.fenetre.geometry().size;
+        let taille = taille.to_physical_precise_round(echelle);
+        (taille.w > 0 && taille.h > 0).then_some(taille)
+    }
+
+    /// Draws this window alone into this target, with its menus, and the
+    /// mouse when it stands over it: nothing of what covers it.
+    pub fn window_into<T>(&mut self, numero: Numero, curseur: bool, cible: &mut T) -> Result<()>
+    where
+        GlesRenderer: Bind<T>,
+    {
+        let taille = self
+            .window_capture_size(numero)
+            .context("fenêtre de capture partie")?;
+        let rang = self.window_output(numero);
+        let echelle = self.sorties[rang].echelle();
+        let camera = self.camera_of(rang).to_f64().to_logical(echelle);
+        let suivie = self.fenetres.iter().find(|une| une.numero == numero);
+        let suivie = suivie.context("fenêtre de capture partie")?;
+        let coin = suivie.place.as_ref().map(|place| place.boite.loc.to_f64());
+        let moteur = self.surface.renderer();
+        let mut elements = crate::direct::contenu_seul(moteur, suivie, echelle);
+        if rang == 0
+            && curseur
+            && let Some(coin) = coin
+            && let Some(dessine) = self.curseur.as_mut()
+        {
+            let sur_vue = dessine.position;
+            let dedans = sur_vue - (coin - camera);
+            let boite = suivie.fenetre.geometry().size.to_f64();
+            if Rectangle::from_size(boite).contains(dedans) {
+                dessine.position = dedans;
+                let dessus = dessine.elements(moteur, echelle);
+                dessine.position = sur_vue;
+                elements.splice(0..0, dessus?.into_iter().map(Element::from));
+            }
+        }
+        let mut cadre = moteur.bind(cible)?;
+        let mut suivi = OutputDamageTracker::new(taille, echelle, Transform::Normal);
+        let rendu = suivi
+            .render_output(moteur, &mut cadre, 0, &elements, Color32F::BLACK)
+            .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+        rendu.sync.wait()?;
+        Ok(())
+    }
+
+    /// The same, as RGBA pixels.
+    pub fn window_pixels(
+        &mut self,
+        numero: Numero,
+        curseur: bool,
+    ) -> Result<(Size<i32, Tampon>, Vec<u8>)> {
+        let taille = self
+            .window_capture_size(numero)
+            .context("fenêtre de capture partie")?;
+        let taille = Size::<i32, Tampon>::from((taille.w, taille.h));
+        let moteur = self.surface.renderer();
+        let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, taille)?;
+        self.window_into(numero, curseur, &mut texture)?;
+        let moteur = self.surface.renderer();
+        let cadre = moteur.bind(&mut texture)?;
+        let copie =
+            moteur.copy_framebuffer(&cadre, Rectangle::from_size(taille), Fourcc::Abgr8888)?;
+        Ok((taille, moteur.map_texture(&copie)?.to_vec()))
+    }
+}
+
 /// What there is to draw, seen from here.
 pub(crate) struct Scene<'a> {
     espace: &'a Space<Window>,
@@ -1282,9 +1364,11 @@ pub(crate) fn rendre_capture(
         moteur.upscale_filter(TextureFilter::Nearest)?;
         moteur.downscale_filter(TextureFilter::Nearest)?;
     }
-    suivi
+    let rendu = suivi
         .render_output(moteur, tampon, 0, &elements, VIDE)
         .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+    // The client reads the buffer as soon as it is told: the card is done.
+    rendu.sync.wait()?;
     if loupe {
         moteur.upscale_filter(TextureFilter::Linear)?;
         moteur.downscale_filter(TextureFilter::Linear)?;

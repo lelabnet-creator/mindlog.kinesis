@@ -298,7 +298,8 @@ pointer-constraints (verrou + confinement), security-context, drm-lease
    lot 5**, pas encore fait.
 5. **Les protocoles hyprland-*** : hyprdesk n'en lie aucun (grep sources
    et binaires). **Décision : rien à implémenter** — la voie portails
-   wlr/gtk actée couvre (DEPENDANCES-HYPRLAND §2).
+   wlr/gtk actée couvre (DEPENDANCES-HYPRLAND §2), essayée avec Firefox et
+   OBS (QUO-16). Écart : le portail wlr ne partage pas de zone.
 
 ## Accessibilité (A11Y-1)
 

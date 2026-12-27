@@ -186,6 +186,12 @@ fn systemd() -> Result<()> {
         "/etc/pam.d/kinesis",
         "auth required pam_permit.so\naccount required pam_permit.so\nsession required pam_systemd.so\n",
     )?;
+    // Without it the manager of the user does not start, and nobody could
+    // tell its services where the session is.
+    fs::write(
+        "/etc/pam.d/systemd-user",
+        "account required pam_permit.so\nsession required pam_systemd.so\n",
+    )?;
     let (programme, arguments_de_session) = session()?;
     let service = nom_de_service(&programme);
     fs::write(

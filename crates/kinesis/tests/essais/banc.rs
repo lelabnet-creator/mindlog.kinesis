@@ -97,7 +97,35 @@ impl Banc {
         Self::bench(taille, ecrans, configuration, x11, false)
     }
 
+    /// The usual bench, with these arguments, and what `preparer` puts in
+    /// its folder and in its environment before it starts.
+    pub fn with_environment(
+        arguments: &[&str],
+        preparer: impl FnOnce(&Path) -> Vec<(String, String)>,
+    ) -> Self {
+        let configuration = include_str!("../../../../kinesis.lua");
+        Self::prepared("1280x800", 1, configuration, false, false, |dossier| {
+            (
+                arguments.iter().map(|un| (*un).to_owned()).collect(),
+                preparer(dossier),
+            )
+        })
+    }
+
     fn bench(taille: &str, ecrans: u32, configuration: &str, x11: bool, animations: bool) -> Self {
+        Self::prepared(taille, ecrans, configuration, x11, animations, |_| {
+            Default::default()
+        })
+    }
+
+    fn prepared(
+        taille: &str,
+        ecrans: u32,
+        configuration: &str,
+        x11: bool,
+        animations: bool,
+        preparer: impl FnOnce(&Path) -> (Vec<String>, Vec<(String, String)>),
+    ) -> Self {
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
         // Un nom court: les chemins des sockets Unix plafonnent à 107
         // caractères, et le TMPDIR du poste est déjà long.
@@ -132,6 +160,8 @@ impl Banc {
         if !x11 {
             commande.env("KINESIS_SANS_X11", "1");
         }
+        let (arguments, variables) = preparer(&dossier);
+        commande.args(arguments).envs(variables);
         let kinesis = commande.spawn().unwrap();
         let mut banc = Self {
             socket: dossier.join("kinesis-wayland-1.sock"),
@@ -413,6 +443,12 @@ impl Image {
         let mut lecteur = png::Decoder::new(source).read_info().unwrap();
         let mut pixels = vec![0; lecteur.output_buffer_size().unwrap()];
         let info = lecteur.next_frame(&mut pixels).unwrap();
+        pixels.truncate(info.buffer_size());
+        // Other programs leave the alpha out of an opaque image.
+        if info.color_type == png::ColorType::Rgb {
+            let points = pixels.as_chunks::<3>().0.iter();
+            pixels = points.flat_map(|&[r, v, b]| [r, v, b, 255]).collect();
+        }
         Self {
             largeur: info.width,
             hauteur: info.height,

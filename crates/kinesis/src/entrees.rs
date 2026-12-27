@@ -477,6 +477,7 @@ impl Kinesis {
         }
         let bougee = ancien != Some(sur_vue);
         if bougee {
+            self.cursor_changed();
             self.note_activity();
         }
         if self.verrouille {

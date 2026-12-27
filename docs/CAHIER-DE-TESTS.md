@@ -731,6 +731,7 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Synchronisation, VRR, affichage direct | AFF-3 à 5 | `synco`, `tearing`, `affichage` |
 | Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
 | Menus, bulles et lanceurs X11 | QUO-21 | `x11::menus` |
+| Partage d'écran, enregistrement | QUO-16 | `portail::`, `capture::` |
 | Presse-papiers (`cliphist`), glisser X11 ↔ Wayland | QUO-6 | `x11` |
 | Raccourcis : accords, appui long, clic, glisse | QUO-4 | `raccourcis` |
 | Gestes, sur un pavé fabriqué par le noyau | QUO-4 | `gestes`, `cargo test -p xtask --test vm a_touchpad` |
@@ -812,6 +813,23 @@ dire Puis sur la seconde ligne
 clic 122 152
 verifier reponse j/clients => "title": "seconde"
 ```
+
+- [x] Conforme
+
+### G4 · Partage d'écran sans Hyprland (QUO-16)
+
+Pas de démonstration jouée : elle demande la vraie session, où
+`cargo xtask session` ouvre Kinesis depuis une console, sans session Hyprland
+ouverte à côté (sinon Kinesis lui laisse les portails, et le journal le dit).
+
+**Avant :** installer `xdg-desktop-portal-wlr` et `obs-studio`, puis copier
+`session/kinesis-portals.conf` dans `~/.config/xdg-desktop-portal/`. La session
+Hyprland n'en est pas changée.
+
+**À voir :** dans Firefox, une réunion partage l'écran, puis une seule
+fenêtre ; une autre fenêtre passée devant ne se voit pas chez les autres ;
+fermer la fenêtre arrête le partage. OBS montre l'écran, puis la fenêtre, et
+s'arrête proprement. La capture et l'enregistrement de hyprdesk marchent.
 
 - [ ] Conforme
 

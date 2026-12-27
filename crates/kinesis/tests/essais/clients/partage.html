@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>partage prêt</title>
+<style>
+  body { margin: 0; height: 100vh; background: #804020; }
+</style>
+<video autoplay muted hidden></video>
+<canvas hidden></canvas>
+<script>
+  // Un clic partage, le suivant arrête ; le titre dit ce qui est reçu.
+  const video = document.querySelector("video");
+  const toile = document.querySelector("canvas");
+  let flux = null;
+  let images = 0;
+  let demande = false;
+  function regarder() {
+    if (!flux) return;
+    images += 1;
+    toile.width = video.videoWidth;
+    toile.height = video.videoHeight;
+    const dessin = toile.getContext("2d");
+    dessin.drawImage(video, 0, 0);
+    const [r, v, b] = dessin.getImageData(20, 20, 1, 1).data;
+    document.title = `partage ${toile.width}x${toile.height} ${r},${v},${b} ${images}`;
+    video.requestVideoFrameCallback(regarder);
+  }
+  document.onclick = async () => {
+    // Rien ne s'arrête avant la première image, ni ne se demande deux fois.
+    if (demande || (flux && !images)) return;
+    if (flux) {
+      flux.getTracks().forEach((piste) => piste.stop());
+      flux = null;
+      document.title = "partage arrêté";
+      return;
+    }
+    demande = true;
+    images = 0;
+    try {
+      flux = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      document.title = "partage accordé";
+      flux.getVideoTracks()[0].onended = () => {
+        flux = null;
+        document.title = "partage fini";
+      };
+      video.srcObject = flux;
+      video.requestVideoFrameCallback(regarder);
+    } catch (erreur) {
+      flux = null;
+      document.title = `partage refusé ${erreur}`;
+    }
+    demande = false;
+  };
+</script>

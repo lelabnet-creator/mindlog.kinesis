@@ -30,6 +30,7 @@ mod navigation;
 mod nettete;
 mod onglets;
 mod oracle;
+mod portail;
 mod protocoles;
 mod raccourcis;
 mod rangement;

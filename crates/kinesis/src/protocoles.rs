@@ -80,6 +80,13 @@ impl CompositorHandler for Kinesis {
                 racine = parent;
             }
             self.window_committed(&racine);
+            // A menu changes the image of its window.
+            let menu = self.menus.find_popup(&racine);
+            let porteuse = menu.and_then(|menu| find_popup_root_surface(&menu).ok());
+            let porteuse = porteuse.unwrap_or(racine);
+            if let Some(numero) = self.by_surface(&porteuse).map(|suivie| suivie.numero) {
+                self.window_changed(numero);
+            }
         }
         self.commit_layer(surface);
         self.arrange_layers();

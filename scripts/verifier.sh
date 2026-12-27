@@ -17,8 +17,9 @@ declare -A suites
 # Une durée ne se mesure pas pendant que tout le reste tourne, et les verdicts
 # occupent assez la machine pour gêner les gestes : joués après, l'un puis
 # l'autre. Les machines virtuelles aussi : dix QEMU en même temps se gênent
-# (deux fils passent toujours).
-apart=(verification:: it_rereads_itself_in_under_100_ms an_endless_loop_does_not_freeze_the_display a_configuration_does_not_run_forever an_endless_callback_is_cut_at_5_ms an_endless_callback_does_not_block_the_next_ones kill_stops_the_clicked_program vm::)
+# (deux fils passent toujours). Et Firefox et OBS, qui occupent la carte
+# pendant que d'autres essais la mesurent.
+apart=(verification:: it_rereads_itself_in_under_100_ms an_endless_loop_does_not_freeze_the_display a_configuration_does_not_run_forever an_endless_callback_is_cut_at_5_ms an_endless_callback_does_not_block_the_next_ones kill_stops_the_clicked_program portail:: vm::)
 cargo xtask purity >"$journaux/purity" 2>&1 &
 purete=$!
 for paquet in crates/*/; do

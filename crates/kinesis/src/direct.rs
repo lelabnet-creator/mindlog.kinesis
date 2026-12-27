@@ -292,6 +292,35 @@ pub(crate) fn fenetre_elements(
     )
 }
 
+/// The content of a window and its menus, at its own corner, opaque and
+/// without any decor: what the capture of a window shows.
+pub(crate) fn contenu_seul(
+    moteur: &mut GlesRenderer,
+    suivie: &Suivie,
+    echelle: f64,
+) -> Vec<Element> {
+    let Some(surface) = suivie.surface().map(|surface| surface.into_owned()) else {
+        return Vec::new();
+    };
+    let marge: Point<i32, Logical> = suivie.fenetre.geometry().loc;
+    let mut elements = Vec::new();
+    let mut ajouter = |surface: &WlSurface, coin: Point<i32, Logical>| {
+        elements.extend(render_elements_from_surface_tree::<_, Element>(
+            moteur,
+            surface,
+            coin.to_physical_precise_round(echelle),
+            Scale::from(echelle),
+            1.0,
+            Kind::Unspecified,
+        ));
+    };
+    for (menu, decalage) in PopupManager::popups_for_surface(&surface) {
+        ajouter(menu.wl_surface(), decalage - menu.geometry().loc);
+    }
+    ajouter(&surface, Point::from((0, 0)) - marge);
+    elements
+}
+
 /// The same, shifted under `sous` (the corner the decor renders the window
 /// at, from its own corner), and with the flat border left out when the
 /// decor draws the ring instead.

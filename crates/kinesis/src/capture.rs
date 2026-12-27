@@ -11,19 +11,17 @@
 //! portals of the ticket will point to the backends without Hyprland, which
 //! speak exactly these two.
 //!
-//! The OBS criterion of the ticket (sharing through a portal) cannot run in
-//! the bench: there is no session bus there, and OBS is absent. What is
-//! tried here is the service of the protocols themselves, by test clients,
-//! compared to the pixel against the bench's own captures. The sharing
-//! through a portal stays an honest gap, said as such, like the OBS criterion
-//! of the other tickets.
+//! A share (QUO-16) is a long ext session: its first image leaves at once,
+//! the next ones when what it aims at changed, or once a second: a still
+//! screen costs next to nothing. A shared window is drawn alone, from its own surfaces: what
+//! covers it, or another screen, never leaks to those who watch. Its size
+//! is told again when it changes, and the session stops when it closes.
+//! While the session is locked, a shared window stays at its last image.
 //!
 //! Honest gaps, said where they live: the cursors of the bench belong to the
 //! host session, not to Kinesis, so the cursor capture sessions answer
-//! `stopped`; the DMA-BUF copies are tried for the whole-screen frames of a
-//! plain (not turned) output only, the region and window ones go through
-//! shared memory; a client that hands over a wrong buffer gets `failed` and
-//! the compositor carries on.
+//! `stopped`; a region goes through shared memory; a client that hands over
+//! a wrong buffer gets `failed` and the compositor carries on.
 //!
 //! The doors (SEC-2): the `permissions` settings say who may capture. The
 //! ext family hides its managers from the refused clients — the client
@@ -33,19 +31,22 @@
 //! journal names who asked. The details, and why the two doors differ, are
 //! told at `permissions.rs`.
 
-use std::collections::BTreeMap;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use kinesis_core::Fenetre as Numero;
 use smithay::backend::allocator::Buffer as _;
-use smithay::backend::allocator::Fourcc;
+use smithay::backend::allocator::{Fourcc, Modifier};
+use smithay::backend::egl::EGLDevice;
 use smithay::backend::renderer::buffer_type;
 use smithay::backend::renderer::{Bind, BufferType, ImportDma};
 use smithay::output::Output;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
 };
-use smithay::reexports::wayland_server::backend::GlobalId;
+use smithay::reexports::wayland_server::backend::{ClientId, GlobalId};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer;
 use smithay::reexports::wayland_server::protocol::wl_shm;
@@ -58,8 +59,8 @@ use smithay::wayland::image_capture_source::{
     OutputCaptureSourceState, ToplevelCaptureSourceHandler, ToplevelCaptureSourceState,
 };
 use smithay::wayland::image_copy_capture::{
-    BufferConstraints, CaptureFailureReason, Frame, ImageCopyCaptureHandler, ImageCopyCaptureState,
-    Session, SessionRef,
+    BufferConstraints, CaptureFailureReason, DmabufConstraints, Frame, ImageCopyCaptureHandler,
+    ImageCopyCaptureState, Session, SessionRef,
 };
 use smithay::wayland::shm::{BufferData, with_buffer_contents_mut};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
@@ -77,15 +78,35 @@ pub struct Captures {
     /// The ext-image-copy-capture state: its global and its sessions.
     pub copie: ImageCopyCaptureState,
     /// The ext sessions kept alive: a dropped session would stop itself.
-    sessions: Vec<Session>,
+    partages: Vec<Partage>,
     /// The screencopy copies in flight: those that asked for damage wait in
     /// there until an image brings some.
     copies: Vec<Copie>,
-    /// True when an output took damage since its last served copy: a
-    /// `copy_with_damage` arriving on a damaged output is served at once,
-    /// one arriving on a quiet output waits for the image that changes it.
-    dommages: BTreeMap<u32, bool>,
+    /// What changed on an output since the last damage copy of this client:
+    /// nothing noted at all, it never had one, and gets its first image at
+    /// once.
+    dommages: HashMap<(ClientId, String), Vec<Rectangle<i32, Tampon>>>,
+    /// The card and the formats the sessions may share, once asked for:
+    /// None when there is no card.
+    carte: Option<Option<DmabufConstraints>>,
+    /// True while a timer will wake the loop for the next still image.
+    rappel: bool,
 }
+
+/// An ext session: what it still has to show, and the frame that waits.
+struct Partage {
+    session: Session,
+    /// What it aims at changed since its last image.
+    change: bool,
+    attente: Option<Frame>,
+    /// When its last image left.
+    servi: Option<Instant>,
+}
+
+/// A still image is given again after this long. The portal may well pass
+/// the first one on before the application listens: without another, it
+/// would show nothing until something moves.
+const RAPPEL: Duration = Duration::from_secs(1);
 
 impl Captures {
     /// Lays the ext family down: the source managers and the capture
@@ -105,16 +126,19 @@ impl Captures {
                 affichage,
                 crate::permissions::capture_filter(),
             ),
-            sessions: Vec::new(),
+            partages: Vec::new(),
             copies: Vec::new(),
-            dommages: BTreeMap::new(),
+            dommages: HashMap::new(),
+            carte: None,
+            rappel: false,
         }
     }
 
     /// What died with a client leaves: the sessions, and the copies of the
     /// frames that are no more.
     pub fn cleanup(&mut self) {
-        self.sessions.retain(|session| session.as_ref().alive());
+        self.partages
+            .retain(|partage| partage.session.as_ref().alive());
         self.copies.retain(|copie| copie.frame.is_alive());
         self.copie.cleanup();
     }
@@ -165,10 +189,14 @@ pub struct SourceFenetre {
 /// capture sources of the windows read it back.
 pub struct NumeroFenetre(pub u64);
 
-/// What a capture source aims at: the rank of the output to render, the
-/// rectangle of its buffer to cut out (None: the whole), and the transform
-/// its pixels carry.
-type Visee = (usize, Option<Rectangle<i32, Tampon>>, Transform);
+/// What a capture source aims at.
+#[derive(Clone, Copy)]
+enum Visee {
+    /// The output of this rank.
+    Ecran(usize),
+    /// The window of this number, drawn alone.
+    Fenetre(Numero),
+}
 
 /// The data of the screencopy manager global: nothing — the frames carry
 /// their own.
@@ -418,40 +446,201 @@ impl Kinesis {
         (tournee.size.w > 0 && tournee.size.h > 0).then(|| en_tampon(tournee))
     }
 
-    /// The rectangle of the buffer of the output that shows this window,
-    /// where its box lands, and the rank of that output. None when the
-    /// window is not placed anywhere a capture can see.
-    fn region_de_fenetre(&self, numero: u64) -> Option<(usize, Rectangle<i32, Tampon>)> {
-        let suivie = self
-            .fenetres
-            .iter()
-            .find(|suivie| suivie.numero.0 == numero)?;
-        let place = suivie.place.as_ref()?;
-        let ecran = self.monde.screen_of(suivie.numero)?;
-        let rang = self.monitor_rank_of(ecran);
-        let une = &self.sorties[rang];
-        let echelle = une.echelle();
-        // The box stands on the plane: brought back to the output's local
-        // coordinates, then to the pixels of its buffer.
-        let camera = self.camera_of(rang).to_f64().to_logical(echelle);
-        let locale = Rectangle::new(place.boite.loc - camera.to_i32_round(), place.boite.size);
-        let physique = locale.to_physical_precise_round(echelle);
-        let tournee = une.transform().transform_rect_in(physique, &une.taille());
-        Some((rang, en_tampon(tournee)))
-    }
-
-    /// What a capture source aims at. None when the source says nothing we
-    /// still know — its output or window is gone.
-    fn source_capture(&self, source: &ImageCaptureSource) -> Option<Visee> {
+    /// What a capture source aims at, and the size of its images. None when
+    /// the source says nothing we still know — its output or window is gone.
+    fn source_capture(&self, source: &ImageCaptureSource) -> Option<(Visee, Size<i32, Tampon>)> {
         if let Some(ecran) = source.user_data().get::<SourceEcran>() {
             let rang = self.rang_de_nom(&ecran.sortie)?;
-            let transform = self.sorties[rang].transform();
-            return Some((rang, None, transform));
+            let taille = self.sorties[rang].tampon();
+            return Some((Visee::Ecran(rang), Size::from((taille.w, taille.h))));
         }
-        let fenetre = source.user_data().get::<SourceFenetre>()?;
-        let (rang, region) = self.region_de_fenetre(fenetre.numero)?;
-        let transform = self.sorties[rang].transform();
-        Some((rang, Some(region), transform))
+        let numero = Numero(source.user_data().get::<SourceFenetre>()?.numero);
+        let taille = self.window_capture_size(numero)?;
+        Some((Visee::Fenetre(numero), Size::from((taille.w, taille.h))))
+    }
+
+    /// The card and the formats a session may be given its images through.
+    fn capture_card(&mut self) -> Option<DmabufConstraints> {
+        if let Some(carte) = &self.captures.carte {
+            return carte.clone();
+        }
+        let contexte = self.surface.renderer().egl_context();
+        let noeud = EGLDevice::device_for_display(contexte.display())
+            .ok()
+            .and_then(|carte| carte.try_get_render_node().ok().flatten());
+        let carte = noeud.and_then(|node| {
+            let mut formats: Vec<(Fourcc, Vec<Modifier>)> = Vec::new();
+            for format in contexte.dmabuf_render_formats().iter() {
+                if !matches!(
+                    format.code,
+                    Fourcc::Xrgb8888 | Fourcc::Argb8888 | Fourcc::Xbgr8888 | Fourcc::Abgr8888
+                ) {
+                    continue;
+                }
+                match formats.iter_mut().find(|(code, _)| *code == format.code) {
+                    Some((_, modifieurs)) => modifieurs.push(format.modifier),
+                    None => formats.push((format.code, vec![format.modifier])),
+                }
+            }
+            (!formats.is_empty()).then_some(DmabufConstraints { node, formats })
+        });
+        self.captures.carte = Some(carte.clone());
+        carte
+    }
+
+    /// What this source asks of the buffers of its client.
+    fn constraints_of(&mut self, source: &ImageCaptureSource) -> Option<BufferConstraints> {
+        let (visee, size) = self.source_capture(source)?;
+        // A turned screen goes through shared memory.
+        let droite = match visee {
+            Visee::Ecran(rang) => self.sorties[rang].transform() == Transform::Normal,
+            Visee::Fenetre(_) => true,
+        };
+        Some(BufferConstraints {
+            size,
+            shm: vec![wl_shm::Format::Abgr8888, wl_shm::Format::Xbgr8888],
+            dma: droite.then(|| self.capture_card()).flatten(),
+        })
+    }
+
+    /// The sessions that share this window have a new image to show.
+    pub fn window_changed(&mut self, numero: Numero) {
+        for partage in &mut self.captures.partages {
+            let source = partage.session.source();
+            let vise = source.user_data().get::<SourceFenetre>();
+            partage.change |= vise.is_some_and(|vise| vise.numero == numero.0);
+        }
+    }
+
+    /// Those that share this output, too. With the mouse alone (`souris`),
+    /// only those that carry it: a card may move it without drawing.
+    fn output_changed(&mut self, nom: &str, souris: bool) {
+        for partage in &mut self.captures.partages {
+            if souris && !partage.session.draw_cursor() {
+                continue;
+            }
+            let source = partage.session.source();
+            let vise = source.user_data().get::<SourceEcran>();
+            partage.change |= vise.is_some_and(|vise| vise.sortie == nom);
+        }
+    }
+
+    /// The mouse moved: the shares that carry it have something to show.
+    pub fn cursor_changed(&mut self) {
+        if self.captures.partages.is_empty() || self.curseur.is_none() {
+            return;
+        }
+        let nom = self.sorties[0].nom();
+        self.output_changed(&nom, true);
+        if let Some(active) = self.monde.active() {
+            self.window_changed(active);
+        }
+    }
+
+    /// Gives their image to the sessions that wait for one and have
+    /// something new to show, tells the new sizes, and stops the sessions
+    /// whose window or output is gone. Called at each turn of the loop.
+    pub fn serve_shares(&mut self) {
+        let poignee = self.affichage.backend_handle();
+        self.captures
+            .dommages
+            .retain(|(client, _), _| poignee.get_client_data(client.clone()).is_ok());
+        if self.captures.partages.is_empty() {
+            return;
+        }
+        let mut partages = std::mem::take(&mut self.captures.partages);
+        partages.retain_mut(|partage| self.serve_share(partage));
+        self.captures.partages.append(&mut partages);
+        let attendent = self.captures.partages.iter().any(|un| un.attente.is_some());
+        if !attendent || self.captures.rappel {
+            return;
+        }
+        let rappel = Timer::from_duration(RAPPEL);
+        let pose = self.boucle.insert_source(rappel, |_, (), kinesis| {
+            // The turn of the loop that ends serves.
+            kinesis.captures.rappel = false;
+            TimeoutAction::Drop
+        });
+        self.captures.rappel = pose.is_ok();
+    }
+
+    /// Serves one session. False when it has to stop.
+    fn serve_share(&mut self, partage: &mut Partage) -> bool {
+        let source = partage.session.source();
+        let Some((visee, taille)) = self.source_capture(&source) else {
+            if let Some(frame) = partage.attente.take() {
+                frame.fail(CaptureFailureReason::Stopped);
+            }
+            return false;
+        };
+        let connue = partage.session.current_constraints().map(|dite| dite.size);
+        if connue != Some(taille) {
+            if let Some(contraintes) = self.constraints_of(&source) {
+                partage.session.update_constraints(contraintes);
+            }
+            partage.change = true;
+            if let Some(frame) = partage.attente.take() {
+                frame.fail(CaptureFailureReason::BufferConstraints);
+            }
+            return true;
+        }
+        // The lock hides the windows: a shared one keeps its last image.
+        let cachee = self.verrouille && matches!(visee, Visee::Fenetre(_));
+        let recente = partage.servi.is_some_and(|servi| servi.elapsed() < RAPPEL);
+        if (!partage.change && recente) || cachee {
+            return true;
+        }
+        let Some(frame) = partage.attente.take() else {
+            return true;
+        };
+        match self.paint_share(visee, taille, &frame, partage.session.draw_cursor()) {
+            Ok(transform) => {
+                partage.change = false;
+                partage.servi = Some(Instant::now());
+                // The whole buffer was rewritten: the whole image is damaged.
+                let pleine = Rectangle::from_size(taille);
+                frame.success(transform, vec![pleine], self.demarrage.elapsed());
+            }
+            Err(erreur) => {
+                warn!("partage : image non servie : {erreur:#}");
+                frame.fail(CaptureFailureReason::BufferConstraints);
+            }
+        }
+        true
+    }
+
+    /// Paints what a session shares into the buffer of its frame.
+    fn paint_share(
+        &mut self,
+        visee: Visee,
+        taille: Size<i32, Tampon>,
+        frame: &Frame,
+        curseur: bool,
+    ) -> Result<Transform> {
+        let tampon = frame.buffer();
+        let carte = matches!(buffer_type(&tampon), Some(BufferType::Dma));
+        let (vue, pixels) = match visee {
+            Visee::Ecran(rang) if carte => {
+                self.rendre_dans_dmabuf(rang, &tampon, curseur)?;
+                return Ok(Transform::Normal);
+            }
+            Visee::Fenetre(numero) if carte => {
+                let mut dmabuf = get_dmabuf(&tampon)
+                    .map_err(|erreur| anyhow!("dmabuf illisible : {erreur}"))?
+                    .clone();
+                self.window_into(numero, curseur, &mut dmabuf)?;
+                return Ok(Transform::Normal);
+            }
+            Visee::Ecran(rang) => self.capture_pixels(rang, curseur)?,
+            Visee::Fenetre(numero) => self.window_pixels(numero, curseur)?,
+        };
+        if vue != taille || !ecrire_shm(&tampon, taille, &pixels) {
+            bail!("le tampon n'a pas la taille de l'image");
+        }
+        Ok(match visee {
+            Visee::Ecran(rang) => self.sorties[rang].transform(),
+            Visee::Fenetre(_) => Transform::Normal,
+        })
     }
 
     /// A screencopy copy arrives. Served at once, unless it asked to wait
@@ -493,18 +682,20 @@ impl Kinesis {
             avec_dommages,
             tampon,
         };
-        let dommage_recent = self
-            .rang_de_nom(&copie.sortie)
-            .and_then(|rang| u32::try_from(rang).ok())
-            .and_then(|rang| self.captures.dommages.get(&rang).copied())
-            .unwrap_or(false);
+        let connus = frame.client().and_then(|client| {
+            let connus = self
+                .captures
+                .dommages
+                .get(&(client.id(), copie.sortie.clone()));
+            connus.cloned()
+        });
         self.captures.copies.push(copie);
-        if avec_dommages && !dommage_recent {
+        if avec_dommages && connus.as_ref().is_some_and(Vec::is_empty) {
             // Nothing changed since the last copy: the frame waits for the
             // image that will bring damage.
             return;
         }
-        self.servir_copie(frame, None);
+        self.servir_copie(frame, connus.as_deref());
     }
 
     /// Serves a screencopy frame: renders what its output shows now, lays it
@@ -560,9 +751,10 @@ impl Kinesis {
                     dommages
                         .iter()
                         .filter_map(|dommage| dommage.intersection(region))
+                        .map(|dommage| Rectangle::new(dommage.loc - region.loc, dommage.size))
                         .collect()
                 })
-                .unwrap_or_else(|| vec![region]);
+                .unwrap_or_else(|| vec![Rectangle::from_size(region.size)]);
             for dommage in coupees {
                 frame.damage(
                     dommage.loc.x as u32,
@@ -576,8 +768,12 @@ impl Kinesis {
         frame.ready(haut, bas, nanos);
         // The damage counts again from here: the next copy waits for the
         // change that comes after this one.
-        if let Ok(rang) = u32::try_from(rang) {
-            self.captures.dommages.insert(rang, false);
+        if copie.avec_dommages
+            && let Some(client) = frame.client()
+        {
+            self.captures
+                .dommages
+                .insert((client.id(), copie.sortie), Vec::new());
         }
     }
 
@@ -590,6 +786,24 @@ impl Kinesis {
         };
         let nom = sortie.nom();
         let dommages: Vec<_> = dommages.iter().map(|dommage| en_tampon(*dommage)).collect();
+        if dommages.is_empty() {
+            return;
+        }
+        self.output_changed(&nom, false);
+        for ((_, sortie), connus) in &mut self.captures.dommages {
+            if *sortie == nom {
+                connus.extend(&dommages);
+                // A client that does not come back does not pile them up.
+                if connus.len() > 32 {
+                    *connus = connus
+                        .iter()
+                        .copied()
+                        .reduce(Rectangle::merge)
+                        .into_iter()
+                        .collect();
+                }
+            }
+        }
         let a_servir: Vec<_> = self
             .captures
             .copies
@@ -704,48 +918,24 @@ impl ImageCopyCaptureHandler for Kinesis {
     }
 
     fn capture_constraints(&mut self, source: &ImageCaptureSource) -> Option<BufferConstraints> {
-        // Shared memory only: the DMA-BUF constraints would promise a device
-        // and formats the bench cannot honor for every source.
-        let (rang, region, _) = self.source_capture(source)?;
-        let taille = region.map(|coupee| coupee.size).unwrap_or_else(|| {
-            let taille = self.sorties[rang].tampon();
-            Size::from((taille.w, taille.h))
-        });
-        Some(BufferConstraints {
-            size: taille,
-            shm: vec![wl_shm::Format::Abgr8888],
-            dma: None,
-        })
+        self.constraints_of(source)
     }
 
     fn new_session(&mut self, session: Session) {
-        self.captures.sessions.push(session);
+        self.captures.partages.push(Partage {
+            session,
+            change: true,
+            attente: None,
+            servi: None,
+        });
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
-        let curseur = session.draw_cursor();
-        let source = session.source();
-        let Some((rang, region, transform)) = self.source_capture(&source) else {
-            frame.fail(CaptureFailureReason::Stopped);
-            return;
-        };
-        let pleine = {
-            let taille = self.sorties[rang].tampon();
-            Rectangle::from_size(Size::<i32, Tampon>::from((taille.w, taille.h)))
-        };
-        let region = region.unwrap_or(pleine);
-        let rendu = self.capture_pixels(rang, curseur);
-        let arrive = match rendu {
-            Ok((taille, pixels)) => {
-                let (_, morceau) = recadrer(&pixels, taille, Some(region));
-                ecrire_shm(&frame.buffer(), region.size, &morceau)
-            }
-            Err(_) => false,
-        };
-        match arrive {
-            // The whole buffer was rewritten: the whole image is damaged.
-            true => frame.success(transform, vec![region], self.demarrage.elapsed()),
-            false => frame.fail(CaptureFailureReason::BufferConstraints),
+        let mut partages = self.captures.partages.iter_mut();
+        // The turn of the loop that ends serves it.
+        match partages.find(|partage| partage.session == *session) {
+            Some(partage) => partage.attente = Some(frame),
+            None => frame.fail(CaptureFailureReason::Stopped),
         }
     }
 
@@ -812,8 +1002,10 @@ fn ecrire_shm(tampon: &WlBuffer, taille: Size<i32, Tampon>, pixels: &[u8]) -> bo
     }
     let ligne = taille.w as usize * 4;
     with_buffer_contents_mut(tampon, |pointeur, longueur, donnees: BufferData| {
-        if donnees.format != wl_shm::Format::Abgr8888
-            || donnees.width < taille.w
+        if !matches!(
+            donnees.format,
+            wl_shm::Format::Abgr8888 | wl_shm::Format::Xbgr8888
+        ) || donnees.width < taille.w
             || donnees.height < taille.h
         {
             return false;

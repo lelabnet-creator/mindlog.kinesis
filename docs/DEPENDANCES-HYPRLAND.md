@@ -59,6 +59,12 @@ usage réel de hyprdesk restait bloqué sans eux (PRO-3, lot 4, dernier
 recours — avec l'action `hl.dsp.release_input_capture` à définir dans notre
 namespace, ENT-3/SEC-2).
 
+**Fait (QUO-16, 2026-12-27) :** `session/kinesis-portals.conf` envoie le
+partage d'écran au portail wlr ; celui de hyprdesk ne fait que relayer vers
+`xdg-desktop-portal-hyprland`. À installer : `xdg-desktop-portal-wlr`. Il
+partage un écran ou une fenêtre, **pas une zone** : pour elle, `grim`, `slurp`
+et `wf-recorder` servent, ou le recadrage d'OBS.
+
 ### 3. Les greffons Hyprland (`hyprctl plugin list`, hyprpm)
 hyprdesk vérifie leur existence ; ils n'existent pas chez nous et la réponse
 « aucun » est propre. À vérifier qu'aucun chemin d'installation de hyprdesk ne

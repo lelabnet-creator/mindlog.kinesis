@@ -18,6 +18,7 @@ mod direct;
 mod doctor;
 mod ecran;
 mod entrees;
+mod environnement;
 mod etat;
 mod etrangers;
 mod evenements;
@@ -68,6 +69,7 @@ use crate::surface::Surface;
 
 const USAGE: &str = "\
 usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE] [--ecrans N]] [--lancer PROGRAMME]...
+                [--publier]   dit au bus de session où est Kinesis, comme --session
         kinesis check [CONFIGURATION.lua]
         kinesis doctor
         kinesis --types
@@ -79,6 +81,7 @@ fn main() -> Result<()> {
     let mut programmes = Vec::new();
     let mut ou = Ou::Fenetre;
     let mut ecrans = 1;
+    let mut publier = false;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "msg" => return send_message(&arguments.collect::<Vec<_>>()),
@@ -102,7 +105,11 @@ fn main() -> Result<()> {
                 print!("{}", include_str!("../../../types/kinesis.meta.lua"));
                 return Ok(());
             }
-            "--session" => ou = Ou::Session,
+            "--session" => {
+                ou = Ou::Session;
+                publier = true;
+            }
+            "--publier" => publier = true,
             "--lancer" => {
                 let ligne = arguments.next().context(USAGE)?;
                 programmes.push(ligne.split_whitespace().map(str::to_owned).collect());
@@ -114,7 +121,7 @@ fn main() -> Result<()> {
             autre => bail!("argument inconnu : {autre}\n{USAGE}"),
         }
     }
-    run_compositor(programmes, ou)
+    run_compositor(programmes, ou, publier)
 }
 
 /// `kinesis check`: reads a Hyprland configuration without showing or running
@@ -190,7 +197,7 @@ fn init_journal() {
 }
 
 /// Runs the compositor until it closes.
-fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
+fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result<()> {
     init_journal();
 
     let mut boucle: EventLoop<etat::Kinesis> = EventLoop::try_new()?;
@@ -250,6 +257,10 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     etrangers::create_output_manager_global(&kinesis.affichage);
     capture::create_screencopy_global(&kinesis.affichage);
     capture_entrees::create_capture_entrees_global(&kinesis.affichage);
+    // Before any program: the first one may call a portal.
+    if publier {
+        kinesis.publish_environment();
+    }
     configuration::watch_config(&boucle, &mut kinesis)?;
     base::open(&mut kinesis);
     base::reapply(&mut kinesis);
@@ -264,6 +275,8 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
         kinesis.menus.cleanup();
         // The capture sessions that died with their client leave.
         kinesis.captures.cleanup();
+        // The shares get the image that has just been made.
+        kinesis.serve_shares();
         // A lock client gone leaves the session locked, black, silent.
         kinesis.maintain_lock();
         // A menu that closes gives the keyboard back to the window of then.
@@ -273,6 +286,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou) -> Result<()> {
     })?;
     kinesis.close_session();
     kinesis.announce_event("hyprland.shutdown", &[]);
+    kinesis.withdraw_environment();
     let _ = std::fs::remove_file(&kinesis.socket_ipc);
     Ok(())
 }

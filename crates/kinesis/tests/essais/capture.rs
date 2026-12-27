@@ -440,6 +440,12 @@ impl Sujet {
         }
     }
 
+    /// The verdict of the ext frame in flight, if it came.
+    fn verdict_ext(&mut self) -> Option<Dit> {
+        self.roundtrip();
+        self.dernier_dit(&|dit| matches!(dit, Dit::Pret { .. } | Dit::Rate(_)))
+    }
+
     /// Captures one frame in the last session: buffer attached, whole
     /// damage said, capture ordered. A wrong buffer when asked for. The
     /// pixels come back when `ready` did.
@@ -449,6 +455,17 @@ impl Sujet {
         } else {
             self.etat.annonces
         };
+        self.demander_ext(largeur, hauteur);
+        self.attend(&|dit| matches!(dit, Dit::Pret { .. } | Dit::Rate(_)));
+        self.lire_ext()
+    }
+
+    /// Orders a frame of the last session, in a buffer of this size, and
+    /// waits for nothing.
+    fn demander_ext(&mut self, largeur: u32, hauteur: u32) {
+        self.etat
+            .dits
+            .retain(|dit| !matches!(dit, Dit::Pret { .. } | Dit::Rate(_)));
         let (tampon, fichier) = self.tampon_shm(largeur, hauteur);
         {
             let etat = &mut self.etat;
@@ -469,7 +486,11 @@ impl Sujet {
             });
         }
         self.roundtrip();
-        let dit = self.attend(&|dit| matches!(dit, Dit::Pret { .. } | Dit::Rate(_)));
+    }
+
+    /// What the ext frame in flight became, and its pixels.
+    fn lire_ext(&mut self) -> (Image, Dit) {
+        let dit = self.verdict_ext().expect("pas de verdict");
         let Some(cadre) = self.etat.cadre.as_mut() else {
             panic!("pas de cadre ext");
         };
@@ -656,8 +677,12 @@ fn copy_with_damage_waits_for_real_damage() {
     // The bench settles: the last image of the opening is drawn, nothing
     // moves anymore.
     std::thread::sleep(Duration::from_millis(300));
+    // The very first frame leaves at once: a still screen is recorded too.
+    sujet.copier_attente();
+    let dit = sujet.attend(&|dit| matches!(dit, Dit::CopiePret { .. }));
+    sujet.lire_copie(dit);
     sujet.etat.dits.clear();
-    // The first frame waits.
+    // The next one waits.
     sujet.copier_attente();
     for _ in 0..8 {
         assert!(
@@ -760,6 +785,88 @@ fn the_ext_session_captures_a_window() {
         "la fenêtre capturée n'est pas celle du banc"
     );
     drop(a);
+}
+
+/// A shared window shows itself alone: neither what covers it nor the screen
+/// it left, and never while the session is locked.
+#[test]
+fn a_shared_window_shows_nothing_else() {
+    let banc = Banc::new();
+    let a = banc.window("a", (400, 300));
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    let (seule, _) = sujet.capturer_fenetre("a");
+    // A smaller one comes right over it: its rim would show.
+    let b = banc.window("b", (200, 150));
+    let ([x, y, ..], [bx, by, ..]) = (banc.place("a"), banc.place("b"));
+    assert!(bx > x && by > y && bx < x + 200 && by < y + 150);
+    let ecran = recadrer(&banc.capture(), x, y, 400, 300);
+    assert!(!proches(&seule, &ecran), "b ne se voit pas sur a");
+    drop(sujet);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    let (couverte, _) = sujet.capturer_fenetre("a");
+    assert!(
+        proches(&seule, &couverte),
+        "ce qui couvre la fenêtre se voit"
+    );
+    // On the screen 2, nobody looks at « a » anymore: it is still itself.
+    banc.alt(&[3]);
+    wait_for("l'écran 2", || banc.state().numero == 2);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    let (ailleurs, _) = sujet.capturer_fenetre("a");
+    assert!(
+        proches(&seule, &ailleurs),
+        "la fenêtre d'ailleurs est fausse"
+    );
+    drop((a, b));
+}
+
+/// A share is a long session: the next frame waits for a change, the new
+/// size is told, and the end of the window ends it.
+#[test]
+fn a_share_follows_its_window_to_the_end() {
+    let banc = Banc::new();
+    let a = banc.tile("a");
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    let (image, _) = sujet.capturer_fenetre("a");
+    let avant = (image.largeur, image.hauteur);
+    std::thread::sleep(Duration::from_millis(300));
+    // Nothing changes: nothing leaves.
+    sujet.demander_ext(avant.0, avant.1);
+    for _ in 0..8 {
+        assert!(sujet.verdict_ext().is_none(), "une image sans changement");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A neighbour takes half of its place: the frame of the old size fails,
+    // the new size is told, and a frame of this size comes.
+    sujet
+        .etat
+        .dits
+        .retain(|dit| !matches!(dit, Dit::Contraintes { .. }));
+    let b = banc.tile("b");
+    sujet.attend(&|dit| matches!(dit, Dit::Contraintes { .. }));
+    let dit = sujet.attend(&|dit| matches!(dit, Dit::Pret { .. } | Dit::Rate(_)));
+    assert!(
+        matches!(dit, Dit::Rate(1)),
+        "image à l'ancienne taille : {dit:?}"
+    );
+    sujet.lire_ext();
+    let voulue = banc.place("a");
+    let voulue = (voulue[2] as u32, voulue[3] as u32);
+    wait_for("la nouvelle taille", || {
+        sujet.roundtrip();
+        sujet.attendre_contraintes();
+        sujet.etat.annonces == voulue
+    });
+    let (image, dit) = sujet.capturer_ext(false);
+    assert!(matches!(dit, Dit::Pret { .. }), "image refusée : {dit:?}");
+    assert_eq!((image.largeur, image.hauteur), voulue);
+    assert_ne!(voulue, avant);
+    // The window closes: the share stops, without a word more.
+    sujet.demander_ext(voulue.0, voulue.1);
+    drop(a);
+    sujet.attend(&|dit| matches!(dit, Dit::Arretee));
+    wait_for("le compositeur vivant", || banc.state().images > 0);
+    drop(b);
 }
 
 /// The second screen, plugged in by the control socket, is captured on its
