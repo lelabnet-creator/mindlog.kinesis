@@ -31,10 +31,13 @@ use crate::banc::{Banc, Image, wait_for};
 const FOND: [u8; 3] = [0x20, 0x60, 0xa0];
 const TAILLE: (i32, i32) = (400, 300);
 
-/// One sample of an opening: the time on the essai's clock, the alpha of
-/// the window read at its center, and the width of the window at that row.
+/// One sample of an opening: the times on the essai's clock just before and
+/// just after the capture, the alpha of the window read at its center, and
+/// the width of the window at that row. The image is from somewhere between
+/// the two times: far apart on a busy machine, they must not count as late.
 #[derive(Clone, Copy)]
 struct Echantillon {
+    avant: f64,
     t: f64,
     alpha: f64,
     largeur: f64,
@@ -126,9 +129,8 @@ fn ajuste(echantillons: &[Echantillon], points: [(f64, f64); 2], vitesse: f64) -
     while tau <= dernier + 0.05 {
         let mut pire = 0.0f64;
         for e in echantillons {
-            let pourcent = ((e.t - tau) / duree).clamp(0.0, 1.0);
-            let attendu = hauteur_bezier(points, pourcent);
-            pire = pire.max((e.alpha - attendu).abs());
+            let hauteur = |t: f64| hauteur_bezier(points, ((t - tau) / duree).clamp(0.0, 1.0));
+            pire = pire.max(outside(e.alpha, hauteur(e.avant), hauteur(e.t)));
         }
         if pire < pire_min {
             pire_min = pire;
@@ -137,6 +139,11 @@ fn ajuste(echantillons: &[Echantillon], points: [(f64, f64); 2], vitesse: f64) -
         tau += 0.005;
     }
     (meilleur_tau, pire_min)
+}
+
+/// How far a value stands outside of these bounds.
+fn outside(valeur: f64, bas: f64, haut: f64) -> f64 {
+    (bas - valeur).max(valeur - haut).max(0.0)
 }
 
 fn avec_oracle(nom: &str) -> bool {
@@ -207,12 +214,18 @@ fn les_courbes_font_l_ouverture() {
     // it for the whole popin), the width along the middle row.
     let mut echantillons = Vec::new();
     while depart.elapsed() < Duration::from_millis(3200) {
+        let avant = depart.elapsed().as_secs_f64();
         let image = banc.capture();
         let t = depart.elapsed().as_secs_f64();
         let alpha = alpha_lu(&image, xu + 200, yu + 150, fond);
         let largeur = largeur_lue(&image, yu + 150, xu.saturating_sub(20), xu + 440, fond);
         if !alpha.is_nan() {
-            echantillons.push(Echantillon { t, alpha, largeur });
+            echantillons.push(Echantillon {
+                avant,
+                t,
+                alpha,
+                largeur,
+            });
         }
         if alpha >= 0.999 && t > 1.2 {
             break;
@@ -254,14 +267,16 @@ fn les_courbes_font_l_ouverture() {
         if e.alpha < 0.05 || e.alpha > 0.95 {
             continue;
         }
-        let pourcent = ((e.t - tau) / (100.0 * vitesse / 1000.0)).clamp(0.0, 1.0);
-        let attendue = 5.0 + 395.0 * hauteur_bezier(points, pourcent);
+        let attendue = |t: f64| {
+            let pourcent = ((t - tau) / (100.0 * vitesse / 1000.0)).clamp(0.0, 1.0);
+            5.0 + 395.0 * hauteur_bezier(points, pourcent)
+        };
+        let (bas, haut) = (attendue(e.avant), attendue(e.t));
         assert!(
-            (e.largeur - attendue).abs() <= 40.0,
-            "la taille ne suit pas la courbe : {:.0} à t={:.3}, attendu {:.0}",
+            outside(e.largeur, bas, haut) <= 40.0,
+            "la taille ne suit pas la courbe : {:.0} à t={:.3}, attendu {bas:.0} à {haut:.0}",
             e.largeur,
-            e.t,
-            attendue
+            e.t
         );
     }
     // Settled: the last image shows the whole window, opaque.

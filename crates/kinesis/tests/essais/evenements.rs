@@ -49,6 +49,17 @@ impl Sujet {
         Self { evenements }
     }
 
+    /// Whether this event was said since the last time.
+    fn heard(&self, nom: &str) -> bool {
+        let evenements = self
+            .evenements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        evenements
+            .iter()
+            .any(|ligne| ligne.split(">>").next() == Some(nom))
+    }
+
     /// Everything that was said since the last time.
     fn drain(&self) -> Vec<String> {
         let mut evenements = self
@@ -250,6 +261,13 @@ fn duel(nom: &str) {
                 oracle.request(&format!("eval {lua}")).unwrap();
                 nous.request(&format!("eval {lua}"));
             }
+        }
+        // The reload answers before it is done, on both sides, and Kinesis
+        // reads its file in a thread: silence proves nothing until it is told.
+        if ligne.contains("reload_config") {
+            wait_for("la configuration relue", || {
+                ecoute_lui.heard("configreloaded") && ecoute_nous.heard("configreloaded")
+            });
         }
         let (siennes_dites, notres_dites) = wait_until_quiet(&ecoute_lui, &ecoute_nous, &banc);
         compare(ligne, siennes_dites, notres_dites);
