@@ -329,11 +329,13 @@ local serree, message = false, nil
 local function veiller()
   if depassee() then
     if not serree then
-      serree = true
       -- Le lieu de la première coupure : les suivantes sont où elles peuvent.
       local ou = getinfo(2, "Sl")
       local connu = ou and ou.currentline > 0
       message = (connu and ou.short_src .. ":" .. ou.currentline .. ": " or "") .. "configuration trop longue"
+      -- En dernier : le plafond de mémoire peut tomber pendant ces lignes, et
+      -- le message manquerait à toutes les coupures suivantes.
+      serree = true
     end
     sethook(veiller, "", 1)
     error(message, 0)

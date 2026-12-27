@@ -39,6 +39,9 @@ pub struct Sortie {
     pub global: GlobalId,
     /// Its own follow-up of the damage: each output ages its own buffers.
     pub degats: OutputDamageTracker,
+    /// The scale and the rotation it had before a rule spoke of them: it
+    /// takes them back once no rule does.
+    pub avant_regle: (Option<f64>, Option<u32>),
 }
 
 impl Sortie {
@@ -421,6 +424,7 @@ impl Kinesis {
             poignee,
             global,
             degats,
+            avant_regle: (None, None),
         });
         self.rendus.push(Default::default());
         self.arrange_layout();
@@ -603,15 +607,17 @@ impl Kinesis {
         // its buffer.
         let demandes: Vec<(u32, Option<f64>, Option<u32>)> = self
             .sorties
-            .iter()
+            .iter_mut()
             .filter_map(|une| {
-                let regle = self.configuration.regle_moniteur(&une.nom())?;
-                let echelle = match regle.echelle {
-                    // `auto` leaves the choice to the screen.
-                    None | Some(None) => None,
-                    Some(Some(echelle)) => Some(echelle),
-                };
-                Some((une.rang, echelle, regle.transform))
+                let regle = self.configuration.regle_moniteur(&une.nom());
+                // `auto` leaves the choice to the screen.
+                let echelle = regle.and_then(|regle| regle.echelle.flatten());
+                let transform = regle.and_then(|regle| regle.transform);
+                let la = (une.echelle(), write_transform(une.transform()));
+                let (avant_echelle, avant_transform) = &mut une.avant_regle;
+                let echelle = obey_or_return(echelle, la.0, avant_echelle);
+                let transform = obey_or_return(transform, la.1, avant_transform);
+                (echelle.is_some() || transform.is_some()).then_some((une.rang, echelle, transform))
             })
             .collect();
         for (rang, echelle, transform) in demandes {
@@ -620,6 +626,17 @@ impl Kinesis {
             }
         }
         self.arrange_layout();
+    }
+}
+
+/// What to set: what the rule says, else what was there before a rule spoke,
+/// else nothing.
+fn obey_or_return<T: Copy>(dit: Option<T>, la: T, avant: &mut Option<T>) -> Option<T> {
+    if dit.is_some() {
+        avant.get_or_insert(la);
+        dit
+    } else {
+        avant.take()
     }
 }
 

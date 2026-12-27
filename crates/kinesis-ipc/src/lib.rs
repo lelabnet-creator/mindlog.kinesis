@@ -78,9 +78,26 @@ pub enum Demande {
         #[serde(rename = "leave")]
         sortir: bool,
     },
-    /// Undoes the last settings change written by a tool.
+    /// Undoes the last change a tool wrote: a setting, or a whole
+    /// [`Demande::Configurer`].
     #[serde(rename = "undo")]
     Annuler,
+    /// Declares things without Lua (QUO-25): all of them, or none. The answer
+    /// says why it is refused, and then nothing was written nor applied.
+    #[serde(rename = "configure")]
+    Configurer {
+        /// What the history will say of it.
+        #[serde(rename = "reason", default)]
+        motif: String,
+        #[serde(rename = "changes")]
+        changements: Vec<Declaration>,
+    },
+    /// What the tools declared, of this kind or of all. The Lua is not in it.
+    #[serde(rename = "read-configuration")]
+    LireConfiguration {
+        #[serde(rename = "kind", default)]
+        espece: Option<Espece>,
+    },
     /// The Lua the database keeps for this domain: `kinesis`, for the
     /// compositor itself.
     #[serde(rename = "read-lua")]
@@ -114,12 +131,6 @@ pub enum Demande {
     /// it at every camera or screen change, without anyone having to ask.
     #[serde(rename = "subscribe")]
     Abonner,
-    /// Writes the settings database as text into this file.
-    #[serde(rename = "export")]
-    Exporter(std::path::PathBuf),
-    /// Loads back a database written by [`Demande::Exporter`].
-    #[serde(rename = "import")]
-    Importer(std::path::PathBuf),
     /// Turns the wheel by that many notches; downward when positive.
     #[serde(rename = "wheel")]
     Molette(i32),
@@ -225,6 +236,80 @@ pub enum Geste {
     },
 }
 
+/// What a tool can declare without Lua: a setting of Kinesis, or what a
+/// function of `hl.*` lays down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Espece {
+    /// Named by its path, like `windows.border`.
+    #[serde(rename = "setting")]
+    Reglage,
+    /// `{"keys", "action", "submap", "options"}`; without `keys`, its name
+    /// says them. No action: the shortcut of the Lua is taken away.
+    Bind,
+    /// Named by its output; empty, every other one.
+    Monitor,
+    WindowRule,
+    LayerRule,
+    WorkspaceRule,
+    /// Named by its device.
+    Device,
+    Gesture,
+    Env,
+    /// Launched when the session starts.
+    Exec,
+}
+
+impl Espece {
+    pub const TOUTES: [Self; 10] = [
+        Self::Reglage,
+        Self::Bind,
+        Self::Monitor,
+        Self::WindowRule,
+        Self::LayerRule,
+        Self::WorkspaceRule,
+        Self::Device,
+        Self::Gesture,
+        Self::Env,
+        Self::Exec,
+    ];
+
+    /// The way it is written.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Reglage => "setting",
+            Self::Bind => "bind",
+            Self::Monitor => "monitor",
+            Self::WindowRule => "window_rule",
+            Self::LayerRule => "layer_rule",
+            Self::WorkspaceRule => "workspace_rule",
+            Self::Device => "device",
+            Self::Gesture => "gesture",
+            Self::Env => "env",
+            Self::Exec => "exec",
+        }
+    }
+
+    pub fn from_name(nom: &str) -> Option<Self> {
+        Self::TOUTES.into_iter().find(|espece| espece.name() == nom)
+    }
+}
+
+/// One thing declared without Lua.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Declaration {
+    #[serde(rename = "kind")]
+    pub espece: Espece,
+    /// Its name in this kind: declared again, it takes the place of the one
+    /// before.
+    #[serde(rename = "name")]
+    pub nom: String,
+    /// Absent or null: forgotten, and what the Lua says of it is back.
+    #[serde(rename = "value", default)]
+    pub valeur: Option<serde_json::Value>,
+}
+
 /// A configuration in Lua: its texts, and the one that runs first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Programme {
@@ -248,6 +333,21 @@ pub enum Reponse {
     /// The input devices, and what each one reads with.
     #[serde(rename = "devices")]
     Appareils(Vec<Appareil>),
+    /// It is in place and on disk.
+    #[serde(rename = "configured")]
+    Configure {
+        /// Its number in the history.
+        #[serde(rename = "batch")]
+        lot: i64,
+        /// What is worth knowing, though it was accepted.
+        #[serde(rename = "remarks")]
+        remarques: Vec<String>,
+    },
+    #[serde(rename = "configuration")]
+    Configuration(Vec<Declaration>),
+    /// What was put back the way it was before.
+    #[serde(rename = "undone")]
+    Annule(Vec<Declaration>),
     /// The Lua asked for; none, the database keeps none.
     Lua(Option<Programme>),
     #[serde(rename = "error")]

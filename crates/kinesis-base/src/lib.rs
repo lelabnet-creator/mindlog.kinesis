@@ -1,4 +1,5 @@
-//! The settings that tools write, in Turso Database.
+//! `kinesis.db`, in Turso Database: the Lua, the settings, and what the tools
+//! declare without Lua.
 //!
 //! A single process opens the database: the compositor. The others go through
 //! it. Within that process, each thread takes its own [`Base::access`].
@@ -25,7 +26,7 @@ pub enum Erreur {
     Interne(String),
 }
 
-type Resultat<T> = Result<T, Erreur>;
+pub type Resultat<T> = Result<T, Erreur>;
 
 /// The schema steps, in order. One is never modified: steps are only added.
 const SCHEMA: &[&str] = &[
@@ -57,7 +58,53 @@ const SCHEMA: &[&str] = &[
          nom TEXT NOT NULL, \
          texte TEXT NOT NULL, \
          PRIMARY KEY (lot, nom))",
+    "CREATE TABLE declaration (\
+         rang INTEGER PRIMARY KEY AUTOINCREMENT, \
+         espece TEXT NOT NULL, \
+         nom TEXT NOT NULL, \
+         valeur TEXT, \
+         UNIQUE (espece, nom))",
+    "CREATE TABLE changement (\
+         rang INTEGER PRIMARY KEY AUTOINCREMENT, \
+         lot INTEGER NOT NULL, \
+         instant INTEGER NOT NULL, \
+         qui INTEGER NOT NULL, \
+         motif TEXT NOT NULL, \
+         espece TEXT NOT NULL, \
+         nom TEXT NOT NULL, \
+         ancienne TEXT, \
+         nouvelle TEXT)",
+    "INSERT INTO changement (lot, instant, qui, motif, espece, nom, ancienne, nouvelle) \
+         SELECT lot, instant, qui, '', 'setting', cle, ancienne, nouvelle \
+         FROM historique ORDER BY rang",
+    "DROP TABLE historique",
 ];
+
+/// The kind of what the `reglage` table keeps: a setting, by its path. The
+/// others are in `declaration`.
+pub const REGLAGE: &str = "setting";
+
+/// How many batches of changes are kept.
+const LOTS: i64 = 1000;
+
+/// One thing the database keeps, or no longer keeps: its kind, its name in
+/// this kind, and its value as JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declaration {
+    pub espece: String,
+    pub nom: String,
+    /// None, the database has nothing to say of it.
+    pub valeur: Option<String>,
+}
+
+/// What a batch changed: from what, to what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ligne {
+    pub espece: String,
+    pub nom: String,
+    pub ancienne: Option<String>,
+    pub nouvelle: Option<String>,
+}
 
 /// How many injections of a domain are kept: beyond it, the oldest leave.
 const INJECTIONS: i64 = 50;
@@ -207,115 +254,148 @@ impl Base {
         })
     }
 
-    /// Writes one batch of history: who, when, old and new value.
-    /// Returns its batch number.
-    pub fn write_history(
-        &self,
-        qui: i64,
-        entrees: &[(String, Option<String>, String)],
-    ) -> Resultat<i64> {
-        let instant = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0i64, |duree| duree.as_secs() as i64);
-        let mut lot = None;
-        self.with_transaction(|| {
-            let deja = self
-                .connexion
-                .prepare("SELECT COALESCE(MAX(lot), 0) FROM historique")?
-                .run_collect_rows()?;
-            let suivant = deja
-                .first()
-                .and_then(|ligne| ligne.first())
-                .and_then(|valeur| valeur.to_string().parse::<i64>().ok())
-                .unwrap_or(0)
-                + 1;
-            for (cle, ancienne, nouvelle) in entrees {
-                let mut requete = self.connexion.prepare(
-                    "INSERT INTO historique (lot, instant, qui, cle, ancienne, nouvelle) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                )?;
-                requete.bind_at(
-                    NonZero::new(1).unwrap(),
-                    Value::Numeric(Numeric::Integer(suivant)),
-                )?;
-                requete.bind_at(
-                    NonZero::new(2).unwrap(),
-                    Value::Numeric(Numeric::Integer(instant)),
-                )?;
-                requete.bind_at(
-                    NonZero::new(3).unwrap(),
-                    Value::Numeric(Numeric::Integer(qui)),
-                )?;
-                requete.bind_at(NonZero::new(4).unwrap(), Value::build_text(cle.clone()))?;
-                match ancienne {
-                    Some(ancienne) => requete.bind_at(
-                        NonZero::new(5).unwrap(),
-                        Value::build_text(ancienne.clone()),
-                    )?,
-                    None => requete.bind_at(NonZero::new(5).unwrap(), Value::Null)?,
-                }
-                requete.bind_at(
-                    NonZero::new(6).unwrap(),
-                    Value::build_text(nouvelle.clone()),
-                )?;
-                requete.run_ignore_rows()?;
-            }
-            lot = Some(suivant);
-            Ok(())
-        })?;
-        lot.ok_or_else(|| Erreur::Interne("aucun lot écrit".to_owned()))
+    /// Everything the tools declared: the settings, then the rest in the
+    /// order it came.
+    pub fn declarations(&self) -> Resultat<Vec<Declaration>> {
+        let reglages = self.rows()?.into_iter();
+        let mut toutes: Vec<_> = reglages
+            .map(|(nom, valeur)| Declaration {
+                espece: REGLAGE.to_owned(),
+                nom,
+                valeur: Some(valeur),
+            })
+            .collect();
+        let lignes = self.ask(
+            "SELECT espece, nom, valeur FROM declaration \
+             WHERE valeur IS NOT NULL ORDER BY rang",
+            &[],
+        )?;
+        toutes.extend(lignes.iter().filter_map(|ligne| {
+            Some(Declaration {
+                espece: text_at(ligne, 0)?,
+                nom: text_at(ligne, 1)?,
+                valeur: text_at(ligne, 2),
+            })
+        }));
+        Ok(toutes)
     }
 
-    /// The last written batch, if any.
-    pub fn latest_batch(&self) -> Resultat<Option<i64>> {
-        let lignes = self
-            .connexion
-            .prepare("SELECT MAX(lot) FROM historique")?
-            .run_collect_rows()?;
+    /// Changes several things at once: all of them, or none. The history
+    /// tells who and why. Returns the number of the batch; on return,
+    /// everything is on disk.
+    pub fn amend(&self, qui: i64, motif: &str, voulues: &[Declaration]) -> Resultat<i64> {
+        let mut lot = 0;
+        self.with_transaction(|| {
+            lot = self.batch_number()?.unwrap_or(0) + 1;
+            let instant = now();
+            for voulue in voulues {
+                let ancienne = self.current(&voulue.espece, &voulue.nom)?;
+                self.put(voulue)?;
+                self.play(
+                    "INSERT INTO changement \
+                     (lot, instant, qui, motif, espece, nom, ancienne, nouvelle) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    &[
+                        integer(lot),
+                        integer(instant),
+                        integer(qui),
+                        text(motif),
+                        text(&voulue.espece),
+                        text(&voulue.nom),
+                        text_or_null(ancienne.as_deref()),
+                        text_or_null(voulue.valeur.as_deref()),
+                    ],
+                )?;
+            }
+            self.play(
+                "DELETE FROM changement WHERE lot <= ?1",
+                &[integer(lot - LOTS)],
+            )
+        })?;
+        Ok(lot)
+    }
+
+    /// The last batch, if there is one, and what it changed.
+    pub fn latest_batch(&self) -> Resultat<Option<(i64, Vec<Ligne>)>> {
+        let Some(lot) = self.batch_number()? else {
+            return Ok(None);
+        };
+        let lignes = self.ask(
+            "SELECT espece, nom, ancienne, nouvelle FROM changement \
+             WHERE lot = ?1 ORDER BY rang",
+            &[integer(lot)],
+        )?;
+        let lignes = lignes.iter().filter_map(|ligne| {
+            Some(Ligne {
+                espece: text_at(ligne, 0)?,
+                nom: text_at(ligne, 1)?,
+                ancienne: text_at(ligne, 2),
+                nouvelle: text_at(ligne, 3),
+            })
+        });
+        Ok(Some((lot, lignes.collect())))
+    }
+
+    /// Puts back what this batch had changed, and forgets it.
+    pub fn undo_batch(&self, lot: i64, lignes: &[Ligne]) -> Resultat<()> {
+        self.with_transaction(|| {
+            for ligne in lignes.iter().rev() {
+                self.put(&Declaration {
+                    espece: ligne.espece.clone(),
+                    nom: ligne.nom.clone(),
+                    valeur: ligne.ancienne.clone(),
+                })?;
+            }
+            self.play("DELETE FROM changement WHERE lot = ?1", &[integer(lot)])
+        })
+    }
+
+    fn batch_number(&self) -> Resultat<Option<i64>> {
+        let lignes = self.ask("SELECT MAX(lot) FROM changement", &[])?;
         Ok(lignes
             .first()
             .and_then(|ligne| ligne.first())
-            .and_then(|valeur| valeur.to_string().parse::<i64>().ok())
-            .filter(|lot| *lot > 0))
+            .and_then(|valeur| valeur.to_string().parse().ok()))
     }
 
-    /// The rows of the batch, from last to first: in that order, they undo
-    /// one another.
-    pub fn batch_rows(&self, lot: i64) -> Resultat<Vec<(String, Option<String>, String)>> {
-        let mut requete = self.connexion.prepare(
-            "SELECT cle, ancienne, nouvelle FROM historique \
-             WHERE lot = ?1 ORDER BY rang DESC",
+    fn current(&self, espece: &str, nom: &str) -> Resultat<Option<String>> {
+        if espece == REGLAGE {
+            return self.read(nom);
+        }
+        let lignes = self.ask(
+            "SELECT valeur FROM declaration WHERE espece = ?1 AND nom = ?2",
+            &[text(espece), text(nom)],
         )?;
-        requete.bind_at(
-            NonZero::new(1).unwrap(),
-            Value::Numeric(Numeric::Integer(lot)),
-        )?;
-        let lignes = requete.run_collect_rows()?;
-        Ok(lignes
-            .iter()
-            .filter_map(|ligne| {
-                Some((
-                    ligne.first()?.to_text()?.to_owned(),
-                    ligne.get(1).and_then(Value::to_text).map(str::to_owned),
-                    ligne.get(2)?.to_text()?.to_owned(),
-                ))
-            })
-            .collect())
+        Ok(lignes.first().and_then(|ligne| text_at(ligne, 0)))
     }
 
-    /// Forgets a batch: it has just been undone.
-    pub fn forget_batch(&self, lot: i64) -> Resultat<()> {
-        self.with_transaction(|| {
-            let mut requete = self
-                .connexion
-                .prepare("DELETE FROM historique WHERE lot = ?1")?;
-            requete.bind_at(
-                NonZero::new(1).unwrap(),
-                Value::Numeric(Numeric::Integer(lot)),
-            )?;
-            requete.run_ignore_rows()?;
-            Ok(())
-        })
+    /// Writes this, or forgets it. A forgotten declaration keeps its rank:
+    /// an undo gives it back its place among the others.
+    fn put(&self, voulue: &Declaration) -> Resultat<()> {
+        let Declaration {
+            espece,
+            nom,
+            valeur,
+        } = voulue;
+        match valeur {
+            None if espece == REGLAGE => {
+                self.play("DELETE FROM reglage WHERE cle = ?1", &[text(nom)])
+            }
+            None => self.play(
+                "UPDATE declaration SET valeur = NULL WHERE espece = ?1 AND nom = ?2",
+                &[text(espece), text(nom)],
+            ),
+            Some(valeur) if espece == REGLAGE => self.play(
+                "INSERT INTO reglage (cle, valeur) VALUES (?1, ?2) \
+                 ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur",
+                &[text(nom), text(valeur)],
+            ),
+            Some(valeur) => self.play(
+                "INSERT INTO declaration (espece, nom, valeur) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (espece, nom) DO UPDATE SET valeur = excluded.valeur",
+                &[text(espece), text(nom), text(valeur)],
+            ),
+        }
     }
 
     /// Keeps this Lua as the one of the domain, and forgets these settings:
@@ -327,9 +407,7 @@ impl Base {
         (dossier, entree, sources): (&str, &str, &BTreeMap<String, String>),
         perimes: &[String],
     ) -> Resultat<()> {
-        let instant = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0i64, |duree| duree.as_secs() as i64);
+        let instant = now();
         self.with_transaction(|| {
             self.play(
                 "INSERT INTO injection (domaine, instant, motif, dossier, entree) \
@@ -381,9 +459,6 @@ impl Base {
             "SELECT instant, motif, dossier, entree FROM injection WHERE lot = ?1",
             &[integer(lot)],
         )?;
-        let texte = |ligne: &[Value], rang: usize| {
-            ligne.get(rang).and_then(Value::to_text).map(str::to_owned)
-        };
         let Some(fiche) = fiche.first() else {
             return Ok(None);
         };
@@ -397,12 +472,12 @@ impl Base {
                 .first()
                 .and_then(|instant| instant.to_string().parse().ok())
                 .unwrap_or(0),
-            motif: texte(fiche, 1).unwrap_or_default(),
-            dossier: texte(fiche, 2).unwrap_or_default(),
-            entree: texte(fiche, 3).unwrap_or_default(),
+            motif: text_at(fiche, 1).unwrap_or_default(),
+            dossier: text_at(fiche, 2).unwrap_or_default(),
+            entree: text_at(fiche, 3).unwrap_or_default(),
             sources: sources
                 .iter()
-                .filter_map(|ligne| Some((texte(ligne, 0)?, texte(ligne, 1)?)))
+                .filter_map(|ligne| Some((text_at(ligne, 0)?, text_at(ligne, 1)?)))
                 .collect(),
         }))
     }
@@ -536,38 +611,6 @@ impl Base {
             .collect())
     }
 
-    /// Writes the whole database as text: one `key = value` line per
-    /// setting, in database order. Empty lines and `#` comments are
-    /// skipped on import.
-    pub fn to_text(&self) -> Resultat<String> {
-        let mut texte = String::new();
-        for (cle, valeur) in self.rows()? {
-            texte.push_str(&format!("{cle} = {valeur}\n"));
-        }
-        Ok(texte)
-    }
-
-    /// Loads back a text written by [`Self::to_text`]: each line replaces its
-    /// key, all within a transaction. Unknown keys are created.
-    pub fn from_text(&self, texte: &str) -> Resultat<()> {
-        let mut reglages = Vec::new();
-        for ligne in texte.lines() {
-            let ligne = ligne.trim();
-            if ligne.is_empty() || ligne.starts_with('#') {
-                continue;
-            }
-            let Some((cle, valeur)) = ligne.split_once('=') else {
-                return Err(Erreur::Interne(format!("ligne sans '=' : {ligne}")));
-            };
-            reglages.push((cle.trim().to_owned(), valeur.trim().to_owned()));
-        }
-        let references: Vec<_> = reglages
-            .iter()
-            .map(|(cle, valeur)| (cle.as_str(), valeur.as_str()))
-            .collect();
-        self.write(&references)
-    }
-
     /// Checks the database. Returns the defects found.
     pub fn check(&self) -> Resultat<Vec<String>> {
         let lignes = self
@@ -595,6 +638,21 @@ impl Base {
         }
         resultat
     }
+}
+
+/// In seconds since 1970.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duree| duree.as_secs() as i64)
+}
+
+fn text_at(ligne: &[Value], rang: usize) -> Option<String> {
+    ligne.get(rang)?.to_text().map(str::to_owned)
+}
+
+fn text_or_null(texte: Option<&str>) -> Value {
+    texte.map_or(Value::Null, text)
 }
 
 fn text(texte: &str) -> Value {

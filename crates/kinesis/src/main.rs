@@ -16,6 +16,7 @@ mod capture_entrees;
 mod configuration;
 mod couches;
 mod curseur;
+mod declarations;
 mod decor;
 mod departs;
 mod direct;
@@ -84,6 +85,8 @@ usage: kinesis [--session | --headless WIDTHxHEIGHT[@SCALE] [--screens N]] [--ex
        kinesis check [CONFIG.lua]
        kinesis lua inject FILE.lua | edit [NAME] | extract FOLDER | list | undo
                       puts this Lua and its modules in kinesis.db, opens it in the editor, takes it out
+       kinesis config list [KIND] | set KIND NAME VALUE | forget KIND NAME | apply FILE.json | undo
+                      declares settings, shortcuts, screens, rules… in kinesis.db, without Lua
        kinesis doctor
        kinesis --types
        kinesis msg state | devices | reload | quit | keys alt+right | screen COLUMN ROW | capture FILE | exec PROGRAM [ARGUMENT]... | crash
@@ -114,6 +117,7 @@ fn main() -> Result<()> {
             }
             "check" => return run_check(arguments.next()),
             "lua" => return programme::run_command(&arguments.collect::<Vec<_>>()),
+            "config" => return declarations::run_command(&arguments.collect::<Vec<_>>()),
             "doctor" => return doctor::run(),
             "--types" => {
                 print!("{}", include_str!("../../../types/kinesis.meta.lua"));
@@ -288,6 +292,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
     base::reapply(&mut kinesis);
     kinesis.restore_session();
     kinesis.read_favorites();
+    kinesis.launch_declared();
     for programme in &programmes {
         kinesis.launch_at_start(programme)?;
     }
@@ -407,8 +412,11 @@ fn send_message(arguments: &[String]) -> Result<()> {
         Reponse::Appareils(appareils) => {
             println!("{}", serde_json::to_string_pretty(&appareils)?)
         }
-        // Only `kinesis lua` asks for it.
-        Reponse::Lua(_) => {}
+        // Only `kinesis lua` and `kinesis config` ask for them.
+        Reponse::Lua(_)
+        | Reponse::Configure { .. }
+        | Reponse::Configuration(_)
+        | Reponse::Annule(_) => {}
         Reponse::Erreur(erreur) => bail!(erreur),
     }
     Ok(())

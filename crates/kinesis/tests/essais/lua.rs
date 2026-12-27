@@ -13,13 +13,13 @@ use std::time::Duration;
 use crate::banc::wait_for;
 
 /// A user without any configuration file, in a folder of their own.
-struct Maison {
-    dossier: PathBuf,
-    kinesis: Option<Child>,
+pub struct Maison {
+    pub dossier: PathBuf,
+    pub kinesis: Option<Child>,
 }
 
 impl Maison {
-    fn new() -> Self {
+    pub fn new() -> Self {
         static RANG: AtomicU32 = AtomicU32::new(0);
         let rang = RANG.fetch_add(1, Ordering::Relaxed);
         let dossier = std::env::temp_dir().join(format!("kl-{}-{rang}", std::process::id()));
@@ -30,7 +30,7 @@ impl Maison {
         }
     }
 
-    fn command(&self) -> Command {
+    pub fn command(&self) -> Command {
         let mut commande = Command::new(env!("CARGO_BIN_EXE_kinesis"));
         commande
             .env("XDG_RUNTIME_DIR", &self.dossier)
@@ -49,11 +49,11 @@ impl Maison {
         commande
     }
 
-    fn socket(&self) -> PathBuf {
+    pub fn socket(&self) -> PathBuf {
         self.dossier.join("kinesis-wayland-1.sock")
     }
 
-    fn start(&mut self) {
+    pub fn start(&mut self) {
         let journal = fs::File::create(self.dossier.join("journal")).unwrap();
         let enfant = self
             .command()
@@ -67,7 +67,7 @@ impl Maison {
         });
     }
 
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         if let Some(mut enfant) = self.kinesis.take() {
             enfant.kill().unwrap();
             enfant.wait().unwrap();
@@ -79,16 +79,21 @@ impl Maison {
 
     /// `kinesis lua …`, from the session if there is one.
     fn lua(&self, arguments: &[&str]) -> Output {
+        self.tool("lua", arguments)
+    }
+
+    /// The same, for this command of Kinesis.
+    pub fn tool(&self, outil: &str, arguments: &[&str]) -> Output {
         let mut commande = self.command();
         if self.kinesis.is_some() {
             commande.env("KINESIS_SOCKET", self.socket());
         }
         // An editor that changes the one thing it is told.
         commande.env("EDITOR", self.dossier.join("editeur"));
-        commande.arg("lua").args(arguments).output().unwrap()
+        commande.arg(outil).args(arguments).output().unwrap()
     }
 
-    fn lua_ok(&self, arguments: &[&str]) -> String {
+    pub fn lua_ok(&self, arguments: &[&str]) -> String {
         let sortie = self.lua(arguments);
         let erreur = String::from_utf8_lossy(&sortie.stderr);
         assert!(sortie.status.success(), "{arguments:?} : {erreur}");
@@ -101,7 +106,7 @@ impl Maison {
         String::from_utf8(sortie.stderr).unwrap()
     }
 
-    fn hyprctl(&self, demande: &str) -> String {
+    pub fn hyprctl(&self, demande: &str) -> String {
         let instances = fs::read_dir(self.dossier.join("hypr")).unwrap();
         let mut flux = instances
             .flatten()
@@ -129,12 +134,12 @@ impl Maison {
         .to_vec()
     }
 
-    fn border(&self) -> String {
+    pub fn border(&self) -> String {
         let dit = self.hyprctl("getoption general:border_size");
         dit.lines().next().unwrap_or_default().to_owned()
     }
 
-    fn write(&self, nom: &str, texte: &str) -> String {
+    pub fn write(&self, nom: &str, texte: &str) -> String {
         let chemin = self.dossier.join("sources").join(nom);
         fs::create_dir_all(chemin.parent().unwrap()).unwrap();
         fs::write(&chemin, texte).unwrap();

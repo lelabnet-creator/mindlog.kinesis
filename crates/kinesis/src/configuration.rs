@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use kinesis_config::{Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Valeur, at_rest, options};
-use kinesis_ipc::Programme;
+use kinesis_ipc::{Declaration, Espece, Programme};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use smithay::reexports::calloop::channel::{self, Event};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction, RegistrationToken};
 use tracing::{info, warn};
 
+use crate::declarations::{self, RESERVE, Traduction};
 use crate::etat::Kinesis;
 use crate::gestes::Geste;
 use crate::hl::{self, Action, Refus, RegleAppareil};
@@ -103,6 +104,23 @@ pub struct Configuration {
     controle: Controle,
     /// The sub-mode being defined.
     en_cours: String,
+    /// The settings the Lua laid down, before those of the tools.
+    pub socle: Reglages,
+    /// What the database declares over the Lua (QUO-25), and what the Lua
+    /// said underneath: none, nothing is laid over it.
+    couverture: Vec<Declaration>,
+    dessous: Option<Box<Dessous>>,
+}
+
+/// What the declarations of the database can change, as the Lua left it.
+struct Dessous {
+    regles: Regles,
+    raccourcis: Vec<Raccourci>,
+    appareils: Vec<RegleAppareil>,
+    moniteurs: Vec<hl::RegleMoniteur>,
+    sous_modes: HashMap<String, Option<String>>,
+    environnement: BTreeMap<String, String>,
+    gestes: Vec<Geste>,
 }
 
 type Touches = (Modificateurs, Vec<Declencheur>);
@@ -128,6 +146,24 @@ fn as_string(valeur: &Valeur) -> Option<String> {
         Valeur::Nombre(nombre) => Some(nombre.to_string()),
         _ => None,
     }
+}
+
+/// Does this call change something the database can declare over the Lua?
+fn lays_down(nom: &str) -> bool {
+    let nom = nom.split(':').next().unwrap_or_default();
+    matches!(
+        nom,
+        "hl.bind"
+            | "hl.unbind"
+            | "hl.define_submap"
+            | "hl.monitor"
+            | "hl.device"
+            | "hl.gesture"
+            | "hl.env"
+            | "hl.window_rule"
+            | "hl.layer_rule"
+            | "hl.workspace_rule"
+    )
 }
 
 /// What a refused call gives back: `false` tells the prelude to give back no
@@ -171,6 +207,146 @@ impl Configuration {
     /// Records what a call says, and answers it. Like in Hyprland, a fault is
     /// noted and the rest is read; only Lua can stop everything.
     pub fn declare(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        if self.dessous.is_none() || !lays_down(&appel.nom) {
+            return self.declare_here(appel);
+        }
+        // The Lua speaks under the database, even once started.
+        let couverture = self.uncover();
+        let reponse = self.declare_here(appel);
+        self.cover(&couverture);
+        reponse
+    }
+
+    /// Lays these declarations over the Lua, in the place of those of before.
+    pub fn cover(&mut self, declarations: &[Declaration]) {
+        self.uncover();
+        if declarations.is_empty() {
+            return;
+        }
+        self.dessous = Some(Box::new(Dessous {
+            regles: self.regles.clone(),
+            raccourcis: self.raccourcis.clone(),
+            appareils: self.appareils.clone(),
+            moniteurs: self.moniteurs.clone(),
+            sous_modes: self.sous_modes.clone(),
+            environnement: self.environnement.clone(),
+            gestes: self.gestes.clone(),
+        }));
+        self.couverture = declarations.to_vec();
+        let en_cours = std::mem::take(&mut self.en_cours);
+        // What is worth saying of them was said when they came in.
+        let avis = std::mem::take(&mut self.avis);
+        let sans_effet = std::mem::take(&mut self.sans_effet);
+        for declaration in declarations {
+            if declaration.espece == Espece::Exec {
+                continue;
+            }
+            let posee = declarations::translate(declaration).and_then(|traduction| {
+                self.lay(&traduction).map_err(|refus| match refus {
+                    Refus::Faute(message) => message,
+                    Refus::PlusTard(ticket) => format!("pas encore pris en charge ({ticket})"),
+                })
+            });
+            if let Err(erreur) = posee {
+                let (espece, nom) = (declaration.espece.name(), &declaration.nom);
+                warn!("la base déclare {espece} « {nom} », laissé de côté : {erreur}");
+            }
+        }
+        self.avis = avis;
+        self.sans_effet = sans_effet;
+        self.en_cours = en_cours;
+        self.regles.changees = true;
+    }
+
+    /// Takes them off, and gives them back.
+    fn uncover(&mut self) -> Vec<Declaration> {
+        if let Some(dessous) = self.dessous.take() {
+            let Dessous {
+                regles,
+                raccourcis,
+                appareils,
+                moniteurs,
+                sous_modes,
+                environnement,
+                gestes,
+            } = *dessous;
+            self.regles = regles;
+            self.regles.changees = true;
+            self.raccourcis = raccourcis;
+            self.appareils = appareils;
+            self.moniteurs = moniteurs;
+            self.sous_modes = sous_modes;
+            self.environnement = environnement;
+            self.gestes = gestes;
+        }
+        std::mem::take(&mut self.couverture)
+    }
+
+    /// Does the Lua say something of this too? Then the database hides it.
+    pub fn also_says(&self, declaration: &Declaration) -> bool {
+        let nom = &declaration.nom;
+        match declaration.espece {
+            Espece::Bind => {
+                let touches = declarations::translate(declaration).ok();
+                let touches = touches.and_then(|traduction| traduction.touches);
+                touches.is_some_and(|(touches, sous_mode)| {
+                    let Ok((modificateurs, declencheurs)) = raccourcis::parse(&touches) else {
+                        return false;
+                    };
+                    self.raccourcis.iter().any(|r| {
+                        r.sous_mode == sous_mode
+                            && (r.modificateurs, &r.touches) == (modificateurs, &declencheurs)
+                    })
+                })
+            }
+            Espece::Monitor => self.moniteurs.iter().any(|regle| regle.nom == *nom),
+            Espece::Device => self.appareils.iter().any(|regle| regle.nom == *nom),
+            Espece::Env => self.environnement.contains_key(nom),
+            _ => false,
+        }
+    }
+
+    /// Lays one of them. A shortcut takes the place of those the Lua put on
+    /// the same keys; without an action, it only takes them away.
+    pub fn lay(&mut self, traduction: &Traduction) -> hl::Lu<()> {
+        if let Some((touches, sous_mode)) = &traduction.touches {
+            sous_mode.clone_into(&mut self.en_cours);
+            let lues = self.read_keys(touches);
+            self.en_cours.clear();
+            let (modificateurs, declencheurs) = lues.map_err(Refus::Faute)?;
+            self.raccourcis.retain(|r| {
+                r.numero >= RESERVE
+                    || r.sous_mode != *sous_mode
+                    || (r.modificateurs, &r.touches) != (modificateurs, &declencheurs)
+            });
+            if !sous_mode.is_empty() {
+                self.sous_modes.entry(sous_mode.clone()).or_insert(None);
+            }
+        }
+        let Some(appel) = &traduction.pose else {
+            return Ok(());
+        };
+        if let Some((_, sous_mode)) = &traduction.touches {
+            sous_mode.clone_into(&mut self.en_cours);
+        }
+        let pose = self.translate(&kinesis_config::normalize(appel));
+        self.en_cours.clear();
+        pose.map(|_| ())
+    }
+
+    /// Does Kinesis know how to do this action?
+    pub fn try_action(&mut self, appel: &Appel) -> hl::Lu<()> {
+        self.translate(&kinesis_config::normalize(appel))
+            .map(|_| ())
+    }
+
+    /// What the database declares for the start of the session.
+    pub fn launches(&self) -> Vec<Declaration> {
+        let exec = |une: &&Declaration| une.espece == Espece::Exec;
+        self.couverture.iter().filter(exec).cloned().collect()
+    }
+
+    fn declare_here(&mut self, appel: &Appel) -> Result<Valeur, String> {
         if appel.nom == "faute" {
             let message = appel.arguments.first().and_then(Valeur::as_text);
             self.record_fault(appel, message.unwrap_or_default());
@@ -232,12 +408,12 @@ impl Configuration {
 
     /// The keys of a `hl.bind`.
     fn parse_keys(&self, appel: &Appel) -> Result<Touches, String> {
-        let ecrit = appel
-            .arguments
-            .first()
-            .and_then(as_string)
-            .unwrap_or_default();
-        let (modificateurs, declencheurs) = raccourcis::parse(&ecrit)?;
+        let ecrit = appel.arguments.first().and_then(as_string);
+        self.read_keys(&ecrit.unwrap_or_default())
+    }
+
+    fn read_keys(&self, ecrit: &str) -> Result<Touches, String> {
+        let (modificateurs, declencheurs) = raccourcis::parse(ecrit)?;
         if declencheurs[0] == Declencheur::Toutes
             && modificateurs == Modificateurs::default()
             && self.en_cours.is_empty()
@@ -1179,6 +1355,9 @@ impl Kinesis {
                     }
                 }
                 self.announce_fault(annonce);
+                configuration.socle = configuration.reglages.clone();
+                // What the database declares stays over the new Lua.
+                configuration.cover(&self.configuration.couverture);
                 let avant = std::mem::replace(&mut self.configuration, configuration).reglages;
                 self.moteur = Some(moteur);
                 // The rules of before may have left.
@@ -1205,9 +1384,21 @@ impl Kinesis {
         }
     }
 
+    /// Makes this call of `hl.exec_cmd`, right away.
+    pub fn launch_call(&mut self, appel: &Appel) -> Result<(), String> {
+        let appel = kinesis_config::normalize(appel);
+        let lue = self.configuration.translate(&appel);
+        lue.map_err(|refus| format!("{refus:?}"))?;
+        for action in std::mem::take(&mut self.configuration.a_faire) {
+            self.try_perform(&action)
+                .map_err(|erreur| format!("{erreur:#}"))?;
+        }
+        Ok(())
+    }
+
     /// Puts Kinesis in accord with its configuration, after a change. Returns
     /// what was impossible.
-    fn sync_configuration(&mut self, avant: &Reglages) -> Vec<String> {
+    pub fn sync_configuration(&mut self, avant: &Reglages) -> Vec<String> {
         if self.configuration.reglages != *avant {
             self.apply_settings(avant);
         }

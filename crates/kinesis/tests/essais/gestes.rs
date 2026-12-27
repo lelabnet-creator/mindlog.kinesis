@@ -3,7 +3,8 @@
 
 use std::fs;
 
-use kinesis_ipc::{Demande, EtatFenetre, Geste, Reponse};
+use kinesis_ipc::{Declaration, Demande, Espece, EtatFenetre, Geste, Reponse};
+use serde_json::json;
 
 use crate::banc::{Banc, wait_for};
 
@@ -158,6 +159,39 @@ fn the_fingers_lead_the_view() {
     play(&banc, 3, (200.0, 0.0), None);
     calme();
     assert_eq!(banc.state().numero, 2);
+}
+
+/// A gesture declared in the database plays like one of the Lua, after a
+/// restart too, until it is forgotten (QUO-25).
+#[test]
+fn a_gesture_needs_no_lua() {
+    let mut banc = Banc::with_config("1280x800", "");
+    let declarer = |banc: &Banc, valeur| {
+        let demande = Demande::Configurer {
+            motif: String::new(),
+            changements: vec![Declaration {
+                espece: Espece::Gesture,
+                nom: "agrandir".into(),
+                valeur,
+            }],
+        };
+        let reponse = banc.request(&demande);
+        assert!(matches!(reponse, Reponse::Configure { .. }), "{reponse:?}");
+    };
+    let agrandie = |banc: &Banc| {
+        let _tuile = banc.tile("a");
+        play(banc, 3, (0.0, -200.0), None);
+        let fenetres = banc.state().fenetres;
+        fenetres[0].etat == EtatFenetre::PleinEcran
+    };
+    assert!(!agrandie(&banc));
+    let geste = json!({ "direction": "up", "fingers": 3, "action": "fullscreen" });
+    declarer(&banc, Some(geste));
+    assert!(agrandie(&banc));
+    banc.restart(true);
+    assert!(agrandie(&banc));
+    declarer(&banc, None);
+    assert!(!agrandie(&banc));
 }
 
 /// The gestures that act on the active window, and those that change their

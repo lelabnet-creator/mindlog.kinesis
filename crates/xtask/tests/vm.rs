@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kinesis_core::acceleration::{Acceleration, Profil};
-use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Reponse};
+use kinesis_ipc::{Appareil, Declaration, Demande, Espece, Etat, EtatFenetre, Reponse};
 use serde_json::json;
 use xtask::bac::workspace_root;
 use xtask::vm::{Machine, Materiel};
@@ -324,11 +324,18 @@ rm -f /usr/bin/Hyprland /usr/bin/hyprland /usr/bin/start-hyprland /usr/bin/hyprc
 rm -f /usr/share/wayland-sessions/* /usr/share/xsessions/* /usr/share/xdg-desktop-portal/hyprland-portals.conf
 rm -f /usr/share/xdg-desktop-portal/portals/hyprland.portal
 # A hyprdesk of the host, in the way of the one that is tried.
-rm -f /usr/local/bin/hyprdesk*
+rm -f /usr/local/bin/hyprdesk* /usr/bin/hyprdesk*
 # The card of the machine is not the one of the host.
 rm -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json
-BIN_DIR=/kinesis sh /echange/session/install.sh
-install -m755 /echange/hyprdesk /echange/hyprdesk-greeter /usr/bin
+if [ -f /echange/paquet ]; then
+    # The package installs both, and nothing else does.
+    tar --zstd -xf /echange/paquet -C / etc usr
+    bureau=/usr/bin/kinesis_desktop
+else
+    bureau=/usr/bin/hyprdesk
+    BIN_DIR=/kinesis sh /echange/session/install.sh
+    install -m755 /echange/hyprdesk /echange/hyprdesk-greeter /usr/bin
+fi
 install -m644 /echange/hyprdesk.desktop /usr/share/wayland-sessions
 echo 'greeter:x:946:946::/var/lib/hyprdesk-greeter:/usr/bin/nologin' >> /etc/passwd
 echo 'greeter:x:946:' >> /etc/group
@@ -345,7 +352,7 @@ session required pam_unix.so
 session required pam_systemd.so
 FIN
 mkdir -p /run/systemd/system
-/usr/bin/hyprdesk greeter setup install /echange/profil.json
+$bureau greeter setup install /echange/profil.json
 rm -f /etc/systemd/system/greetd.service
 mkdir -p /etc/systemd/system/greetd.service.d
 cat > /etc/systemd/system/greetd.service.d/essai.conf <<FIN
@@ -360,6 +367,11 @@ StandardOutput=append:/dev/ttyS0
 ExecStart=/usr/bin/journalctl -b -f -n all -o cat _SYSTEMD_UNIT=greetd.service + _COMM=greetd + _COMM=systemd-logind + _COMM=kinesis + _COMM=hyprdesk-greete + _COMM=hyprdesk
 FIN
 "#;
+
+/// Whether hyprdesk, under the name of either package, holds a layer.
+fn shows_the_desktop(couches: &str) -> bool {
+    couches.contains("hyprdesk") || couches.contains("kinesis_desktop")
+}
 
 /// The programs of hyprdesk, without their debug information, or nothing if
 /// they do not know Kinesis yet (QUO-18).
@@ -385,14 +397,17 @@ fn hyprdesk_programs(echange: &Path) -> bool {
 /// Kinesis », and hyprdesk draws its bar there.
 ///
 /// `HYPRDESK_BINAIRE` names the hyprdesk to play, whose neighbor is its login
-/// screen; without it, the test gives up.
+/// screen. `KINESIS_PACKAGE` names rather a package of kinesis_desktop
+/// (`.pkg.tar.zst`), which then brings Kinesis and hyprdesk alone. Without
+/// either, the test gives up.
 #[test]
 fn one_logs_in_without_hyprland() {
     if !Machine::available() || !Path::new("/usr/bin/greetd").exists() {
         eprintln!("QEMU, KVM ou greetd absent : non essayé");
         return;
     }
-    if std::env::var_os("HYPRDESK_BINAIRE").is_none() {
+    let paquet = std::env::var_os("KINESIS_PACKAGE");
+    if paquet.is_none() && std::env::var_os("HYPRDESK_BINAIRE").is_none() {
         eprintln!("HYPRDESK_BINAIRE ne dit pas quel hyprdesk jouer : non essayé");
         return;
     }
@@ -405,7 +420,11 @@ fn one_logs_in_without_hyprland() {
     };
     let machine =
         Machine::start_prepared(&racine, &["/usr/bin/greetd"], materiel, "4G", |echange| {
-            anyhow::ensure!(hyprdesk_programs(echange), "hyprdesk ne se copie pas");
+            if let Some(paquet) = &paquet {
+                fs::copy(paquet, echange.join("paquet"))?;
+            } else {
+                anyhow::ensure!(hyprdesk_programs(echange), "hyprdesk ne se copie pas");
+            }
             fs::create_dir(echange.join("session"))?;
             for nom in [
                 "install.sh",
@@ -444,7 +463,7 @@ fn one_logs_in_without_hyprland() {
     // Who runs the compositor that answers, and the layers it shows.
     let couches = |attendu: &str| {
         let fichier = machine.exchange().join(format!("couches-{attendu}"));
-        let commande = "/usr/lib/kinesis/hyprctl layers > /tmp/couches; \
+        let commande = "$(ls /usr/lib/kinesis*/hyprctl) layers > /tmp/couches; \
                         cp --remove-destination /tmp/couches /echange/couches-$(id -un); rm /tmp/couches";
         let commande = ["sh", "-c", commande].map(str::to_owned).to_vec();
         let _ = machine.request(&Demande::Lancer(commande));
@@ -452,7 +471,7 @@ fn one_logs_in_without_hyprland() {
         fs::read_to_string(fichier).unwrap_or_default()
     };
     wait_for(&machine, "l'écran de connexion sur Kinesis", || {
-        couches("greeter").contains("hyprdesk")
+        shows_the_desktop(&couches("greeter"))
     });
     std::thread::sleep(Duration::from_secs(2));
     let photo = |nom: &str| {
@@ -467,7 +486,7 @@ fn one_logs_in_without_hyprland() {
     photo("mot-de-passe.png");
     type_text(&machine, "essai\n");
     wait_for(&machine, "hyprdesk dans la session ouverte", || {
-        couches("essai").contains("hyprdesk")
+        shows_the_desktop(&couches("essai"))
     });
     std::thread::sleep(Duration::from_secs(3));
     photo("bureau.png");
@@ -1012,6 +1031,25 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
             .iter()
             .any(|a| a.nom == nom_chaud && a.disposition.as_deref() == Some("fr"))
     });
+    // Declared without Lua, a layout reaches it too, over that of the Lua,
+    // which comes back once it is forgotten (QUO-25).
+    for (declaree, attendue) in [(Some(json!({ "kb_layout": "de" })), "de"), (None, "fr")] {
+        let demande = Demande::Configurer {
+            motif: "essai".into(),
+            changements: vec![Declaration {
+                espece: Espece::Device,
+                nom: nom_chaud.clone(),
+                valeur: declaree,
+            }],
+        };
+        let reponse = machine.request(&demande).unwrap();
+        assert!(matches!(reponse, Reponse::Configure { .. }), "{reponse:?}");
+        wait_for(&machine, "la disposition déclarée", || {
+            appareils(&machine)
+                .iter()
+                .any(|a| a.nom == nom_chaud && a.disposition.as_deref() == Some(attendue))
+        });
+    }
     machine.unplug_device("clavier-chaud").unwrap();
     wait_for(&machine, "le clavier débranché encore", || {
         appareils(&machine).iter().all(|a| a.nom != nom_chaud)

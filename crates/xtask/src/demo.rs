@@ -419,6 +419,17 @@ impl<'a> Scene<'a> {
             "faire" => self.obey(&format!("dispatch {suite}"))?,
             "regler" => self.obey(&format!("eval {suite}"))?,
             "demander" => println!("{}", self.hyprctl(suite)?.trim_end()),
+            // As JSON, all or nothing; alone, the last one is undone (QUO-25).
+            "declarer" => {
+                let demande = match suite {
+                    "" => Demande::Annuler,
+                    suite => Demande::Configurer {
+                        motif: "cahier".into(),
+                        changements: serde_json::from_str(suite)?,
+                    },
+                };
+                self.request(&demande)?;
+            }
             "configurer" => {
                 let fichier = self.options.configuration.as_ref();
                 let fichier = fichier.context("sans configuration")?;
@@ -755,7 +766,12 @@ impl<'a> Scene<'a> {
                     let (demande, attendu) =
                         suite.split_once(" => ").context("« => » est attendu")?;
                     let reponse = self.hyprctl(demande)?;
-                    if reponse.contains(attendu) {
+                    // `!`: it must not be there.
+                    let juste = match attendu.strip_prefix('!') {
+                        Some(refuse) => !reponse.contains(refuse),
+                        None => reponse.contains(attendu),
+                    };
+                    if juste {
                         return Ok(Ok(()));
                     }
                     (reponse, attendu.to_owned())

@@ -394,8 +394,6 @@ pub struct Kinesis {
     pub injection: Option<crate::configuration::Ensuite>,
     /// The process holding the request being served, to tell who writes.
     pub qui_ecrit: Option<i64>,
-    /// An undo is under way: its replay does not tell itself.
-    pub annule: bool,
     /// The clients subscribed to the view, by the number of their descriptor.
     pub souscriptions: BTreeMap<i64, std::os::unix::net::UnixStream>,
     /// What we pushed to them the last time: the snapped view, the active
@@ -480,6 +478,7 @@ impl Kinesis {
             poignee: sortie,
             global,
             degats,
+            avant_regle: (None, None),
         };
         let compte = if surface.en_memoire() {
             usize::try_from(ecrans)?.max(1)
@@ -714,7 +713,6 @@ impl Kinesis {
             base: None,
             injection: None,
             qui_ecrit: None,
-            annule: false,
             souscriptions: BTreeMap::new(),
             derniere_vue_poussee: None,
             _inhibes: inhibes,

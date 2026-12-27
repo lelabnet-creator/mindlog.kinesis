@@ -1468,6 +1468,10 @@ impl Reglages {
         for (chemin, valeur) in voulus {
             if let Some(place) = tout.pointer_mut(&json_pointer(&chemin)) {
                 *place = valeur.clone();
+            } else if let Some((table, nom)) = open_entry(&chemin)
+                && let Some(Json::Object(entrees)) = tout.pointer_mut(&json_pointer(table))
+            {
+                entrees.insert(nom.to_owned(), valeur.clone());
             }
             // One at a time: the error says so which one.
             resultat = serde_json::from_value(tout.clone()).map_err(|erreur| {
@@ -1475,6 +1479,65 @@ impl Reglages {
             })?;
         }
         *self = resultat;
+        Ok(())
+    }
+
+    /// Every setting, by its path.
+    pub fn leaves(&self) -> BTreeMap<String, Json> {
+        fn descend(json: &Json, chemin: &str, trouvees: &mut BTreeMap<String, Json>) {
+            let groupe = json.as_object().filter(|_| !is_whole(json, chemin));
+            let Some(champs) = groupe else {
+                trouvees.insert(chemin.to_owned(), json.clone());
+                return;
+            };
+            for (nom, valeur) in champs {
+                let chemin = match chemin {
+                    "" => nom.clone(),
+                    _ => format!("{chemin}.{nom}"),
+                };
+                descend(valeur, &chemin, trouvees);
+            }
+        }
+        let mut trouvees = BTreeMap::new();
+        if let Ok(tout) = serde_json::to_value(self) {
+            descend(&tout, "", &mut trouvees);
+        }
+        trouvees
+    }
+
+    /// Changes this setting, and it alone.
+    pub fn lay(&mut self, chemin: &str, valeur: Json) -> Result<(), String> {
+        if open_entry(chemin).is_none() {
+            let emboite = chemin.rsplit('.').fold(valeur.clone(), |json, nom| {
+                Json::Object([(nom.to_owned(), json)].into_iter().collect())
+            });
+            let tout = serde_json::to_value(&*self).map_err(|erreur| erreur.to_string())?;
+            let mut trouvees = Vec::new();
+            leaves(&emboite, &tout, "", &mut trouvees)?;
+            if !matches!(&trouvees[..], [(trouve, _)] if trouve == chemin) {
+                return Err(format!(
+                    "{chemin} : c'est un groupe, un réglage est attendu"
+                ));
+            }
+        }
+        self.set(vec![(chemin.to_owned(), valeur)])
+    }
+
+    /// Gives this setting back the value it has there.
+    pub fn put_back(&mut self, chemin: &str, socle: &Self) -> Result<(), String> {
+        let dire = |erreur: serde_json::Error| erreur.to_string();
+        let la = serde_json::to_value(socle).map_err(dire)?;
+        if let Some(valeur) = la.pointer(&json_pointer(chemin)) {
+            return self.set(vec![(chemin.to_owned(), valeur.clone())]);
+        }
+        let Some((table, nom)) = open_entry(chemin) else {
+            return Err(format!("réglage inconnu : {chemin}"));
+        };
+        let mut tout = serde_json::to_value(&*self).map_err(dire)?;
+        if let Some(Json::Object(entrees)) = tout.pointer_mut(&json_pointer(table)) {
+            entrees.remove(nom);
+        }
+        *self = serde_json::from_value(tout).map_err(dire)?;
         Ok(())
     }
 
@@ -1507,6 +1570,24 @@ fn reword_error(erreur: &str, valeur: &Json) -> String {
             .replace(", ", " ou "),
     };
     format!("{valeur} ne convient pas, il faut {attendu}")
+}
+
+/// The tables whose names are chosen by the configuration: the curves, and the
+/// leaves of the animations. An entry of theirs is one setting.
+const OUVERTES: [&str; 2] = ["animations.curves", "animations.leaves"];
+
+/// The open table this path leads into, and the name in it.
+fn open_entry(chemin: &str) -> Option<(&'static str, &str)> {
+    OUVERTES.into_iter().find_map(|table| {
+        let nom = chemin.strip_prefix(table)?.strip_prefix('.')?;
+        (!nom.is_empty()).then_some((table, nom))
+    })
+}
+
+/// A table that is one setting: the colors of a border, however they are
+/// written, or an entry of an open table.
+fn is_whole(json: &Json, chemin: &str) -> bool {
+    json.get("colors").is_some() || open_entry(chemin).is_some()
 }
 
 fn json_pointer(chemin: &str) -> String {

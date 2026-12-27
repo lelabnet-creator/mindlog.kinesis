@@ -51,6 +51,9 @@ pub fn listen_ipc(boucle: &EventLoop<'static, Kinesis>, socket: &Path) -> Result
 
 /// Reads a request as it arrives, then answers it.
 fn read_requests(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Result<()> {
+    // The system says who speaks: the history will name it.
+    let qui = rustix::net::sockopt::socket_peercred(&flux).ok();
+    let qui = qui.map(|cred| i64::from(cred.pid.as_raw_pid()));
     flux.set_nonblocking(true)?;
     let mut recu = Vec::new();
     poignee
@@ -118,7 +121,12 @@ fn read_requests(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Re
                     autre => autre,
                 };
                 let reponse = match demande {
-                    Ok(demande) => kinesis.handle_request(demande),
+                    Ok(demande) => {
+                        kinesis.qui_ecrit = qui;
+                        let reponse = kinesis.handle_request(demande);
+                        kinesis.qui_ecrit = None;
+                        reponse
+                    }
                     Err(erreur) => Reponse::Erreur(format!("demande illisible : {erreur}")),
                 };
                 send_answer(&kinesis.boucle, flux.try_clone()?, &reponse);
@@ -367,12 +375,9 @@ impl Kinesis {
             Demande::LireLua { domaine } => self.read_lua(&domaine),
             // Served apart: their answer waits.
             Demande::Injecter { .. } | Demande::AnnulerLua { .. } => Reponse::Fait,
-            Demande::Annuler => match crate::base::undo(self) {
-                Ok(dits) => Reponse::Erreur(format!("annulé : {dits}")),
-                Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
-            },
-            Demande::Exporter(fichier) => fait(crate::base::export(self, &fichier)),
-            Demande::Importer(fichier) => fait(crate::base::import(self, &fichier)),
+            Demande::Annuler => self.undo_change(),
+            Demande::Configurer { motif, changements } => self.configure(&motif, &changements),
+            Demande::LireConfiguration { espece } => self.read_configuration(espece),
             Demande::Quitter => {
                 self.arret.stop();
                 Reponse::Fait

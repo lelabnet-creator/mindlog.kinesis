@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use kinesis_base::{Base, Erreur};
+use kinesis_base::{Base, Declaration, Erreur};
 
 static RANG: AtomicU32 = AtomicU32::new(0);
 
@@ -313,4 +313,89 @@ fn lua_goes_in_and_comes_back() {
     assert_eq!(texte("kinesis", 49).as_deref(), Some("10"));
     assert_eq!(texte("kinesis", 50), None);
     assert_eq!(texte("bureau", 0).as_deref(), Some("le sien"));
+}
+
+fn declaration(espece: &str, nom: &str, valeur: Option<&str>) -> Declaration {
+    Declaration {
+        espece: espece.to_owned(),
+        nom: nom.to_owned(),
+        valeur: valeur.map(str::to_owned),
+    }
+}
+
+/// Several things declared together leave together, and an undo gives each
+/// one back its value and its place.
+#[test]
+fn a_batch_goes_in_whole_and_comes_undone() {
+    let dossier = Dossier::new();
+    let base = Base::open(&dossier.db_path()).unwrap();
+    let premier = [
+        declaration("setting", "windows.border", Some("3")),
+        declaration("bind", "SUPER + T", Some("\"un\"")),
+        declaration("env", "EDITOR", Some("\"vi\"")),
+    ];
+    let un = base.amend(7, "le premier", &premier).unwrap();
+    assert_eq!(base.declarations().unwrap(), premier);
+
+    let deux = base
+        .amend(
+            7,
+            "le second",
+            &[
+                declaration("setting", "windows.border", None),
+                declaration("bind", "SUPER + T", None),
+                declaration("env", "EDITOR", Some("\"ed\"")),
+                declaration("env", "PAGER", Some("\"less\"")),
+            ],
+        )
+        .unwrap();
+    assert_eq!(deux, un + 1);
+    assert_eq!(
+        base.declarations().unwrap(),
+        [
+            declaration("env", "EDITOR", Some("\"ed\"")),
+            declaration("env", "PAGER", Some("\"less\"")),
+        ]
+    );
+
+    let (lot, lignes) = base.latest_batch().unwrap().unwrap();
+    assert_eq!(lot, deux);
+    assert_eq!(lignes[1].ancienne.as_deref(), Some("\"un\""));
+    assert_eq!(lignes[1].nouvelle, None);
+    base.undo_batch(lot, &lignes).unwrap();
+    assert_eq!(base.declarations().unwrap(), premier);
+
+    let (lot, lignes) = base.latest_batch().unwrap().unwrap();
+    base.undo_batch(lot, &lignes).unwrap();
+    assert_eq!(base.declarations().unwrap(), []);
+    assert_eq!(base.latest_batch().unwrap(), None);
+}
+
+/// The history a Kinesis of before had written is still there, and undoes
+/// itself.
+#[test]
+fn the_history_of_before_is_taken_back() {
+    let dossier = Dossier::new();
+    // Its six steps; the third, of no use here, writes in the history.
+    let avant = [
+        "CREATE TABLE reglage (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)",
+        "CREATE TABLE historique (rang INTEGER PRIMARY KEY AUTOINCREMENT, lot INTEGER NOT NULL, \
+         instant INTEGER NOT NULL, qui INTEGER NOT NULL, cle TEXT NOT NULL, ancienne TEXT, \
+         nouvelle TEXT NOT NULL)",
+        "INSERT INTO historique (lot, instant, qui, cle, ancienne, nouvelle) \
+         VALUES (4, 1000, 7, 'windows.border', '1', '9')",
+        "CREATE TABLE session (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)",
+        "CREATE TABLE injection (lot INTEGER)",
+        "CREATE TABLE source (lot INTEGER)",
+    ];
+    {
+        let base = Base::open_with(&dossier.db_path(), &avant).unwrap();
+        base.write(&[("windows.border", "9")]).unwrap();
+    }
+    let base = Base::open(&dossier.db_path()).unwrap();
+    let (lot, lignes) = base.latest_batch().unwrap().unwrap();
+    assert_eq!((lot, lignes.len()), (4, 1));
+    assert_eq!(lignes[0].nom, "windows.border");
+    base.undo_batch(lot, &lignes).unwrap();
+    assert_eq!(base.read("windows.border").unwrap().as_deref(), Some("1"));
 }

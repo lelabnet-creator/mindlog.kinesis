@@ -431,3 +431,36 @@ fn set_field(vm: &mut Vm, dans: Value, nom: &str, valeur: Value) -> Result<(), L
     let nom = Value::Str(vm.intern_str(nom));
     vm.call_value(poser, &[dans, nom, valeur]).map(|_| ())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The memory runs out while the interruption is being told: it is still
+    /// an interruption, not an error without a word.
+    #[test]
+    fn the_memory_may_run_out_during_the_interruption() {
+        let texte = "while true do pcall(function() while true do end end) end";
+        let dits: Vec<String> = (0..500)
+            .map(|pas| {
+                let mut moteur = Moteur::new(Pouvoir::Entier).unwrap();
+                let vm = &mut moteur.vm;
+                let morceau = vm.load_buffer(texte.as_bytes(), b"=essai", None).unwrap();
+                vm.pin_host(morceau);
+                vm.collect_garbage();
+                // The time is already over. The memory runs out before that is
+                // told, then while it is, then after.
+                LIMITE.set(Duration::ZERO);
+                vm.set_memory_cap(Some(vm.memory_used() - 10_000 + pas * 32));
+                let erreur = vm.call_value(morceau, &[]).unwrap_err();
+                vm.error_text(&erreur)
+            })
+            .collect();
+        let memoire = |dit: &&String| *dit == "memory cap exceeded";
+        let duree = |dit: &&String| *dit == "essai:1: configuration trop longue";
+        let (avant, apres) = (dits.iter().filter(memoire), dits.iter().filter(duree));
+        let (avant, apres) = (avant.count(), apres.count());
+        assert!(avant > 0 && apres > 0, "{avant} avant, {apres} après");
+        assert_eq!(avant + apres, dits.len(), "{dits:?}");
+    }
+}

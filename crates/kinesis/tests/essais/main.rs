@@ -15,6 +15,7 @@ mod bus;
 mod capture;
 mod configuration;
 mod couleurs;
+mod declarations;
 mod decor;
 mod defilement;
 mod dialogues;

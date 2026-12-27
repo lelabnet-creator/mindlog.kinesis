@@ -1288,6 +1288,40 @@ Pour tout retirer : effacer `~/.config/kinesis/kinesis.db` et
 
 - [ ] Conforme
 
+### G18 · Déclarer sans Lua (QUO-25)
+
+**À voir :** la bordure s'épaissit, puis `Alt + N` ouvre un terminal flottant,
+alors qu'aucun fichier Lua ne le dit. Kinesis redémarre, rouvre les
+deux fenêtres, et tout est encore là. L'annulation rend d'un coup la bordure d'avant et retire le raccourci.
+
+À la main, depuis un terminal du bac : `kinesis config list` montre ce qui est
+déclaré ; `kinesis config set setting windows.border 300` est refusé et dit
+pourquoi.
+
+```demo
+ouvrir a #12343b
+dire Une bordure, un raccourci et une règle, en une seule fois
+declarer [{"kind":"setting","name":"windows.border","value":12},{"kind":"bind","name":"ALT + N","value":{"action":{"hl.dsp.exec_cmd":"kitty --class declaree"}}},{"kind":"window_rule","name":"flotter","value":{"match":{"class":"declaree"},"float":true}}]
+verifier reponse getoption general:border_size => int: 12
+touches alt+n
+verifier fenetres 2
+verifier etat declaree floating
+pause 2
+dire Après un redémarrage, tout est encore là
+relancer
+verifier reponse getoption general:border_size => int: 12
+touches alt+n
+verifier fenetres 3
+verifier etat declaree floating
+pause 2
+dire Annuler rend tout d'un coup
+declarer
+verifier reponse binds => !key: N
+pause 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

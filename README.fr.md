@@ -125,6 +125,26 @@ kinesis lua undo                                 # revient à celui d'avant
 Une configuration fautive est refusée, avec son fichier et sa ligne, et ne
 change rien.
 
+Réglages, raccourcis, écrans et règles se déclarent aussi sans aucun Lua. Ils se
+posent par-dessus lui, plusieurs à la fois s'il le faut : tous, ou aucun.
+
+```sh
+kinesis config set setting windows.border 4
+kinesis config set bind "SUPER + T" '{"action": {"hl.dsp.exec_cmd": "kitty"}}'
+kinesis config set monitor DP-1 '{"mode": "2560x1440@144", "scale": 1.25}'
+kinesis config set window_rule calc '{"match": {"class": "calc"}, "float": true}'
+kinesis config forget monitor DP-1               # le Lua reprend la main
+kinesis config list > mine.json                  # et plus tard : kinesis config apply mine.json
+kinesis config undo                              # reprend le dernier changement
+```
+
+Les sortes sont `setting`, `bind`, `monitor`, `window_rule`, `layer_rule`,
+`workspace_rule`, `device`, `gesture`, `env` et `exec`. Sauf pour les réglages,
+qui sont ceux de [kinesis.lua](kinesis.lua), les valeurs prennent les champs de
+la fonction `hl.*` du même nom. Un programme fait de même par le socket que
+nomme `KINESIS_SOCKET`, un JSON par ligne :
+`{"configure": {"reason": "…", "changes": [{"kind": …, "name": …, "value": …}]}}`.
+
 ## État
 
 | Fonctionne, couvert par des essais | Pas encore là |
@@ -134,8 +154,7 @@ change rien.
 | Plusieurs écrans, branchement à chaud, haute densité, applications X11 | Le HDR sur un vrai écran HDR |
 | Partage d'écran, verrouillage, gestes du pavé tactile, méthodes de saisie | L'éclairage nocturne : la table de couleurs est reçue, pas appliquée |
 
-Ensuite : raccourcis, écrans et règles modifiables dans `kinesis.db` sans Lua, et
-une extension de son schéma pour kinesis_desktop.
+Ensuite : une extension du schéma de `kinesis.db` pour kinesis_desktop.
 
 ## Le dépôt
 

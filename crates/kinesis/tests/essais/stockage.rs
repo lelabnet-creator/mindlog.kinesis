@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use kinesis_base::Base;
-use kinesis_ipc::Reponse;
+use kinesis_ipc::{Declaration, Espece, Reponse};
 
 use crate::banc::wait_for;
 
@@ -178,7 +178,7 @@ fn a_cut_loses_nothing_validated() {
     {
         let base = Base::open(&database_path(&dossier)).unwrap();
         assert_eq!(base.check().unwrap(), Vec::<String>::new());
-        assert_eq!(base.schema_version().unwrap(), 6);
+        assert_eq!(base.schema_version().unwrap(), 10);
         assert_eq!(
             base.rows()
                 .unwrap()
@@ -301,51 +301,25 @@ fn every_change_can_be_undone() {
         sujet.request("eval hl.config({ general = { border_size = 18 } })"),
         "ok"
     );
-    // The undo returns 19, then a second one returns 1: nothing left to
-    // undo.
-    let reponse = kinesis_ipc::request(
-        &dossier.join("kinesis-wayland-1.sock"),
-        &kinesis_ipc::Demande::Annuler,
-    )
-    .unwrap();
-    let Reponse::Erreur(dit) = reponse else {
-        panic!("annulation sans texte : {reponse:?}");
+    // The undo returns 19, then a second one returns 1, the word of the Lua:
+    // nothing left to undo.
+    let annuler = || {
+        let socket = dossier.join("kinesis-wayland-1.sock");
+        kinesis_ipc::request(&socket, &kinesis_ipc::Demande::Annuler).unwrap()
     };
-    // The answer names what it undid; the value itself is read again.
-    assert!(dit.contains("windows.border"), "{dit}");
-    assert!(
-        sujet
-            .request("getoption general:border_size")
-            .starts_with("int: 19"),
-        "{}",
-        sujet.request("getoption general:border_size")
-    );
-    let reponse = kinesis_ipc::request(
-        &dossier.join("kinesis-wayland-1.sock"),
-        &kinesis_ipc::Demande::Annuler,
-    )
-    .unwrap();
-    let Reponse::Erreur(dit) = reponse else {
-        panic!("annulation sans texte : {reponse:?}");
-    };
-    assert!(dit.contains("windows.border"), "{dit}");
-    assert!(
-        sujet
-            .request("getoption general:border_size")
-            .starts_with("int: 1"),
-        "{}",
-        sujet.request("getoption general:border_size")
-    );
+    for (rendue, attendue) in [(Some(19.into()), "int: 19"), (None, "int: 1")] {
+        // The answer names what it undid; the value itself is read again.
+        let attendu = Declaration {
+            espece: Espece::Reglage,
+            nom: "windows.border".into(),
+            valeur: rendue,
+        };
+        assert_eq!(annuler(), Reponse::Annule(vec![attendu]));
+        let lue = sujet.request("getoption general:border_size");
+        assert_eq!(lue.lines().next(), Some(attendue), "{lue}");
+    }
     // Nothing left: the undo says it has nothing anymore.
-    let reponse = kinesis_ipc::request(
-        &dossier.join("kinesis-wayland-1.sock"),
-        &kinesis_ipc::Demande::Annuler,
-    )
-    .unwrap();
-    let Reponse::Erreur(dit) = reponse else {
-        panic!("annulation sans texte : {reponse:?}");
-    };
-    assert!(dit.contains("rien"), "{dit}");
+    assert_eq!(annuler(), Reponse::Erreur("rien à annuler".into()));
     // The base has no history anymore, and it stays sound.
     sujet.cut();
     let base = Base::open(&database_path(&dossier)).unwrap();
@@ -365,86 +339,18 @@ fn the_history_tells() {
     );
     sujet.cut();
     let base = Base::open(&database_path(&dossier)).unwrap();
-    let Some(lot) = base.latest_batch().unwrap() else {
+    let Some((_, lignes)) = base.latest_batch().unwrap() else {
         panic!("pas de lot en historique");
     };
-    let lignes = base.batch_rows(lot).unwrap();
-    let (cle, ancienne, nouvelle) = lignes[0].clone();
-    assert_eq!(cle, "windows.border");
-    assert_eq!(ancienne.as_deref(), Some("1"));
-    assert_eq!(nouvelle, "19");
+    assert_eq!(lignes[0].nom, "windows.border");
+    // Nothing before in the base: the Lua had the word.
+    assert_eq!(lignes[0].ancienne, None);
+    assert_eq!(lignes[0].nouvelle.as_deref(), Some("19"));
     // The batch is written in the same second as the test: the instant is
     // from today.
     let _ = qui;
     drop(base);
     drop(sujet);
-}
-
-/// The base exports itself as text and takes it back: the round trip is
-/// identical byte for byte.
-#[test]
-fn the_text_is_taken_back_byte_for_byte() {
-    let dossier = folder("hl.config({ general = { border_size = 1 } })\n");
-    let mut sujet = Sujet::open(dossier.clone());
-    // Two settings written by tools.
-    assert_eq!(
-        sujet.request("eval hl.config({ general = { border_size = 12 } })"),
-        "ok"
-    );
-    // Hyprland's name for clavier.options is input.kb_options.
-    assert_eq!(
-        sujet.request("eval hl.config({ input = { kb_options = \"ctrl:nocaps\" } })"),
-        "ok"
-    );
-    // The export goes through the IPC, into a file of the folder.
-    let export = dossier.join("export.txt");
-    assert_eq!(
-        kinesis_ipc::request(
-            &dossier.join("kinesis-wayland-1.sock"),
-            &kinesis_ipc::Demande::Exporter(export.clone()),
-        )
-        .unwrap(),
-        kinesis_ipc::Reponse::Fait
-    );
-    let texte = std::fs::read_to_string(&export).unwrap();
-    assert!(texte.contains("windows.border = 12"), "{texte}");
-    assert!(
-        texte.contains("keyboard.options = \"ctrl:nocaps\""),
-        "{texte}"
-    );
-
-    // A brand new base takes back the same text: same content, same bytes.
-    sujet.cut();
-    let neuve = database_path(&dossier);
-    std::fs::remove_file(&neuve).unwrap();
-    let base = Base::open(&neuve).unwrap();
-    base.from_text(&texte).unwrap();
-    assert_eq!(
-        base.to_text().unwrap(),
-        texte,
-        "l'aller-retour a changé les octets"
-    );
-    // Idempotent: taken back at its own place, the text does not move.
-    base.from_text(&texte).unwrap();
-    assert_eq!(base.to_text().unwrap(), texte);
-    drop(base);
-
-    // The compositor that takes back the imported base reads both settings.
-    sujet.start();
-    assert!(
-        sujet
-            .request("getoption general:border_size")
-            .starts_with("int: 12"),
-        "{}",
-        sujet.request("getoption general:border_size")
-    );
-    assert!(
-        sujet
-            .request("getoption input:kb_options")
-            .contains("ctrl:nocaps"),
-        "{}",
-        sujet.request("getoption input:kb_options")
-    );
 }
 
 /// The favorites outlive a raw cut (DRI-4): the screen is there again, in

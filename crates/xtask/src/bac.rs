@@ -59,19 +59,25 @@ impl Drop for Dossier {
         // Test clients shut down right after Kinesis, and readily recreate
         // their directory: we wait for them to end before deleting, forcing
         // the stragglers out.
-        for tour in 0..40 {
-            let occupants = occupants(&self.0);
-            if occupants.is_empty() {
-                break;
-            }
-            if tour == 20 {
-                let _ = Command::new("kill").args(&occupants).status();
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        wait_for_departures(&self.0);
         if let Err(erreur) = fs::remove_dir_all(&self.0) {
             eprintln!("à effacer à la main : {} ({erreur})", self.0.display());
         }
+    }
+}
+
+/// Waits for the programs of this sandbox to end, and forces the stragglers
+/// out: they still write in its directory.
+fn wait_for_departures(dossier: &Path) {
+    for tour in 0..40 {
+        let occupants = occupants(dossier);
+        if occupants.is_empty() {
+            break;
+        }
+        if tour == 20 {
+            let _ = Command::new("kill").args(&occupants).status();
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -167,6 +173,7 @@ impl Bac {
 
     /// Forgets what the previous Kinesis kept: settings, favorites.
     pub fn reset(&self) -> Result<()> {
+        wait_for_departures(&self.dossier.0);
         // The database of settings stands beside the configuration.
         for nom in ["config", "donnees", "etat", "cache"] {
             let dossier = self.dossier.0.join(nom);

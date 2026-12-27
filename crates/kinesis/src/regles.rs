@@ -632,7 +632,7 @@ pub struct RegleEcran {
     pub dits: Vec<(String, Valeur)>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Regles {
     fenetres: Vec<Regle>,
     pub ecrans: Vec<RegleEcran>,

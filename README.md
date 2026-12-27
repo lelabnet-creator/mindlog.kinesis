@@ -119,6 +119,26 @@ kinesis lua undo                                 # back to the one before
 
 A faulty configuration is refused, with its file and line, and changes nothing.
 
+Settings, shortcuts, screens and rules can also be declared without any Lua.
+They are laid over it, several at once if needed: all of them, or none.
+
+```sh
+kinesis config set setting windows.border 4
+kinesis config set bind "SUPER + T" '{"action": {"hl.dsp.exec_cmd": "kitty"}}'
+kinesis config set monitor DP-1 '{"mode": "2560x1440@144", "scale": 1.25}'
+kinesis config set window_rule calc '{"match": {"class": "calc"}, "float": true}'
+kinesis config forget monitor DP-1               # the Lua has the word again
+kinesis config list > mine.json                  # and later: kinesis config apply mine.json
+kinesis config undo                              # takes the last change back
+```
+
+The kinds are `setting`, `bind`, `monitor`, `window_rule`, `layer_rule`,
+`workspace_rule`, `device`, `gesture`, `env` and `exec`. Except for the settings,
+which are those of [kinesis.lua](kinesis.lua), the values take the fields of the
+`hl.*` function of the same name. Programs do the same through the socket named by
+`KINESIS_SOCKET`, one JSON per line:
+`{"configure": {"reason": "…", "changes": [{"kind": …, "name": …, "value": …}]}}`.
+
 ## Status
 
 | Working, covered by tests | Not there yet |
@@ -128,8 +148,7 @@ A faulty configuration is refused, with its file and line, and changes nothing.
 | Several screens, hotplug, HiDPI, X11 applications | HDR on a real HDR screen |
 | Screen sharing, session lock, touchpad gestures, input methods | Night light: color tables are received, not applied |
 
-Next: shortcuts, screens and rules editable in `kinesis.db` without Lua, and an
-extension of its schema for kinesis_desktop.
+Next: an extension of the schema of `kinesis.db` for kinesis_desktop.
 
 ## Repository
 

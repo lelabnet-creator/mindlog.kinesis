@@ -16,6 +16,7 @@ use kinesis_ipc::{Demande, Programme, Reponse};
 
 use crate::base;
 use crate::configuration::{self, DOMAINE, Verdict};
+use crate::declarations;
 use crate::etat::Kinesis;
 use crate::pilotage::Rendre;
 
@@ -79,7 +80,7 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
 }
 
 /// `| head` closes the pipe before the end: it is not an error.
-fn say(texte: &str) {
+pub fn say(texte: &str) {
     let _ = writeln!(std::io::stdout(), "{texte}");
 }
 
@@ -101,20 +102,26 @@ pub fn check_current() -> Result<(String, Verdict)> {
         let verdict = configuration::check_config(&fichier)?;
         return Ok((fichier.display().to_string(), verdict));
     }
-    Ok(match Acces::look()?.read()? {
-        Some(programme) => (
-            "kinesis.db".into(),
-            configuration::check_programme(&programme)?,
-        ),
+    let acces = Acces::look()?;
+    let (quoi, mut verdict) = match acces.read()? {
+        Some(programme) => ("kinesis.db", configuration::check_programme(&programme)?),
         None => (
-            "configuration livrée".into(),
+            "configuration livrée",
             configuration::check_programme(&configuration::delivered())?,
         ),
-    })
+    };
+    // They were judged when they came in, perhaps by another Kinesis.
+    for declaree in declarations::read(&acces, None)? {
+        match declarations::judge(&[declaree]) {
+            Ok(remarques) => verdict.a_voir.extend(remarques),
+            Err(faute) => verdict.fautes.push(faute),
+        }
+    }
+    Ok((quoi.into(), verdict))
 }
 
 /// How we reach the database.
-enum Acces {
+pub enum Acces {
     /// Kinesis holds it: we ask it.
     Session(PathBuf),
     /// No one holds it.
@@ -125,7 +132,7 @@ enum Acces {
 
 impl Acces {
     /// To read it only.
-    fn look() -> Result<Self> {
+    pub fn look() -> Result<Self> {
         let absente = configuration::database_file().is_none_or(|chemin| !chemin.exists());
         if absente && std::env::var_os(kinesis_ipc::VARIABLE).is_none() {
             return Ok(Self::Absente);
@@ -133,7 +140,7 @@ impl Acces {
         Self::open()
     }
 
-    fn open() -> Result<Self> {
+    pub fn open() -> Result<Self> {
         if let Some(socket) = std::env::var_os(kinesis_ipc::VARIABLE) {
             return Ok(Self::Session(socket.into()));
         }
@@ -252,6 +259,12 @@ fn inject(acces: &Acces, programme: Programme, motif: &str) -> Result<()> {
     acces.write(programme, motif, perimes)?;
     for remarque in &verdict.a_voir {
         say(&format!("à voir : {remarque}"));
+    }
+    for declaree in declarations::read(acces, None)? {
+        if verdict.configuration.also_says(&declaree) {
+            let titre = declarations::title(&declaree);
+            say(&format!("à voir : la base garde le dernier mot : {titre}"));
+        }
     }
     say(&format!("rangé dans kinesis.db, {fait}"));
     Ok(())

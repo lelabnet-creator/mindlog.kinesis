@@ -8,6 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use kinesis_banc::{Fenetre, Oracle, Taille};
+use kinesis_ipc::{Declaration, Demande, Espece, Reponse};
+use serde_json::json;
 use wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -255,4 +257,43 @@ fn the_rules_of_a_layer_are_read_like_hyprland_does() {
     let (perce, damier) = (clarte(&images[2]), clarte(&images[1]));
     assert!(damier > 100, "le damier n'est pas là : {damier}");
     assert!(perce < 60, "le damier transparaît malgré xray : {perce}");
+}
+
+/// The glass blurs by a rule of the database, after a restart too, until it
+/// is forgotten (QUO-25).
+#[test]
+fn a_layer_rule_needs_no_lua() {
+    let mut banc = bench(&rules(""));
+    banc.move_mouse(640.0, 700.0);
+    let nettete = |banc: &Banc| {
+        let _scene = stage(&banc.dossier.join("wayland-1"));
+        sharpness(&settled(banc), BANDES[0])
+    };
+    let declarer = |banc: &Banc, valeur| {
+        let demande = Demande::Configurer {
+            motif: String::new(),
+            changements: vec![Declaration {
+                espece: Espece::LayerRule,
+                nom: "vitre".into(),
+                valeur,
+            }],
+        };
+        let reponse = banc.request(&demande);
+        assert!(matches!(reponse, Reponse::Configure { .. }), "{reponse:?}");
+    };
+    let nue = nettete(&banc);
+    let regle = json!({ "match": { "namespace": "^hyprdesk-bar$" }, "blur": true });
+    declarer(&banc, Some(regle));
+    let vitre = nettete(&banc);
+    assert!(vitre < nue * 0.7, "la vitre floute : {vitre} contre {nue}");
+    banc.restart(true);
+    banc.move_mouse(640.0, 700.0);
+    let apres = nettete(&banc);
+    assert!(
+        apres < nue * 0.7,
+        "elle floute encore : {apres} contre {nue}"
+    );
+    declarer(&banc, None);
+    let oubliee = nettete(&banc);
+    assert!((oubliee - nue).abs() < 0.05, "{oubliee} contre {nue}");
 }

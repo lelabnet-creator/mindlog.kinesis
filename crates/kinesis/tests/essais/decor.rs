@@ -293,8 +293,24 @@ fn face_a_face(config: &Config) -> (Image, Places, Banc) {
         let coin = image.pixel((place.x + 30) as u32, (place.y + 38) as u32);
         proche(champ, FOND, 10) && proche(coin, FOND, 10)
     };
-    // Invisible or pale, the windows do not show the plain client: the
-    // wait is only for the full one.
+    // The rim of the client, at its very place. Hyprland shows the first
+    // five images of a screen twice as large, animations or not
+    // (`m_zoomAnimFrameCounter`): on a loaded machine they last.
+    let liseret = |image: &Image, place: &Rect| {
+        let point = |x: i32, y: i32| image.pixel((place.x + x) as u32, (place.y + y) as u32);
+        let champ = point(place.l / 2, place.h / 2);
+        [(1, place.h / 2), (place.l / 2, 1)]
+            .into_iter()
+            .all(|(x, y)| !proche(point(x, y), champ, 10))
+    };
+    // Invisible, there is nothing to wait for; pale, the client is not of
+    // its own color.
+    if config.opacite_active > 0.0 {
+        wait_for("les deux clients sont à leur place", || {
+            let image = capture(&banc);
+            liseret(&image, &hyprland) && liseret(&image, &kinesis)
+        });
+    }
     if config.opacite_active > 0.95 {
         wait_for("le client d'Hyprland se voit", || {
             bleu(&capture(&banc), &hyprland)
@@ -863,7 +879,12 @@ fn face_a_face_flou(verre: bool, flou: bool) -> (Image, Option<Places>, Banc) {
             .find(|f| f.application != "essai-decor" && f.application != "essai-motif")
             .map(|f| f.position)
             .unwrap_or((0, 0));
-        damier(&capture(&banc), (xh + 1050) as u32, (yh + 500) as u32)
+        // The second point, near the edge, is bare while Hyprland still shows
+        // its view twice as large.
+        let image = capture(&banc);
+        [(1050, 500), (724, 730)]
+            .into_iter()
+            .all(|(x, y)| damier(&image, (xh + x) as u32, (yh + y) as u32))
     });
     if verre {
         patiemment("la vitre de Kinesis se voit", || {
