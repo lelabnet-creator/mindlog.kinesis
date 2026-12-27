@@ -48,8 +48,9 @@ xcursor = "0.3"
 # What the window manager of Smithay does not say to the X11 windows
 # (QUO-21); the X11 clients of the tests speak it too.
 x11rb = "0.13"
-# La version 6 n'a plus d'appels bloquants.
-zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+# Its blocking calls are ours since its version 6 (`bus.rs`).
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy"] }
+futures-core = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 kinesis-banc.workspace = true

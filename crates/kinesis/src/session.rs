@@ -16,9 +16,9 @@ use smithay::reexports::calloop::channel::{self, Event};
 use smithay::reexports::rustix::fs::{major, minor};
 use smithay::reexports::rustix::process::geteuid;
 use tracing::{info, warn};
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedFd as FdRecu, OwnedObjectPath};
+use zbus::{OwnedFd as FdRecu, OwnedObjectPath};
 
+use crate::bus::{Connection, Proxy};
 use crate::etat::Kinesis;
 
 const LOGIND: &str = "org.freedesktop.login1";
@@ -41,8 +41,8 @@ pub enum Acces {
 }
 
 pub struct Logind {
-    session: Proxy<'static>,
-    siege: Proxy<'static>,
+    session: Proxy,
+    siege: Proxy,
     /// The path of each lent device, by its number.
     pretes: HashMap<(u32, u32), PathBuf>,
     /// True while the screen was put to sleep by the machine's suspension

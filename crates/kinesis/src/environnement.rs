@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use tracing::{info, warn};
-use zbus::blocking::{Connection, Proxy};
 
+use crate::bus::{Connection, Proxy};
 use crate::etat::Kinesis;
 
 const SYSTEMD: (&str, &str, &str) = (
@@ -97,7 +97,7 @@ impl Kinesis {
     }
 }
 
-fn manager() -> Result<Proxy<'static>> {
+fn manager() -> Result<Proxy> {
     let bus = Connection::session()?;
     Ok(Proxy::new(&bus, SYSTEMD.0, SYSTEMD.1, SYSTEMD.2)?)
 }

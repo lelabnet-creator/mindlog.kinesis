@@ -28,6 +28,8 @@ struct Vecu {
     accepte: bool,
     /// Something is held over the window.
     survole: bool,
+    /// It does not say where the drag is, as long as this holds.
+    muet: bool,
     fini: bool,
 }
 
@@ -49,6 +51,7 @@ impl GlisseX11 {
                     Ok(None) => std::thread::sleep(Duration::from_millis(5)),
                     Err(_) => break,
                 }
+                client.speak_again();
                 let _ = client.connexion.flush();
             }
         });
@@ -58,6 +61,11 @@ impl GlisseX11 {
 
     fn received(&self) -> Option<String> {
         self.vecu.lock().unwrap().recu.clone()
+    }
+
+    /// Holds back the place of the drag, or gives it.
+    fn keep_quiet(&self, muet: bool) {
+        self.vecu.lock().unwrap().muet = muet;
     }
 
     fn is_given(&self) -> bool {
@@ -92,6 +100,10 @@ struct X11 {
     /// The window under the drag, and whether it takes it.
     cible: Option<u32>,
     accepte: bool,
+    /// The place it holds back, and the time of a release that waits for the
+    /// answer to it.
+    retenue: Option<[u32; 5]>,
+    leve: Option<u32>,
     /// The one that drags over us.
     donneur: u32,
 }
@@ -149,6 +161,8 @@ impl X11 {
             parti: false,
             cible: None,
             accepte: false,
+            retenue: None,
+            leve: None,
             donneur: 0,
         }
     }
@@ -197,15 +211,11 @@ impl X11 {
                     return;
                 }
                 let _ = self.connexion.ungrab_pointer(leve.time);
-                if let Some(cible) = self.cible.take() {
-                    let donnees = [self.fenetre, 0, leve.time, 0, 0];
-                    let suite = if self.accepte {
-                        "XdndDrop"
-                    } else {
-                        "XdndLeave"
-                    };
-                    self.tell(cible, suite, donnees);
+                if self.retenue.is_some() {
+                    self.leve = Some(leve.time);
+                    return;
                 }
+                self.release(leve.time);
             }
             Event::SelectionRequest(requete) => self.give(&requete),
             Event::SelectionNotify(recu) => {
@@ -225,6 +235,28 @@ impl X11 {
             }
             Event::ClientMessage(message) => self.hear(&message),
             _ => {}
+        }
+    }
+
+    /// The button is up, and the window under the drag has answered.
+    fn release(&mut self, temps: u32) {
+        if let Some(cible) = self.cible.take() {
+            let suite = if self.accepte {
+                "XdndDrop"
+            } else {
+                "XdndLeave"
+            };
+            self.tell(cible, suite, [self.fenetre, 0, temps, 0, 0]);
+        }
+    }
+
+    /// Says the place it held back, once it may.
+    fn speak_again(&mut self) {
+        if !self.vecu.lock().unwrap().muet
+            && let Some(cible) = self.cible
+            && let Some(donnees) = self.retenue.take()
+        {
+            self.tell(cible, "XdndPosition", donnees);
         }
     }
 
@@ -258,11 +290,12 @@ impl X11 {
         if let Some(cible) = dessous {
             let place = (x as u32) << 16 | (y as u32 & 0xffff);
             let copie = self.atom("XdndActionCopy");
-            self.tell(
-                cible,
-                "XdndPosition",
-                [self.fenetre, 0, place, temps, copie],
-            );
+            let donnees = [self.fenetre, 0, place, temps, copie];
+            if self.vecu.lock().unwrap().muet {
+                self.retenue = Some(donnees);
+            } else {
+                self.tell(cible, "XdndPosition", donnees);
+            }
         }
     }
 
@@ -285,6 +318,9 @@ impl X11 {
         if est("XdndStatus") {
             self.accepte = donnees[1] & 1 == 1;
             self.vecu.lock().unwrap().accepte = self.accepte;
+            if let Some(temps) = self.leve.take() {
+                self.release(temps);
+            }
         } else if est("XdndFinished") {
             self.vecu.lock().unwrap().donne = donnees[1] & 1 == 1;
         } else if est("XdndEnter") {
@@ -339,19 +375,27 @@ fn middle(banc: &Banc, nom: &str) -> (f64, f64) {
 
 #[test]
 fn an_x11_window_drags_to_a_wayland_one() {
-    from_x11(1);
+    from_x11(1, false);
 }
 
 /// The second screen is beyond the one Xwayland knows.
 #[test]
 fn an_x11_window_drags_on_the_second_screen() {
-    from_x11(2);
+    from_x11(2, false);
 }
 
-fn from_x11(ecran: u32) {
+/// Dropped before the X11 side said where the drag is, the text still comes
+/// (QUO-22).
+#[test]
+fn an_x11_window_drops_before_it_says_where() {
+    from_x11(1, true);
+}
+
+fn from_x11(ecran: u32, muet: bool) {
     let Some((banc, x11, mut wayland)) = scene(ecran, "de X11, é") else {
         return;
     };
+    x11.keep_quiet(muet);
     banc.move_mouse(60.0, 60.0);
     std::thread::sleep(Duration::from_millis(100));
     banc.button(GAUCHE, true);
@@ -359,8 +403,7 @@ fn from_x11(ecran: u32) {
     let mut pas = 0.0;
     wait_for("l'offre à la fenêtre Wayland", || {
         // The mouse never stops quite still. Once over the other window, it
-        // stays there, and drops only what is accepted: Smithay loses a text
-        // dropped before the X11 side said where it is (QUO-22).
+        // stays there, until the X11 side knows it is accepted.
         pas = if pas > 20.0 && !wayland.is_offered() {
             0.0
         } else {
@@ -376,9 +419,17 @@ fn from_x11(ecran: u32) {
         );
         std::thread::sleep(Duration::from_millis(20));
         wayland.turn();
-        pas > 10.0 && wayland.is_offered() && x11.is_accepted()
+        pas > 10.0 && wayland.is_offered() && (muet || x11.is_accepted())
     });
     banc.button(GAUCHE, false);
+    let parle = muet.then(|| {
+        let vecu = x11.vecu.clone();
+        // Long enough for the Wayland window to ask for its text first.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            vecu.lock().unwrap().muet = false;
+        })
+    });
     let mut recu = None;
     wait_for("le texte lâché", || {
         recu = recu.take().or_else(|| wayland.received());
@@ -386,6 +437,9 @@ fn from_x11(ecran: u32) {
     });
     assert_eq!(recu.as_deref(), Some("de X11, é"));
     wait_for("la fin dite à X11", || x11.is_given());
+    if let Some(parle) = parle {
+        parle.join().unwrap();
+    }
 }
 
 #[test]

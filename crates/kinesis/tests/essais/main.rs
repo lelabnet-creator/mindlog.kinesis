@@ -8,6 +8,10 @@ mod applications;
 mod banc;
 mod barres;
 mod bords;
+/// The blocking D-Bus calls of Kinesis, for the portals.
+#[path = "../../src/bus.rs"]
+#[allow(dead_code)]
+mod bus;
 mod capture;
 mod configuration;
 mod couleurs;

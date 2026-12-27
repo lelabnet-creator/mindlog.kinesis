@@ -12,20 +12,21 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use zbus::blocking::connection::Builder;
-use zbus::blocking::{Connection, MessageIterator, Proxy};
-use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
+use zbus::connection::Builder;
+use zbus::zvariant::{OwnedVariant, Variant};
+use zbus::{MessageStream, OwnedFd, OwnedObjectPath, block_on};
 
 use kinesis_banc::SESSION;
 
 use crate::banc::{Banc, Image, wait_for};
+use crate::bus::{Connection, Flux, Proxy};
 
 const PORTAIL: &str = "org.freedesktop.portal.Desktop";
 const OBJET: &str = "/org/freedesktop/portal/desktop";
 const PARTAGE: &str = "org.freedesktop.portal.ScreenCast";
 
-type Options = HashMap<&'static str, Value<'static>>;
-type Appel<'a> = dyn Fn(&Proxy<'static>, Options) -> zbus::Result<zbus::Message> + 'a;
+type Options = HashMap<&'static str, Variant<'static>>;
+type Appel<'a> = dyn Fn(&Proxy, Options) -> zbus::Result<zbus::Message> + 'a;
 
 /// The blue of the clients of the bench.
 const BLEU: [u8; 3] = [32, 96, 160];
@@ -258,12 +259,10 @@ struct Application {
 impl Application {
     /// Asks to share a screen (1) or a window (2), and starts.
     fn share(seance: &Seance, sorte: u32) -> Self {
-        let bus = Builder::address(address(&seance.banc.dossier).as_str())
-            .unwrap()
-            .build()
-            .unwrap();
+        let bus =
+            block_on(Builder::address(address(&seance.banc.dossier).as_str()).build()).unwrap();
         let application = Self {
-            bus,
+            bus: Connection(bus),
             session: OwnedObjectPath::try_from("/").unwrap(),
             noeud: 0,
             taille: (0, 0),
@@ -271,7 +270,7 @@ impl Application {
         let mut rendu = application.ask("CreateSession", &|portail, options| {
             let options: HashMap<_, _> = options
                 .into_iter()
-                .chain([("session_handle_token", Value::from("essai"))])
+                .chain([("session_handle_token", Variant::from("essai"))])
                 .collect();
             portail.call_method("CreateSession", &(options,))
         });
@@ -280,14 +279,14 @@ impl Application {
         application.ask("SelectSources", &|portail, options| {
             let options: HashMap<_, _> = options
                 .into_iter()
-                .chain([("types", Value::from(sorte))])
+                .chain([("types", Variant::from(sorte))])
                 .collect();
             portail.call_method("SelectSources", &(&session, options))
         });
         let mut rendu = application.ask("Start", &|portail, options| {
             portail.call_method("Start", &(&session, "", options))
         });
-        type Flux = Vec<(u32, HashMap<String, OwnedValue>)>;
+        type Flux = Vec<(u32, HashMap<String, OwnedVariant>)>;
         let flux = Flux::try_from(rendu.remove("streams").unwrap()).unwrap();
         let (noeud, details) = &flux[0];
         let taille = details
@@ -301,24 +300,24 @@ impl Application {
         }
     }
 
-    fn portal(&self) -> Proxy<'static> {
+    fn portal(&self) -> Proxy {
         Proxy::new(&self.bus, PORTAIL, OBJET, PARTAGE).unwrap()
     }
 
     /// A request of the portal, to its answer.
-    fn ask(&self, quoi: &str, appel: &Appel) -> HashMap<String, OwnedValue> {
+    fn ask(&self, quoi: &str, appel: &Appel) -> HashMap<String, OwnedVariant> {
         let regle = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface("org.freedesktop.portal.Request")
-            .unwrap()
             .member("Response")
-            .unwrap()
-            .build();
-        let mut reponses = MessageIterator::for_match_rule(regle, &self.bus, None).unwrap();
-        let options = HashMap::from([("handle_token", Value::from(quoi.to_owned()))]);
+            .build()
+            .unwrap();
+        let mut reponses =
+            Flux(block_on(MessageStream::for_match_rule(regle, &self.bus.0, None)).unwrap());
+        let options = HashMap::from([("handle_token", Variant::from(quoi.to_owned()))]);
         appel(&self.portal(), options).unwrap();
         let reponse = reponses.next().unwrap().unwrap();
-        let (code, rendu): (u32, HashMap<String, OwnedValue>) =
+        let (code, rendu): (u32, HashMap<String, OwnedVariant>) =
             reponse.body().deserialize().unwrap();
         assert_eq!(code, 0, "{quoi} refusé");
         rendu
@@ -327,7 +326,7 @@ impl Application {
     /// Reads the stream, the way every program does: GStreamer writes each
     /// image it gets over the last one.
     fn read(&self, seance: &Seance, nom: &str) -> Lecture {
-        let vide: HashMap<&str, Value<'_>> = HashMap::new();
+        let vide: HashMap<&str, Variant<'_>> = HashMap::new();
         let reponse = self
             .portal()
             .call_method("OpenPipeWireRemote", &(&self.session, vide))

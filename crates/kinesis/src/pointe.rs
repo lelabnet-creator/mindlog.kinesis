@@ -20,6 +20,7 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::xwayland::X11Surface;
 
 use crate::etat::Kinesis;
+use crate::glisse::Patiente;
 
 #[derive(Debug, Clone)]
 pub struct Pointe {
@@ -31,7 +32,8 @@ pub struct Pointe {
 type Offre<F, S> = <F as DndFocus<Kinesis>>::OfferData<S>;
 
 pub enum Offres<S: Source> {
-    Wayland(Offre<WlSurface, S>),
+    /// Seen through what makes an X11 drag wait for its place (QUO-22).
+    Wayland(Offre<WlSurface, Patiente<S>>),
     X11(Offre<X11Surface, S>),
 }
 
@@ -202,7 +204,7 @@ impl<S: Source> OfferData for Offres<S> {
 }
 
 impl<S: Source> Offres<S> {
-    fn wayland(&mut self) -> Option<&mut Offre<WlSurface, S>> {
+    fn wayland(&mut self) -> Option<&mut Offre<WlSurface, Patiente<S>>> {
         match self {
             Self::Wayland(offre) => Some(offre),
             Self::X11(_) => None,
@@ -234,6 +236,8 @@ impl DndFocus<Kinesis> for Pointe {
                 .map(Offres::X11),
             None => {
                 let surface = &self.surface;
+                let xwm = kinesis.x11.as_ref().map(|x11| x11.wm.id());
+                let source = Arc::new(Patiente::new(source, xwm));
                 DndFocus::enter(surface, kinesis, affichage, source, siege, place, serie)
                     .map(Offres::Wayland)
             }
