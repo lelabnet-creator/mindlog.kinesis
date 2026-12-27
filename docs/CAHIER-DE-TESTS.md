@@ -732,7 +732,26 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
 | Veille, consoles, plantage, périphériques | AFF-1, ENT-1, SÛR-1 | `cargo test -p xtask --test vm` |
 
-## G. Pas encore codé
+## G. Nos améliorations (lot 6)
 
-Le lot 6 : parallaxe, repères, niveaux d'animation,
+### G1 · Fond en parallaxe (VIV-1)
+
+**À voir :** les points du fond glissent quand la vue change d'écran, les plus
+sombres moins vite que les autres. À l'arrêt, `images` ne monte plus.
+
+```demo
+dire La vue part à droite : deux couches de points, deux vitesses
+touches alt+2
+verifier ecran 2
+pause 2
+dire Et revient
+touches alt+1
+verifier ecran 1
+```
+
+- [ ] Conforme
+
+## H. Pas encore codé
+
+La suite du lot 6 : repères, niveaux d'animation,
 zoom sémantique et atlas. Chacun ajoute son test ici en arrivant.

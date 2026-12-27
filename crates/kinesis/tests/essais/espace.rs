@@ -56,6 +56,61 @@ fn nothing_is_drawn_at_rest() {
     assert_eq!(banc.state().images, avant);
 }
 
+/// Where the dots of a layer stand, on their period: the brightest column of
+/// this color channel along a row that crosses them.
+fn dots(image: &Image, canal: usize, maille: u32) -> u32 {
+    let clarte = |reste: u32| {
+        let colonnes = (0..VUE.0 as u32 / maille).map(|rang| rang * maille + reste);
+        colonnes
+            .map(|x| u32::from(image.pixel(x, maille)[canal]))
+            .sum::<u32>()
+    };
+    // A dot covers two columns: the pair says where it stands.
+    let paire = |reste: u32| clarte(reste) + clarte((reste + 1) % maille);
+    (0..maille).max_by_key(|reste| paire(*reste)).unwrap()
+}
+
+/// The two layers of the background (VIV-1): the near one slides with the
+/// plan, the far one at its own speed, and once arrived nothing is drawn.
+#[test]
+fn the_background_slides_at_two_depths_then_rests() {
+    // Each layer in its color, and a gap that is no multiple of their periods.
+    let configuration = "kinesis.config({ espace = { ecart = 110 }, fond = { haut = '#000000', \
+                         bas = '#000000', points_lointains = '#ff0000', \
+                         points_proches = '#0000ff', force_contour = 0, parallaxe = 0.5 } })";
+    let banc = Banc::with_config("1280x800", configuration);
+    let (loin, pres) = (0, 2);
+    let avant = banc.capture();
+    let depart = (dots(&avant, loin, 64), dots(&avant, pres, 40));
+    let images = banc.state().images;
+    banc.request(&Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    });
+    wait_for("la vue est arrivée", || {
+        let etat = banc.state();
+        etat.ecran == (1, 0) && !etat.en_mouvement
+    });
+    let etat = banc.state();
+    assert_eq!(etat.camera, (1390.0, 0.0));
+    assert!(
+        etat.images > images + 5,
+        "la vue a sauté au lieu de glisser"
+    );
+    let apres = banc.capture();
+    // The view went 1390 pixels to the right: the dots go left by as much, or
+    // by half of it, modulo their period.
+    let recul =
+        |depart: u32, distance: u32, maille: u32| (depart + maille - distance % maille) % maille;
+    assert_eq!(dots(&apres, pres, 40), recul(depart.1, 1390, 40));
+    assert_eq!(dots(&apres, loin, 64), recul(depart.0, 695, 64));
+    // At rest again: not one image more.
+    std::thread::sleep(Duration::from_millis(300));
+    let images = banc.state().images;
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(banc.state().images, images);
+}
+
 #[test]
 fn a_closing_client_frees_its_place() {
     let banc = Banc::new();

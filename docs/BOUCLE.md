@@ -46,6 +46,44 @@ Un tour réalise **un ticket**, du code au commit. Les attendus et leurs critèr
 - **`Hyprland --verify-config` (MLG-772) :** la version 0.57.2 s'arrête sur une erreur de segmentation pour toute configuration Lua, même vide. À signaler en amont.
 - **Sensation du déplacement :** elle ne se juge qu'à la main.
 
+## File du lot 6
+
+Branche `lot-6`, partie de `lot-5`. Démonstration : nos améliorations.
+
+| Ticket | Attendu | État |
+|---|---|---|
+| VIV-1 | fond en parallaxe — *fait quand* aucune image n'est rendue à l'arrêt | fait : les deux couches de points existaient (`shaders/fond.frag`, `fond.parallaxe`) ; l'essai `the_background_slides_at_two_depths_then_rests` mesure leurs deux vitesses et ne voit aucune image de plus après l'arrivée ; scène G1 ; écart : sous hyprdesk, son fond d'écran couvre les points |
+| VIV-2 | repères — Crochets de focus, onde d'arrivée, lueur de notification. *Fait quand* chacun s'éteint séparément. | à faire |
+| VIV-3 | niveaux Calme, Vivant et Cinéma — Un seul réglage pour tout le mouvement. *Fait quand* Calme supprime tout mouvement non demandé. | à faire |
+| ZOO-1 | zoom sémantique — De 150 % à 10 %. *Fait quand* chaque palier est lisible et le retour à 100 % est net. | à faire |
+| ZOO-2 | atlas — La carte des écrans, en miniatures vivantes. *Fait quand* on y déplace une fenêtre vers un autre écran. | à faire |
+
+## File du quotidien
+
+Ce qui sépare Kinesis d'un usage de tous les jours, tiré des écarts de `PARITE.md` et des limites ci-dessous. QUO-7 à QUO-11 et le glisser X11 de QUO-6 y étaient renvoyés au lot 5, sans ticket : ils en ont un.
+
+| Ticket | Attendu | État |
+|---|---|---|
+| QUO-1 | session sur la vraie carte NVIDIA — cargo xtask session depuis une console : démarrage, veille, scintillement, affichage direct, VRR. *Fait quand* une heure d'usage et dix veilles passent sans perte, journal à l'appui. Demande l'utilisateur. | à faire |
+| QUO-2 | entrée de session « hyprdesk sur Kinesis » — Kinesis fournit le fichier d'entrée et son lanceur, à côté de l'entrée d'Hyprland, qui ne change pas. L'utilisateur l'installe. *Fait quand* on passe de l'une à l'autre depuis l'écran de connexion, hyprdesk démarre dans les deux, sans rien réparer. Demande l'utilisateur. | à faire |
+| QUO-3 | hyprdesk en plein usage : lanceur, notifications, réglages, menus — Dans le bac, avec un vrai bus de session et sans aucun programme d'Hyprland dans le PATH, sauf notre hyprctl : lanceur, notifications, réglages, menus de la barre, barres empilées, verrouillage. *Fait quand* chaque usage a son essai, clics compris, et la liste d'essais de hyprdesk passe entière. | à faire |
+| QUO-4 | gestes du pavé tactile — hl.gesture : trois doigts et plus, pincement ; raccourcis à plusieurs touches, long_press, click, drag. *Fait quand* les gestes de la configuration de l'utilisateur se jouent. | à faire |
+| QUO-5 | accélération de la souris — accel_profile adaptive. *Fait quand* la courbe suit celle de libinput, comparée par un essai. | à faire |
+| QUO-6 | presse-papiers : gestionnaires et glisser X11 — Lire par data-control ce que Kinesis donne ; glisser entre X11 et Wayland. *Fait quand* un gestionnaire de presse-papiers et un glisser dans les deux sens passent. | à faire |
+| QUO-7 | verrou cliquable — La souris parvient à la surface du verrou. *Fait quand* un bouton de hyprlock répond. | à faire |
+| QUO-8 | fenêtres de candidats — zwp_input_popup_surface_v2 dessinées. *Fait quand* les candidats s'affichent sous le curseur du texte. | à faire |
+| QUO-9 | groupes : flotter ensemble, réglages group.* — toggle_float sur un groupe, valeurs de group.*. *Fait quand* le duel avec Hyprland est égal. | à faire |
+| QUO-10 | fermetures et fondus animés — Fermetures, fade*, borderangle, styles slide et gnome. *Fait quand* chaque feuille se compare à Hyprland. | à faire |
+| QUO-11 | coins arrondis et touche qui libère la souris — La souris traverse le coin coupé ; un raccourci lève une contrainte. *Fait quand* un essai pour chacun. | à faire |
+| QUO-12 | fenêtre portée par le bord, retour des cas restants — Tenir une fenêtre et passer à l'écran voisin ; retour de session pour un widget, un programme à plusieurs fenêtres, une fenêtre X11. *Fait quand* un essai pour chacun. | à faire |
+| QUO-13 | essai instable same_sequences_as_the_oracle — configreloaded manqué une fois en charge. *Fait quand* la cause est écrite et cinquante passages en charge sont verts. | à faire |
+| QUO-14 | applications réelles — Navigateur, Electron, Steam, une application Java, fcitx5, Orca. *Fait quand* chacune est essayée au poste et son verdict écrit. Demande l'utilisateur. | à faire |
+| QUO-15 | une semaine sans revenir à Hyprland — Kinesis comme seule session. *Fait quand* sept jours, chaque gêne a son ticket. Demande l'utilisateur. | à faire |
+| QUO-16 | partage d'écran sans Hyprland — Portails wlr et gtk à la place de xdg-desktop-portal-hyprland : un écran, une fenêtre, une zone ; capture et enregistrement de hyprdesk. *Fait quand* un navigateur et OBS partagent un écran puis une fenêtre, et l'arrêt du partage est propre. L'essai final demande l'utilisateur. | à faire |
+| QUO-17 | hyprdesk : installation et diagnostic acceptent Kinesis — Dans hyprdesk : doctor, install_plan, hyprcheck et hyprpm reconnaissent le compositeur en cours. Sur Kinesis, aucun programme ni greffon d'Hyprland n'est exigé ou proposé, hyprbars compris. *Fait quand* le diagnostic est vert sur Kinesis sans Hyprland installé, et inchangé sur Hyprland. Demande l'accord de l'utilisateur avant de modifier hyprdesk. | à faire |
+| QUO-18 | hyprdesk : l'écran de connexion propose Kinesis — Dans hyprdesk : le greeter et son assistant ne supposent plus start-hyprland ; l'écran de connexion lui-même tourne sur Kinesis. *Fait quand* on se connecte sans qu'Hyprland soit installé. Demande l'accord de l'utilisateur avant de modifier hyprdesk. | à faire |
+| QUO-19 | réglages propres à Kinesis à part — Kinesis lit la configuration d'Hyprland, que hyprdesk écrit, puis un fichier à lui dans ~/.config/kinesis. *Fait quand* un réglage kinesis.* n'apparaît jamais dans ~/.config/hypr, et la même configuration reste valide sous Hyprland. | à faire |
+
 ## File du lot 5
 
 Branche `lot-5`, partie de `lot-4`. Démonstration : les idées de driftwm — le plan libre d'abord, qui fonde les autres.

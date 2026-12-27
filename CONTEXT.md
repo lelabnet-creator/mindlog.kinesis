@@ -1,6 +1,6 @@
 # Reprise de Kinesis
 
-**Current Task** : le lot 5 est codé (branche `lot-5`, le 2026-12-26) : DRI-1 (plan libre), DRI-2 (zoom net), DRI-3 (aimantation en grappes), DRI-4 (favoris de lieu), DRI-5 (fenêtres en veille), DRI-6 (retour de session), DRI-7 (widgets) et DRI-8 (bords et coins) faits. Suit le lot 6 (VIV/ZOO). Les lots 0-4 sont clos, P5 mesuré ; P1 attend la console de l'utilisateur. État exact : `docs/BOUCLE.md` (Reprise).
+**Current Task** : le lot 5 est codé (branche `lot-5`, le 2026-12-26) : DRI-1 (plan libre), DRI-2 (zoom net), DRI-3 (aimantation en grappes), DRI-4 (favoris de lieu), DRI-5 (fenêtres en veille), DRI-6 (retour de session), DRI-7 (widgets) et DRI-8 (bords et coins) faits. Le lot 6 roule sur `lot-6` : VIV-1 fait. Suivent la file du quotidien (QUO-19, 3, 4, 6, 13 d'abord), puis VIV-2, VIV-3, ZOO-1, ZOO-2. Les lots 0-4 sont clos, P5 mesuré ; P1 attend la console de l'utilisateur. État exact : `docs/BOUCLE.md` (Reprise).
 
 **Key Decisions**
 - Compatibilité prouvée contre un vrai Hyprland 0.57.2 isolé (`kinesis_banc::Oracle`), pas contre sa documentation.
@@ -9,5 +9,5 @@
 - Portails sans Hyprland : backends wlr/gtk (PRO-2), les protocoles privés d'Hyprland en dernier recours seulement (`docs/DEPENDANCES-HYPRLAND.md`).
 
 **Next Steps**
-- Dérouler le lot 6 (BOUCLE.md) ; chaque ticket ajoute sa scène à `docs/CAHIER-DE-TESTS.md` (`cargo xtask demo`). Ce qui exige l'utilisateur s'écrit en écart ouvert, sans arrêter la boucle.
+- Dérouler la file du quotidien puis le lot 6 (BOUCLE.md) ; chaque ticket ajoute sa scène à `docs/CAHIER-DE-TESTS.md` (`cargo xtask demo`). Ce qui exige l'utilisateur s'écrit en écart ouvert, sans arrêter la boucle.
 - Les remontées amont à faire sont listées dans `docs/BOUCLE.md` (« Ce qui attend l'utilisateur »).
