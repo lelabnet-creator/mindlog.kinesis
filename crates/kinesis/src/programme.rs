@@ -20,14 +20,14 @@ use crate::etat::Kinesis;
 use crate::pilotage::Rendre;
 
 const USAGE: &str = "\
-usage : kinesis lua injecter FICHIER.lua   range ce fichier et les modules qu'il charge dans kinesis.db
-        kinesis lua editer [NOM]           l'ouvre dans l'éditeur (VISUAL ou EDITOR), puis le range
-        kinesis lua extraire DOSSIER       en écrit les fichiers dans ce dossier, vide ou nouveau
-        kinesis lua liste                  dit ce que la base garde
-        kinesis lua annuler                revient à celui d'avant";
+usage: kinesis lua inject FILE.lua   puts this file and the modules it loads in kinesis.db
+       kinesis lua edit [NAME]       opens it in the editor (VISUAL or EDITOR), then puts it back
+       kinesis lua extract FOLDER    writes its files in this folder, empty or new
+       kinesis lua list              tells what the database keeps
+       kinesis lua undo              goes back to the one before";
 
 /// Where the sources from outside the folder go, once taken out.
-const AILLEURS: &str = "_ailleurs";
+const AILLEURS: &str = "_outside";
 
 pub fn from_injection(injection: Injection) -> Programme {
     Programme {
@@ -41,13 +41,13 @@ pub fn from_injection(injection: Injection) -> Programme {
 pub fn run_command(arguments: &[String]) -> Result<()> {
     let mots: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match mots[..] {
-        ["injecter", fichier] => {
+        ["inject", fichier] => {
             let programme = collect(Path::new(fichier))?;
-            inject(&Acces::open()?, programme, &format!("injecter {fichier}"))
+            inject(&Acces::open()?, programme, &format!("inject {fichier}"))
         }
-        ["editer"] => edit(None),
-        ["editer", nom] => edit(Some(nom)),
-        ["extraire", dossier] => {
+        ["edit"] => edit(None),
+        ["edit", nom] => edit(Some(nom)),
+        ["extract", dossier] => {
             let programme = Acces::look()?
                 .read()?
                 .context("kinesis.db ne garde aucun Lua")?;
@@ -62,14 +62,14 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
             ));
             Ok(())
         }
-        ["liste"] => {
+        ["list"] => {
             match Acces::look()?.read()? {
                 Some(programme) => say(&describe(&programme)),
                 None => say("kinesis.db ne garde aucun Lua : la configuration livrée s'applique"),
             }
             Ok(())
         }
-        ["annuler"] => {
+        ["undo"] => {
             Acces::look()?.undo()?;
             say("revenu au Lua d'avant");
             Ok(())
@@ -311,7 +311,7 @@ fn read_back(programme: &Programme, dossier: &Path) -> Result<Programme> {
     })
 }
 
-/// `kinesis lua editer`: the sources in a folder, the editor, and back. A
+/// `kinesis lua edit`: the sources in a folder, the editor, and back. A
 /// fault keeps the folder: nothing typed is lost.
 fn edit(nom: Option<&str>) -> Result<()> {
     let editeur = ["VISUAL", "EDITOR"]
@@ -343,9 +343,9 @@ fn edit(nom: Option<&str>) -> Result<()> {
     if apres == programme {
         say("rien n'a changé");
     } else {
-        inject(&acces, apres, &format!("editer {nom}")).with_context(|| {
+        inject(&acces, apres, &format!("edit {nom}")).with_context(|| {
             format!(
-                "les fichiers restent dans {} : les corriger, puis « kinesis lua injecter »",
+                "les fichiers restent dans {} : les corriger, puis « kinesis lua inject »",
                 dossier.display()
             )
         })?;

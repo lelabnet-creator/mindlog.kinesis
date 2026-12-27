@@ -203,7 +203,7 @@ fn spawn_kinesis(racine: &Path, dossier: &Path, options: &Options) -> Result<Chi
             .stderr(journal);
     } else if options.sans_fenetre {
         commande
-            .args(["--sans-fenetre", "1280x800"])
+            .args(["--headless", "1280x800"])
             .env_remove("WAYLAND_DISPLAY");
     } else {
         commande.env("WAYLAND_DISPLAY", host_session_socket()?);
@@ -211,10 +211,10 @@ fn spawn_kinesis(racine: &Path, dossier: &Path, options: &Options) -> Result<Chi
     let configuration = options.configuration.clone();
     let configuration = configuration.unwrap_or_else(|| racine.join("kinesis.lua"));
     if options.programmes.is_empty() && !options.vide {
-        commande.args(["--lancer", TERMINAL]);
+        commande.args(["--exec", TERMINAL]);
     }
     for programme in &options.programmes {
-        commande.args(["--lancer", programme]);
+        commande.args(["--exec", programme]);
     }
     commande
         .current_dir(dossier.join("maison"))

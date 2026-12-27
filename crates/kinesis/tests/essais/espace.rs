@@ -75,9 +75,9 @@ fn dots(image: &Image, canal: usize, maille: u32) -> u32 {
 #[test]
 fn the_background_slides_at_two_depths_then_rests() {
     // Each layer in its color, and a gap that is no multiple of their periods.
-    let configuration = "kinesis.config({ espace = { ecart = 110 }, fond = { haut = '#000000', \
-                         bas = '#000000', points_lointains = '#ff0000', \
-                         points_proches = '#0000ff', force_contour = 0, parallaxe = 0.5 } })";
+    let configuration = "kinesis.config({ space = { gap = 110 }, background = { top = '#000000', \
+                         bottom = '#000000', far_dots = '#ff0000', \
+                         near_dots = '#0000ff', outline_strength = 0, parallax = 0.5 } })";
     let banc = Banc::with_config("1280x800", configuration);
     let (loin, pres) = (0, 2);
     let avant = banc.capture();
@@ -263,7 +263,7 @@ fn kinesis_opens_inside_kinesis() {
         banc.dossier.join("kinesis.lua"),
         fs::read_to_string(banc.dossier.join("kinesis.lua"))
             .unwrap()
-            .replace("haut = \"#101214\"", "haut = \"#00ff00\""),
+            .replace("top = \"#101214\"", "top = \"#00ff00\""),
     )
     .unwrap();
     wait_for("l'image imbriquée arrive à l'écran", || {

@@ -2,10 +2,10 @@
 # Ouvre hyprdesk sur Kinesis (QUO-2). C'est ce que lance l'entrée « hyprdesk
 # sur Kinesis » de l'écran de connexion ; celle d'Hyprland n'en sait rien.
 #
-# KINESIS_DOSSIER : où sont kinesis et son hyprctl. KINESIS_BUREAU : ce qui
+# KINESIS_DIR : où sont kinesis et son hyprctl. KINESIS_DESKTOP : ce qui
 # s'ouvre avec la session.
-dossier=${KINESIS_DOSSIER:-/usr/lib/kinesis}
-bureau=${KINESIS_BUREAU:-hyprdesk start}
+dossier=${KINESIS_DIR:-/usr/lib/kinesis}
+bureau=${KINESIS_DESKTOP:-hyprdesk start}
 
 # Notre hyprctl passe devant celui d'Hyprland, dans cette session seulement ;
 # hyprdesk s'installe chez l'utilisateur, que l'écran de connexion ignore :
@@ -20,4 +20,4 @@ if mkdir -p "$journaux"; then
 		mv -f "$journaux/session.log" "$journaux/session-avant.log"
 	exec >"$journaux/session.log" 2>&1
 fi
-exec "$dossier/kinesis" --session --lancer "$bureau"
+exec "$dossier/kinesis" --session --exec "$bureau"

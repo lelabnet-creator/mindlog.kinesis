@@ -8,7 +8,7 @@ use crate::banc::{Banc, wait_for};
 /// Three screens in a row, a window in each, seen from the second one.
 fn three_screens(bords: &str) -> (Banc, Vec<kinesis_banc::Fenetre>) {
     let configuration = format!(
-        "{}\nkinesis.config({{ bords = {bords} }})\n",
+        "{}\nkinesis.config({{ edges = {bords} }})\n",
         include_str!("../../../../kinesis.lua")
     );
     let banc = Banc::with_config("1280x800", &configuration);
@@ -42,7 +42,7 @@ fn rest() {
 
 #[test]
 fn an_edge_moves_the_view_as_long_as_the_mouse_stays() {
-    let (banc, _fenetres) = three_screens("{ defiler = true, delai = 100 }");
+    let (banc, _fenetres) = three_screens("{ scroll = true, delay = 100 }");
     banc.move_mouse(1279.0, 400.0);
     arrives(&banc, 3);
     // Nothing beyond the last one.
@@ -61,7 +61,7 @@ fn an_edge_moves_the_view_as_long_as_the_mouse_stays() {
 /// the mouse on the way (QUO-12); a tile finds a tile's place there.
 #[test]
 fn a_window_in_hand_crosses_the_edge() {
-    let (banc, _fenetres) = three_screens("{ defiler = true, delai = 100 }");
+    let (banc, _fenetres) = three_screens("{ scroll = true, delay = 100 }");
     let place = |nom: &str| {
         let etat = banc.state();
         let f = etat.fenetres.iter().find(|f| f.application == nom).unwrap();
@@ -124,7 +124,7 @@ fn a_window_in_hand_crosses_the_edge() {
 
 #[test]
 fn a_mouse_that_only_passes_moves_nothing() {
-    let (banc, _fenetres) = three_screens("{ defiler = true, delai = 400 }");
+    let (banc, _fenetres) = three_screens("{ scroll = true, delay = 400 }");
     banc.move_mouse(1279.0, 400.0);
     banc.move_mouse(640.0, 400.0);
     std::thread::sleep(Duration::from_millis(800));
@@ -133,8 +133,9 @@ fn a_mouse_that_only_passes_moves_nothing() {
 
 #[test]
 fn a_corner_leads_to_its_place_once() {
-    let (banc, _fenetres) =
-        three_screens(r#"{ delai = 100, coins = { haut_gauche = "3", bas_droite = "previous" } }"#);
+    let (banc, _fenetres) = three_screens(
+        r#"{ delay = 100, corners = { top_left = "3", bottom_right = "previous" } }"#,
+    );
     banc.move_mouse(0.0, 0.0);
     arrives(&banc, 3);
     // Back and forth, one time per visit.
@@ -150,13 +151,13 @@ fn a_corner_leads_to_its_place_once() {
 
 #[test]
 fn off_or_under_a_full_screen_nothing_moves() {
-    let (banc, _fenetres) = three_screens("{ delai = 100 }");
+    let (banc, _fenetres) = three_screens("{ delay = 100 }");
     for (x, y) in [(0.0, 400.0), (1279.0, 400.0), (0.0, 0.0), (1279.0, 799.0)] {
         banc.move_mouse(x, y);
         rest();
         assert_eq!(banc.state().numero, 2, "{x}, {y}");
     }
-    let (banc, _fenetres) = three_screens("{ defiler = true, delai = 100 }");
+    let (banc, _fenetres) = three_screens("{ scroll = true, delay = 100 }");
     // ALT + F.
     banc.press_keys(&[56, 33]);
     banc.move_mouse(1279.0, 400.0);

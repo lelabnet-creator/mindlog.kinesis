@@ -3,19 +3,19 @@
 # qui existent, sans en toucher aucune. À lancer soi-même :
 #
 #   cargo build --release -p kinesis -p hyprctl
-#   sudo session/installer.sh            # pose
-#   sudo session/installer.sh --retirer  # retire tout ce qui a été posé
+#   sudo session/install.sh           # pose
+#   sudo session/install.sh --remove  # retire tout ce qui a été posé
 #
-# RACINE pose ailleurs que dans / : c'est ce que fait l'essai.
+# DESTDIR pose ailleurs que dans / : c'est ce que fait l'essai.
 set -eu
 ici=$(cd "$(dirname "$0")" && pwd)
-racine=${RACINE:-}
-programmes=${PROGRAMMES:-$ici/../target/release}
+racine=${DESTDIR:-}
+programmes=${BIN_DIR:-$ici/../target/release}
 dossier=$racine/usr/lib/kinesis
 entree=$racine/usr/share/wayland-sessions/kinesis-hyprdesk.desktop
 portails=$racine/usr/share/xdg-desktop-portal/kinesis-portals.conf
 
-if [ "${1:-}" = --retirer ]; then
+if [ "${1:-}" = --remove ]; then
 	rm -f "$entree" "$portails" \
 		"$dossier/kinesis" "$dossier/hyprctl" "$dossier/kinesis-hyprdesk"
 	[ ! -d "$dossier" ] || rmdir "$dossier"

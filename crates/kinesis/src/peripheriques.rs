@@ -84,7 +84,7 @@ pub struct ReglagesLus {
 
 impl ReglagesLus {
     /// The defaults of the settings, and what the rule of this device says
-    /// over them. A touchpad reads the `pave` group, a mouse the `souris`
+    /// over them. A touchpad reads the `touchpad` group, a mouse the `mouse`
     /// one; a keyboard carries its keymap complete, for the seat to follow
     /// it.
     pub fn new(reglages: &Reglages, regle: Option<&RegleAppareil>, espece: Espece) -> ReglagesLus {
@@ -1020,8 +1020,8 @@ mod tests {
         let mut reglages = Reglages::default();
         reglages
             .set(vec![
-                ("souris.facteur_molette".into(), serde_json::json!(2.5)),
-                ("pave.molette_naturelle".into(), serde_json::json!(true)),
+                ("mouse.scroll_factor".into(), serde_json::json!(2.5)),
+                ("touchpad.natural_scroll".into(), serde_json::json!(true)),
             ])
             .unwrap();
         // Without a rule: the defaults of the settings.
@@ -1076,13 +1076,13 @@ mod tests {
     fn la_sensibilite_pese_les_pas() {
         let mut reglages = Reglages::default();
         reglages
-            .set(vec![("souris.sensibilite".into(), serde_json::json!(0.5))])
+            .set(vec![("mouse.sensitivity".into(), serde_json::json!(0.5))])
             .unwrap();
         let lus = ReglagesLus::new(&reglages, None, Espece::Souris);
         assert_eq!(lus.pointeur(10.0), 15.0);
         let mut reglages = Reglages::default();
         reglages
-            .set(vec![("souris.sensibilite".into(), serde_json::json!(-1.0))])
+            .set(vec![("mouse.sensitivity".into(), serde_json::json!(-1.0))])
             .unwrap();
         let lus = ReglagesLus::new(&reglages, None, Espece::Souris);
         assert_eq!(lus.pointeur(10.0), 0.0);

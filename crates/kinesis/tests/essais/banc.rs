@@ -47,19 +47,19 @@ impl Banc {
     }
 
     /// A bench of this size (`1920x1080@1.5`), with these extra settings
-    /// in `espace`.
+    /// in `space`.
     pub fn sized(taille: &str, espace: &str) -> Self {
         Self::screens(taille, 1, espace)
     }
 
     /// A bench of this size, with this many screens, and these extra
-    /// settings in `espace`.
+    /// settings in `space`.
     pub fn screens(taille: &str, ecrans: u32, espace: &str) -> Self {
         Self::with_config_and_screens(
             taille,
             ecrans,
             &include_str!("../../../../kinesis.lua")
-                .replace("espace = {", &format!("espace = {{\n{espace}")),
+                .replace("space = {", &format!("space = {{\n{espace}")),
         )
     }
 
@@ -69,7 +69,7 @@ impl Banc {
             taille,
             1,
             &include_str!("../../../../kinesis.lua")
-                .replace("espace = {", &format!("espace = {{\n{espace}")),
+                .replace("space = {", &format!("space = {{\n{espace}")),
             true,
         )
     }
@@ -142,7 +142,7 @@ impl Banc {
         // The marks around the windows (VIV-2) have their own essais, which
         // light them again.
         let fin = if animations {
-            "\nkinesis.config({ decor = { reperes = { crochets = false, onde = false } } })"
+            "\nkinesis.config({ decoration = { highlights = { brackets = false, ripple = false } } })"
         } else {
             "\nhl.config({ animations = { enabled = false } })"
         };
@@ -153,7 +153,7 @@ impl Banc {
         let journal = dossier.join("journal-kinesis");
         let mut commande = Command::new(env!("CARGO_BIN_EXE_kinesis"));
         commande
-            .args(["--sans-fenetre", taille, "--ecrans", &ecrans.to_string()])
+            .args(["--headless", taille, "--screens", &ecrans.to_string()])
             .env("XDG_RUNTIME_DIR", &dossier)
             .env("KINESIS_CONFIG", dossier.join("kinesis.lua"))
             .env_remove("WAYLAND_DISPLAY")
@@ -467,11 +467,11 @@ impl Image {
     ///
     /// One graphics card does not round like another: we tolerate three
     /// levels per color, and one pixel in a thousand beyond that. To accept a
-    /// new image: `KINESIS_ACCEPTER=1 cargo test`.
+    /// new image: `KINESIS_ACCEPT=1 cargo test`.
     pub fn compare(&self, nom: &str, capture: &Path) {
         let reference =
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/references/{nom}.png"));
-        if std::env::var_os("KINESIS_ACCEPTER").is_some() {
+        if std::env::var_os("KINESIS_ACCEPT").is_some() {
             fs::copy(capture, &reference).unwrap();
             return;
         }

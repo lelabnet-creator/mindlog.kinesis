@@ -521,7 +521,7 @@ pub fn open(racine: &Path, programmes: &[String]) -> Result<()> {
         programmes
     };
     for programme in programmes {
-        arguments.extend(["--lancer", programme]);
+        arguments.extend(["--exec", programme]);
     }
     ctrlc::set_handler(|| {}).context("interception de Ctrl-C")?;
     let materiel = Materiel {

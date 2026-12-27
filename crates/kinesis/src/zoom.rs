@@ -7,7 +7,7 @@
 //! from the same setting, and adds the two dispatchers the shortcuts reach
 //! — `kinesis.dsp.zoom_in`, `kinesis.dsp.zoom_out`, ours alone, kept out of
 //! the corpus Hyprland judges — which walk through the steps of
-//! `zoom.etapes`, 150, 200, 300 % by default, the way the magnifiers of the
+//! `zoom.steps`, 150, 200, 300 % by default, the way the magnifiers of the
 //! screen readers step. What Hyprland tells by a pinch gesture, a user of
 //! the keyboard reaches here by keys.
 //!

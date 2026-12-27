@@ -119,7 +119,7 @@ fn a_window_dragged_near_another_snaps_and_drags_it() {
 
     // To the free plan: the tiles keep their boxes, and stand at the gap
     // the layout left between them — glued from the start.
-    instance.ranger("libre");
+    instance.ranger("free");
     let a = [22, 22, 611, 756];
     let b = [647, 22, 611, 756];
     wait_for("a et b flottantes à leur boîte", || {

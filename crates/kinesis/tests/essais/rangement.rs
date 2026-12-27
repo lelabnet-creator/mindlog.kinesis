@@ -1,8 +1,8 @@
 //! Kinesis's tiling against Hyprland's: gestures drawn at random, played by
 //! both, compared after each one.
 //!
-//! `KINESIS_TIRAGES=20` plays more of them; `KINESIS_GRAINE=7` replays that
-//! one; `KINESIS_GESTES=n` plays only the first n gestures of it.
+//! `KINESIS_DRAWS=20` plays more of them; `KINESIS_SEED=7` replays that
+//! one; `KINESIS_GESTURES=n` plays only the first n gestures of it.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -568,7 +568,7 @@ fn play_duel(rangement: Rangement, etats: bool, groupes: bool, graine: u64) {
         groupes,
         journal: vec![format!("graine {graine} : {lua}")],
     };
-    let gestes = std::env::var("KINESIS_GESTES")
+    let gestes = std::env::var("KINESIS_GESTURES")
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(GESTES);
@@ -584,10 +584,10 @@ pub fn draws(nombre: u64, duel: impl Fn(u64) + Sync + std::panic::RefUnwindSafe)
         return;
     }
     let lire = |nom: &str| std::env::var(nom).ok().and_then(|v| v.parse::<u64>().ok());
-    if let Some(graine) = lire("KINESIS_GRAINE") {
+    if let Some(graine) = lire("KINESIS_SEED") {
         return duel(graine);
     }
-    let nombre = lire("KINESIS_TIRAGES").unwrap_or(nombre);
+    let nombre = lire("KINESIS_DRAWS").unwrap_or(nombre);
     // No more than a few Hyprland at once: the machine serves something
     // else.
     let graines = AtomicU64::new(1);
@@ -631,7 +631,7 @@ fn master_against_hyprland() {
 /// tombe dans une autre colonne. Les gestes y jouent déjà tout ce qui se
 /// compare : ouvrir, fermer, naviguer, échanger, redimensionner, et tous les
 /// messages de `hl.dsp.layout`. À relancer à la main :
-/// `KINESIS_GRAINE=n cargo test -p kinesis --test essais
+/// `KINESIS_SEED=n cargo test -p kinesis --test essais
 ///  scrolling_against_hyprland -- --ignored`.
 #[test]
 #[ignore = "RAN-2 : le duel gagne la moitié des tirages, la caméra s'écarte après certaines fermetures et focus"]

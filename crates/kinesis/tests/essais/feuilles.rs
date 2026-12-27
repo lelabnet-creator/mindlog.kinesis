@@ -734,7 +734,7 @@ fn a_closing_interrupts_an_opening() {
     let apres = cote.settled();
     assert!(seen(&apres, &sans, posee_plein()).is_none());
     // The reduced motion leaves nothing to see but the ends.
-    cote.order("eval kinesis.config({ animations = { mouvement_reduit = true } })");
+    cote.order("eval kinesis.config({ animations = { reduced_motion = true } })");
     let fenetre = cote.open("essai-moitie");
     wait_for("elle est là d'un coup", || {
         seen(&cote.banc.capture(), &sans, posee_plein()).is_some()

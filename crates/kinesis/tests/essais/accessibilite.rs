@@ -235,7 +235,7 @@ fn the_zoom_factor_of_hyprland_opens_the_lens() {
 #[test]
 fn the_reduced_motion_poses_windows_and_camera_at_once() {
     let reduites = format!(
-        "{}\nkinesis.config({{ animations = {{ mouvement_reduit = true }} }})",
+        "{}\nkinesis.config({{ animations = {{ reduced_motion = true }} }})",
         kinesis_lua()
     );
     let banc = Banc::with_animations("1280x800", &reduites);

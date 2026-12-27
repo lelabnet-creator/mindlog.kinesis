@@ -22,106 +22,180 @@ pub const VARIABLE: &str = "KINESIS_SOCKET";
 #[serde(rename_all = "kebab-case")]
 pub enum Demande {
     /// The full state: camera, screen, windows.
+    #[serde(rename = "state")]
     Etat,
     /// Launches a program inside the compositor.
+    #[serde(rename = "exec")]
     Lancer(Vec<String>),
     /// Brings the view to a virtual screen, with a slide.
-    Ecran { colonne: i32, ligne: i32 },
+    #[serde(rename = "screen")]
+    Ecran {
+        #[serde(rename = "column")]
+        colonne: i32,
+        #[serde(rename = "row")]
+        ligne: i32,
+    },
     /// Plays a shortcut: keys pressed in order, then released.
     /// The codes are the evdev ones. Reserved for tests.
+    #[serde(rename = "keys")]
     Touches(Vec<u32>),
     /// Press or release a key (evdev code).
-    Touche { code: u32, enfoncee: bool },
+    #[serde(rename = "key")]
+    Touche {
+        code: u32,
+        #[serde(rename = "pressed")]
+        enfoncee: bool,
+    },
     /// Bring the mouse to this point of the view, then move the left button.
+    #[serde(rename = "mouse")]
     Souris {
         x: f64,
         y: f64,
+        #[serde(rename = "button")]
         bouton: Option<bool>,
     },
     /// Reserved for tests (QUO-5): moves the mouse by this much, the way a
     /// real one does, where `Souris` says a place.
+    #[serde(rename = "push")]
     Pousser { dx: f64, dy: f64 },
     /// Press or release a mouse button (evdev code), without moving the mouse.
-    Bouton { code: u32, enfonce: bool },
+    #[serde(rename = "button")]
+    Bouton {
+        code: u32,
+        #[serde(rename = "pressed")]
+        enfonce: bool,
+    },
     /// Reserved for tests (ENT-3): brings the pen of the virtual tablet to
     /// this point of the view — the first call adds the tablet and the pen
     /// to the seat — and puts the tip down and back up when `appuyer`.
     /// `sortir` makes the pen leave proximity.
+    #[serde(rename = "tablet")]
     Tablette {
         x: f64,
         y: f64,
+        #[serde(rename = "press")]
         appuyer: bool,
+        #[serde(rename = "leave")]
         sortir: bool,
     },
     /// Undoes the last settings change written by a tool.
+    #[serde(rename = "undo")]
     Annuler,
     /// The Lua the database keeps for this domain: `kinesis`, for the
     /// compositor itself.
-    LireLua { domaine: String },
+    #[serde(rename = "read-lua")]
+    LireLua {
+        #[serde(rename = "domain")]
+        domaine: String,
+    },
     /// Replaces the Lua of this domain (QUO-24). The answer comes once it is
     /// in place, or says why it is not, and then nothing changed.
+    #[serde(rename = "inject-lua")]
     Injecter {
+        #[serde(rename = "domain")]
         domaine: String,
         /// What the history will say of it.
+        #[serde(rename = "reason")]
         motif: String,
+        #[serde(rename = "program")]
         programme: Programme,
         /// The settings it lays down anew: what a tool had put in their
         /// place leaves.
+        #[serde(rename = "obsolete")]
         perimes: Vec<String>,
     },
     /// Goes back to the Lua of before the last injection.
-    AnnulerLua { domaine: String },
+    #[serde(rename = "undo-lua")]
+    AnnulerLua {
+        #[serde(rename = "domain")]
+        domaine: String,
+    },
     /// Follows the view: the connection stays open and the state goes out on
     /// it at every camera or screen change, without anyone having to ask.
+    #[serde(rename = "subscribe")]
     Abonner,
     /// Writes the settings database as text into this file.
+    #[serde(rename = "export")]
     Exporter(std::path::PathBuf),
     /// Loads back a database written by [`Demande::Exporter`].
+    #[serde(rename = "import")]
     Importer(std::path::PathBuf),
     /// Turns the wheel by that many notches; downward when positive.
+    #[serde(rename = "wheel")]
     Molette(i32),
     /// What several fingers draw on a touchpad: a swipe, or a pinch (QUO-4).
+    #[serde(rename = "gesture")]
     Geste(Geste),
     /// Captures the next frame as a PNG, at this absolute path.
     Capture(PathBuf),
     /// Adds a virtual output, bound to a new screen of the plan: plugging a
     /// screen in.
+    #[serde(rename = "output-add")]
     EcranAjouter,
     /// Unplugs this output (`KINESIS-<ecran>`): its windows join another
     /// screen, and none is lost.
-    EcranRetirer { ecran: u32 },
+    #[serde(rename = "output-remove")]
+    EcranRetirer {
+        #[serde(rename = "output")]
+        ecran: u32,
+    },
     /// Adds an output showing the same screen as `KINESIS-<ecran>`: a
     /// mirror. It renders into its own buffer.
-    EcranMiroir { ecran: u32 },
+    #[serde(rename = "output-mirror")]
+    EcranMiroir {
+        #[serde(rename = "output")]
+        ecran: u32,
+    },
     /// Changes this output's scale and/or transform. The transform is the
     /// `wl_output` one: 0 none, 1 90°, 2 180°, 3 270°, 4 flipped, and 5 to 7
     /// the flipped ones.
+    #[serde(rename = "output-set")]
     EcranRegler {
+        #[serde(rename = "output")]
         ecran: u32,
+        #[serde(rename = "scale")]
         echelle: Option<f64>,
         transform: Option<u32>,
     },
     /// Captures this output's next frame as a PNG, at this absolute path.
     /// Turned, the image has the turned dimensions.
-    CaptureEcran { ecran: u32, fichier: PathBuf },
+    #[serde(rename = "output-capture")]
+    CaptureEcran {
+        #[serde(rename = "output")]
+        ecran: u32,
+        #[serde(rename = "file")]
+        fichier: PathBuf,
+    },
     /// Reserved for tests: plays what an `output-power` client asks for the
     /// screens, lit (true) or at rest (false).
-    Veille { allumee: bool },
+    #[serde(rename = "power")]
+    Veille {
+        #[serde(rename = "on")]
+        allumee: bool,
+    },
     /// Reserved for tests: plays what logind's `PrepareForSleep` signal
     /// tells, the machine about to sleep (true) or just woken up (false).
     /// It runs the very handler the signal drives.
-    Sommeil { dort: bool },
+    #[serde(rename = "sleep")]
+    Sommeil {
+        #[serde(rename = "asleep")]
+        dort: bool,
+    },
     /// Reserved for tests: reads the configuration again, as a save of its
     /// file does.
+    #[serde(rename = "reload")]
     Recharger,
     /// Reserved for tests: provokes a deliberate panic at a safe point, once
     /// the session is fully up, to exercise the fall-back (SÛR-1): the
     /// report of the crash, the give back of the session, and the restart.
+    #[serde(rename = "crash")]
     Plante,
     /// Lists the input devices Kinesis reads: their name, their kind, and
     /// the keymap a keyboard puts on the seat.
+    #[serde(rename = "devices")]
     Appareils,
     /// Stops the compositor.
+    #[serde(rename = "quit")]
     Quitter,
 }
 
@@ -129,17 +203,24 @@ pub enum Demande {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Geste {
+    #[serde(rename = "begin")]
     Debut {
+        #[serde(rename = "fingers")]
         doigts: u32,
+        #[serde(rename = "pinch")]
         pincement: bool,
     },
     /// By so much since the last time; the spread is 1 at the start.
+    #[serde(rename = "update")]
     Suite {
         x: f64,
         y: f64,
+        #[serde(rename = "scale")]
         echelle: f64,
     },
+    #[serde(rename = "end")]
     Fin {
+        #[serde(rename = "cancelled")]
         annule: bool,
     },
 }
@@ -148,7 +229,9 @@ pub enum Geste {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Programme {
     /// The folder they came from: the images they name are still there.
+    #[serde(rename = "folder")]
     pub dossier: String,
+    #[serde(rename = "entry")]
     pub entree: String,
     /// Each text by its path in the folder; whole, for one from elsewhere.
     pub sources: BTreeMap<String, String>,
@@ -158,12 +241,16 @@ pub struct Programme {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reponse {
+    #[serde(rename = "done")]
     Fait,
+    #[serde(rename = "state")]
     Etat(Etat),
     /// The input devices, and what each one reads with.
+    #[serde(rename = "devices")]
     Appareils(Vec<Appareil>),
     /// The Lua asked for; none, the database keeps none.
     Lua(Option<Programme>),
+    #[serde(rename = "error")]
     Erreur(String),
 }
 
@@ -171,10 +258,13 @@ pub enum Reponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Appareil {
     /// Without capital nor space, the way Hyprland writes it.
+    #[serde(rename = "name")]
     pub nom: String,
-    /// "clavier", "souris" or "pave".
+    /// "keyboard", "mouse" or "touchpad".
+    #[serde(rename = "kind")]
     pub espece: String,
     /// The keymap a keyboard puts on the seat; none, the global one.
+    #[serde(rename = "layout")]
     pub disposition: Option<String>,
 }
 
@@ -184,39 +274,53 @@ pub struct Etat {
     /// Camera position on the plane, in logical pixels.
     pub camera: (f64, f64),
     /// The targeted virtual screen: (column, row).
+    #[serde(rename = "screen")]
     pub ecran: (i32, i32),
     /// Its number.
+    #[serde(rename = "number")]
     pub numero: u32,
     /// The shortcut sub-mode; empty means none.
+    #[serde(rename = "submap")]
     pub sous_mode: String,
     /// True while a move is under way.
+    #[serde(rename = "moving")]
     pub en_mouvement: bool,
     /// The magnification of the view, the lens of the accessibility (A11Y-1):
     /// 1.0, closed. A client of the view may show where the lens stands.
     pub zoom: f64,
     /// The scale the plane is drawn at, its semantic zoom (ZOO-1): 1.0, the
     /// plain view.
+    #[serde(rename = "plane_scale")]
     pub recul: f64,
     /// Number of frames rendered since startup.
+    #[serde(rename = "frames")]
     pub images: u64,
     /// Why the last configuration was ignored, if it was.
+    #[serde(rename = "error")]
     pub erreur: Option<String>,
     /// The frames of each output, in order.
+    #[serde(rename = "renders")]
     pub rendus: Vec<Rendus>,
+    #[serde(rename = "windows")]
     pub fenetres: Vec<Fenetre>,
     /// The sleeping windows (DRI-5): closed, their image at their place.
     #[serde(default)]
+    #[serde(rename = "sleeping")]
     pub veilleuses: Vec<Veilleuse>,
 }
 
 /// A sleeping window and its place on the plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Veilleuse {
+    #[serde(rename = "app")]
     pub application: String,
+    #[serde(rename = "title")]
     pub titre: String,
     pub position: (i32, i32),
+    #[serde(rename = "size")]
     pub taille: (i32, i32),
     /// True while its program is starting again.
+    #[serde(rename = "starting")]
     pub en_route: bool,
 }
 
@@ -226,12 +330,16 @@ pub struct Veilleuse {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rendus {
     /// The output, the `rang` of its `KINESIS-<rang>` name.
+    #[serde(rename = "output")]
     pub rang: u32,
     /// Frames composed by Kinesis.
+    #[serde(rename = "composed")]
     pub composees: u64,
     /// Frames shown from the client's own buffer.
+    #[serde(rename = "direct")]
     pub directs: u64,
     /// True while the display reads a client's buffer as is.
+    #[serde(rename = "scanout")]
     pub en_direct: bool,
     /// True when, at the last frame, one fullscreen window stood as the
     /// whole image of this output: the decision of the direct path, even
@@ -243,38 +351,50 @@ pub struct Rendus {
     /// `tearing-control` or the `immediate` rule — and the settings
     /// allowed it. At the bench, the decision alone: there is no display
     /// engine to tell a torn frame from a timely one.
+    #[serde(rename = "tearing")]
     pub dechirure: bool,
     /// The variable refresh rate the decision asks of this screen (AFF-5):
     /// the rules and the settings, on the fullscreen window they read.
+    #[serde(rename = "vrr_wanted")]
     pub vrr_voulu: bool,
     /// Whether a screen said yes (AFF-5). No screen, or one that refused:
     /// false.
+    #[serde(rename = "vrr_on")]
     pub vrr_arme: bool,
     /// The HDR the decision asks of this screen (AFF-6): the `cm` rule
     /// saying `hdr`, or a fullscreen window claiming an HDR image — a claim
     /// no client can make at the pinned smithay revision.
+    #[serde(rename = "hdr_wanted")]
     pub hdr_voulu: bool,
     /// Whether the screen carried the HDR metadata (AFF-6). No screen, or
     /// one without the `HDR_OUTPUT_METADATA` property: false.
+    #[serde(rename = "hdr_on")]
     pub hdr_arme: bool,
     /// True when the decision asks ten bits per channel of this screen
     /// (AFF-6), its `bitdepth` rule.
+    #[serde(rename = "ten_bits_wanted")]
     pub dix_bits_voulu: bool,
     /// The bit depth the image of this output runs at (AFF-6): 8 at the
     /// bench, and 10 in a session where the display engine took the wide
     /// format.
+    #[serde(rename = "depth")]
     pub profondeur: u8,
 }
 
 /// A window and its place on the plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fenetre {
+    #[serde(rename = "app")]
     pub application: String,
+    #[serde(rename = "title")]
     pub titre: String,
     pub position: (i32, i32),
+    #[serde(rename = "size")]
     pub taille: (i32, i32),
     /// The number of its screen; none when it is pinned to the view.
+    #[serde(rename = "screen")]
     pub ecran: Option<u32>,
+    #[serde(rename = "state")]
     pub etat: EtatFenetre,
     pub active: bool,
     /// Its open menus, position then size.
@@ -285,9 +405,13 @@ pub struct Fenetre {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EtatFenetre {
+    #[serde(rename = "tiled")]
     Rangee,
+    #[serde(rename = "floating")]
     Flottante,
+    #[serde(rename = "fullscreen")]
     PleinEcran,
+    #[serde(rename = "maximized")]
     Maximisee,
 }
 

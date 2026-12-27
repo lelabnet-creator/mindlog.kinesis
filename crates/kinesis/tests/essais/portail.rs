@@ -3,7 +3,7 @@
 //! stream, on a bus of their own. Nothing of Hyprland is there.
 //!
 //! The backend is the one of the machine, or the one named by
-//! `KINESIS_PORTAIL_WLR`; without it, the tests say so and stand aside.
+//! `KINESIS_PORTAL_WLR`; without it, the tests say so and stand aside.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -64,7 +64,7 @@ wireplumber.profiles = {
 ";
 
 fn backend() -> Option<PathBuf> {
-    let nomme = std::env::var_os("KINESIS_PORTAIL_WLR").map(PathBuf::from);
+    let nomme = std::env::var_os("KINESIS_PORTAL_WLR").map(PathBuf::from);
     let backend = nomme.unwrap_or_else(|| "/usr/lib/xdg-desktop-portal-wlr".into());
     let outils = [
         "/usr/lib/xdg-desktop-portal",
@@ -92,7 +92,7 @@ impl Seance {
     /// reads it: `Monitor: …`, or `Window: …`.
     fn open(backend: &Path) -> Self {
         let mut bus = None;
-        let banc = Banc::with_environment(&["--publier"], |dossier| {
+        let banc = Banc::with_environment(&["--export-env"], |dossier| {
             for sous in [
                 "services",
                 "portails",

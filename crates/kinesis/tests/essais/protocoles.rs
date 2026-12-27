@@ -3488,9 +3488,9 @@ fn the_sandboxed_clients_come_with_their_context() {
 #[test]
 fn the_permissions_refuse_and_tell_it() {
     let config = format!(
-        "{CONFIG}\nkinesis.config({{ permissions = {{ capture = \"refuser\", \
-         clavier_virtuel = \"refuser\", pointeur_virtuel = \"refuser\", \
-         entrees = \"refuser\" }} }})"
+        "{CONFIG}\nkinesis.config({{ permissions = {{ capture = \"deny\", \
+         virtual_keyboard = \"deny\", virtual_pointer = \"deny\", \
+         input_capture = \"deny\" }} }})"
     );
     let banc = Banc::with_config("1280x800", &config);
     let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));

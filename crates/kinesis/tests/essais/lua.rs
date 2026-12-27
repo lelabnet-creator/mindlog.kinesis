@@ -57,7 +57,7 @@ impl Maison {
         let journal = fs::File::create(self.dossier.join("journal")).unwrap();
         let enfant = self
             .command()
-            .args(["--sans-fenetre", "1280x800"])
+            .args(["--headless", "1280x800"])
             .stderr(journal)
             .spawn()
             .unwrap();
@@ -178,7 +178,7 @@ fn an_injected_configuration_is_worth_its_files() {
     let mut commande = fichiers.command();
     commande
         .env("KINESIS_CONFIG", &entree)
-        .args(["--sans-fenetre", "1280x800"])
+        .args(["--headless", "1280x800"])
         .stderr(journal);
     fichiers.kinesis = Some(commande.spawn().unwrap());
     wait_for("Kinesis répond", || {
@@ -189,7 +189,7 @@ fn an_injected_configuration_is_worth_its_files() {
 
     let mut base = Maison::new();
     let entree = base.write_sources();
-    let dit = base.lua_ok(&["injecter", &entree]);
+    let dit = base.lua_ok(&["inject", &entree]);
     assert!(dit.contains("sous/clavier.lua"), "{dit}");
     // No one else reads it.
     for fichier in fs::read_dir(base.dossier.join("config/kinesis")).unwrap() {
@@ -211,7 +211,7 @@ fn an_injection_applies_at_once_or_not_at_all() {
     let mut maison = Maison::new();
     maison.start();
     let entree = maison.write_sources();
-    maison.lua_ok(&["injecter", &entree]);
+    maison.lua_ok(&["inject", &entree]);
     assert_eq!(maison.border(), "int: 7");
     let avant = maison.seen();
     for faute in [
@@ -221,7 +221,7 @@ fn an_injection_applies_at_once_or_not_at_all() {
         "hl.config({ general = ",
     ] {
         let fautive = maison.write("fautive.lua", faute);
-        let dit = maison.lua_refused(&["injecter", &fautive]);
+        let dit = maison.lua_refused(&["inject", &fautive]);
         assert!(dit.contains("rien n'est changé"), "{faute} : {dit}");
         assert_eq!(maison.seen(), avant, "{faute}");
     }
@@ -237,7 +237,7 @@ fn the_last_one_to_speak_wins() {
     let mut maison = Maison::new();
     maison.start();
     let entree = maison.write("a.lua", "hl.config({ general = { border_size = 7 } })");
-    maison.lua_ok(&["injecter", &entree]);
+    maison.lua_ok(&["inject", &entree]);
     let outil = "eval hl.config({ general = { border_size = 12, gaps_in = 3 } })";
     assert_eq!(maison.hyprctl(outil), "ok");
     // The Lua says nothing new of the border: the tool keeps it.
@@ -245,13 +245,13 @@ fn the_last_one_to_speak_wins() {
         "a.lua",
         "hl.config({ general = { border_size = 7, gaps_out = 4 } })",
     );
-    maison.lua_ok(&["injecter", &entree]);
+    maison.lua_ok(&["inject", &entree]);
     assert_eq!(maison.border(), "int: 12");
     maison.write(
         "a.lua",
         "hl.config({ general = { border_size = 5, gaps_out = 4 } })",
     );
-    maison.lua_ok(&["injecter", &entree]);
+    maison.lua_ok(&["inject", &entree]);
     for _ in 0..2 {
         assert_eq!(maison.border(), "int: 5");
         let vide = maison.hyprctl("getoption general:gaps_in");
@@ -268,14 +268,14 @@ fn an_injection_is_undone() {
     maison.start();
     let livree = maison.border();
     let entree = maison.write("a.lua", "hl.config({ general = { border_size = 7 } })");
-    maison.lua_ok(&["injecter", &entree]);
+    maison.lua_ok(&["inject", &entree]);
     maison.write("a.lua", "hl.config({ general = { border_size = 8 } })");
-    maison.lua_ok(&["injecter", &entree]);
-    maison.lua_ok(&["annuler"]);
+    maison.lua_ok(&["inject", &entree]);
+    maison.lua_ok(&["undo"]);
     assert_eq!(maison.border(), "int: 7");
-    maison.lua_ok(&["annuler"]);
+    maison.lua_ok(&["undo"]);
     assert_eq!(maison.border(), livree);
-    let dit = maison.lua_refused(&["annuler"]);
+    let dit = maison.lua_refused(&["undo"]);
     assert!(dit.contains("rien à annuler"), "{dit}");
 }
 
@@ -285,7 +285,7 @@ fn an_injection_is_undone() {
 fn one_edits_and_takes_out() {
     let maison = Maison::new();
     let entree = maison.write_sources();
-    maison.lua_ok(&["injecter", &entree]);
+    maison.lua_ok(&["inject", &entree]);
     let editeur = |script: &str| {
         let chemin = maison.dossier.join("editeur");
         fs::write(&chemin, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -293,13 +293,13 @@ fn one_edits_and_takes_out() {
         fs::set_permissions(&chemin, permis).unwrap();
     };
     editeur("true");
-    assert!(maison.lua_ok(&["editer"]).contains("rien n'a changé"));
+    assert!(maison.lua_ok(&["edit"]).contains("rien n'a changé"));
     editeur("sed -i 's/border_size = 7/border_size = 6/' \"$1\"");
-    maison.lua_ok(&["editer"]);
+    maison.lua_ok(&["edit"]);
     editeur("echo 'hl.config({ general = { gaps_in = 1 } })' >> \"$1\"");
-    maison.lua_ok(&["editer", "sous/clavier.lua"]);
+    maison.lua_ok(&["edit", "sous/clavier.lua"]);
     editeur("echo 'faux(' >> \"$1\"");
-    let dit = maison.lua_refused(&["editer"]);
+    let dit = maison.lua_refused(&["edit"]);
     let garde = |dossier: &Path| {
         fs::read_dir(dossier)
             .unwrap()
@@ -311,7 +311,7 @@ fn one_edits_and_takes_out() {
     assert!(dit.contains(&*garde.to_string_lossy()), "{dit}");
 
     let sortie = maison.dossier.join("sortie");
-    maison.lua_ok(&["extraire", &sortie.to_string_lossy()]);
+    maison.lua_ok(&["extract", &sortie.to_string_lossy()]);
     let lire = |nom: &str| fs::read_to_string(sortie.join(nom)).unwrap();
     assert!(lire("hyprland.lua").contains("border_size = 6"));
     assert!(lire("sous/clavier.lua").contains("gaps_in = 1"));
@@ -319,7 +319,7 @@ fn one_edits_and_takes_out() {
         lire("touches.lua"),
         fs::read_to_string(maison.dossier.join("sources/touches.lua")).unwrap()
     );
-    maison.lua_refused(&["extraire", &sortie.to_string_lossy()]);
+    maison.lua_refused(&["extract", &sortie.to_string_lossy()]);
 }
 
 /// The old file is no longer read: it is said, with what to do of it.
@@ -332,5 +332,5 @@ fn the_file_of_before_is_named() {
     maison.start();
     assert_ne!(maison.border(), "int: 7");
     let journal = fs::read_to_string(maison.dossier.join("journal")).unwrap();
-    assert!(journal.contains("kinesis lua injecter"), "{journal}");
+    assert!(journal.contains("kinesis lua inject"), "{journal}");
 }

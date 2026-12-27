@@ -121,14 +121,14 @@ fn a_bascule_vers_le_plan_libre_ne_perd_pas_une_position() {
     assert_eq!(instance.layout_dit(), "dwindle");
 
     // To the free plan: the same boxes, to the pixel, floating.
-    instance.ranger("libre");
+    instance.ranger("free");
     wait_for("toutes flottantes", || {
         all_windows(&banc, EtatFenetre::Flottante)
     });
     let apres = places_of(&banc, &NOMS);
     assert_eq!(apres, avant, "une boîte a bougé à la bascule");
-    assert_eq!(instance.activeworkspace()["tiledLayout"], "libre");
-    assert_eq!(instance.layout_dit(), "libre");
+    assert_eq!(instance.activeworkspace()["tiledLayout"], "free");
+    assert_eq!(instance.layout_dit(), "free");
 
     // The gestures of the free plan: the active one grows around its
     // opposite corner, and goes against the edge.
@@ -189,7 +189,7 @@ fn a_bascule_vers_le_plan_libre_ne_perd_pas_une_position() {
 
     // And again, from the new tiles: the boxes follow once more.
     let avant = places_of(&banc, &NOMS[..3]);
-    instance.ranger("libre");
+    instance.ranger("free");
     wait_for("toutes flottantes encore", || {
         all_windows(&banc, EtatFenetre::Flottante)
     });

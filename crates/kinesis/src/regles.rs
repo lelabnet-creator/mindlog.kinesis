@@ -1105,7 +1105,7 @@ fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
         // Ours alone (DRI-7).
         "anchor" => match hl::anchor(texte()?) {
             Some(Some(ancre)) => Effet::Ancrer(ancre),
-            _ => return fault("`plan` ou `screen` est attendu"),
+            _ => return fault("`plane` ou `screen` est attendu"),
         },
         "center" => Effet::Centrer(oui()?),
         "no_anim" => Effet::SansAnimation(oui()?),
@@ -1323,7 +1323,7 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             Some("master") => Rangement::Maitre,
             Some("scrolling") => Rangement::Defilant,
             // The free plan (DRI-1), ours alone: Hyprland has no such rule.
-            Some("libre") => Rangement::Libre,
+            Some("free") => Rangement::Libre,
             Some(_) => return Err(Refus::PlusTard("PAR-1")),
             None => return fault("un texte est attendu"),
         }),

@@ -45,7 +45,7 @@ fn a_widget_follows_the_plan_or_stays_on_the_screen() {
     let seule = [22, 22, 1236, 756];
     // A tile, it leaves its cell where it stands, and the others share.
     let avant = banc.place("b");
-    ouvre(&banc, r#"kinesis.dsp.window.anchor({ to = "plan" })"#);
+    ouvre(&banc, r#"kinesis.dsp.window.anchor({ to = "plane" })"#);
     settle(&banc);
     assert_eq!(banc.place("b"), avant);
     assert_eq!(banc.place("a"), seule);
@@ -88,7 +88,7 @@ fn a_widget_follows_the_plan_or_stays_on_the_screen() {
 fn a_rule_makes_a_widget_at_the_opening() {
     let configuration = format!(
         "{}\nkinesis.window_rule({{ match = {{ class = \"w\" }}, float = true, \
-         size = \"300 200\", move = \"100 80\", anchor = \"plan\" }})\n",
+         size = \"300 200\", move = \"100 80\", anchor = \"plane\" }})\n",
         include_str!("../../../../kinesis.lua")
     );
     let banc = Banc::with_config("1280x800", &configuration);

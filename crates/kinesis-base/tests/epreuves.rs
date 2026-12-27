@@ -86,7 +86,7 @@ fn coherent_counter(base: &Base) -> u64 {
 /// Not a test: the process that `power_cuts` spawns then kills.
 #[test]
 fn writer() {
-    let Some(fichier) = std::env::var_os("KINESIS_ESSAI_BASE") else {
+    let Some(fichier) = std::env::var_os("KINESIS_TEST_DB") else {
         return;
     };
     let base = Base::open(Path::new(&fichier)).unwrap();
@@ -113,7 +113,7 @@ fn power_cuts() {
     for tour in 0..40 {
         let mut enfant = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "writer", "--nocapture"])
-            .env("KINESIS_ESSAI_BASE", dossier.db_path())
+            .env("KINESIS_TEST_DB", dossier.db_path())
             .env("TMPDIR", &temporaire)
             .stdout(Stdio::piped())
             .spawn()
@@ -266,7 +266,7 @@ fn a_second_process_is_refused() {
     let _base = Base::open(&dossier.db_path()).unwrap();
     let sortie = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "writer", "--nocapture"])
-        .env("KINESIS_ESSAI_BASE", dossier.db_path())
+        .env("KINESIS_TEST_DB", dossier.db_path())
         .output()
         .unwrap();
     assert!(!sortie.status.success());

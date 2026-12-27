@@ -1,4 +1,4 @@
-//! `cargo xtask <commande>`: the Kinesis tooling.
+//! `cargo xtask <command>`: the Kinesis tooling.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -7,26 +7,26 @@ use anyhow::{Result, bail};
 use xtask::{bac, comparaison, demo, mesures, vm};
 
 const USAGE: &str = "\
-usage : cargo xtask <commande>
-  sandbox [--suivre] [PROGRAMME]...   ouvre Kinesis dans une fenêtre, isolé de la session
-                                      --suivre : recompile et relance à chaque enregistrement
-  msg etat | ecran C L | capture F | lancer P... | quitter
-                                      pilote le bac à sable ouvert
-  demo [TEST]... | liste [--auto | --muet]
-                                      joue le cahier de tests (docs/CAHIER-DE-TESTS.md) :
-                                      tout, un chapitre (E), un ticket (DRI-3), un test (A2)
-                                      --auto : sans question ; --muet : sans fenêtre non plus
-  comparer [SCENARIO] [MS]            joue un scénario de essais/scenarios dans Kinesis et
-                                      dans Hyprland, côte à côte ; MS : pause entre actions
-  vm [PROGRAMME]...                   démarre Kinesis comme session complète dans une machine
-                                      virtuelle : seul maître de l'écran et du clavier
-  mesures                             les six chiffres de P5, dans la machine virtuelle :
-                                      Hyprland puis Kinesis, même charge, même ordre ;
-                                      écrit docs/mesures.md
-  session [SECONDES]                  essaie Kinesis sur l'écran réel, depuis une console ;
-                                      s'arrête seul, après 30 secondes par défaut
-  purity [--rapport]                  vérifie qu'aucune dépendance ne lie de C
-                                      --rapport : montre les écarts sans échouer";
+usage: cargo xtask <command>
+  sandbox [--watch] [PROGRAM]...      opens Kinesis in a window, apart from the session
+                                      --watch: builds and starts again at every save
+  msg state | screen C R | capture F | exec P... | quit
+                                      drives the open sandbox
+  demo [TEST]... | list [--auto | --headless]
+                                      plays the test book (docs/CAHIER-DE-TESTS.md):
+                                      all of it, a chapter (E), a ticket (DRI-3), a test (A2)
+                                      --auto: no question; --headless: no window either
+  compare [SCENARIO] [MS]             plays a scenario of essais/scenarios in Kinesis and in
+                                      Hyprland, side by side; MS: the pause between actions
+  vm [PROGRAM]...                     starts Kinesis as a whole session in a virtual machine:
+                                      alone with the screen and the keyboard
+  measure                             the six figures of P5, in the virtual machine: Hyprland
+                                      then Kinesis, same load, same order; writes
+                                      docs/mesures.md
+  session [SECONDS]                   tries Kinesis on the real screen, from a console; stops
+                                      by itself, after 30 seconds by default
+  purity [--report]                   checks that no dependency links C
+                                      --report: shows the gaps without failing";
 
 fn main() -> ExitCode {
     match run_command() {
@@ -48,7 +48,7 @@ fn run_command() -> Result<ExitCode> {
             let mut options = bac::Options::default();
             for argument in reste {
                 match argument.as_str() {
-                    "--suivre" => options.suivre = true,
+                    "--watch" => options.suivre = true,
                     autre if autre.starts_with("--") => bail!("option inconnue : {autre}\n{USAGE}"),
                     _ => options.programmes.push(argument),
                 }
@@ -69,7 +69,7 @@ fn run_command() -> Result<ExitCode> {
             for argument in reste {
                 match argument.as_str() {
                     "--auto" => choix.auto = true,
-                    "--muet" => choix.muet = true,
+                    "--headless" => choix.muet = true,
                     autre if autre.starts_with("--") => bail!("option inconnue : {autre}\n{USAGE}"),
                     _ => choix.voulus.push(argument),
                 }
@@ -80,7 +80,7 @@ fn run_command() -> Result<ExitCode> {
                 ExitCode::FAILURE
             })
         }
-        "comparer" => {
+        "compare" => {
             let scenario = reste.first().map_or("tuiles", String::as_str);
             let pause = reste.get(1).map_or(Ok(700), |ms| ms.parse())?;
             let pause = Duration::from_millis(pause);
@@ -91,7 +91,7 @@ fn run_command() -> Result<ExitCode> {
             vm::open(&bac::workspace_root(), &reste)?;
             Ok(ExitCode::SUCCESS)
         }
-        "mesures" => {
+        "measure" => {
             mesures::run(&bac::workspace_root())?;
             Ok(ExitCode::SUCCESS)
         }
@@ -103,7 +103,7 @@ fn run_command() -> Result<ExitCode> {
         "purity" => {
             let rapport = xtask::purity::run()?;
             println!("{}", rapport.render());
-            let tolere = reste.iter().any(|argument| argument == "--rapport");
+            let tolere = reste.iter().any(|argument| argument == "--report");
             Ok(if rapport.is_pure() || tolere {
                 ExitCode::SUCCESS
             } else {

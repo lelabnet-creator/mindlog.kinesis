@@ -1,7 +1,7 @@
 //! Hyprland, inside Kinesis, plays the scenarios of `essais/scenarios`.
 //!
 //! Its trace is kept in `essais/traces`: that is what Kinesis will have to
-//! render. To accept a new trace: `KINESIS_ACCEPTER=1 cargo test`.
+//! render. To accept a new trace: `KINESIS_ACCEPT=1 cargo test`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ fn verify(nom: &str) {
     });
     compare(&trace, &seconde, "les deux passages");
     let garde = essays_dir().join(format!("traces/{nom}.json"));
-    if std::env::var_os("KINESIS_ACCEPTER").is_some() {
+    if std::env::var_os("KINESIS_ACCEPT").is_some() {
         fs::write(&garde, serde_json::to_string_pretty(&trace).unwrap() + "\n").unwrap();
         return;
     }

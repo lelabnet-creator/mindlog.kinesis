@@ -67,7 +67,7 @@
 //! (`font_size`, `text_color`, the gradients, `disable_when_only`...) are
 //! the defaults of Hyprland, held as constants: the settings `group.*`
 //! wait for their pass (PAR-1). The size of the titles follows the
-//! `taille_texte` of the title band (REN-2), for the want of a font of
+//! `text_size` of the title band (REN-2), for the want of a font of
 //! ours under 10 pixels.
 
 use anyhow::{Context, Result};

@@ -1,10 +1,10 @@
 # Reprise de Kinesis
 
-**Current Task** : le lot 5 est codé (branche `lot-5`, le 2026-12-26) : DRI-1 (plan libre), DRI-2 (zoom net), DRI-3 (aimantation en grappes), DRI-4 (favoris de lieu), DRI-5 (fenêtres en veille), DRI-6 (retour de session), DRI-7 (widgets) et DRI-8 (bords et coins) faits. Le lot 6 roule sur `lot-6` : VIV-1, QUO-19, QUO-3, QUO-4, QUO-6, QUO-21, QUO-13, QUO-16, QUO-20, QUO-22, QUO-7, QUO-5, QUO-8 à QUO-12, QUO-23, VIV-2, VIV-3, ZOO-1, ZOO-2, QUO-17, QUO-18, QUO-24 faits (QUO-16 : l'essai final attend l'utilisateur, cahier G4). Restent QUO-25 (raccourcis, écrans et règles dans `kinesis.db`), QUO-26 (extension pour kinesis_desktop) et QUO-27 (table de couleurs). Les lots 0-4 sont clos, P5 mesuré ; P1 attend la console de l'utilisateur. État exact : `docs/BOUCLE.md` (Reprise).
+**Current Task** : le lot 5 est codé (branche `lot-5`, le 2026-12-26) : DRI-1 (plan libre), DRI-2 (zoom net), DRI-3 (aimantation en grappes), DRI-4 (favoris de lieu), DRI-5 (fenêtres en veille), DRI-6 (retour de session), DRI-7 (widgets) et DRI-8 (bords et coins) faits. Le lot 6 roule sur `lot-6` : VIV-1, QUO-19, QUO-3, QUO-4, QUO-6, QUO-21, QUO-13, QUO-16, QUO-20, QUO-22, QUO-7, QUO-5, QUO-8 à QUO-12, QUO-23, VIV-2, VIV-3, ZOO-1, ZOO-2, QUO-17, QUO-18, QUO-24, QUO-28 faits (QUO-16 : l'essai final attend l'utilisateur, cahier G4). Restent QUO-25 (raccourcis, écrans et règles dans `kinesis.db`), QUO-26 (extension pour kinesis_desktop) et QUO-27 (table de couleurs). Les lots 0-4 sont clos, P5 mesuré ; P1 attend la console de l'utilisateur. État exact : `docs/BOUCLE.md` (Reprise).
 
 **Key Decisions**
 - Compatibilité prouvée contre un vrai Hyprland 0.57.2 isolé (`kinesis_banc::Oracle`), pas contre sa documentation.
-- Tout en Rust, code et docs en français, un ticket par commit, jamais de `push`. Dans le code, les commentaires (y compris les doc comments) et les noms de fonctions sont en anglais.
+- Tout en Rust, code et docs en français, un ticket par commit, jamais de `push`. Dans le code, les commentaires (y compris les doc comments) et les noms de fonctions sont en anglais ; de même tout nom public (commandes, options, réglages, champs du socket, variables), par `serde(rename)`.
 - Fichiers temporaires dans `/run/media/jacques/Jacques_Files/tmp/kinesis` (NVMe ; `EXTERN16T` en secours), jamais `/tmp` — `cargo install` compris.
 - Portails sans Hyprland : backends wlr/gtk (PRO-2), les protocoles privés d'Hyprland en dernier recours seulement (`docs/DEPENDANCES-HYPRLAND.md`).
 

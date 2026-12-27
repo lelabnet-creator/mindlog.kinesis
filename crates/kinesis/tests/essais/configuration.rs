@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::banc::{Banc, wait_for};
 
-const ROUGE: &str = "kinesis.config({ fond = { haut = '#ff0000', bas = '#ff0000' } })\n";
+const ROUGE: &str = "kinesis.config({ background = { top = '#ff0000', bottom = '#ff0000' } })\n";
 
 fn is_red(banc: &Banc) -> bool {
     // Between the edge and the first tile.
@@ -20,7 +20,7 @@ fn it_rereads_itself_in_under_100_ms() {
     for rang in 0..10u8 {
         let vert = 60 + rang * 15;
         let texte = format!(
-            "kinesis.config({{ fond = {{ haut = '#00{vert:02x}00', bas = '#00{vert:02x}00', parallaxe = 0 }} }})"
+            "kinesis.config({{ background = {{ top = '#00{vert:02x}00', bottom = '#00{vert:02x}00', parallax = 0 }} }})"
         );
         let depart = Instant::now();
         // Every other time, like the editors that replace the file.
@@ -52,11 +52,11 @@ fn a_fault_shows_up_and_changes_nothing() {
 
     for (texte, attendu) in [
         (
-            "\nkinesis.config({ mouvement = { raideur = 'vite' } })",
-            "kinesis.lua:2: mouvement.raideur :",
+            "\nkinesis.config({ motion = { stiffness = 'vite' } })",
+            "kinesis.lua:2: motion.stiffness :",
         ),
         (
-            "kinesis.config({ fond = { haut = '#0000ff' } })\nrien.du_tout()",
+            "kinesis.config({ background = { top = '#0000ff' } })\nrien.du_tout()",
             "kinesis.lua:2:",
         ),
         ("kinesis.config({", "kinesis.lua:1:"),
@@ -86,11 +86,11 @@ fn a_fault_shows_up_and_changes_nothing() {
         assert!(sombres > 300, "{sombres} pixels de bandeau");
     }
     if let Some(ou) = std::env::var_os("KINESIS_CAPTURES") {
-        fs::write(&fichier, "kinesis.config({ fenetres = { bordur = 3 } })").unwrap();
+        fs::write(&fichier, "kinesis.config({ windows = { bordr = 3 } })").unwrap();
         wait_for("la faute change", || {
             banc.state()
                 .erreur
-                .is_some_and(|erreur| erreur.contains("bordur "))
+                .is_some_and(|erreur| erreur.contains("bordr "))
         });
         banc.capture();
         fs::copy(

@@ -9,34 +9,44 @@ use crate::{Fenetre, Point, Rect, Sens};
 
 /// On which side of the split tile the new window goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum Cote {
     /// On the side of the mouse.
     #[default]
+    #[serde(rename = "mouse")]
     Souris,
     /// To the left or up.
+    #[serde(rename = "before")]
     Avant,
     /// To the right or down.
+    #[serde(rename = "after")]
     Apres,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReglesDwindle {
+    #[serde(rename = "side")]
     pub cote: Cote,
     /// Keeps the direction of each split, even if its tile changes shape.
+    #[serde(rename = "preserve_split")]
     pub garder_sens: bool,
     /// Splits according to the quarter of the tile where the mouse is.
+    #[serde(rename = "smart_split")]
     pub partage_fin: bool,
     /// Dragging an edge moves only that edge.
+    #[serde(rename = "smart_resizing")]
     pub redimension_fine: bool,
     /// A direction chosen in advance serves all the following openings.
+    #[serde(rename = "permanent_direction")]
     pub direction_durable: bool,
     /// Splits side by side if the width exceeds the height times this number.
+    #[serde(rename = "split_width_multiplier")]
     pub forme: f64,
     /// The share of the first half, from 0.1 to 1.9; 1 splits in two.
+    #[serde(rename = "ratio")]
     pub part: f64,
     /// The share goes to the new window, wherever it is.
+    #[serde(rename = "ratio_to_new")]
     pub part_a_la_nouvelle: bool,
 }
 

@@ -88,10 +88,10 @@ fn rules(regle: &str) -> String {
 /// Kinesis without margins nor shadow, with these lines more.
 fn bench(suite: &str) -> Banc {
     let base = include_str!("../../../../../kinesis.lua")
-        .replace("bordure = 2,", "bordure = 0,")
-        .replace("entre = 5,", "entre = 0,")
-        .replace("autour = 20,", "autour = 0,")
-        .replace("actif = true, -- ombre", "actif = false, -- ombre");
+        .replace("border = 2,", "border = 0,")
+        .replace("gaps_in = 5,", "gaps_in = 0,")
+        .replace("gaps_out = 20,", "gaps_out = 0,")
+        .replace("enabled = true, -- ombre", "enabled = false, -- ombre");
     Banc::with_config("1280x800", &format!("{base}\n{suite}"))
 }
 

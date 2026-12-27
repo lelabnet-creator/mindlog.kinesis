@@ -112,9 +112,9 @@ soon as it is saved. Everywhere else, the configuration lives in a single
 database, `~/.config/kinesis/kinesis.db`, and `kinesis lua` puts your Lua there:
 
 ```sh
-kinesis lua injecter ~/.config/hypr/hyprland.lua   # this file and its modules
-kinesis lua editer                                 # opens it in your editor
-kinesis lua annuler                                # back to the one before
+kinesis lua inject ~/.config/hypr/hyprland.lua   # this file and its modules
+kinesis lua edit                                 # opens it in your editor
+kinesis lua undo                                 # back to the one before
 ```
 
 A faulty configuration is refused, with its file and line, and changes nothing.
@@ -143,7 +143,7 @@ extension of its schema for kinesis_desktop.
 | `kinesis-ipc`, `hyprctl` | Control sockets and the command line |
 | `kinesis-banc`, `kinesis-amorce`, `xtask` | Test bench, virtual machine, tools |
 
-`scripts/verifier.sh` runs everything: format, lints, tests, virtual machines,
+`scripts/check.sh` runs everything: format, lints, tests, virtual machines,
 purity and licenses. Code comments are in English; the documentation, the
 commits and most identifiers are in French.
 

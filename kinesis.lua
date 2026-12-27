@@ -1,273 +1,273 @@
 -- La configuration de Kinesis dans le bac à sable, avec les réglages d'origine.
 -- Enregistrer suffit : ils prennent effet aussitôt, sans rien relancer.
 --
--- Ailleurs, Kinesis lit ~/.config/kinesis/kinesis.db : « kinesis lua editer » y
--- ouvre cette configuration, « kinesis lua injecter FICHIER » y range la tienne.
+-- Ailleurs, Kinesis lit ~/.config/kinesis/kinesis.db : « kinesis lua edit » y
+-- ouvre cette configuration, « kinesis lua inject FICHIER » y range la tienne.
 
 kinesis.config({
-  mouvement = {
-    raideur = 13.0, -- vivacité du glissement d'un écran à l'autre (rad/s)
-    elan = 0.18, -- part de la vitesse qui porte la vue après un lancer (s)
+  motion = {
+    stiffness = 13.0, -- vivacité du glissement d'un écran à l'autre (rad/s)
+    momentum = 0.18, -- part de la vitesse qui porte la vue après un lancer (s)
   },
-  espace = {
-    ecart = 120.0, -- vide entre deux écrans virtuels (pixels logiques)
-    -- case = { 1920, 1080 }, -- taille d'un écran virtuel ; sans elle, celle de la vue
+  space = {
+    gap = 120.0, -- vide entre deux écrans virtuels (pixels logiques)
+    -- cell = { 1920, 1080 }, -- taille d'un écran virtuel ; sans elle, celle de la vue
   },
-  fenetres = {
-    rangement = "dwindle", -- ou "master", "scrolling", "libre"
-    bordure = 2,
-    entre = 5, -- vide autour de chaque tuile, là où elle a une voisine
-    autour = 20, -- vide entre les tuiles et le bord de l'écran
+  windows = {
+    layout = "dwindle", -- ou "master", "scrolling", "free"
+    border = 2,
+    gaps_in = 5, -- vide autour de chaque tuile, là où elle a une voisine
+    gaps_out = 20, -- vide entre les tuiles et le bord de l'écran
     -- L'aimantation du plan libre (DRI-3) : distance, en pixels, sous
     -- laquelle le bord d'une fenêtre glissée s'aimante au bord d'une
     -- voisine — et au-delà de laquelle une fenêtre collée s'arrache. 0
     -- l'éteint ; les autres plans n'y sont pas soumis.
-    aimant = 8,
+    snap = 8,
     -- Une fenêtre qui demande le clavier le reçoit ; faux, elle devient
     -- seulement urgente, comme avec `misc.focus_on_activate` d'Hyprland.
-    clavier_sur_demande = false,
+    focus_on_request = false,
     active = "#73edc2",
     inactive = "#2a3134",
   },
   dwindle = {
-    cote = "souris", -- où va la nouvelle fenêtre ; ou "avant", "apres"
-    garder_sens = true, -- garde le sens d'un partage quand sa tuile change de forme
-    partage_fin = false, -- coupe selon le quart de la tuile où est la souris
-    redimension_fine = true, -- tirer un bord ne bouge que ce bord
-    direction_durable = false,
-    forme = 1.0, -- coupe côte à côte si la largeur dépasse la hauteur fois ce nombre
-    part = 1.0, -- part de la première moitié, de 0.1 à 1.9
-    part_a_la_nouvelle = false,
+    side = "mouse", -- où va la nouvelle fenêtre ; ou "before", "after"
+    preserve_split = true, -- garde le sens d'un partage quand sa tuile change de forme
+    smart_split = false, -- coupe selon le quart de la tuile où est la souris
+    smart_resizing = true, -- tirer un bord ne bouge que ce bord
+    permanent_direction = false,
+    split_width_multiplier = 1.0, -- coupe côte à côte si la largeur dépasse la hauteur fois ce nombre
+    ratio = 1.0, -- part de la première moitié, de 0.1 à 1.9
+    ratio_to_new = false,
   },
-  maitre = {
-    part = 0.55, -- part de la zone maîtresse
-    nouvelle = "slave", -- ou "master", "inherit"
-    pres_de_l_active = "none", -- ou "before", "after"
-    en_tete = false,
+  master = {
+    ratio = 0.55, -- part de la zone maîtresse
+    new_status = "slave", -- ou "master", "inherit"
+    new_near_active = "none", -- ou "before", "after"
+    new_on_top = false,
     orientation = "left", -- ou "top", "right", "bottom", "center"
-    pile_pour_centrer = 2,
-    a_defaut_de_centre = "left",
-    centre_sur_l_ecran = false,
-    redimension_fine = true,
-    petites_parts = false,
-    garder_place = false,
-    activer_maitre = false,
+    center_min_stack = 2,
+    center_fallback = "left",
+    center_on_screen = false,
+    smart_resizing = true,
+    allow_small_split = false,
+    keep_position = false,
+    focus_master_on_close = false,
   },
-  defilant = {
-    sens = "right", -- où la bande court ; ou "left", "down", "up"
-    largeur = 0.5, -- largeur d'une nouvelle colonne, en part de l'écran
-    largeurs = "0.333, 0.5, 0.667, 1.0", -- celles que colresize +conf et -conf parcourent
-    ajustement = 1, -- 1 : la colonne active tient dans la vue ; 0 : elle se centre
-    suivre_focus = 1, -- 0 : la vue ne suit jamais le focus ; 2 : elle suit toujours
-    visible_min = 0.4, -- part d'une fenêtre qui doit être visible pour que le focus la suive
-    plein_sur_une_colonne = true, -- une colonne seule occupe tout l'écran
-    boucle_focus = true, -- le focus entre colonnes fait le tour de la bande
-    boucle_echange = true, -- swapcol fait le tour de la bande
+  scrolling = {
+    direction = "right", -- où la bande court ; ou "left", "down", "up"
+    column_width = 0.5, -- largeur d'une nouvelle colonne, en part de l'écran
+    column_widths = "0.333, 0.5, 0.667, 1.0", -- celles que colresize +conf et -conf parcourent
+    fit_method = 1, -- 1 : la colonne active tient dans la vue ; 0 : elle se centre
+    follow_focus = 1, -- 0 : la vue ne suit jamais le focus ; 2 : elle suit toujours
+    follow_min_visible = 0.4, -- part d'une fenêtre qui doit être visible pour que le focus la suive
+    fullscreen_on_one_column = true, -- une colonne seule occupe tout l'écran
+    wrap_focus = true, -- le focus entre colonnes fait le tour de la bande
+    wrap_swap = true, -- swapcol fait le tour de la bande
   },
-  groupes = { -- les onglets
-    automatique = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active
-    apres_courante = true, -- elle se met après l'onglet montré ; sinon, à la fin
-    suivre_la_sortie = true, -- le clavier suit la fenêtre qui sort d'un groupe
-    a_l_envoi = false, -- une fenêtre envoyée sur un écran entre dans le groupe qui y est seul
-    glisser = 1, -- une fenêtre lâchée sur un groupe y entre : 0 jamais, 1 partout, 2 sur sa bande
-    fondre = true, -- un groupe entier peut être lâché dans un autre
-    fondre_sur_la_bande = true, -- de même, sur sa bande d'onglets
-    flottante_sur_la_bande = false, -- une flottante lâchée sur la bande d'un groupe rangé y entre
+  groups = { -- les onglets
+    auto_group = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active
+    insert_after_current = true, -- elle se met après l'onglet montré ; sinon, à la fin
+    focus_removed_window = true, -- le clavier suit la fenêtre qui sort d'un groupe
+    group_on_move = false, -- une fenêtre envoyée sur un écran entre dans le groupe qui y est seul
+    drag_into = 1, -- une fenêtre lâchée sur un groupe y entre : 0 jamais, 1 partout, 2 sur sa bande
+    merge = true, -- un groupe entier peut être lâché dans un autre
+    merge_on_bar = true, -- de même, sur sa bande d'onglets
+    floating_into_bar = false, -- une flottante lâchée sur la bande d'un groupe rangé y entre
     active = "#ffff0066", -- la bordure d'une fenêtre groupée ; l'alpha parle (`#rrggbbaa`)
     inactive = "#77770066",
-    active_verrouillee = "#77550066", -- dans un groupe verrouillé
-    inactive_verrouillee = "#ff550066",
-    bande = {
-      actif = true,
-      cachee_si_seule = false, -- pas de bande pour un groupe d'une seule fenêtre
-      hauteur = 14, -- hauteur d'un titre, sans le trait ni les écarts
-      indicateur = 3, -- hauteur du trait qui dit l'onglet actif
-      ecart_indicateur = 0,
-      ecart_dehors = 2, -- sous la bande, et au-dessus si `ecart_du_haut`
-      ecart_du_haut = true,
-      ecart_entre = 2, -- entre deux onglets
-      empilee = false, -- les onglets l'un au-dessus de l'autre
-      titres = true,
-      taille_texte = 8,
-      marge_texte = 0,
-      decalage_texte = 0, -- vers le haut s'il est positif
-      texte = "#ffffffff",
-      fonds = false, -- un fond derrière les titres, de la couleur du trait
-      arrondis = 1, -- arrondi du trait
-      arrondis_aux_bouts = true, -- seulement aux deux bouts de la bande
-      arrondis_fonds = 2,
-      arrondis_fonds_aux_bouts = true,
+    active_locked = "#77550066", -- dans un groupe verrouillé
+    inactive_locked = "#ff550066",
+    bar = {
+      enabled = true,
+      hide_single = false, -- pas de bande pour un groupe d'une seule fenêtre
+      height = 14, -- hauteur d'un titre, sans le trait ni les écarts
+      indicator = 3, -- hauteur du trait qui dit l'onglet actif
+      indicator_gap = 0,
+      gaps_out = 2, -- sous la bande, et au-dessus si `gap_above`
+      gap_above = true,
+      gaps_in = 2, -- entre deux onglets
+      stacked = false, -- les onglets l'un au-dessus de l'autre
+      titles = true,
+      text_size = 8,
+      text_padding = 0,
+      text_offset = 0, -- vers le haut s'il est positif
+      text_color = "#ffffffff",
+      fill = false, -- un fond derrière les titres, de la couleur du trait
+      rounding = 1, -- arrondi du trait
+      round_ends_only = true, -- seulement aux deux bouts de la bande
+      fill_rounding = 2,
+      fill_round_ends_only = true,
       active = "#ffff0066", -- le trait de l'onglet qui a le clavier
       inactive = "#77770066",
-      active_verrouillee = "#ff550066",
-      inactive_verrouillee = "#77550066",
-      molette = true, -- la molette sur la bande change d'onglet
-      fermer_au_milieu = true, -- un clic du milieu ferme la fenêtre de l'onglet
+      active_locked = "#ff550066",
+      inactive_locked = "#77550066",
+      scroll = true, -- la molette sur la bande change d'onglet
+      middle_click_close = true, -- un clic du milieu ferme la fenêtre de l'onglet
     },
   },
-  fond = {
-    haut = "#101214",
-    bas = "#0a0c0e",
-    points_lointains = "#0e1214", -- ajoutés au fond
-    points_proches = "#181c1f", -- ajoutés au fond
-    contour = "#73edc2", -- contour des écrans virtuels
-    force_contour = 0.30,
-    parallaxe = 0.45, -- vitesse de la couche lointaine (1 = comme la proche)
+  background = {
+    top = "#101214",
+    bottom = "#0a0c0e",
+    far_dots = "#0e1214", -- ajoutés au fond
+    near_dots = "#181c1f", -- ajoutés au fond
+    outline = "#73edc2", -- contour des écrans virtuels
+    outline_strength = 0.30,
+    parallax = 0.45, -- vitesse de la couche lointaine (1 = comme la proche)
   },
   session = {
     -- Après un redémarrage ou un plantage, les fenêtres reviennent à leur
     -- place : leurs programmes sont relancés, à neuf (DRI-6).
-    reprendre = true,
+    restore = true,
   },
-  bords = {
+  edges = {
     -- La souris posée contre un bord mène la vue à l'écran voisin ; dans un
     -- coin, à l'espace qu'on lui donne : "1", "previous", "name:web" (DRI-8).
     -- Une fenêtre tenue à la souris passe le bord avec elle (QUO-12).
-    defiler = false,
-    delai = 400, -- millisecondes avant de partir, et entre deux écrans
-    coins = { haut_gauche = "", haut_droite = "", bas_gauche = "", bas_droite = "" },
+    scroll = false,
+    delay = 400, -- millisecondes avant de partir, et entre deux écrans
+    corners = { top_left = "", top_right = "", bottom_left = "", bottom_right = "" },
   },
-  decor = {
-    arrondis = 0, -- rayon des coins arrondis des fenêtres (pixels logiques)
-    puissance_arrondis = 2.0, -- courbure des coins (2 : un cercle)
-    opacite_active = 1.0, -- fenêtre active ; une règle passe devant
-    opacite_inactive = 1.0, -- les autres
-    opacite_pleine = 1.0, -- une fenêtre en plein écran
-    ombre = {
-      actif = true, -- ombre portée derrière chaque fenêtre, tuilée ou flottante
-      portee = 4, -- jusqu'où l'ombre dépasse (pixels logiques)
-      puissance = 3.0, -- vitesse du fondu avec la distance
-      decalage = { 0, 0 }, -- où elle se tient, `x y`
-      echelle = 1.0, -- sa taille, comparée à celle de la fenêtre
-      couleur = "#1a1a1aee", -- de la fenêtre active ; l'alpha parle
-      couleur_inactive = nil, -- des autres ; nil : la même
-      brut = false, -- vrai : un bord net, sans fondu
+  decoration = {
+    rounding = 0, -- rayon des coins arrondis des fenêtres (pixels logiques)
+    rounding_power = 2.0, -- courbure des coins (2 : un cercle)
+    active_opacity = 1.0, -- fenêtre active ; une règle passe devant
+    inactive_opacity = 1.0, -- les autres
+    fullscreen_opacity = 1.0, -- une fenêtre en plein écran
+    shadow = {
+      enabled = true, -- ombre portée derrière chaque fenêtre, tuilée ou flottante
+      range = 4, -- jusqu'où l'ombre dépasse (pixels logiques)
+      power = 3.0, -- vitesse du fondu avec la distance
+      offset = { 0, 0 }, -- où elle se tient, `x y`
+      scale = 1.0, -- sa taille, comparée à celle de la fenêtre
+      color = "#1a1a1aee", -- de la fenêtre active ; l'alpha parle
+      color_inactive = nil, -- des autres ; nil : la même
+      sharp = false, -- vrai : un bord net, sans fondu
     },
-    flou = {
-      actif = true, -- flou derrière les fenêtres translucides (REN-1)
-      taille = 8,
+    blur = {
+      enabled = true, -- flou derrière les fenêtres translucides (REN-1)
+      size = 8,
       passes = 1,
-      luminosite = 1.0,
-      contraste = 0.8916,
-      bruit = 0.0117,
-      vibrance = 0.1696,
-      vibrance_sombre = 0.0,
+      brightness = 1.0,
+      contrast = 0.8916,
+      noise = 0.0117,
+      vibrancy = 0.1696,
+      vibrancy_darkness = 0.0,
       special = false,
-      nouvelles_optimisations = true,
-      ignore_opacite = true,
+      new_optimizations = true,
+      ignore_opacity = true,
       xray = false,
       popups = false,
       popups_ignorealpha = 0.2,
-      saisie = false,
-      saisie_ignorealpha = 0.2,
+      input_methods = false,
+      input_methods_ignorealpha = 0.2,
     },
-    barre = {
-      actif = false, -- barres de titre au-dessus des fenêtres, comme hyprbars (REN-2)
-      hauteur = 15, -- en pixels logiques
-      boutons = { "fermer", "maximiser" }, -- alignés depuis le bord droit
-      couleur_fond = "#33333388", -- de la bande ; l'alpha parle
-      couleur_texte = "#ffffff",
-      taille_texte = 10, -- du titre, en pixels logiques
-      texte = true, -- la bande porte le titre de la fenêtre
-      taille_bouton = 10, -- côté d'un bouton, en pixels logiques
-      marge = 7, -- aux deux bouts de la bande
-      marge_boutons = 5, -- entre deux boutons
+    title_bar = {
+      enabled = false, -- barres de titre au-dessus des fenêtres, comme hyprbars (REN-2)
+      height = 15, -- en pixels logiques
+      buttons = { "close", "maximize" }, -- alignés depuis le bord droit
+      background_color = "#33333388", -- de la bande ; l'alpha parle
+      text_color = "#ffffff",
+      text_size = 10, -- du titre, en pixels logiques
+      title = true, -- la bande porte le titre de la fenêtre
+      button_size = 10, -- côté d'un bouton, en pixels logiques
+      padding = 7, -- aux deux bouts de la bande
+      button_padding = 5, -- entre deux boutons
     },
     -- Ce qui attire l'œil sur une fenêtre (VIV-2). Les crochets et l'onde
     -- vont avec les animations ; la lueur reste, immobile, sans elles.
-    reperes = {
-      crochets = true, -- se referment sur la fenêtre qui prend le clavier
-      onde = true, -- part d'une fenêtre qui s'ouvre
-      lueur = true, -- autour d'une fenêtre urgente, jusqu'à ce qu'on y aille
-      couleur = "#73edc2",
-      couleur_lueur = "#ffb020",
+    highlights = {
+      brackets = true, -- se referment sur la fenêtre qui prend le clavier
+      ripple = true, -- part d'une fenêtre qui s'ouvre
+      glow = true, -- autour d'une fenêtre urgente, jusqu'à ce qu'on y aille
+      color = "#73edc2",
+      glow_color = "#ffb020",
     },
   },
   animations = {
-    -- Tout le mouvement d'un coup (VIV-3) : "calme", rien ne bouge que ce que
-    -- la main mène ; "vivant", ce que disent ces réglages ; "cinema", la même
+    -- Tout le mouvement d'un coup (VIV-3) : "calm", rien ne bouge que ce que
+    -- la main mène ; "lively", ce que disent ces réglages ; "cinema", la même
     -- chose, en prenant son temps.
-    niveau = "vivant",
-    actives = true,
+    level = "lively",
+    enabled = true,
     -- Le mouvement réduit de l'accessibilité (A11Y-1) : vrai, rien ne
     -- glisse — une fenêtre qui s'ouvre se pose aussitôt à sa place, et la
     -- caméra se pose sur son écran sans élan.
-    mouvement_reduit = false,
+    reduced_motion = false,
     -- Les courbes de hl.curve, et les feuilles de hl.animation, avec les
     -- noms et les styles d'Hyprland (QUO-10) : windowsIn, windowsOut et
     -- windowsMove ; fadeIn, fadeOut, fadeSwitch et fadeShadow ; border et
     -- borderangle ; layersIn, layersOut, fadeLayersIn, fadeLayersOut,
     -- fadePopupsIn et fadePopupsOut. Styles : popin, slide, gnome.
-    courbes = {},
-    feuilles = {},
+    curves = {},
+    leaves = {},
   },
   -- La loupe d'écran de l'accessibilité (A11Y-1) : la vue redessinée,
   -- agrandie autour du pointeur, aux étapes que `zoom_in` parcourt et que
-  -- `zoom_out` déroule en sens inverse. `facteur` dit le niveau d'ouverture
+  -- `zoom_out` déroule en sens inverse. `factor` dit le niveau d'ouverture
   -- (1 : fermée) — Hyprland le dit par `cursor.zoom_factor`.
   zoom = {
-    facteur = 1.0,
-    etapes = { 150, 200, 300 }, -- grossissements, en %
+    factor = 1.0,
+    steps = { 150, 200, 300 }, -- grossissements, en %
     -- Le zoom du plan (ZOO-1) : reculer pour voir plusieurs écrans, chacun
     -- avec son nom ; de loin, le titre remplace le texte des fenêtres.
-    plan = { 10, 25, 50, 75, 150 }, -- en %, 100 toujours compris
+    plane = { 10, 25, 50, 75, 150 }, -- en %, 100 toujours compris
   },
-  clavier = {
-    disposition = "", -- comme "fr" ; vide, celle du système
-    variante = "",
-    modele = "",
+  keyboard = {
+    layout = "", -- comme "fr" ; vide, celle du système
+    variant = "",
+    model = "",
     options = "",
-    regles = "",
-    cadence = 30, -- répétitions par seconde d'une touche tenue
-    delai = 400, -- avant la première, en millisecondes
-    verr_num = false,
+    rules = "",
+    repeat_rate = 30, -- répétitions par seconde d'une touche tenue
+    repeat_delay = 400, -- avant la première, en millisecondes
+    numlock = false,
   },
-  souris = {
-    suivre = false, -- la fenêtre survolée devient active
-    molette_naturelle = false, -- la molette suit le contenu
-    sensibilite = 0.0, -- vitesse du pointeur, de -1 à 1
-    facteur_molette = 1.0, -- ce que fait défiler un cran de molette
-    main_gauche = false, -- les deux boutons principaux échangés
-    sans_saut = false, -- la souris reste sur son moniteur quand le clavier en change
-    seuil_de_glisse = 0, -- pixels parcourus avant de déplacer plutôt que cliquer
+  mouse = {
+    follow = false, -- la fenêtre survolée devient active
+    natural_scroll = false, -- la molette suit le contenu
+    sensitivity = 0.0, -- vitesse du pointeur, de -1 à 1
+    scroll_factor = 1.0, -- ce que fait défiler un cran de molette
+    left_handed = false, -- les deux boutons principaux échangés
+    no_warps = false, -- la souris reste sur son moniteur quand le clavier en change
+    drag_threshold = 0, -- pixels parcourus avant de déplacer plutôt que cliquer
     acceleration = "", -- "adaptive" (comme vide), "flat" ou "custom <pas> <points>"
-    sans_acceleration = false, -- les pas bruts de la souris, sans vitesse ni courbe
+    no_acceleration = false, -- les pas bruts de la souris, sans vitesse ni courbe
   },
-  pave = {
-    molette_naturelle = false, -- les doigts traînent la vue
-    facteur_molette = 1.0, -- ce que fait défiler un glissement
+  touchpad = {
+    natural_scroll = false, -- les doigts traînent la vue
+    scroll_factor = 1.0, -- ce que fait défiler un glissement
     tap = true, -- une brève pose d'un à trois doigts clique
-    axe_x_inverse = false,
-    axe_y_inverse = false,
+    flip_x = false,
+    flip_y = false,
   },
-  gestes = {
+  gestures = {
     -- Les doigts qui mènent la vue, par `hl.gesture` et l'action "workspace".
     distance = 300, -- pixels d'un écran au suivant
-    inverser = true, -- la vue va contre les doigts, comme s'ils la tenaient
-    part_pour_changer = 0.5, -- au-delà de cette part, l'écran change
-    vitesse_pour_changer = 30, -- assez vite, il change avant ; 0 : jamais
-    creer = true, -- au-delà du dernier, un écran neuf
-    garder_le_sens = true, -- parti d'un côté, on ne va pas de l'autre
-    seuil_du_sens = 10,
-    sans_fin = false, -- plusieurs écrans sans lever les doigts
-    tous_les_numeros = false, -- aussi les numéros sans fenêtre
-    caler_la_bande = true, -- "scroll_move" s'arrête sur une colonne
+    invert = true, -- la vue va contre les doigts, comme s'ils la tenaient
+    switch_ratio = 0.5, -- au-delà de cette part, l'écran change
+    switch_speed = 30, -- assez vite, il change avant ; 0 : jamais
+    create_new = true, -- au-delà du dernier, un écran neuf
+    lock_direction = true, -- parti d'un côté, on ne va pas de l'autre
+    lock_threshold = 10,
+    endless = false, -- plusieurs écrans sans lever les doigts
+    all_numbers = false, -- aussi les numéros sans fenêtre
+    snap_to_columns = true, -- "scroll_move" s'arrête sur une colonne
   },
   xwayland = {
     -- Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, nets.
     -- Faux : Xwayland les met à l'échelle de l'écran lui-même.
-    pixels_bruts = true,
+    raw_pixels = true,
   },
   -- Ce que les écrans peuvent faire de leur balayage (AFF-5). Défauts de
   -- Hyprland : `misc:vrr` à 0, `general:allow_tearing` à faux.
-  affichage = {
+  display = {
     -- Le vrr demandé à chaque écran : 0 jamais, 1 toujours, 2 sur une
     -- fenêtre plein écran, 3 la même quand elle dit jeu ou vidéo.
     vrr = 0,
     -- Les images d'une fenêtre plein écran qui les demandent — par le
     -- protocole `tearing-control` ou la règle `immediate` — passées sans
     -- attendre le balayage. Éteint, chaque image attend son tour.
-    tearing_autorise = false,
+    allow_tearing = false,
     -- L'HDR qu'une fenêtre plein écran arme seule (AFF-6) : 0 jamais,
     -- 1 quand la fenêtre déclare une image HDR par le protocole
     -- color-management, 2 la même là où l'EDID dit HDR. Ni l'un ni l'autre
@@ -280,12 +280,12 @@ kinesis.config({
   -- Les portes des protocoles sensibles (SEC-2). Lu à la connexion de chaque
   -- client : ceux déjà là gardent leur décision, les suivants prennent la
   -- nouvelle, sans rien relancer. Chaque refus est journalisé.
-  -- Valeurs : "tout_droit" ou "refuser".
+  -- Valeurs : "allow" ou "deny".
   permissions = {
-    capture = "tout_droit", -- zwlr_screencopy et la famille ext-image-copy-capture (PRO-2)
-    clavier_virtuel = "tout_droit", -- les claviers virtuels des méthodes de saisie (PRO-1)
-    pointeur_virtuel = "tout_droit", -- les pointeurs virtuels (PRO-1)
-    entrees = "tout_droit", -- capture des entrées (ENT-3) : le portail InputCapture de hyprdesk la demande
+    capture = "allow", -- zwlr_screencopy et la famille ext-image-copy-capture (PRO-2)
+    virtual_keyboard = "allow", -- les claviers virtuels des méthodes de saisie (PRO-1)
+    virtual_pointer = "allow", -- les pointeurs virtuels (PRO-1)
+    input_capture = "allow", -- capture des entrées (ENT-3) : le portail InputCapture de hyprdesk la demande
   },
 })
 
@@ -325,7 +325,7 @@ kinesis.bind(mod .. " + F", dsp.window.fullscreen())
 kinesis.bind(mod .. " + M", dsp.window.fullscreen({ mode = "maximized" }))
 kinesis.bind(mod .. " + P", dsp.window.pin())
 -- Un widget (DRI-7) : fixée à son point du plan, elle défile avec lui.
-kinesis.bind(mod .. " + SHIFT + P", dsp.window.anchor({ to = "plan" }))
+kinesis.bind(mod .. " + SHIFT + P", dsp.window.anchor({ to = "plane" }))
 kinesis.bind(mod .. " + C", dsp.window.center())
 kinesis.bind(mod .. " + J", dsp.layout("togglesplit"))
 
@@ -354,5 +354,5 @@ kinesis.bind(mod .. " + Escape", dsp.release_pointer())
 
 -- Un favori de lieu (DRI-4) : SHIFT garde ce qu'on regarde, sans SHIFT on y
 -- revient, chaque fenêtre à sa place. Autant de noms que de touches.
-kinesis.bind(mod .. " + SHIFT + B", dsp.bookmark.save("favori"))
-kinesis.bind(mod .. " + B", dsp.bookmark.go("favori"))
+kinesis.bind(mod .. " + SHIFT + B", dsp.bookmark.save("favorite"))
+kinesis.bind(mod .. " + B", dsp.bookmark.go("favorite"))

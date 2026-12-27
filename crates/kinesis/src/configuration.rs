@@ -952,7 +952,7 @@ pub fn watch_config(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis)
             kinesis.apply(charge);
         } else if let Some(ancien) = file_of_before() {
             warn!(
-                "{0} n'est plus lu : « kinesis lua injecter {0} » le range dans kinesis.db",
+                "{0} n'est plus lu : « kinesis lua inject {0} » le range dans kinesis.db",
                 ancien.display()
             );
         }

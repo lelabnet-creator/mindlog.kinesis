@@ -9,9 +9,9 @@ Ce fichier se lit **et** se joue : les blocs `demo` sont les gestes exécutés.
     cargo xtask demo              # tout, avec une question après chaque test
     cargo xtask demo E            # un chapitre
     cargo xtask demo DRI-3 A2     # un ticket, un test
-    cargo xtask demo liste        # ce qu'il contient
+    cargo xtask demo list         # ce qu'il contient
     cargo xtask demo --auto       # tout, sans question
-    cargo xtask demo --muet       # sans fenêtre : seulement ce que la machine vérifie
+    cargo xtask demo --headless   # sans fenêtre : seulement ce que la machine vérifie
 
 Il faut `kitty`, dont les fenêtres servent aux tests.
 Chaque test s'ouvre dans un bac à sable neuf, isolé de la session. Après les
@@ -54,7 +54,7 @@ ouvrir a #12343b
 ouvrir b #3b1f2b
 ouvrir c #2b2f12
 ouvrir d #2a1f3b
-verifier etat d rangee
+verifier etat d tiled
 dire Master : une grande à gauche, les autres empilées
 faire hl.dsp.layout({ name = "master" })
 pause 1.5
@@ -134,22 +134,22 @@ ouvrir b #3b1f2b
 retenir
 dire Plein écran, puis retour
 touches alt+f
-verifier etat b plein-ecran
+verifier etat b fullscreen
 pause 1
 touches alt+f
 verifier places
 dire Maximisée, puis retour
 faire hl.dsp.window.fullscreen({ mode = "maximized" })
-verifier etat b maximisee
+verifier etat b maximized
 pause 1
 faire hl.dsp.window.fullscreen({ mode = "maximized" })
 verifier places
 dire Flottante, puis rangée
 touches alt+v
-verifier etat b flottante
+verifier etat b floating
 pause 1
 touches alt+v
-verifier etat b rangee
+verifier etat b tiled
 ```
 
 - [ ] Conforme
@@ -214,7 +214,7 @@ s'en va.
 ```demo
 ouvrir a #12343b
 dire J'enregistre une configuration avec une faute
-configurer kinesis.config({ fenetres = { bordure = "épaisse" } })
+configurer kinesis.config({ windows = { border = "épaisse" } })
 verifier erreur oui
 pause 3
 dire Je corrige : la bannière disparaît
@@ -234,8 +234,8 @@ configurer hl.window_rule({ match = { class = "regle" }, float = true, size = "5
 ouvrir a #12343b
 dire Une règle fait flotter la prochaine fenêtre, en haut à gauche
 ouvrir regle #3b1f2b
-verifier etat regle flottante
-verifier etat a rangee
+verifier etat regle floating
+verifier etat a tiled
 ```
 
 - [ ] Conforme
@@ -275,15 +275,15 @@ translucide. La fenêtre flottante laisse voir celle du dessous, floutée.
 ouvrir a #12343b
 ouvrir b #3b1f2b
 dire Coins arrondis et ombre large
-regler kinesis.config({ decor = { arrondis = 18, ombre = { portee = 24 } } })
+regler kinesis.config({ decoration = { rounding = 18, shadow = { range = 24 } } })
 pause 1.5
 dire Une fenêtre translucide floute ce qu'elle couvre
 touches alt+v
 faire hl.dsp.window.resize({ x = 520, y = 320 })
 faire hl.dsp.window.center()
-regler kinesis.config({ decor = { opacite_active = 0.7, opacite_inactive = 0.85 } })
+regler kinesis.config({ decoration = { active_opacity = 0.7, inactive_opacity = 0.85 } })
 pause 2
-verifier etat b flottante
+verifier etat b floating
 ```
 
 - [ ] Conforme
@@ -298,7 +298,7 @@ dire Ouverture animée
 ouvrir a #12343b
 pause 1
 dire Mouvement réduit : plus rien ne glisse
-regler kinesis.config({ animations = { mouvement_reduit = true } })
+regler kinesis.config({ animations = { reduced_motion = true } })
 ouvrir b #3b1f2b
 faire hl.dsp.focus({ workspace = 2 })
 verifier ecran 2
@@ -318,7 +318,7 @@ ouvrir a #12343b
 ouvrir b #3b1f2b
 retenir
 dire Les barres de titre apparaissent
-regler kinesis.config({ decor = { barre = { actif = true, hauteur = 24, taille_texte = 14 } } })
+regler kinesis.config({ decoration = { title_bar = { enabled = true, height = 24, text_size = 14 } } })
 verifier bouge a
 pause 2
 ```
@@ -456,8 +456,8 @@ ouvrir b #3b1f2b
 ouvrir c #2b2f12
 retenir
 dire Plan libre : rien ne bouge, mais tout flotte
-faire hl.dsp.layout({ name = "libre" })
-verifier etat a flottante
+faire hl.dsp.layout({ name = "free" })
+verifier etat a floating
 verifier places
 faire hl.dsp.window.resize({ x = 360, y = 240 })
 glisser c 120 90
@@ -465,7 +465,7 @@ verifier bouge c
 pause 1
 dire Retour aux tuiles
 faire hl.dsp.layout({ name = "dwindle" })
-verifier etat c rangee
+verifier etat c tiled
 verifier fenetres 3
 ```
 
@@ -477,7 +477,7 @@ verifier fenetres 3
 de pixels francs, sans flou.
 
 ```demo
-regler kinesis.config({ zoom = { etapes = { 50, 75, 150, 200, 300 } } })
+regler kinesis.config({ zoom = { steps = { 50, 75, 150, 200, 300 } } })
 ouvrir a #12343b
 ouvrir b #3b1f2b
 dire La vue rétrécit jusqu'à 50 %
@@ -497,7 +497,7 @@ emmène B ; tirée assez loin, elle se détache. À la main :
 `Alt + Maj + glisser`, pour juger la sensation.
 
 ```demo
-faire hl.dsp.layout({ name = "libre" })
+faire hl.dsp.layout({ name = "free" })
 ouvrir a #12343b
 faire hl.dsp.window.resize({ x = 320, y = 240 })
 faire hl.dsp.window.move({ x = 80, y = 130 })
@@ -684,10 +684,10 @@ pause 1.5
 
 **À voir :** la souris posée contre le bord droit mène la vue à l'écran 2, le
 bord gauche la ramène ; le coin en haut à gauche mène à l'écran 2. Les deux
-sont éteints dans la configuration livrée (`bords`).
+sont éteints dans la configuration livrée (`edges`).
 
 ```demo
-configurer kinesis.config({ bords = { defiler = true, coins = { haut_gauche = "2" } } })
+configurer kinesis.config({ edges = { scroll = true, corners = { top_left = "2" } } })
 ouvrir a #12343b
 touches alt+2
 ouvrir b #3b1f2b
@@ -714,7 +714,7 @@ souris 0.5 0.5
 ## F. Ce qui ne se montre pas
 
 Ces fonctions n'ont rien à voir à l'œil : un essai automatique les juge. Tout
-se joue par `scripts/verifier.sh`, ou groupe par groupe avec
+se joue par `scripts/check.sh`, ou groupe par groupe avec
 `cargo test -p kinesis --test essais <groupe>`.
 
 | Fonction | Tickets | Groupe |
@@ -789,9 +789,9 @@ doigts 3 260 0
 verifier ecran 1
 dire Trois doigts vers le haut : plein écran, puis non
 doigts 3 0 -200
-verifier etat a plein-ecran
+verifier etat a fullscreen
 doigts 3 0 -200
-verifier etat a rangee
+verifier etat a tiled
 dire Deux doigts s'écartent : la loupe
 doigts 2 0 0 2
 verifier zoom 2
@@ -1023,17 +1023,17 @@ verifier reponse j/activewindow => dessus
 **À voir :** « b », tenue à la souris contre le bord droit, reste sous la main
 pendant que la vue glisse vers l'écran 2, où elle se pose. Puis Kinesis
 redémarre : le widget « horloge » revient à son point du plan, « b » sur
-l'écran 2. Il faut `bords.defiler`, éteint dans la configuration livrée.
+l'écran 2. Il faut `edges.scroll`, éteint dans la configuration livrée.
 
 À la main : `Alt + Maj + glisser` jusqu'au bord ; ou, la fenêtre en main,
 lâcher `Maj` et faire `Alt + 2`.
 
 ```demo
-configurer kinesis.config({ bords = { defiler = true, delai = 400 } })
+configurer kinesis.config({ edges = { scroll = true, delay = 400 } })
 ouvrir horloge #3a2a4a
 touches alt+v
 faire hl.dsp.window.resize({ x = 300, y = 180 })
-faire kinesis.dsp.window.anchor({ to = "plan" })
+faire kinesis.dsp.window.anchor({ to = "plane" })
 touches alt+2
 ouvrir c #2b2f12
 touches alt+1
@@ -1082,8 +1082,8 @@ change de fenêtre, quatre crochets se referment sur les coins de celle qui le
 prend, puis s'effacent. « appel » sonne : une lueur orange bat trois fois
 autour d'elle, puis reste, immobile, jusqu'à ce qu'on y aille.
 
-À la main : chacun s'éteint dans `decor.reperes` (`crochets`, `onde`,
-`lueur`). Comme dans Hyprland, une fenêtre qui demande le clavier ne le prend
+À la main : chacun s'éteint dans `decoration.highlights` (`brackets`, `ripple`,
+`glow`). Comme dans Hyprland, une fenêtre qui demande le clavier ne le prend
 pas, sauf avec `misc.focus_on_activate`.
 
 ```demo
@@ -1118,17 +1118,17 @@ verifier active appel
 ### G13 · Calme, Vivant, Cinéma (VIV-3)
 
 **À voir :** les mêmes gestes trois fois : une fenêtre s'ouvre, la vue va à
-l'écran voisin et revient, la fenêtre se ferme. En « vivant », tout glisse ;
-en « cinéma », tout glisse plus lentement ; en « calme », chaque chose est là
+l'écran voisin et revient, la fenêtre se ferme. En « lively », tout glisse ;
+en « cinema », tout glisse plus lentement ; en « calm », chaque chose est là
 d'un coup, et le fond ne fait plus deux couches.
 
-À la main : en « calme », `Alt + glisser` mène toujours la vue, qui s'arrête
-où on la lâche. Le réglage est `animations.niveau`.
+À la main : en « calm », `Alt + glisser` mène toujours la vue, qui s'arrête
+où on la lâche. Le réglage est `animations.level`.
 
 ```demo
 ouvrir a #12343b
 dire Vivant
-regler kinesis.config({ animations = { niveau = "vivant" } })
+regler kinesis.config({ animations = { level = "lively" } })
 ouvrir b #3b1f2b
 pause 1
 touches alt+2
@@ -1140,7 +1140,7 @@ faire hl.dsp.window.close()
 verifier fenetres 1
 pause 1
 dire Cinéma : la même chose, en prenant son temps
-regler kinesis.config({ animations = { niveau = "cinema" } })
+regler kinesis.config({ animations = { level = "cinema" } })
 ouvrir b #3b1f2b
 pause 1.5
 touches alt+2
@@ -1152,7 +1152,7 @@ faire hl.dsp.window.close()
 verifier fenetres 1
 pause 1.5
 dire Calme : rien ne glisse
-regler kinesis.config({ animations = { niveau = "calme" } })
+regler kinesis.config({ animations = { level = "calm" } })
 ouvrir b #3b1f2b
 pause 1
 touches alt+2
@@ -1244,7 +1244,7 @@ Se joue au poste, par toi : l'installateur demande `sudo`. Il pose cinq
 fichiers et ne touche à aucune entrée existante.
 
     cargo build --release -p kinesis -p hyprctl
-    sudo session/installer.sh
+    sudo session/install.sh
 
 Se déconnecter, choisir « hyprdesk sur Kinesis ». Pour y retrouver tes écrans,
 ton clavier et tes raccourcis, les ranger d'abord dans `kinesis.db` (scène G17) ;
@@ -1262,7 +1262,7 @@ un hyprdesk de la branche `kinesis/installation-diagnostic`.
     KINESIS_PHOTOS=/un/dossier HYPRDESK_BINAIRE=/chemin/de/hyprdesk \
       cargo test -p xtask --test vm -- one_logs_in
 
-Pour tout retirer : `sudo session/installer.sh --retirer`.
+Pour tout retirer : `sudo session/install.sh --remove`.
 
 - [ ] Conforme
 
@@ -1272,16 +1272,16 @@ Se joue dans un terminal, par toi : c'est ta configuration qui est copiée.
 `~/.config/hypr` est lu, jamais modifié, et Hyprland ne voit rien changer.
 
     cargo build -p kinesis
-    target/debug/kinesis lua injecter ~/.config/hypr/hyprland.lua
-    target/debug/kinesis lua liste
+    target/debug/kinesis lua inject ~/.config/hypr/hyprland.lua
+    target/debug/kinesis lua list
     target/debug/kinesis check
-    EDITOR=nano target/debug/kinesis lua editer
-    target/debug/kinesis lua annuler
+    EDITOR=nano target/debug/kinesis lua edit
+    target/debug/kinesis lua undo
 
-**À voir :** `liste` nomme tes fichiers ; `check` compte autant de raccourcis que
+**À voir :** `list` nomme tes fichiers ; `check` compte autant de raccourcis que
 `kinesis check ~/.config/hypr/hyprland.lua`. Dans l'éditeur, une faute de frappe
 est refusée avec son fichier et sa ligne, sans rien changer, et ton texte reste
-dans le dossier indiqué. `annuler` revient à la version d'avant.
+dans le dossier indiqué. `undo` revient à la version d'avant.
 
 Pour tout retirer : effacer `~/.config/kinesis/kinesis.db` et
 `~/.config/kinesis/kinesis.db-wal`, Kinesis fermé.

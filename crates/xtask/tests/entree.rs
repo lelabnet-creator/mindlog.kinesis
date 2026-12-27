@@ -39,7 +39,7 @@ fn the_launcher_prefers_the_hyprdesk_of_the_user() {
     programme("maison/.local/bin/hyprdesk", "");
     let systeme = dossier.join("systeme");
     let statut = Command::new(lanceur)
-        .env("KINESIS_DOSSIER", dossier.join("kinesis"))
+        .env("KINESIS_DIR", dossier.join("kinesis"))
         .env("HOME", dossier.join("maison"))
         .env("XDG_STATE_HOME", dossier.join("etat"))
         .env("PATH", format!("{}:/usr/bin", systeme.display()))
@@ -63,10 +63,10 @@ fn the_entry_comes_and_goes_beside_the_others() {
     fs::create_dir_all(&programmes).unwrap();
     fs::write(entrees.join("hyprdesk.desktop"), "celle d'Hyprland").unwrap();
     let installer = |arguments: &[&str]| {
-        Command::new(session.join("installer.sh"))
+        Command::new(session.join("install.sh"))
             .args(arguments)
-            .env("RACINE", &racine)
-            .env("PROGRAMMES", &programmes)
+            .env("DESTDIR", &racine)
+            .env("BIN_DIR", &programmes)
             .output()
             .unwrap()
     };
@@ -94,7 +94,7 @@ fn the_entry_comes_and_goes_beside_the_others() {
     }
     assert_eq!(files(&racine).len(), avant.len() + 5);
 
-    assert!(installer(&["--retirer"]).status.success());
+    assert!(installer(&["--remove"]).status.success());
     assert_eq!(files(&racine), avant);
     let ancienne = fs::read_to_string(entrees.join("hyprdesk.desktop")).unwrap();
     assert_eq!(ancienne, "celle d'Hyprland");

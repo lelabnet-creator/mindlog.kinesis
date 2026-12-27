@@ -145,9 +145,9 @@ fn banc_anim(vitesse: u32, points: [(f64, f64); 2]) -> String {
     });
     let feuille = feuille.concat();
     let regle = "hl.window_rule({ match = { class = \"essai-anim\" }, float = true, size = { 400, 300 }, move = { 80, 60 } })\n";
-    base.replace("bordure = 2,", "bordure = 0,")
-        .replace("entre = 5,", "entre = 0,")
-        .replace("autour = 20,", "autour = 0,")
+    base.replace("border = 2,", "border = 0,")
+        .replace("gaps_in = 5,", "gaps_in = 0,")
+        .replace("gaps_out = 20,", "gaps_out = 0,")
         .replace(
             "-- Les raccourcis.",
             &format!("{courbe}{feuille}{regle}\n-- Les raccourcis."),

@@ -286,7 +286,7 @@ fn lua_string(texte: &str) -> String {
     litt
 }
 
-/// `fenetres.bordure` and `11` as `kinesis.config({ ["fenetres"] = { ["bordure"] = 11 } })`:
+/// `windows.border` and `11` as `kinesis.config({ ["windows"] = { ["border"] = 11 } })`:
 /// the database keeps Kinesis keys, the replay goes through the same dialect.
 fn to_config_call(cle: &str, litteral: &str) -> Option<String> {
     let mut lua = litteral.to_owned();

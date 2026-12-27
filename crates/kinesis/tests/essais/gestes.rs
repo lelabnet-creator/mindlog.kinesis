@@ -234,7 +234,7 @@ fn the_fingers_handle_the_window() {
 fn the_fingers_push_the_tape() {
     let banc = Banc::with_config(
         "1280x800",
-        "kinesis.config({ fenetres = { rangement = 'scrolling', bordure = 0, entre = 0, autour = 0 } })
+        "kinesis.config({ windows = { layout = 'scrolling', border = 0, gaps_in = 0, gaps_out = 0 } })
         hl.gesture({ direction = 'horizontal', fingers = 3, action = 'scroll_move' })",
     );
     assert_eq!(banc.state().erreur, None);

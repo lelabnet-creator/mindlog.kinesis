@@ -35,7 +35,7 @@ impl Sujet {
     /// Starts it, or starts it again after a cut.
     fn start(&mut self) {
         let enfant = Command::new(env!("CARGO_BIN_EXE_kinesis"))
-            .args(["--sans-fenetre", "1280x800"])
+            .args(["--headless", "1280x800"])
             .env("XDG_RUNTIME_DIR", &self.dossier)
             .env("KINESIS_CONFIG", self.dossier.join("kinesis.lua"))
             .env_remove("WAYLAND_DISPLAY")
@@ -183,7 +183,7 @@ fn a_cut_loses_nothing_validated() {
             base.rows()
                 .unwrap()
                 .into_iter()
-                .find(|(cle, _)| cle == "fenetres.bordure")
+                .find(|(cle, _)| cle == "windows.border")
                 .map(|(_, valeur)| valeur),
             Some("11".to_owned())
         );
@@ -222,7 +222,7 @@ fn an_interrupted_write_harms_nothing() {
         let lignes = base.rows().unwrap();
         let en_base = lignes
             .iter()
-            .find(|(cle, _)| cle == "fenetres.bordure")
+            .find(|(cle, _)| cle == "windows.border")
             .map(|(_, valeur)| valeur.clone())
             .expect("aucune bordure en base");
         assert!(
@@ -312,7 +312,7 @@ fn every_change_can_be_undone() {
         panic!("annulation sans texte : {reponse:?}");
     };
     // The answer names what it undid; the value itself is read again.
-    assert!(dit.contains("fenetres.bordure"), "{dit}");
+    assert!(dit.contains("windows.border"), "{dit}");
     assert!(
         sujet
             .request("getoption general:border_size")
@@ -328,7 +328,7 @@ fn every_change_can_be_undone() {
     let Reponse::Erreur(dit) = reponse else {
         panic!("annulation sans texte : {reponse:?}");
     };
-    assert!(dit.contains("fenetres.bordure"), "{dit}");
+    assert!(dit.contains("windows.border"), "{dit}");
     assert!(
         sujet
             .request("getoption general:border_size")
@@ -370,7 +370,7 @@ fn the_history_tells() {
     };
     let lignes = base.batch_rows(lot).unwrap();
     let (cle, ancienne, nouvelle) = lignes[0].clone();
-    assert_eq!(cle, "fenetres.bordure");
+    assert_eq!(cle, "windows.border");
     assert_eq!(ancienne.as_deref(), Some("1"));
     assert_eq!(nouvelle, "19");
     // The batch is written in the same second as the test: the instant is
@@ -407,9 +407,9 @@ fn the_text_is_taken_back_byte_for_byte() {
         kinesis_ipc::Reponse::Fait
     );
     let texte = std::fs::read_to_string(&export).unwrap();
-    assert!(texte.contains("fenetres.bordure = 12"), "{texte}");
+    assert!(texte.contains("windows.border = 12"), "{texte}");
     assert!(
-        texte.contains("clavier.options = \"ctrl:nocaps\""),
+        texte.contains("keyboard.options = \"ctrl:nocaps\""),
         "{texte}"
     );
 

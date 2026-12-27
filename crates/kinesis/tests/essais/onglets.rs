@@ -35,18 +35,12 @@ use crate::banc::{Banc, wait_for};
 fn banc_onglets() -> Banc {
     let base = include_str!("../../../../kinesis.lua");
     let base = base
-        .replace("arrondis = 0,", "arrondis = 8,")
-        .replace("haut = \"#101214\"", "haut = \"#000000\"")
-        .replace("bas = \"#0a0c0e\"", "bas = \"#000000\"")
-        .replace(
-            "points_lointains = \"#0e1214\"",
-            "points_lointains = \"#000000\"",
-        )
-        .replace(
-            "points_proches = \"#181c1f\"",
-            "points_proches = \"#000000\"",
-        )
-        .replace("force_contour = 0.30", "force_contour = 0.0");
+        .replace("rounding = 0,", "rounding = 8,")
+        .replace("top = \"#101214\"", "top = \"#000000\"")
+        .replace("bottom = \"#0a0c0e\"", "bottom = \"#000000\"")
+        .replace("far_dots = \"#0e1214\"", "far_dots = \"#000000\"")
+        .replace("near_dots = \"#181c1f\"", "near_dots = \"#000000\"")
+        .replace("outline_strength = 0.30", "outline_strength = 0.0");
     Banc::with_config("1280x800", &base)
 }
 

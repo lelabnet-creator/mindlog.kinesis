@@ -208,7 +208,7 @@ impl Kinesis {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
                 Rangement::Defilant => "scrolling",
-                Rangement::Libre => "libre",
+                Rangement::Libre => "free",
             },
         }
     }
@@ -236,7 +236,7 @@ impl Kinesis {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
                 Rangement::Defilant => "scrolling",
-                Rangement::Libre => "libre",
+                Rangement::Libre => "free",
             },
         })
     }
@@ -345,7 +345,7 @@ impl Kinesis {
             Rangement::Dwindle => "dwindle",
             Rangement::Maitre => "master",
             Rangement::Defilant => "scrolling",
-            Rangement::Libre => "libre",
+            Rangement::Libre => "free",
         };
         FicheMoniteur {
             id,

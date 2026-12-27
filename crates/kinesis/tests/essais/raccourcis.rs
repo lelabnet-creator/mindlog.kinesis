@@ -272,7 +272,7 @@ fn the_buttons_against_hyprland() {
 fn chords_long_presses_clicks_and_drags() {
     let banc = Banc::with_config(
         "1280x800",
-        "kinesis.config({ clavier = { delai = 200 }, souris = { seuil_de_glisse = 20 } })
+        "kinesis.config({ keyboard = { repeat_delay = 200 }, mouse = { drag_threshold = 20 } })
         TRACE = os.getenv('KINESIS_CONFIG') .. '.trace'
         local function noter(n) return function()
             local f = io.open(TRACE, 'a') f:write(n, ' ') f:close()
@@ -375,7 +375,7 @@ fn a_function_sees_and_changes_the_state() {
             local apres = hl.get_active_window()
             noter(f.class, f.workspace.id, apres.workspace.id, apres.size.x, #hl.get_windows())
             hl.config({ general = { border_size = 7 } })
-            noter(kinesis.get_config('fenetres.bordure'), hl.get_active_workspace().windows)
+            noter(kinesis.get_config('windows.border'), hl.get_active_workspace().windows)
         end)
         hl.define_submap('m', function() hl.bind('b', hl.dsp.submap('reset')) end)
         hl.bind('SUPER + m', hl.dsp.submap('m'))
@@ -436,7 +436,7 @@ fn a_function_sees_and_changes_the_state() {
 fn a_held_key_repeats() {
     let banc = Banc::with_config(
         "1280x800",
-        "kinesis.config({ clavier = { delai = 60, cadence = 50 } })
+        "kinesis.config({ keyboard = { repeat_delay = 60, repeat_rate = 50 } })
         hl.bind('SUPER + left', hl.dsp.window.resize({ x = 10, y = 0, relative = true }), { repeating = true })",
     );
     let _a = banc.window("a", (300, 200));

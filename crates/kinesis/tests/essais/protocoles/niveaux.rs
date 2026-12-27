@@ -97,12 +97,12 @@ fn play(niveau: &str) -> Vec<(&'static str, bool)> {
         "{TOUT}hl.animation({{ leaf = \"borderangle\", enabled = {}, speed = 20, \
          bezier = \"default\", style = \"loop\" }})",
         // Without end, it would move whatever the gesture.
-        niveau == "calme",
+        niveau == "calm",
     );
     let banc = Banc::with_animations("1280x800", &configuration);
     let regler = format!(
-        "eval kinesis.config({{ animations = {{ niveau = \"{niveau}\" }}, \
-         decor = {{ reperes = {{ crochets = true, onde = true }} }} }})"
+        "eval kinesis.config({{ animations = {{ level = \"{niveau}\" }}, \
+         decoration = {{ highlights = {{ brackets = true, ripple = true }} }} }})"
     );
     assert_eq!(ask(&banc, &regler), "ok");
     let sujet = Sujet::open(&banc.dossier.join("wayland-1"));
@@ -125,7 +125,7 @@ fn play(niveau: &str) -> Vec<(&'static str, bool)> {
             let avant = photo(&scene);
             std::thread::sleep(Duration::from_millis(250));
             let change = bouge || photo(&scene) != avant;
-            if niveau == "calme" {
+            if niveau == "calm" {
                 // And nothing is drawn for nothing.
                 let images = scene.banc.state().images;
                 std::thread::sleep(Duration::from_millis(250));
@@ -144,7 +144,7 @@ fn play(niveau: &str) -> Vec<(&'static str, bool)> {
 
 #[test]
 fn calm_removes_every_motion_nobody_asked_for() {
-    for (nom, bouge) in play("calme") {
+    for (nom, bouge) in play("calm") {
         assert!(!bouge, "{nom} bouge");
     }
 }
@@ -152,7 +152,7 @@ fn calm_removes_every_motion_nobody_asked_for() {
 /// The control: the same gestures all move something otherwise.
 #[test]
 fn the_same_gestures_move_when_alive() {
-    for (nom, bouge) in play("vivant") {
+    for (nom, bouge) in play("lively") {
         assert!(bouge, "{nom} ne bouge pas");
     }
 }
@@ -162,7 +162,7 @@ fn the_same_gestures_move_when_alive() {
 fn calm_still_follows_the_hand() {
     let banc = Banc::with_animations(
         "1280x800",
-        "kinesis.config({ animations = { niveau = \"calme\" } })
+        "kinesis.config({ animations = { level = \"calm\" } })
          hl.bind(\"ALT + mouse:272\", kinesis.dsp.pan(), { mouse = true })",
     );
     banc.move_mouse(900.0, 400.0);
@@ -181,7 +181,7 @@ fn cinema_takes_its_time() {
     let duree = |niveau: &str| {
         let banc = Banc::with_animations(
             "1280x800",
-            &format!("kinesis.config({{ animations = {{ niveau = \"{niveau}\" }} }})"),
+            &format!("kinesis.config({{ animations = {{ level = \"{niveau}\" }} }})"),
         );
         banc.request(&Demande::Ecran {
             colonne: 1,
@@ -193,6 +193,6 @@ fn cinema_takes_its_time() {
         }
         depart.elapsed().as_secs_f64()
     };
-    let rapport = duree("cinema") / duree("vivant");
+    let rapport = duree("cinema") / duree("lively");
     assert!((1.3..2.0).contains(&rapport), "{rapport}");
 }

@@ -366,7 +366,7 @@ impl Lieu {
 /// What a window is asked to hold on to; the outer nothing, an unknown word.
 pub fn anchor(mot: &str) -> Option<Option<Ancre>> {
     Some(match mot {
-        "plan" => Some(Ancre::Plan),
+        "plane" => Some(Ancre::Plan),
         "screen" => Some(Ancre::Vue),
         "none" => None,
         _ => return None,
@@ -449,7 +449,7 @@ impl Action {
             "layout" => {
                 // `hl.dsp.layout { name = "scrolling" }`: the layout of the
                 // screen changes, keeping its windows, the way
-                // `hl.config({ general = { layout = nom } })` does. `libre`
+                // `hl.config({ general = { layout = nom } })` does. `free`
                 // is ours alone (DRI-1): the free plan of driftwm, which
                 // Hyprland does not know.
                 if let Some(nom) = premier.field("name").and_then(|nom| nom.as_text()) {
@@ -457,7 +457,7 @@ impl Action {
                         "dwindle" => Self::RangerEcran(crate::reglages::Rangement::Dwindle),
                         "master" => Self::RangerEcran(crate::reglages::Rangement::Master),
                         "scrolling" => Self::RangerEcran(crate::reglages::Rangement::Scrolling),
-                        "libre" => Self::RangerEcran(crate::reglages::Rangement::Libre),
+                        "free" => Self::RangerEcran(crate::reglages::Rangement::Libre),
                         autre => {
                             return fault(format!(
                                 "layout : dwindle, master, scrolling ou libre est attendu ({autre})"
@@ -537,7 +537,7 @@ impl Action {
                 Some(Valeur::Texte(texte)) if anchor(texte).is_some() => {
                     Self::Ancrer(anchor(texte).flatten())
                 }
-                _ => return fault("`to` attend `plan`, `screen` ou `none`"),
+                _ => return fault("`to` attend `plane`, `screen` ou `none`"),
             },
             "window.drag" => Self::Prendre(Prise::Fenetre),
             "window.resize" if appel.arguments.is_empty() => Self::Prendre(Prise::Coin),
@@ -768,585 +768,577 @@ enum Passage {
 }
 
 const REGLAGES: &[(&str, &str, Passage)] = &[
-    ("general.gaps_in", "fenetres.entre", Passage::Ecart),
-    ("general.gaps_out", "fenetres.autour", Passage::Ecart),
-    ("general.border_size", "fenetres.bordure", Passage::Tel),
-    ("general.layout", "fenetres.rangement", Passage::Tel),
+    ("general.gaps_in", "windows.gaps_in", Passage::Ecart),
+    ("general.gaps_out", "windows.gaps_out", Passage::Ecart),
+    ("general.border_size", "windows.border", Passage::Tel),
+    ("general.layout", "windows.layout", Passage::Tel),
     (
         "general.col.active_border",
-        "fenetres.active",
+        "windows.active",
         Passage::Degrade,
     ),
     (
         "general.col.inactive_border",
-        "fenetres.inactive",
+        "windows.inactive",
         Passage::Degrade,
     ),
     (
         "dwindle.preserve_split",
-        "dwindle.garder_sens",
+        "dwindle.preserve_split",
         Passage::Logique,
     ),
     (
         "dwindle.smart_split",
-        "dwindle.partage_fin",
+        "dwindle.smart_split",
         Passage::Logique,
     ),
     (
         "dwindle.smart_resizing",
-        "dwindle.redimension_fine",
+        "dwindle.smart_resizing",
         Passage::Logique,
     ),
     (
         "dwindle.permanent_direction_override",
-        "dwindle.direction_durable",
+        "dwindle.permanent_direction",
         Passage::Logique,
     ),
     (
         "dwindle.split_bias",
-        "dwindle.part_a_la_nouvelle",
+        "dwindle.ratio_to_new",
         Passage::Logique,
     ),
-    ("dwindle.force_split", "dwindle.cote", Passage::Cote),
+    ("dwindle.force_split", "dwindle.side", Passage::Cote),
     (
         "dwindle.split_width_multiplier",
-        "dwindle.forme",
+        "dwindle.split_width_multiplier",
         Passage::Tel,
     ),
-    ("dwindle.default_split_ratio", "dwindle.part", Passage::Tel),
-    ("master.mfact", "maitre.part", Passage::Tel),
-    ("master.new_status", "maitre.nouvelle", Passage::Tel),
+    ("dwindle.default_split_ratio", "dwindle.ratio", Passage::Tel),
+    ("master.mfact", "master.ratio", Passage::Tel),
+    ("master.new_status", "master.new_status", Passage::Tel),
     (
         "master.new_on_active",
-        "maitre.pres_de_l_active",
+        "master.new_near_active",
         Passage::Tel,
     ),
-    ("master.new_on_top", "maitre.en_tete", Passage::Logique),
-    ("master.orientation", "maitre.orientation", Passage::Tel),
+    ("master.new_on_top", "master.new_on_top", Passage::Logique),
+    ("master.orientation", "master.orientation", Passage::Tel),
     (
         "master.slave_count_for_center_master",
-        "maitre.pile_pour_centrer",
+        "master.center_min_stack",
         Passage::Tel,
     ),
     (
         "master.center_master_fallback",
-        "maitre.a_defaut_de_centre",
+        "master.center_fallback",
         Passage::Tel,
     ),
     (
         "master.center_ignores_reserved",
-        "maitre.centre_sur_l_ecran",
+        "master.center_on_screen",
         Passage::Logique,
     ),
     (
         "master.smart_resizing",
-        "maitre.redimension_fine",
+        "master.smart_resizing",
         Passage::Logique,
     ),
     (
         "master.allow_small_split",
-        "maitre.petites_parts",
+        "master.allow_small_split",
         Passage::Logique,
     ),
     (
         "master.always_keep_position",
-        "maitre.garder_place",
+        "master.keep_position",
         Passage::Logique,
     ),
     (
         "master.focus_master_on_close",
-        "maitre.activer_maitre",
+        "master.focus_master_on_close",
         Passage::Logique,
     ),
     // The `scrolling` layout (RAN-2): the tape.
-    ("scrolling.direction", "defilant.sens", Passage::Tel),
-    ("scrolling.column_width", "defilant.largeur", Passage::Tel),
+    ("scrolling.direction", "scrolling.direction", Passage::Tel),
+    (
+        "scrolling.column_width",
+        "scrolling.column_width",
+        Passage::Tel,
+    ),
     (
         "scrolling.explicit_column_widths",
-        "defilant.largeurs",
+        "scrolling.column_widths",
         Passage::Tel,
     ),
     (
         "scrolling.focus_fit_method",
-        "defilant.ajustement",
+        "scrolling.fit_method",
         Passage::Tel,
     ),
     (
         "scrolling.follow_focus",
-        "defilant.suivre_focus",
+        "scrolling.follow_focus",
         Passage::Tel,
     ),
     (
         "scrolling.follow_min_visible",
-        "defilant.visible_min",
+        "scrolling.follow_min_visible",
         Passage::Tel,
     ),
     (
         "scrolling.fullscreen_on_one_column",
-        "defilant.plein_sur_une_colonne",
+        "scrolling.fullscreen_on_one_column",
         Passage::Logique,
     ),
     (
         "scrolling.wrap_focus",
-        "defilant.boucle_focus",
+        "scrolling.wrap_focus",
         Passage::Logique,
     ),
     (
         "scrolling.wrap_swapcol",
-        "defilant.boucle_echange",
+        "scrolling.wrap_swap",
         Passage::Logique,
     ),
     // The tabbed groups (QUO-9).
-    ("group.auto_group", "groupes.automatique", Passage::Logique),
+    ("group.auto_group", "groups.auto_group", Passage::Logique),
     (
         "group.insert_after_current",
-        "groupes.apres_courante",
+        "groups.insert_after_current",
         Passage::Logique,
     ),
     (
         "group.focus_removed_window",
-        "groupes.suivre_la_sortie",
+        "groups.focus_removed_window",
         Passage::Logique,
     ),
     (
         "group.group_on_movetoworkspace",
-        "groupes.a_l_envoi",
+        "groups.group_on_move",
         Passage::Logique,
     ),
-    ("group.drag_into_group", "groupes.glisser", Passage::Tel),
+    ("group.drag_into_group", "groups.drag_into", Passage::Tel),
     (
         "group.merge_groups_on_drag",
-        "groupes.fondre",
+        "groups.merge",
         Passage::Logique,
     ),
     (
         "group.merge_groups_on_groupbar",
-        "groupes.fondre_sur_la_bande",
+        "groups.merge_on_bar",
         Passage::Logique,
     ),
     (
         "group.merge_floated_into_tiled_on_groupbar",
-        "groupes.flottante_sur_la_bande",
+        "groups.floating_into_bar",
         Passage::Logique,
     ),
-    (
-        "group.col.border_active",
-        "groupes.active",
-        Passage::Degrade,
-    ),
+    ("group.col.border_active", "groups.active", Passage::Degrade),
     (
         "group.col.border_inactive",
-        "groupes.inactive",
+        "groups.inactive",
         Passage::Degrade,
     ),
     (
         "group.col.border_locked_active",
-        "groupes.active_verrouillee",
+        "groups.active_locked",
         Passage::Degrade,
     ),
     (
         "group.col.border_locked_inactive",
-        "groupes.inactive_verrouillee",
+        "groups.inactive_locked",
         Passage::Degrade,
     ),
     (
         "group.groupbar.enabled",
-        "groupes.bande.actif",
+        "groups.bar.enabled",
         Passage::Logique,
     ),
     (
         "group.groupbar.disable_when_only",
-        "groupes.bande.cachee_si_seule",
+        "groups.bar.hide_single",
         Passage::Logique,
     ),
-    (
-        "group.groupbar.height",
-        "groupes.bande.hauteur",
-        Passage::Tel,
-    ),
+    ("group.groupbar.height", "groups.bar.height", Passage::Tel),
     (
         "group.groupbar.indicator_height",
-        "groupes.bande.indicateur",
+        "groups.bar.indicator",
         Passage::Tel,
     ),
     (
         "group.groupbar.indicator_gap",
-        "groupes.bande.ecart_indicateur",
+        "groups.bar.indicator_gap",
         Passage::Tel,
     ),
     (
         "group.groupbar.gaps_out",
-        "groupes.bande.ecart_dehors",
+        "groups.bar.gaps_out",
         Passage::Tel,
     ),
     (
         "group.groupbar.keep_upper_gap",
-        "groupes.bande.ecart_du_haut",
+        "groups.bar.gap_above",
         Passage::Logique,
     ),
-    (
-        "group.groupbar.gaps_in",
-        "groupes.bande.ecart_entre",
-        Passage::Tel,
-    ),
+    ("group.groupbar.gaps_in", "groups.bar.gaps_in", Passage::Tel),
     (
         "group.groupbar.stacked",
-        "groupes.bande.empilee",
+        "groups.bar.stacked",
         Passage::Logique,
     ),
     (
         "group.groupbar.render_titles",
-        "groupes.bande.titres",
+        "groups.bar.titles",
         Passage::Logique,
     ),
     (
         "group.groupbar.font_size",
-        "groupes.bande.taille_texte",
+        "groups.bar.text_size",
         Passage::Tel,
     ),
     (
         "group.groupbar.text_padding",
-        "groupes.bande.marge_texte",
+        "groups.bar.text_padding",
         Passage::Tel,
     ),
     (
         "group.groupbar.text_offset",
-        "groupes.bande.decalage_texte",
+        "groups.bar.text_offset",
         Passage::Tel,
     ),
     (
         "group.groupbar.text_color",
-        "groupes.bande.texte",
+        "groups.bar.text_color",
         Passage::CouleurAlpha,
     ),
     (
         "group.groupbar.text_color_inactive",
-        "groupes.bande.texte_inactive",
+        "groups.bar.text_color_inactive",
         Passage::CouleurOuRien,
     ),
     (
         "group.groupbar.text_color_locked_active",
-        "groupes.bande.texte_active_verrouillee",
+        "groups.bar.text_color_active_locked",
         Passage::CouleurOuRien,
     ),
     (
         "group.groupbar.text_color_locked_inactive",
-        "groupes.bande.texte_inactive_verrouillee",
+        "groups.bar.text_color_inactive_locked",
         Passage::CouleurOuRien,
     ),
     (
         "group.groupbar.gradients",
-        "groupes.bande.fonds",
+        "groups.bar.fill",
         Passage::Logique,
     ),
     (
         "group.groupbar.rounding",
-        "groupes.bande.arrondis",
+        "groups.bar.rounding",
         Passage::Tel,
     ),
     (
         "group.groupbar.round_only_edges",
-        "groupes.bande.arrondis_aux_bouts",
+        "groups.bar.round_ends_only",
         Passage::Logique,
     ),
     (
         "group.groupbar.gradient_rounding",
-        "groupes.bande.arrondis_fonds",
+        "groups.bar.fill_rounding",
         Passage::Tel,
     ),
     (
         "group.groupbar.gradient_round_only_edges",
-        "groupes.bande.arrondis_fonds_aux_bouts",
+        "groups.bar.fill_round_ends_only",
         Passage::Logique,
     ),
     (
         "group.groupbar.col.active",
-        "groupes.bande.active",
+        "groups.bar.active",
         Passage::CouleurAlpha,
     ),
     (
         "group.groupbar.col.inactive",
-        "groupes.bande.inactive",
+        "groups.bar.inactive",
         Passage::CouleurAlpha,
     ),
     (
         "group.groupbar.col.locked_active",
-        "groupes.bande.active_verrouillee",
+        "groups.bar.active_locked",
         Passage::CouleurAlpha,
     ),
     (
         "group.groupbar.col.locked_inactive",
-        "groupes.bande.inactive_verrouillee",
+        "groups.bar.inactive_locked",
         Passage::CouleurAlpha,
     ),
     (
         "group.groupbar.scrolling",
-        "groupes.bande.molette",
+        "groups.bar.scroll",
         Passage::Logique,
     ),
     (
         "group.groupbar.middle_click_close",
-        "groupes.bande.fermer_au_milieu",
+        "groups.bar.middle_click_close",
         Passage::Logique,
     ),
     // The decor (REN-1): the windows render like Hyprland's.
-    ("decoration.rounding", "decor.arrondis", Passage::Tel),
+    ("decoration.rounding", "decoration.rounding", Passage::Tel),
     (
         "decoration.rounding_power",
-        "decor.puissance_arrondis",
+        "decoration.rounding_power",
         Passage::Tel,
     ),
     (
         "decoration.active_opacity",
-        "decor.opacite_active",
+        "decoration.active_opacity",
         Passage::Tel,
     ),
     (
         "decoration.inactive_opacity",
-        "decor.opacite_inactive",
+        "decoration.inactive_opacity",
         Passage::Tel,
     ),
     (
         "decoration.fullscreen_opacity",
-        "decor.opacite_pleine",
+        "decoration.fullscreen_opacity",
         Passage::Tel,
     ),
     (
         "decoration.shadow.enabled",
-        "decor.ombre.actif",
+        "decoration.shadow.enabled",
         Passage::Logique,
     ),
     (
         "decoration.shadow.range",
-        "decor.ombre.portee",
+        "decoration.shadow.range",
         Passage::Tel,
     ),
     (
         "decoration.shadow.render_power",
-        "decor.ombre.puissance",
+        "decoration.shadow.power",
         Passage::Tel,
     ),
     (
         "decoration.shadow.offset",
-        "decor.ombre.decalage",
+        "decoration.shadow.offset",
         Passage::Decalage,
     ),
     (
         "decoration.shadow.scale",
-        "decor.ombre.echelle",
+        "decoration.shadow.scale",
         Passage::Tel,
     ),
     (
         "decoration.shadow.color",
-        "decor.ombre.couleur",
+        "decoration.shadow.color",
         Passage::CouleurAlpha,
     ),
     (
         "decoration.shadow.color_inactive",
-        "decor.ombre.couleur_inactive",
+        "decoration.shadow.color_inactive",
         Passage::CouleurAlpha,
     ),
     (
         "decoration.shadow.sharp",
-        "decor.ombre.brut",
+        "decoration.shadow.sharp",
         Passage::Logique,
     ),
     // The blur behind the translucent windows (REN-1).
     (
         "decoration.blur.enabled",
-        "decor.flou.actif",
+        "decoration.blur.enabled",
         Passage::Logique,
     ),
-    ("decoration.blur.size", "decor.flou.taille", Passage::Tel),
-    ("decoration.blur.passes", "decor.flou.passes", Passage::Tel),
+    ("decoration.blur.size", "decoration.blur.size", Passage::Tel),
+    (
+        "decoration.blur.passes",
+        "decoration.blur.passes",
+        Passage::Tel,
+    ),
     (
         "decoration.blur.brightness",
-        "decor.flou.luminosite",
+        "decoration.blur.brightness",
         Passage::Tel,
     ),
     (
         "decoration.blur.contrast",
-        "decor.flou.contraste",
+        "decoration.blur.contrast",
         Passage::Tel,
     ),
-    ("decoration.blur.noise", "decor.flou.bruit", Passage::Tel),
+    (
+        "decoration.blur.noise",
+        "decoration.blur.noise",
+        Passage::Tel,
+    ),
     (
         "decoration.blur.vibrancy",
-        "decor.flou.vibrance",
+        "decoration.blur.vibrancy",
         Passage::Tel,
     ),
     (
         "decoration.blur.vibrancy_darkness",
-        "decor.flou.vibrance_sombre",
+        "decoration.blur.vibrancy_darkness",
         Passage::Tel,
     ),
     (
         "decoration.blur.special",
-        "decor.flou.special",
+        "decoration.blur.special",
         Passage::Logique,
     ),
     (
         "decoration.blur.new_optimizations",
-        "decor.flou.nouvelles_optimisations",
+        "decoration.blur.new_optimizations",
         Passage::Logique,
     ),
     (
         "decoration.blur.ignore_opacity",
-        "decor.flou.ignore_opacite",
+        "decoration.blur.ignore_opacity",
         Passage::Logique,
     ),
-    ("decoration.blur.xray", "decor.flou.xray", Passage::Logique),
+    (
+        "decoration.blur.xray",
+        "decoration.blur.xray",
+        Passage::Logique,
+    ),
     (
         "decoration.blur.popups",
-        "decor.flou.popups",
+        "decoration.blur.popups",
         Passage::Logique,
     ),
     (
         "decoration.blur.popups_ignorealpha",
-        "decor.flou.popups_ignorealpha",
+        "decoration.blur.popups_ignorealpha",
         Passage::Tel,
     ),
     (
         "decoration.blur.input_methods",
-        "decor.flou.saisie",
+        "decoration.blur.input_methods",
         Passage::Logique,
     ),
     (
         "decoration.blur.input_methods_ignorealpha",
-        "decor.flou.saisie_ignorealpha",
+        "decoration.blur.input_methods_ignorealpha",
         Passage::Tel,
     ),
-    ("animations.enabled", "animations.actives", Passage::Logique),
+    ("animations.enabled", "animations.enabled", Passage::Logique),
     // The magnifier of the accessibility (A11Y-1): Hyprland says the level
     // of its lens here, Kinesis opens its own by the same words.
-    ("cursor.zoom_factor", "zoom.facteur", Passage::Tel),
-    ("cursor.no_warps", "souris.sans_saut", Passage::Logique),
-    ("input.kb_layout", "clavier.disposition", Passage::Tel),
-    ("input.kb_variant", "clavier.variante", Passage::Tel),
-    ("input.kb_model", "clavier.modele", Passage::Tel),
-    ("input.kb_options", "clavier.options", Passage::Tel),
-    ("input.kb_rules", "clavier.regles", Passage::Tel),
-    ("input.repeat_rate", "clavier.cadence", Passage::Tel),
-    ("input.repeat_delay", "clavier.delai", Passage::Tel),
+    ("cursor.zoom_factor", "zoom.factor", Passage::Tel),
+    ("cursor.no_warps", "mouse.no_warps", Passage::Logique),
+    ("input.kb_layout", "keyboard.layout", Passage::Tel),
+    ("input.kb_variant", "keyboard.variant", Passage::Tel),
+    ("input.kb_model", "keyboard.model", Passage::Tel),
+    ("input.kb_options", "keyboard.options", Passage::Tel),
+    ("input.kb_rules", "keyboard.rules", Passage::Tel),
+    ("input.repeat_rate", "keyboard.repeat_rate", Passage::Tel),
+    ("input.repeat_delay", "keyboard.repeat_delay", Passage::Tel),
     (
         "input.numlock_by_default",
-        "clavier.verr_num",
+        "keyboard.numlock",
         Passage::Logique,
     ),
-    ("input.follow_mouse", "souris.suivre", Passage::Suivi),
+    ("input.follow_mouse", "mouse.follow", Passage::Suivi),
     (
         "input.natural_scroll",
-        "souris.molette_naturelle",
+        "mouse.natural_scroll",
         Passage::Logique,
     ),
-    ("input.sensitivity", "souris.sensibilite", Passage::Tel),
-    (
-        "input.scroll_factor",
-        "souris.facteur_molette",
-        Passage::Tel,
-    ),
-    ("input.left_handed", "souris.main_gauche", Passage::Logique),
-    ("input.accel_profile", "souris.acceleration", Passage::Tel),
+    ("input.sensitivity", "mouse.sensitivity", Passage::Tel),
+    ("input.scroll_factor", "mouse.scroll_factor", Passage::Tel),
+    ("input.left_handed", "mouse.left_handed", Passage::Logique),
+    ("input.accel_profile", "mouse.acceleration", Passage::Tel),
     (
         "input.force_no_accel",
-        "souris.sans_acceleration",
+        "mouse.no_acceleration",
         Passage::Logique,
     ),
-    (
-        "binds.drag_threshold",
-        "souris.seuil_de_glisse",
-        Passage::Tel,
-    ),
+    ("binds.drag_threshold", "mouse.drag_threshold", Passage::Tel),
     (
         "input.touchpad.natural_scroll",
-        "pave.molette_naturelle",
+        "touchpad.natural_scroll",
         Passage::Logique,
     ),
     (
         "input.touchpad.scroll_factor",
-        "pave.facteur_molette",
+        "touchpad.scroll_factor",
         Passage::Tel,
     ),
-    ("input.touchpad.tap_to_click", "pave.tap", Passage::Logique),
+    (
+        "input.touchpad.tap_to_click",
+        "touchpad.tap",
+        Passage::Logique,
+    ),
     (
         "gestures.workspace_swipe_distance",
-        "gestes.distance",
+        "gestures.distance",
         Passage::Tel,
     ),
     (
         "gestures.workspace_swipe_invert",
-        "gestes.inverser",
+        "gestures.invert",
         Passage::Logique,
     ),
     (
         "gestures.workspace_swipe_cancel_ratio",
-        "gestes.part_pour_changer",
+        "gestures.switch_ratio",
         Passage::Tel,
     ),
     (
         "gestures.workspace_swipe_min_speed_to_force",
-        "gestes.vitesse_pour_changer",
+        "gestures.switch_speed",
         Passage::Tel,
     ),
     (
         "gestures.workspace_swipe_create_new",
-        "gestes.creer",
+        "gestures.create_new",
         Passage::Logique,
     ),
     (
         "gestures.workspace_swipe_direction_lock",
-        "gestes.garder_le_sens",
+        "gestures.lock_direction",
         Passage::Logique,
     ),
     (
         "gestures.workspace_swipe_direction_lock_threshold",
-        "gestes.seuil_du_sens",
+        "gestures.lock_threshold",
         Passage::Tel,
     ),
     (
         "gestures.workspace_swipe_forever",
-        "gestes.sans_fin",
+        "gestures.endless",
         Passage::Logique,
     ),
     (
         "gestures.workspace_swipe_use_r",
-        "gestes.tous_les_numeros",
+        "gestures.all_numbers",
         Passage::Logique,
     ),
     (
         "gestures.scrolling.move_snap_to_grid",
-        "gestes.caler_la_bande",
+        "gestures.snap_to_columns",
         Passage::Logique,
     ),
-    (
-        "input.touchpad.flip_x",
-        "pave.axe_x_inverse",
-        Passage::Logique,
-    ),
-    (
-        "input.touchpad.flip_y",
-        "pave.axe_y_inverse",
-        Passage::Logique,
-    ),
+    ("input.touchpad.flip_x", "touchpad.flip_x", Passage::Logique),
+    ("input.touchpad.flip_y", "touchpad.flip_y", Passage::Logique),
     // Kinesis draws the X11 pixels raw by default, the way Hyprland does
     // with `force_zero_scaling = true`.
     (
         "xwayland.force_zero_scaling",
-        "xwayland.pixels_bruts",
+        "xwayland.raw_pixels",
         Passage::Logique,
     ),
     // The variable refresh rate of the screens (AFF-5): 0 off, 1 always, 2
     // on a fullscreen window, 3 the same for game or video content.
-    ("misc.vrr", "affichage.vrr", Passage::Tel),
+    ("misc.vrr", "display.vrr", Passage::Tel),
     (
         "misc.focus_on_activate",
-        "fenetres.clavier_sur_demande",
+        "windows.focus_on_request",
         Passage::Logique,
     ),
     // The asynchronous page flips of the games (AFF-5).
     (
         "general.allow_tearing",
-        "affichage.tearing_autorise",
+        "display.allow_tearing",
         Passage::Logique,
     ),
     // The HDR a fullscreen window may arm by itself (AFF-6), Hyprland's
@@ -1355,7 +1347,7 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     // The claim of a client cannot arrive yet — the protocol is not served
     // at the pinned smithay revision — and Kinesis reads no EDID: the
     // setting is taken, and waits for its input (PARITE.md, AFF-6).
-    ("render.cm_auto_hdr", "affichage.auto_hdr", Passage::Tel),
+    ("render.cm_auto_hdr", "display.auto_hdr", Passage::Tel),
 ];
 
 /// What has no object: Kinesis has neither logo, nor news to announce, nor
@@ -1427,15 +1419,15 @@ pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)
     };
     let tel = || Json::try_from(valeur).map_err(|erreur| Refus::Faute(format!("{cle} : {erreur}")));
     let json = match (passage, valeur) {
-        (Passage::Tel, _) if *reglage == "fenetres.rangement" => match valeur.as_text() {
-            Some("dwindle" | "master" | "scrolling" | "libre") => tel()?,
+        (Passage::Tel, _) if *reglage == "windows.layout" => match valeur.as_text() {
+            Some("dwindle" | "master" | "scrolling" | "free") => tel()?,
             _ => return Err(Refus::PlusTard("PAR-1")),
         },
         (Passage::Tel, _) => tel()?,
         (Passage::Logique, Valeur::Entier(entier)) => json!(*entier != 0),
         (Passage::Logique, _) => tel()?,
         (Passage::Cote, Valeur::Entier(cote @ 0..=2)) => {
-            json!(["souris", "avant", "apres"][usize::try_from(*cote).unwrap_or(0)])
+            json!(["mouse", "before", "after"][usize::try_from(*cote).unwrap_or(0)])
         }
         (Passage::Suivi, Valeur::Entier(0) | Valeur::Logique(false)) => json!(false),
         (Passage::Suivi, Valeur::Entier(1) | Valeur::Logique(true)) => json!(true),
@@ -1456,8 +1448,8 @@ pub fn reverse_setting(cle: &str, valeur: &Valeur) -> Valeur {
     let passage = REGLAGES.iter().find(|(nom, ..)| *nom == cle).map(|r| r.2);
     match (passage, valeur) {
         (Some(Passage::Cote), _) => match valeur.as_text() {
-            Some("avant") => 1.into(),
-            Some("apres") => 2.into(),
+            Some("before") => 1.into(),
+            Some("after") => 2.into(),
             _ => 0.into(),
         },
         (Some(Passage::Suivi), Valeur::Logique(suit)) => i64::from(*suit).into(),
@@ -1857,7 +1849,7 @@ fn gradient(cle: &str, valeur: &Valeur) -> Lu<Json> {
         .map(|(_, couleur)| color_alpha(cle, couleur))
         .collect::<Lu<Vec<_>>>()?;
     let ecrit = json!({
-        "couleurs": couleurs,
+        "colors": couleurs,
         "angle": number(valeur.field("angle")).unwrap_or_default(),
     });
     // Written the way the settings write it, to be recognized there.
@@ -2040,7 +2032,7 @@ mod tests {
             );
         }
         let pose = setting_for("decoration.shadow.color", &"rgba(1a1a1aee)".into()).unwrap();
-        assert_eq!(pose, Some(("decor.ombre.couleur", json!("#1a1a1aee"))));
+        assert_eq!(pose, Some(("decoration.shadow.color", json!("#1a1a1aee"))));
     }
 
     /// The offset of a shadow: one number, or `x y`.
@@ -2049,7 +2041,7 @@ mod tests {
         for (ecrit, attendu) in [("3", json!([3, 0])), ("2 -2", json!([2, -2]))] {
             assert_eq!(
                 setting_for("decoration.shadow.offset", &ecrit.into()),
-                Ok(Some(("decor.ombre.decalage", attendu))),
+                Ok(Some(("decoration.shadow.offset", attendu))),
                 "{ecrit}"
             );
         }

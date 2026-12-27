@@ -117,9 +117,9 @@ qu'on l'enregistre. Partout ailleurs, la configuration tient dans une seule
 base, `~/.config/kinesis/kinesis.db`, et `kinesis lua` y range ton Lua :
 
 ```sh
-kinesis lua injecter ~/.config/hypr/hyprland.lua   # ce fichier et ses modules
-kinesis lua editer                                 # l'ouvre dans l'éditeur
-kinesis lua annuler                                # revient à celui d'avant
+kinesis lua inject ~/.config/hypr/hyprland.lua   # ce fichier et ses modules
+kinesis lua edit                                 # l'ouvre dans l'éditeur
+kinesis lua undo                                 # revient à celui d'avant
 ```
 
 Une configuration fautive est refusée, avec son fichier et sa ligne, et ne
@@ -149,7 +149,7 @@ une extension de son schéma pour kinesis_desktop.
 | `kinesis-ipc`, `hyprctl` | Les sockets de pilotage et la ligne de commande |
 | `kinesis-banc`, `kinesis-amorce`, `xtask` | Banc d'essai, machine virtuelle, outils |
 
-`scripts/verifier.sh` joue tout : format, analyse, essais, machines virtuelles,
+`scripts/check.sh` joue tout : format, analyse, essais, machines virtuelles,
 pureté et licences. Les commentaires du code sont en anglais ; la
 documentation, les commits et la plupart des identifiants sont en français.
 

@@ -3,8 +3,8 @@
 //! Hyprland 0.57 gates the same protocols (`src/managers/permissions/`,
 //! `ecosystem:enforce_permissions`): off by default, so everything is
 //! allowed — the defaults here follow. Kinesis cannot answer its "ask"
-//! dialogs, so its own settings know two answers only, "tout_droit" and
-//! "refuser", one per protocol family: `permissions` in `kinesis.lua`
+//! dialogs, so its own settings know two answers only, "allow" and
+//! "deny", one per protocol family: `permissions` in `kinesis.lua`
 //! (see `reglages::Permissions`).
 //!
 //! The decision is taken once per connection, when the client is inserted:

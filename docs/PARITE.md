@@ -54,8 +54,8 @@ poste ne l'annonce dans son EDID, et Hyprland le dit de même.
   supposer. La règle écran `bitdepth = 10` (Hyprland `bitdepth = 10`,
   sortie en `DRM_FORMAT_XRGB2101010` chez eux) demande les dix bits : les
   tampons de l'écran sont alors créés d'abord en `Abgr2101010`, et la carte
-  qui refuse retombe en 8 bits sans mentir (`profondeur` dans l'état dit ce
-  qui court, `dix_bits_voulu` ce qui est demandé).
+  qui refuse retombe en 8 bits sans mentir (`depth` dans l'état dit ce
+  qui court, `ten_bits_wanted` ce qui est demandé).
 - **Les métadonnées HDR vers l'écran** (`ecran.rs`) : les propriétés
   `HDR_OUTPUT_METADATA` (connecteur), `COLORSPACE` (CRTC) et `max bpc`
   (connecteur) sont lues à l'ouverture (« écran pris », `hdr_metadonnees`,
@@ -70,13 +70,13 @@ poste ne l'annonce dans son EDID, et Hyprland le dit de même.
   inutile pour cette partie** — la note de P4 disait qu'elle demanderait à
   modifier smithay ; le flip asynchrone d'AFF-5 a ouvert la voie qu'elle
   emprunte.
-- **Le vœu et l'arme sont dits** (`rendus` de l'état IPC) : `hdr_voulu`/
-  `hdr_arme` et `dix_bits_voulu`/`profondeur` — le même couple honnête que
-  le `vrr_voulu`/`vrr_arme` d'AFF-5. Au banc, sans écran, le vœu seul est
+- **Le vœu et l'arme sont dits** (`renders` de l'état IPC) : `hdr_wanted`/
+  `hdr_on` et `ten_bits_wanted`/`depth` — le même couple honnête que
+  le `vrr_wanted`/`vrr_on` d'AFF-5. Au banc, sans écran, le vœu seul est
   dit ; l'essai le montre (`the_cm_rule_of_the_screen_asks_for_hdr`,
   `the_bitdepth_rule_asks_for_ten_bits`).
 - **Les réglages du corpus** : `render.cm_auto_hdr` (Hyprland
-  `render:cm_auto_hdr`) est pris et porté par `affichage.auto_hdr`
+  `render:cm_auto_hdr`) est pris et porté par `display.auto_hdr`
   (`kinesis.lua`, `types/kinesis.meta.lua`) ; les règles écran `cm` et
   `bitdepth` sont servies (`hl.workspace_rule`, formes dans
   `champs.txt`), avec leurs neuf modes de Hyprland (`NCMType`) ; les
@@ -123,7 +123,7 @@ poste ne l'annonce dans son EDID, et Hyprland le dit de même.
    Le point d'accroche est posé dans le code : `rendu.rs::image_hdr` lit
    aujourd'hui rien (aucun client ne peut décrire son image) et dira la
    description d'image d'une surface quand un smithay la portera ;
-   `render.cm_auto_hdr` (`affichage.auto_hdr`) attend cette déclaration pour
+   `render.cm_auto_hdr` (`display.auto_hdr`) attend cette déclaration pour
    armer l'HDR d'un plein écran seul (`cm_auto_hdr_is_taken_and_arms_nothing`
    montre l'état honnête).
 3. **`Colorspace` et `max bpc` sont lus, non écrits.** La propriété

@@ -13,24 +13,38 @@ use serde_json::Value as Json;
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reglages {
+    #[serde(rename = "motion")]
     pub mouvement: Mouvement,
+    #[serde(rename = "space")]
     pub espace: Espace,
+    #[serde(rename = "windows")]
     pub fenetres: Fenetres,
     pub dwindle: ReglesDwindle,
+    #[serde(rename = "master")]
     pub maitre: ReglesMaitre,
+    #[serde(rename = "scrolling")]
     pub defilant: ReglesDefilant,
+    #[serde(rename = "groups")]
     pub groupes: Groupes,
+    #[serde(rename = "background")]
     pub fond: Fond,
     pub session: Session,
+    #[serde(rename = "edges")]
     pub bords: Bords,
+    #[serde(rename = "decoration")]
     pub decor: Decor,
     pub animations: Animations,
     pub zoom: Zoom,
+    #[serde(rename = "keyboard")]
     pub clavier: Clavier,
+    #[serde(rename = "mouse")]
     pub souris: Souris,
+    #[serde(rename = "touchpad")]
     pub pave: Pave,
+    #[serde(rename = "gestures")]
     pub gestes: Gestes,
     pub xwayland: Xwayland,
+    #[serde(rename = "display")]
     pub affichage: Affichage,
     pub permissions: Permissions,
 }
@@ -51,6 +65,7 @@ pub struct Affichage {
     /// them, by the `tearing-control` protocol or the `immediate` rule —
     /// Hyprland's `general.allow_tearing`. Off, every frame waits for its
     /// scan, whatever the clients say.
+    #[serde(rename = "allow_tearing")]
     pub tearing_autorise: bool,
     /// The HDR a fullscreen window arms by itself (AFF-6), Hyprland's
     /// `render.cm_auto_hdr`: 0 never, 1 when the window claims an HDR image
@@ -68,6 +83,7 @@ pub struct Xwayland {
     /// True: the X11 windows keep their raw pixels, placed on the pixel grid
     /// of the screen, and stay sharp (Hyprland's `force_zero_scaling`).
     /// False: Xwayland scales them itself by the scale of the screen.
+    #[serde(rename = "raw_pixels")]
     pub pixels_bruts: bool,
 }
 
@@ -86,12 +102,15 @@ pub struct Permissions {
     pub capture: Permission,
     /// The virtual keyboards of the input methods (PRO-1):
     /// `zwp_virtual_keyboard_manager_v1`.
+    #[serde(rename = "virtual_keyboard")]
     pub clavier_virtuel: Permission,
     /// The virtual pointers (PRO-1): `zwlr_virtual_pointer_manager_v1`.
+    #[serde(rename = "virtual_pointer")]
     pub pointeur_virtuel: Permission,
     /// The capture of the inputs (ENT-3): `hyprland_input_capture_manager_v1`,
     /// the manager the InputCapture portal of hyprdesk binds. A refused
     /// client does not see the global, and the journal says who tried.
+    #[serde(rename = "input_capture")]
     pub entrees: Permission,
 }
 
@@ -99,10 +118,10 @@ pub struct Permissions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Permission {
     /// The protocol is served to every client.
-    #[serde(rename = "tout_droit")]
+    #[serde(rename = "allow")]
     Allow,
     /// The clients are refused, and each refusal is journaled (SEC-2).
-    #[serde(rename = "refuser")]
+    #[serde(rename = "deny")]
     Deny,
 }
 
@@ -117,14 +136,21 @@ impl Permission {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clavier {
+    #[serde(rename = "layout")]
     pub disposition: String,
+    #[serde(rename = "variant")]
     pub variante: String,
+    #[serde(rename = "model")]
     pub modele: String,
     pub options: String,
+    #[serde(rename = "rules")]
     pub regles: String,
     /// Repetitions per second of a held key, and the time before the first.
+    #[serde(rename = "repeat_rate")]
     pub cadence: u16,
+    #[serde(rename = "repeat_delay")]
     pub delai: u16,
+    #[serde(rename = "numlock")]
     pub verr_num: bool,
 }
 
@@ -132,25 +158,33 @@ pub struct Clavier {
 #[serde(deny_unknown_fields)]
 pub struct Souris {
     /// The hovered window becomes active.
+    #[serde(rename = "follow")]
     pub suivre: bool,
     /// The wheel follows the content: a notch down scrolls up.
+    #[serde(rename = "natural_scroll")]
     pub molette_naturelle: bool,
     /// The speed of the pointer, from -1 (slow) to 1 (fast).
+    #[serde(rename = "sensitivity")]
     pub sensibilite: f64,
     /// How much a notch of the wheel scrolls, 1 being a notch.
+    #[serde(rename = "scroll_factor")]
     pub facteur_molette: f64,
     /// The two main buttons of the mouse are swapped.
+    #[serde(rename = "left_handed")]
     pub main_gauche: bool,
     /// The mouse stays on its monitor when an action leads the focus to
     /// another one.
+    #[serde(rename = "no_warps")]
     pub sans_saut: bool,
     /// How far the mouse goes, a button held, before it is a drag and no
     /// longer a click, in pixels.
+    #[serde(rename = "drag_threshold")]
     pub seuil_de_glisse: u16,
     /// `accel_profile` of Hyprland: "adaptive", "flat", or "custom" with its
     /// step and its points. Empty, the choice of libinput: adaptive.
     pub acceleration: String,
     /// The pointer follows the raw moves of the mouse, whatever the rest.
+    #[serde(rename = "no_acceleration")]
     pub sans_acceleration: bool,
 }
 
@@ -159,12 +193,16 @@ pub struct Souris {
 #[serde(deny_unknown_fields)]
 pub struct Pave {
     /// The fingers follow the content: a swipe down scrolls up.
+    #[serde(rename = "natural_scroll")]
     pub molette_naturelle: bool,
     /// How much a swipe across the pad scrolls.
+    #[serde(rename = "scroll_factor")]
     pub facteur_molette: f64,
     /// A brief contact of one to three fingers clicks.
     pub tap: bool,
+    #[serde(rename = "flip_x")]
     pub axe_x_inverse: bool,
+    #[serde(rename = "flip_y")]
     pub axe_y_inverse: bool,
 }
 
@@ -176,21 +214,30 @@ pub struct Gestes {
     /// The course of the fingers from one screen to the next, in pixels.
     pub distance: u16,
     /// The view goes against the fingers, as if they held it.
+    #[serde(rename = "invert")]
     pub inverser: bool,
     /// The share of the distance beyond which the screen changes.
+    #[serde(rename = "switch_ratio")]
     pub part_pour_changer: f64,
     /// The speed that changes the screen before that; zero, none does.
+    #[serde(rename = "switch_speed")]
     pub vitesse_pour_changer: u16,
     /// Beyond the last screen, a new one opens.
+    #[serde(rename = "create_new")]
     pub creer: bool,
     /// Once gone one way, the fingers do not go the other.
+    #[serde(rename = "lock_direction")]
     pub garder_le_sens: bool,
+    #[serde(rename = "lock_threshold")]
     pub seuil_du_sens: u16,
     /// The fingers cross several screens without leaving the pad.
+    #[serde(rename = "endless")]
     pub sans_fin: bool,
     /// Also the numbers that have no window.
+    #[serde(rename = "all_numbers")]
     pub tous_les_numeros: bool,
     /// The tape of columns rests on a column when the fingers leave it.
+    #[serde(rename = "snap_to_columns")]
     pub caler_la_bande: bool,
 }
 
@@ -215,7 +262,9 @@ impl Default for Gestes {
 #[serde(deny_unknown_fields)]
 pub struct Mouvement {
     #[serde(deserialize_with = "positive")]
+    #[serde(rename = "stiffness")]
     pub raideur: f64,
+    #[serde(rename = "momentum")]
     pub elan: f64,
 }
 
@@ -223,32 +272,40 @@ pub struct Mouvement {
 #[serde(deny_unknown_fields)]
 pub struct Espace {
     #[serde(deserialize_with = "positive")]
+    #[serde(rename = "gap")]
     pub ecart: f64,
     /// The size of a virtual screen, in logical pixels: the one of the main
     /// monitor. Failing that, the one of the view.
+    #[serde(rename = "cell")]
     pub case: Option<(NonZeroU16, NonZeroU16)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fenetres {
+    #[serde(rename = "layout")]
     pub rangement: Rangement,
+    #[serde(rename = "border")]
     pub bordure: u8,
+    #[serde(rename = "gaps_in")]
     pub entre: u8,
+    #[serde(rename = "gaps_out")]
     pub autour: u8,
     /// The capture distance of the free plan magnetism (DRI-3), in pixels:
     /// how close the edge of a dragged window must come to another's before
     /// they snap together, and how far a glued one must be pulled before it
     /// tears off. Zero, no magnetism; the tiled layouts never look at it.
+    #[serde(rename = "snap")]
     pub aimant: u8,
     /// A window that asks for the keyboard gets it. Off, it only becomes
     /// urgent: Hyprland's `misc.focus_on_activate`.
+    #[serde(rename = "focus_on_request")]
     pub clavier_sur_demande: bool,
     pub active: Degrade,
     pub inactive: Degrade,
 }
 
-/// The name of a layout, like in the configuration of Hyprland. `libre` is
+/// The name of a layout, like in the configuration of Hyprland. `free` is
 /// ours alone: the free plan of driftwm (DRI-1), which Hyprland does not
 /// know.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -257,6 +314,7 @@ pub enum Rangement {
     Dwindle,
     Master,
     Scrolling,
+    #[serde(rename = "free")]
     Libre,
 }
 
@@ -290,12 +348,19 @@ impl Reglages {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fond {
+    #[serde(rename = "top")]
     pub haut: Couleur,
+    #[serde(rename = "bottom")]
     pub bas: Couleur,
+    #[serde(rename = "far_dots")]
     pub points_lointains: Couleur,
+    #[serde(rename = "near_dots")]
     pub points_proches: Couleur,
+    #[serde(rename = "outline")]
     pub contour: Couleur,
+    #[serde(rename = "outline_strength")]
     pub force_contour: f32,
+    #[serde(rename = "parallax")]
     pub parallaxe: f32,
 }
 
@@ -304,23 +369,34 @@ pub struct Fond {
 #[serde(deny_unknown_fields)]
 pub struct Groupes {
     /// See [`ReglesGroupes`] for these four.
+    #[serde(rename = "auto_group")]
     pub automatique: bool,
+    #[serde(rename = "insert_after_current")]
     pub apres_courante: bool,
+    #[serde(rename = "focus_removed_window")]
     pub suivre_la_sortie: bool,
+    #[serde(rename = "group_on_move")]
     pub a_l_envoi: bool,
     /// A window dropped on a group enters it: 0 never, 1 anywhere on it, 2
     /// on its strip of tabs only.
+    #[serde(rename = "drag_into")]
     pub glisser: u8,
     /// A group can be dropped into another one, and onto its strip.
+    #[serde(rename = "merge")]
     pub fondre: bool,
+    #[serde(rename = "merge_on_bar")]
     pub fondre_sur_la_bande: bool,
     /// A floating window dropped on the strip of a tiled group enters it.
+    #[serde(rename = "floating_into_bar")]
     pub flottante_sur_la_bande: bool,
     /// The border of a grouped window, and of one of a locked group.
     pub active: Degrade,
     pub inactive: Degrade,
+    #[serde(rename = "active_locked")]
     pub active_verrouillee: Degrade,
+    #[serde(rename = "inactive_locked")]
     pub inactive_verrouillee: Degrade,
+    #[serde(rename = "bar")]
     pub bande: BandeGroupe,
 }
 
@@ -329,44 +405,70 @@ pub struct Groupes {
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BandeGroupe {
+    #[serde(rename = "enabled")]
     pub actif: bool,
     /// No strip for a group of one.
+    #[serde(rename = "hide_single")]
     pub cachee_si_seule: bool,
     /// The height of a title, without the indicator nor the gaps.
+    #[serde(rename = "height")]
     pub hauteur: u8,
     /// The line that tells the active tab, and its gap to the title.
+    #[serde(rename = "indicator")]
     pub indicateur: u8,
+    #[serde(rename = "indicator_gap")]
     pub ecart_indicateur: u8,
-    /// Below the strip, and above it if `ecart_du_haut`.
+    /// Below the strip, and above it if `gap_above`.
+    #[serde(rename = "gaps_out")]
     pub ecart_dehors: u8,
+    #[serde(rename = "gap_above")]
     pub ecart_du_haut: bool,
+    #[serde(rename = "gaps_in")]
     pub ecart_entre: u8,
     /// One tab above the other.
+    #[serde(rename = "stacked")]
     pub empilee: bool,
+    #[serde(rename = "titles")]
     pub titres: bool,
+    #[serde(rename = "text_size")]
     pub taille_texte: u8,
+    #[serde(rename = "text_padding")]
     pub marge_texte: u8,
     /// Up if positive.
+    #[serde(rename = "text_offset")]
     pub decalage_texte: i8,
+    #[serde(rename = "text_color")]
     pub texte: CouleurAlpha,
     /// None, the one of the active tab; then the same for a locked group.
+    #[serde(rename = "text_color_inactive")]
     pub texte_inactive: Option<CouleurAlpha>,
+    #[serde(rename = "text_color_active_locked")]
     pub texte_active_verrouillee: Option<CouleurAlpha>,
+    #[serde(rename = "text_color_inactive_locked")]
     pub texte_inactive_verrouillee: Option<CouleurAlpha>,
     /// A background behind the titles, of the color of the indicator.
+    #[serde(rename = "fill")]
     pub fonds: bool,
+    #[serde(rename = "rounding")]
     pub arrondis: u8,
     /// Only the two ends of the strip are rounded.
+    #[serde(rename = "round_ends_only")]
     pub arrondis_aux_bouts: bool,
+    #[serde(rename = "fill_rounding")]
     pub arrondis_fonds: u8,
+    #[serde(rename = "fill_round_ends_only")]
     pub arrondis_fonds_aux_bouts: bool,
     pub active: CouleurAlpha,
     pub inactive: CouleurAlpha,
+    #[serde(rename = "active_locked")]
     pub active_verrouillee: CouleurAlpha,
+    #[serde(rename = "inactive_locked")]
     pub inactive_verrouillee: CouleurAlpha,
     /// The wheel over the strip shows another tab.
+    #[serde(rename = "scroll")]
     pub molette: bool,
     /// A middle click closes the window of the tab.
+    #[serde(rename = "middle_click_close")]
     pub fermer_au_milieu: bool,
 }
 
@@ -515,23 +617,32 @@ impl BandeGroupe {
 #[serde(deny_unknown_fields)]
 pub struct Decor {
     /// The radius of the rounded corners of every window, in logical pixels.
+    #[serde(rename = "rounding")]
     pub arrondis: u32,
     /// How the corners bend: 2 draws a circle, more a squarer one
     /// (Hyprland's `rounding_power`).
+    #[serde(rename = "rounding_power")]
     pub puissance_arrondis: f32,
     /// The opacity of the active window, of the others, and of one full
     /// screen. A rule of a window takes over.
+    #[serde(rename = "active_opacity")]
     pub opacite_active: f32,
+    #[serde(rename = "inactive_opacity")]
     pub opacite_inactive: f32,
+    #[serde(rename = "fullscreen_opacity")]
     pub opacite_pleine: f32,
     /// The shadow cast behind every window, floating or tiled.
+    #[serde(rename = "shadow")]
     pub ombre: Ombre,
     /// The blur of what lies behind a translucent window (REN-1).
+    #[serde(rename = "blur")]
     pub flou: Flou,
     /// The title bars drawn over the windows (REN-2), the way `hyprbars`
     /// draws them.
+    #[serde(rename = "title_bar")]
     pub barre: Barre,
     /// What calls the eye to a window (VIV-2).
+    #[serde(rename = "highlights")]
     pub reperes: Reperes,
 }
 
@@ -541,24 +652,34 @@ pub struct Decor {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Barre {
+    #[serde(rename = "enabled")]
     pub actif: bool,
     /// The height of the band, in logical pixels (hyprbars `bar_height`).
+    #[serde(rename = "height")]
     pub hauteur: u32,
     /// The buttons, in the order they line up from the aligned edge.
+    #[serde(rename = "buttons")]
     pub boutons: Vec<BoutonBarre>,
     /// The background of the band, alpha allowed (hyprbars `bar_color`).
+    #[serde(rename = "background_color")]
     pub couleur_fond: CouleurAlpha,
     /// The color of the title text (hyprbars `col.text`).
+    #[serde(rename = "text_color")]
     pub couleur_texte: Couleur,
     /// The size of the title text, in logical pixels (`bar_text_size`).
+    #[serde(rename = "text_size")]
     pub taille_texte: u32,
     /// False, the band carries no title (`bar_title_enabled`).
+    #[serde(rename = "title")]
     pub texte: bool,
     /// The side of a square button, in logical pixels (button `size`).
+    #[serde(rename = "button_size")]
     pub taille_bouton: u32,
     /// The padding at the ends of the band (hyprbars `bar_padding`).
+    #[serde(rename = "padding")]
     pub marge: u32,
     /// The padding between two buttons (`bar_button_padding`).
+    #[serde(rename = "button_padding")]
     pub marge_boutons: u32,
 }
 
@@ -567,7 +688,9 @@ pub struct Barre {
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BoutonBarre {
+    #[serde(rename = "close")]
     Fermer,
+    #[serde(rename = "maximize")]
     Maximiser,
 }
 
@@ -575,19 +698,27 @@ pub enum BoutonBarre {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ombre {
+    #[serde(rename = "enabled")]
     pub actif: bool,
     /// How far the shadow reaches beyond the window, in logical pixels.
+    #[serde(rename = "range")]
     pub portee: u32,
     /// How fast it fades away with the distance.
+    #[serde(rename = "power")]
     pub puissance: f32,
     /// Where it stands, compared to right behind the window.
+    #[serde(rename = "offset")]
     pub decalage: [i32; 2],
     /// The size of the shadow, compared to the window's own.
+    #[serde(rename = "scale")]
     pub echelle: f32,
     /// Of the active window; the other one, absent, falls back to it.
+    #[serde(rename = "color")]
     pub couleur: CouleurAlpha,
+    #[serde(rename = "color_inactive")]
     pub couleur_inactive: Option<CouleurAlpha>,
     /// True, the shadow keeps a hard edge instead of fading.
+    #[serde(rename = "sharp")]
     pub brut: bool,
 }
 
@@ -595,21 +726,32 @@ pub struct Ombre {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Flou {
+    #[serde(rename = "enabled")]
     pub actif: bool,
+    #[serde(rename = "size")]
     pub taille: u32,
     pub passes: u32,
+    #[serde(rename = "brightness")]
     pub luminosite: f32,
+    #[serde(rename = "contrast")]
     pub contraste: f32,
+    #[serde(rename = "noise")]
     pub bruit: f32,
+    #[serde(rename = "vibrancy")]
     pub vibrance: f32,
+    #[serde(rename = "vibrancy_darkness")]
     pub vibrance_sombre: f32,
     pub special: bool,
+    #[serde(rename = "new_optimizations")]
     pub nouvelles_optimisations: bool,
+    #[serde(rename = "ignore_opacity")]
     pub ignore_opacite: bool,
     pub xray: bool,
     pub popups: bool,
     pub popups_ignorealpha: f32,
+    #[serde(rename = "input_methods")]
     pub saisie: bool,
+    #[serde(rename = "input_methods_ignorealpha")]
     pub saisie_ignorealpha: f32,
 }
 
@@ -620,15 +762,20 @@ pub struct Flou {
 #[serde(deny_unknown_fields)]
 pub struct Animations {
     /// How much moves, all of it at once (VIV-3).
+    #[serde(rename = "level")]
     pub niveau: Niveau,
+    #[serde(rename = "enabled")]
     pub actives: bool,
     /// The reduced motion of the accessibility (A11Y-1): true, nothing
     /// glides — a window that opens stands at once at its place, whatever
     /// the leaves of `hl.animation` say, and the camera poses itself on its
-    /// screen without waiting. It adds to `actives`, which it spares: the
+    /// screen without waiting. It adds to `enabled`, which it spares: the
     /// curves stay declared, nothing runs on them.
+    #[serde(rename = "reduced_motion")]
     pub mouvement_reduit: bool,
+    #[serde(rename = "curves")]
     pub courbes: BTreeMap<String, Courbe>,
+    #[serde(rename = "leaves")]
     pub feuilles: BTreeMap<String, Feuille>,
 }
 
@@ -637,8 +784,10 @@ pub struct Animations {
 #[serde(rename_all = "lowercase")]
 pub enum Niveau {
     /// Nothing but what the hand leads.
+    #[serde(rename = "calm")]
     Calme,
     /// What the settings say, at their pace.
+    #[serde(rename = "lively")]
     Vivant,
     /// The same, taking its time.
     Cinema,
@@ -686,12 +835,15 @@ pub struct Zoom {
     /// from 1 to 10. A shortcut moves it besides: the dispatchers walk
     /// through the steps, the setting alone stays what the configuration
     /// says.
+    #[serde(rename = "factor")]
     pub facteur: f64,
     /// The magnifications a `zoom_in` walks through, in percents, and which
     /// a `zoom_out` walks back. Above the last one, nothing grows anymore;
     /// under the first one, the lens closes.
+    #[serde(rename = "steps")]
     pub etapes: Vec<u32>,
     /// The steps of the semantic zoom of the plane, in percents (ZOO-1).
+    #[serde(rename = "plane")]
     pub plan: Vec<u32>,
 }
 
@@ -701,9 +853,13 @@ pub struct Zoom {
 #[serde(rename_all = "lowercase")]
 pub enum Courbe {
     Bezier([(f64, f64); 2]),
+    #[serde(rename = "spring")]
     Ressort {
+        #[serde(rename = "stiffness")]
         raideur: f32,
+        #[serde(rename = "dampening")]
         frein: f32,
+        #[serde(rename = "mass")]
         masse: f32,
     },
 }
@@ -713,8 +869,11 @@ pub enum Courbe {
 /// walks up to `windows`, then `global`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Feuille {
+    #[serde(rename = "enabled")]
     pub actif: Option<bool>,
+    #[serde(rename = "speed")]
     pub vitesse: Option<f32>,
+    #[serde(rename = "curve")]
     pub courbe: Option<String>,
     pub style: Option<String>,
 }
@@ -746,6 +905,7 @@ pub const COULEURS_AU_PLUS: usize = 10;
 enum DegradeEcrit {
     Unie(String),
     Plusieurs {
+        #[serde(rename = "colors")]
         couleurs: Vec<String>,
         #[serde(default)]
         angle: f32,
@@ -1020,11 +1180,14 @@ impl Default for Affichage {
 #[serde(deny_unknown_fields)]
 pub struct Bords {
     /// An edge moves the view to the screen beyond it.
+    #[serde(rename = "scroll")]
     pub defiler: bool,
     /// How long the mouse rests before the view leaves, in milliseconds, and
     /// between two screens.
     #[serde(deserialize_with = "rest_time")]
+    #[serde(rename = "delay")]
     pub delai: u16,
+    #[serde(rename = "corners")]
     pub coins: Coins,
 }
 
@@ -1034,12 +1197,16 @@ pub struct Bords {
 #[serde(deny_unknown_fields)]
 pub struct Coins {
     #[serde(deserialize_with = "place")]
+    #[serde(rename = "top_left")]
     pub haut_gauche: String,
     #[serde(deserialize_with = "place")]
+    #[serde(rename = "top_right")]
     pub haut_droite: String,
     #[serde(deserialize_with = "place")]
+    #[serde(rename = "bottom_left")]
     pub bas_gauche: String,
     #[serde(deserialize_with = "place")]
+    #[serde(rename = "bottom_right")]
     pub bas_droite: String,
 }
 
@@ -1077,6 +1244,7 @@ fn place<'de, D: Deserializer<'de>>(source: D) -> Result<String, D::Error> {
 #[serde(deny_unknown_fields)]
 pub struct Session {
     /// The windows come back to their place, their programs started again.
+    #[serde(rename = "restore")]
     pub reprendre: bool,
 }
 
@@ -1155,13 +1323,18 @@ impl Default for Decor {
 #[serde(deny_unknown_fields)]
 pub struct Reperes {
     /// Brackets close on the corners of the window that takes the keyboard.
+    #[serde(rename = "brackets")]
     pub crochets: bool,
     /// A wave leaves the window that opens.
+    #[serde(rename = "ripple")]
     pub onde: bool,
     /// A glow stays around the window that asks to be seen.
+    #[serde(rename = "glow")]
     pub lueur: bool,
     /// The color of the brackets and of the wave.
+    #[serde(rename = "color")]
     pub couleur: Couleur,
+    #[serde(rename = "glow_color")]
     pub couleur_lueur: Couleur,
 }
 
@@ -1305,7 +1478,7 @@ impl Reglages {
         Ok(())
     }
 
-    /// `kinesis.get_config("fond.haut")`.
+    /// `kinesis.get_config("background.top")`.
     pub fn read(&self, chemin: &str) -> Result<Valeur, String> {
         let tout = serde_json::to_value(self).map_err(|erreur| erreur.to_string())?;
         tout.pointer(&json_pointer(chemin))
@@ -1348,7 +1521,7 @@ fn leaves(
     trouvees: &mut Vec<(String, Json)>,
 ) -> Result<(), String> {
     // The colors of a border are one setting, however they are written.
-    let entier = |json: &Json| json.get("couleurs").is_some();
+    let entier = |json: &Json| json.get("colors").is_some();
     let Some(connus) = connu.as_object().filter(|_| !entier(connu)) else {
         trouvees.push((prefixe.to_owned(), voulu.clone()));
         return Ok(());
@@ -1407,15 +1580,15 @@ mod tests {
     #[test]
     fn a_border_takes_one_color_or_several() {
         let mut reglages = Reglages::default();
-        let deux = json!({ "couleurs": ["#ff0000", "#00ff0080"], "angle": 45.0 });
+        let deux = json!({ "colors": ["#ff0000", "#00ff0080"], "angle": 45.0 });
         for voulu in [json!("#123456"), deux.clone(), json!("#12345678"), deux] {
-            let table = json!({ "fenetres": { "active": voulu } });
+            let table = json!({ "windows": { "active": voulu } });
             reglages.apply(&to_valeur(table.clone())).unwrap();
             let lu = serde_json::to_value(&reglages.fenetres.active).unwrap();
-            assert_eq!(lu, table["fenetres"]["active"]);
+            assert_eq!(lu, table["windows"]["active"]);
         }
         assert_eq!(reglages.fenetres.active.couleurs.len(), 2);
-        let vide = json!({ "fenetres": { "active": { "couleurs": [] } } });
+        let vide = json!({ "windows": { "active": { "colors": [] } } });
         assert!(reglages.apply(&to_valeur(vide)).is_err());
     }
 
@@ -1448,57 +1621,57 @@ mod tests {
     fn un_reglage_ne_change_que_lui() {
         let mut reglages = Reglages::default();
         let voulus = to_valeur(serde_json::json!({
-            "fond": { "haut": "#ff0080" },
-            "mouvement": { "raideur": 9 },
-            "espace": { "case": [1920, 1080] },
+            "background": { "top": "#ff0080" },
+            "motion": { "stiffness": 9 },
+            "space": { "cell": [1920, 1080] },
         }));
         reglages.apply(&voulus).unwrap();
         assert_eq!(reglages.fond.haut.0[..2], [1.0, 0.0]);
         assert_eq!(reglages.mouvement.raideur, 9.0);
         assert_eq!(
-            reglages.read("espace.case").unwrap(),
+            reglages.read("space.cell").unwrap(),
             to_valeur(serde_json::json!([1920, 1080]))
         );
         assert_eq!(reglages.fond.bas, Reglages::default().fond.bas);
-        assert_eq!(reglages.read("fond.haut").unwrap(), "#ff0080".into());
+        assert_eq!(reglages.read("background.top").unwrap(), "#ff0080".into());
     }
 
     #[test]
     fn une_faute_nomme_le_reglage_et_ne_change_rien() {
         for (json, attendu) in [
             (
-                r#"{"mouvement": {"elan": 1, "raideur": -1}}"#,
-                "mouvement.raideur : un nombre positif",
+                r#"{"motion": {"momentum": 1, "stiffness": -1}}"#,
+                "motion.stiffness : un nombre positif",
             ),
             (
-                r#"{"mouvement": {"raideu": 1}}"#,
-                "réglage inconnu : mouvement.raideu (possibles : ",
+                r#"{"motion": {"stiffnes": 1}}"#,
+                "réglage inconnu : motion.stiffnes (possibles : ",
             ),
             (
-                r#"{"fond": {"haut": "rouge"}}"#,
-                "fond.haut : couleur attendue",
+                r#"{"background": {"top": "rouge"}}"#,
+                "background.top : couleur attendue",
             ),
             (
-                r#"{"mouvement": {"raideur": "vite"}}"#,
-                "mouvement.raideur : \"vite\" ne convient pas, il faut un nombre",
+                r#"{"motion": {"stiffness": "vite"}}"#,
+                "motion.stiffness : \"vite\" ne convient pas, il faut un nombre",
             ),
             (
-                r#"{"fenetres": {"rangement": "grille"}}"#,
-                "fenetres.rangement : \"grille\" ne convient pas, il faut `dwindle` ou `master` ou \
-                 `scrolling` ou `libre`",
+                r#"{"windows": {"layout": "grille"}}"#,
+                "windows.layout : \"grille\" ne convient pas, il faut `dwindle` ou `master` ou \
+                 `scrolling` ou `free`",
             ),
             (
-                r#"{"espace": {"case": [0, 5]}}"#,
-                "espace.case : [0,5] ne convient pas, il faut un entier de 1 à 65535",
+                r#"{"space": {"cell": [0, 5]}}"#,
+                "space.cell : [0,5] ne convient pas, il faut un entier de 1 à 65535",
             ),
             (
-                r#"{"espace": {"case": [5]}}"#,
-                "espace.case : [5] ne convient pas, il faut deux entiers",
+                r#"{"space": {"cell": [5]}}"#,
+                "space.cell : [5] ne convient pas, il faut deux entiers",
             ),
-            (r#"{"fond": 3}"#, "fond : une table"),
+            (r#"{"background": 3}"#, "background : une table"),
             (
-                r#"{"fenetres": {"bordure": 300}}"#,
-                "fenetres.bordure : 300 ne convient pas, il faut un entier de 0 à 255",
+                r#"{"windows": {"border": 300}}"#,
+                "windows.border : 300 ne convient pas, il faut un entier de 0 à 255",
             ),
         ] {
             let mut reglages = Reglages::default();
@@ -1534,7 +1707,7 @@ mod tests {
             noms.sort();
             noms
         };
-        assert_eq!(champs("Reglages"), noms(&tout));
+        assert_eq!(champs("Settings"), noms(&tout));
         for (groupe, contenu) in &tout {
             let classe = groupe[..1].to_uppercase() + &groupe[1..];
             assert_eq!(

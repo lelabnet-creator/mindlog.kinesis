@@ -78,24 +78,35 @@ pub enum VoisinageNouvelle {
 #[serde(deny_unknown_fields)]
 pub struct ReglesMaitre {
     /// The share of the master area, from 0 to 1.
+    #[serde(rename = "ratio")]
     pub part: f64,
+    #[serde(rename = "new_status")]
     pub nouvelle: StatutNouvelle,
+    #[serde(rename = "new_near_active")]
     pub pres_de_l_active: VoisinageNouvelle,
     /// At the top of the stack rather than at the bottom.
+    #[serde(rename = "new_on_top")]
     pub en_tete: bool,
     pub orientation: Orientation,
     /// Centered only from this number of windows in the stack.
+    #[serde(rename = "center_min_stack")]
     pub pile_pour_centrer: usize,
     /// The orientation meanwhile.
+    #[serde(rename = "center_fallback")]
     pub a_defaut_de_centre: Orientation,
     /// Centers on the screen, bars included.
+    #[serde(rename = "center_on_screen")]
     pub centre_sur_l_ecran: bool,
+    #[serde(rename = "smart_resizing")]
     pub redimension_fine: bool,
     /// Several masters even if no one remains in the stack.
+    #[serde(rename = "allow_small_split")]
     pub petites_parts: bool,
     /// A lone window keeps the place of a master.
+    #[serde(rename = "keep_position")]
     pub garder_place: bool,
     /// Closing a window focuses the master.
+    #[serde(rename = "focus_master_on_close")]
     pub activer_maitre: bool,
 }
 

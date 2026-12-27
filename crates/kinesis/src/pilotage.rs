@@ -352,9 +352,9 @@ impl Kinesis {
                         Appareil {
                             nom: branche.nom.clone(),
                             espece: match branche.espece {
-                                crate::peripheriques::Espece::Clavier => "clavier".into(),
-                                crate::peripheriques::Espece::Souris => "souris".into(),
-                                crate::peripheriques::Espece::Pave => "pave".into(),
+                                crate::peripheriques::Espece::Clavier => "keyboard".into(),
+                                crate::peripheriques::Espece::Souris => "mouse".into(),
+                                crate::peripheriques::Espece::Pave => "touchpad".into(),
                             },
                             disposition: reglages
                                 .clavier

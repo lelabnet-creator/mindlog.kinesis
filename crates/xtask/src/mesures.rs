@@ -143,7 +143,7 @@ impl Cible {
     fn arguments(self) -> Vec<&'static str> {
         match self {
             Self::Hyprland => vec!["/usr/bin/Hyprland", "--config", "/echange/hyprland.lua"],
-            Self::Kinesis => vec!["--session", "--lancer", TERMINAL, "--lancer", BUREAU],
+            Self::Kinesis => vec!["--session", "--exec", TERMINAL, "--exec", BUREAU],
         }
     }
 }
@@ -184,7 +184,7 @@ fn kinesis_configuration(racine: &Path) -> Result<String> {
         "{livree}\n\
          \n\
          -- Les mesures (P5) : sans animations, comme Hyprland en machine.\n\
-         kinesis.config({{ animations = {{ actives = false }} }})\n"
+         kinesis.config({{ animations = {{ enabled = false }} }})\n"
     ))
 }
 
@@ -240,7 +240,7 @@ if [ "$1" = Hyprland ]; then
   done
 else
   for tour in $(seq 1 20); do
-    KINESIS_SOCKET="$rd/kinesis-$wd.sock" /kinesis/kinesis msg lancer kitty --config NONE -o cursor_blink_interval=0 > /dev/null
+    KINESIS_SOCKET="$rd/kinesis-$wd.sock" /kinesis/kinesis msg exec kitty --config NONE -o cursor_blink_interval=0 > /dev/null
   done
 fi
 compte=0
@@ -248,7 +248,7 @@ for tour in $(seq 1 100); do
   if [ "$1" = Hyprland ]; then
     compte=$(hyprctl -j clients | grep -c '"class": "kitty"')
   else
-    compte=$(KINESIS_SOCKET="$rd/kinesis-$wd.sock" /kinesis/kinesis msg etat | grep -c '"application": "kitty"')
+    compte=$(KINESIS_SOCKET="$rd/kinesis-$wd.sock" /kinesis/kinesis msg state | grep -c '"app": "kitty"')
   fi
   [ "$compte" -ge 21 ] && break
   sleep 0.2
@@ -373,7 +373,7 @@ struct Cote {
     bureau: bool,
 }
 
-/// `cargo xtask mesures`: the whole campaign, Hyprland then Kinesis, and
+/// `cargo xtask measure`: the whole campaign, Hyprland then Kinesis, and
 /// the report.
 pub fn run(racine: &Path) -> Result<()> {
     ensure!(
@@ -1161,7 +1161,7 @@ fn header(hyprland: &Cote, kinesis: &Cote) -> String {
     format!(
         "# Mesures de référence (P5)\n\
          \n\
-         Mesuré le {}, par `cargo xtask mesures` — rejouable à l'identique : la\n\
+         Mesuré le {}, par `cargo xtask measure` — rejouable à l'identique : la\n\
          commande réécrit ce fichier entier.\n\
          \n\
          La machine d'essai : QEMU q35 sur KVM, quatre processeurs du poste, 2 Gio,\n\

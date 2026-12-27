@@ -8,8 +8,8 @@ use crate::banc::{Banc, hyprctl_binaire, wait_for};
 
 const CONFIG: &str = r#"
 kinesis.config({
-  fenetres = { rangement = "scrolling", bordure = 0, entre = 0, autour = 0 },
-  defilant = { sens = "right", largeur = 0.5 },
+  windows = { layout = "scrolling", border = 0, gaps_in = 0, gaps_out = 0 },
+  scrolling = { direction = "right", column_width = 0.5 },
 })
 hl.bind("ALT + LEFT", kinesis.dsp.focus({ direction = "left" }))
 hl.bind("ALT + C", kinesis.dsp.window.close())

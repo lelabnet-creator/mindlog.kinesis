@@ -296,8 +296,8 @@ fn the_login_entry_opens_the_desktop() {
     };
     let entree = [
         "/usr/bin/env",
-        "KINESIS_DOSSIER=/kinesis",
-        "KINESIS_BUREAU=kitty --config NONE",
+        "KINESIS_DIR=/kinesis",
+        "KINESIS_DESKTOP=kitty --config NONE",
         "XDG_STATE_HOME=/echange/etat",
         "/echange/kinesis-hyprdesk",
     ];
@@ -327,7 +327,7 @@ rm -f /usr/share/xdg-desktop-portal/portals/hyprland.portal
 rm -f /usr/local/bin/hyprdesk*
 # The card of the machine is not the one of the host.
 rm -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json
-PROGRAMMES=/kinesis sh /echange/session/installer.sh
+BIN_DIR=/kinesis sh /echange/session/install.sh
 install -m755 /echange/hyprdesk /echange/hyprdesk-greeter /usr/bin
 install -m644 /echange/hyprdesk.desktop /usr/share/wayland-sessions
 echo 'greeter:x:946:946::/var/lib/hyprdesk-greeter:/usr/bin/nologin' >> /etc/passwd
@@ -408,7 +408,7 @@ fn one_logs_in_without_hyprland() {
             anyhow::ensure!(hyprdesk_programs(echange), "hyprdesk ne se copie pas");
             fs::create_dir(echange.join("session"))?;
             for nom in [
-                "installer.sh",
+                "install.sh",
                 "kinesis-hyprdesk",
                 "kinesis-hyprdesk.desktop",
                 "kinesis-portals.conf",
@@ -924,11 +924,11 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
     let au_depart = de(&machine);
     let souris_au_depart = appareils(&machine)
         .iter()
-        .filter(|a| a.espece == "souris")
+        .filter(|a| a.espece == "mouse")
         .count();
     assert!(au_depart.len() >= 2, "{:?}", appareils(&machine));
     assert!(
-        appareils(&machine).iter().any(|a| a.espece == "clavier") && souris_au_depart >= 1,
+        appareils(&machine).iter().any(|a| a.espece == "keyboard") && souris_au_depart >= 1,
         "{:?}",
         appareils(&machine)
     );
@@ -951,7 +951,7 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
     assert!(
         appareils(&machine)
             .iter()
-            .any(|a| a.nom == nom_chaud && a.espece == "clavier"),
+            .any(|a| a.nom == nom_chaud && a.espece == "keyboard"),
         "{:?}",
         appareils(&machine)
     );
@@ -961,7 +961,7 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
     let mut configuration = fs::read_to_string(machine.exchange().join("kinesis.lua")).unwrap();
     configuration.push_str(&format!(
         "\n-- L'essai : le clavier branché à chaud parle français, la souris suit le survol.\n\
-         kinesis.config({{ souris = {{ suivre = true }} }})\n\
+         kinesis.config({{ mouse = {{ follow = true }} }})\n\
          hl.device({{ name = \"{nom_chaud}\", kb_layout = \"fr\" }})\n"
     ));
     fs::write(machine.exchange().join("kinesis.lua"), configuration).unwrap();
@@ -1032,7 +1032,7 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
     wait_for(&machine, "la souris à chaud", || {
         appareils(&machine)
             .iter()
-            .filter(|a| a.espece == "souris")
+            .filter(|a| a.espece == "mouse")
             .count()
             == souris_au_depart + 1
     });
@@ -1263,7 +1263,7 @@ fn xwayland_serves_x11_in_a_session() {
     assert_eq!(mismatches(&machine), 0);
 }
 
-/// P5: the reference measures, played whole by `cargo xtask mesures` —
+/// P5: the reference measures, played whole by `cargo xtask measure` —
 /// Hyprland's session then Kinesis's, in the same machine, under the same
 /// charge — and the report they write, method and six figures together.
 /// The heaviest guest of the batch: it runs alone, like the crash tests.
@@ -1329,7 +1329,7 @@ fn a_touchpad_plays_the_gestures_of_the_user() {
     wait_for(&machine, "le pavé est lu", || {
         appareils(&machine)
             .iter()
-            .any(|a| a.espece == "pavé" || a.nom.contains("essai"))
+            .any(|a| a.espece == "touchpad" || a.nom.contains("essai"))
     });
     wait_for(&machine, "les gestes finis", || {
         !appareils(&machine).iter().any(|a| a.nom.contains("essai"))

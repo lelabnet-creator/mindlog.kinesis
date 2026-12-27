@@ -41,7 +41,7 @@ fn kinesis_lua() -> String {
     format!(
         "{}\nhl.config({{ general = {{ border_size = 0 }} }})\n\
          hl.config({{ decoration = {{ shadow = {{ enabled = false }} }} }})\n\
-         kinesis.config({{ zoom = {{ etapes = {{ 50, 75, 150, 200, 300 }} }} }})",
+         kinesis.config({{ zoom = {{ steps = {{ 50, 75, 150, 200, 300 }} }} }})",
         include_str!("../../../../kinesis.lua")
     )
 }

@@ -125,7 +125,7 @@ fn modes_section() -> String {
     );
     // In memory: the mode of the tests, no screen needed.
     lignes.push(
-        "  mémoire : toujours disponible (--sans-fenetre LARGEURxHAUTEUR) : rendu logiciel, \
+        "  mémoire : toujours disponible (--headless WIDTHxHEIGHT) : rendu logiciel, \
          sans écran"
             .to_owned(),
     );
@@ -167,7 +167,7 @@ fn configuration_section(verification: &Verification) -> String {
     });
     if let Some(ancien) = configuration::file_of_before() {
         lignes.push(format!(
-            "  {0} n'est plus lu : « kinesis lua injecter {0} » le range dans la base",
+            "  {0} n'est plus lu : « kinesis lua inject {0} » le range dans la base",
             ancien.display()
         ));
     }

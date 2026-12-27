@@ -142,7 +142,7 @@ pub fn play(choix: &Choix) -> Result<bool> {
     let racine = workspace_root();
     let texte = fs::read_to_string(racine.join(CAHIER)).context(CAHIER)?;
     let mut epreuves = parse(&texte);
-    if choix.voulus.iter().any(|voulu| voulu == "liste") {
+    if choix.voulus.iter().any(|voulu| voulu == "list") {
         for epreuve in &epreuves {
             let main = if epreuve.gestes.is_empty() {
                 "  (à la main)"
@@ -157,7 +157,7 @@ pub fn play(choix: &Choix) -> Result<bool> {
         epreuves.retain(|epreuve| choix.voulus.iter().any(|voulu| epreuve.answers(voulu)));
     }
     if epreuves.is_empty() {
-        bail!("aucun test ne répond à ce nom : `cargo xtask demo liste` les donne");
+        bail!("aucun test ne répond à ce nom : `cargo xtask demo list` les donne");
     }
     let sans_question = choix.auto || choix.muet;
     let bac = Bac::new(&racine)?;

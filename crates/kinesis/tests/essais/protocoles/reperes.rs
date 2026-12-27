@@ -14,9 +14,9 @@ hl.config({
   general = { gaps_in = 30, gaps_out = 60, border_size = 0 },
   decoration = { shadow = { enabled = false } },
 })
-kinesis.config({ fond = {
-  haut = "#000000", bas = "#000000", points_lointains = "#000000",
-  points_proches = "#000000", force_contour = 0,
+kinesis.config({ background = {
+  top = "#000000", bottom = "#000000", far_dots = "#000000",
+  near_dots = "#000000", outline_strength = 0,
 } })
 "##;
 
@@ -206,8 +206,9 @@ fn a_glow_waits_around_an_urgent_window() {
     assert_eq!(banc.state().images, images);
 
     let lueur = |oui: bool| {
-        let ordre =
-            format!("eval kinesis.config({{ decor = {{ reperes = {{ lueur = {oui} }} }} }})");
+        let ordre = format!(
+            "eval kinesis.config({{ decoration = {{ highlights = {{ glow = {oui} }} }} }})"
+        );
         assert_eq!(ask(&banc, &ordre), "ok");
         banc.capture()
     };
@@ -221,8 +222,9 @@ fn a_glow_waits_around_an_urgent_window() {
 /// has its switch; both are gone soon after.
 #[test]
 fn brackets_and_a_wave_pass_then_nothing_moves() {
-    let sans =
-        |quoi: &str| format!("kinesis.config({{ decor = {{ reperes = {{ {quoi} = false }} }} }})");
+    let sans = |quoi: &str| {
+        format!("kinesis.config({{ decoration = {{ highlights = {{ {quoi} = false }} }} }})")
+    };
     let immobile = "hl.animation({ leaf = \"global\", enabled = false })";
     // The brightest pixel beside the middle of the window, and beside its
     // corner, while the marks run.
@@ -242,7 +244,8 @@ fn brackets_and_a_wave_pass_then_nothing_moves() {
         vus.map(|vu| vu > 0x40)
     };
     let banc = Banc::with_animations("1280x800", &format!("{CALME}{immobile}"));
-    let tous = "eval kinesis.config({ decor = { reperes = { crochets = true, onde = true } } })";
+    let tous =
+        "eval kinesis.config({ decoration = { highlights = { brackets = true, ripple = true } } })";
     assert_eq!(ask(&banc, tous), "ok");
     let _a = banc.window("a", (400, 300));
     assert_eq!(releve(&banc, "a"), [true, true], "onde");
@@ -256,10 +259,10 @@ fn brackets_and_a_wave_pass_then_nothing_moves() {
     };
     focus("a");
     assert_eq!(releve(&banc, "a"), [false, true], "crochets");
-    assert_eq!(ask(&banc, &format!("eval {}", sans("crochets"))), "ok");
+    assert_eq!(ask(&banc, &format!("eval {}", sans("brackets"))), "ok");
     focus("b");
     assert_eq!(releve(&banc, "b"), [false, false], "crochets éteints");
-    assert_eq!(ask(&banc, &format!("eval {}", sans("onde"))), "ok");
+    assert_eq!(ask(&banc, &format!("eval {}", sans("ripple"))), "ok");
     let _c = banc.window("c", (400, 300));
     assert_eq!(releve(&banc, "c"), [false, false], "onde éteinte");
 }

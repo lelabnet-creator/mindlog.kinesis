@@ -386,7 +386,7 @@ fn brancher(socket: &Path, mut port: &File) -> Option<UnixStream> {
         }
     }
     // La même forme qu'une réponse de Kinesis : « Erreur ».
-    let erreur = "{\"erreur\":\"Kinesis ne répond pas\"}\n";
+    let erreur = "{\"error\":\"Kinesis ne répond pas\"}\n";
     let _ = port.write_all(erreur.as_bytes());
     None
 }
@@ -413,7 +413,7 @@ fn relayer(session: &str) -> Result<()> {
             // La session n'est pas là, et n'est pas près d'y être : la même
             // forme qu'une réponse de Kinesis, « Erreur », plutôt qu'une
             // demande perdue.
-            let erreur = "{\"erreur\":\"Kinesis ne répond pas\"}\n";
+            let erreur = "{\"error\":\"Kinesis ne répond pas\"}\n";
             let _ = (&port).write_all(erreur.as_bytes());
             continue;
         };

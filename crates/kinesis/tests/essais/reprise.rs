@@ -171,7 +171,7 @@ fn a_killed_session_comes_back_as_it_was() {
 fn a_session_left_comes_back_with_its_layout_and_its_sleepers() {
     let mut banc = Banc::new();
     spread(&banc);
-    ouvre(&banc, r#"hl.dsp.layout({ name = "libre" })"#);
+    ouvre(&banc, r#"hl.dsp.layout({ name = "free" })"#);
     ouvre(
         &banc,
         r#"kinesis.dsp.window.sleep({ window = "class:un" })"#,
@@ -202,7 +202,7 @@ fn a_session_left_comes_back_with_its_layout_and_its_sleepers() {
 #[test]
 fn a_session_can_start_empty() {
     let configuration = include_str!("../../../../kinesis.lua");
-    let configuration = configuration.replace("reprendre = true", "reprendre = false");
+    let configuration = configuration.replace("restore = true", "restore = false");
     let mut banc = Banc::with_config("1280x800", &configuration);
     launch(&banc, "un");
     std::thread::sleep(ECRITURE);
@@ -226,7 +226,7 @@ fn a_widget_and_a_program_with_two_windows_come_back() {
     ouvre(&banc, "hl.dsp.window.resize({ x = 420, y = 260 })");
     launch(&banc, "un");
     ouvre(&banc, r#"hl.dsp.focus({ window = "class:un" })"#);
-    ouvre(&banc, r#"kinesis.dsp.window.anchor({ to = "plan" })"#);
+    ouvre(&banc, r#"kinesis.dsp.window.anchor({ to = "plane" })"#);
     ouvre(&banc, "hl.dsp.focus({ workspace = 2 })");
     wait_for("la vue est posée", || !banc.state().en_mouvement);
     let avant = look(&banc);

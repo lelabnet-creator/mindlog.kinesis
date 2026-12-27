@@ -79,15 +79,15 @@ use smithay::utils::{Physical, Size};
 use crate::surface::Surface;
 
 const USAGE: &str = "\
-usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE] [--ecrans N]] [--lancer PROGRAMME]...
-                [--publier]   dit au bus de session où est Kinesis, comme --session
-        kinesis check [CONFIGURATION.lua]
-        kinesis lua injecter FICHIER.lua | editer [NOM] | extraire DOSSIER | liste | annuler
-                      range ce Lua et ses modules dans kinesis.db, l'ouvre dans l'éditeur, le ressort
-        kinesis doctor
-        kinesis --types
-        kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]... | plante
-        kinesis msg ecran-ajouter | ecran-retirer N | ecran-regler N [ECHELLE] [TRANSFORM] | capture-ecran N FICHIER";
+usage: kinesis [--session | --headless WIDTHxHEIGHT[@SCALE] [--screens N]] [--exec PROGRAM]...
+               [--export-env]   tells the session bus where Kinesis is, as --session does
+       kinesis check [CONFIG.lua]
+       kinesis lua inject FILE.lua | edit [NAME] | extract FOLDER | list | undo
+                      puts this Lua and its modules in kinesis.db, opens it in the editor, takes it out
+       kinesis doctor
+       kinesis --types
+       kinesis msg state | devices | reload | quit | keys alt+right | screen COLUMN ROW | capture FILE | exec PROGRAM [ARGUMENT]... | crash
+       kinesis msg output-add | output-remove N | output-mirror N | output-set N [SCALE] [TRANSFORM] | output-capture N FILE";
 
 fn main() -> Result<()> {
     let mut arguments = std::env::args().skip(1);
@@ -98,14 +98,14 @@ fn main() -> Result<()> {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "msg" => return send_message(&arguments.collect::<Vec<_>>()),
-            "--sans-fenetre" => {
+            "--headless" => {
                 let texte = arguments.next().context(USAGE)?;
                 let (taille, echelle) = texte.split_once('@').unwrap_or((&texte, "1"));
                 let (largeur, hauteur) = taille.split_once('x').context(USAGE)?;
                 let taille = (largeur.parse()?, hauteur.parse()?).into();
                 ou = Ou::Memoire(taille, echelle.parse()?, ecrans);
             }
-            "--ecrans" => {
+            "--screens" => {
                 let texte = arguments.next().context(USAGE)?;
                 ecrans = texte.parse()?;
                 if let Ou::Memoire(_, _, a_mettre) = &mut ou {
@@ -123,8 +123,8 @@ fn main() -> Result<()> {
                 ou = Ou::Session;
                 publier = true;
             }
-            "--publier" => publier = true,
-            "--lancer" => {
+            "--export-env" => publier = true,
+            "--exec" => {
                 let ligne = arguments.next().context(USAGE)?;
                 programmes.push(ligne.split_whitespace().map(str::to_owned).collect());
             }
@@ -317,14 +317,14 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
 fn evdev_code(nom: &str) -> Option<u32> {
     Some(match nom {
         "alt" => 56,
-        "maj" => 42,
+        "shift" => 42,
         "ctrl" => 29,
-        "entree" => 28,
-        "origine" => 102,
-        "haut" => 103,
-        "gauche" => 105,
-        "droite" => 106,
-        "bas" => 108,
+        "enter" => 28,
+        "home" => 102,
+        "up" => 103,
+        "left" => 105,
+        "right" => 106,
+        "down" => 108,
         _ => return None,
     })
 }
@@ -333,44 +333,44 @@ fn evdev_code(nom: &str) -> Option<u32> {
 fn send_message(arguments: &[String]) -> Result<()> {
     let mots: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let demande = match mots.as_slice() {
-        ["etat"] => Demande::Etat,
-        ["appareils"] => Demande::Appareils,
-        ["recharger"] => Demande::Recharger,
-        ["quitter"] => Demande::Quitter,
-        ["plante"] => Demande::Plante,
-        ["ecran", colonne, ligne] => Demande::Ecran {
+        ["state"] => Demande::Etat,
+        ["devices"] => Demande::Appareils,
+        ["reload"] => Demande::Recharger,
+        ["quit"] => Demande::Quitter,
+        ["crash"] => Demande::Plante,
+        ["screen", colonne, ligne] => Demande::Ecran {
             colonne: colonne.parse()?,
             ligne: ligne.parse()?,
         },
-        ["touches", raccourci] => Demande::Touches(
+        ["keys", raccourci] => Demande::Touches(
             raccourci
                 .split('+')
                 .map(|nom| evdev_code(nom).with_context(|| format!("touche inconnue : {nom}")))
                 .collect::<Result<_>>()?,
         ),
         // Reserved for tests (ENT-3): the pen of the virtual tablet, at
-        // "x,y"; the tip goes down with a third word "appui", the pen
-        // leaves the tablet with "sort".
-        ["tablette", coordonnees, reste @ ..] => {
+        // "x,y"; the tip goes down with a third word "press", the pen
+        // leaves the tablet with "leave".
+        ["tablet", coordonnees, reste @ ..] => {
             let (x, y) = coordonnees
                 .split_once(',')
                 .context("coordonnées attendues : x,y")?;
             Demande::Tablette {
                 x: x.parse()?,
                 y: y.parse()?,
-                appuyer: reste.first().is_some_and(|mot| *mot == "appui"),
-                sortir: reste.first().is_some_and(|mot| *mot == "sort"),
+                appuyer: reste.first().is_some_and(|mot| *mot == "press"),
+                sortir: reste.first().is_some_and(|mot| *mot == "leave"),
             }
         }
         ["capture", fichier] => Demande::Capture(std::path::absolute(fichier)?),
-        ["ecran-ajouter"] => Demande::EcranAjouter,
-        ["ecran-retirer", ecran] => Demande::EcranRetirer {
+        ["output-add"] => Demande::EcranAjouter,
+        ["output-remove", ecran] => Demande::EcranRetirer {
             ecran: ecran.parse()?,
         },
-        ["ecran-miroir", ecran] => Demande::EcranMiroir {
+        ["output-mirror", ecran] => Demande::EcranMiroir {
             ecran: ecran.parse()?,
         },
-        ["ecran-regler", ecran, reste @ ..] => {
+        ["output-set", ecran, reste @ ..] => {
             let (echelle, transform) = match reste {
                 [] => (None, None),
                 [echelle] => match echelle.parse::<f64>() {
@@ -386,11 +386,11 @@ fn send_message(arguments: &[String]) -> Result<()> {
                 transform,
             }
         }
-        ["capture-ecran", ecran, fichier] => Demande::CaptureEcran {
+        ["output-capture", ecran, fichier] => Demande::CaptureEcran {
             ecran: ecran.parse()?,
             fichier: std::path::absolute(fichier)?,
         },
-        ["lancer", programme @ ..] if !programme.is_empty() => {
+        ["exec", programme @ ..] if !programme.is_empty() => {
             Demande::Lancer(programme.iter().map(|&mot| mot.to_owned()).collect())
         }
         _ => bail!("{USAGE}"),

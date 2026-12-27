@@ -221,7 +221,7 @@ fn duel(graine: u64) {
         lua,
         "hl.window_rule({{ match = {{ tag = \"z\" }}, border_size = 8 }})"
     );
-    let mut kinesis = format!("kinesis.config({{ espace = {{ ecart = {ECART} }} }})\n{lua}");
+    let mut kinesis = format!("kinesis.config({{ space = {{ gap = {ECART} }} }})\n{lua}");
     for (rang, geste) in GESTES.iter().enumerate() {
         let _ = writeln!(kinesis, "hl.bind(\"F{}\", {geste})", rang + 1);
     }
@@ -375,12 +375,12 @@ fn a_rule_changes_the_look_and_switches_off() {
         "1280x800",
         r##"
         hl.config({ general = { border_size = 4, gaps_out = 20 } })
-        kinesis.config({ fond = { haut = "#000000", bas = "#000000", points_lointains = "#000000",
-                                  points_proches = "#000000", force_contour = 0 },
+        kinesis.config({ background = { top = "#000000", bottom = "#000000", far_dots = "#000000",
+                                  near_dots = "#000000", outline_strength = 0 },
                          -- The test is about the rule, not about the decor:
                          -- the shadow of the default settings would stand
                          -- under the translucent border.
-                         decor = { ombre = { actif = false } } })
+                         decoration = { shadow = { enabled = false } } })
         local r = hl.window_rule({ match = { class = "a" },
                                    border_color = "rgb(ff0000) rgb(00ff00)", opacity = "1.0 0.5" })
         hl.bind("F1", function() r:set_enabled(not r:is_enabled()) end)

@@ -17,7 +17,7 @@ use crate::banc::{Banc, wait_for};
 fn banc_barres() -> Banc {
     let base = include_str!("../../../../kinesis.lua");
     let base = base
-        .replace("actif = false, -- barres", "actif = true, -- barres")
+        .replace("enabled = false, -- barres", "enabled = true, -- barres")
         .replace(
             "-- Les raccourcis.",
             "hl.window_rule({ match = { class = \"essai-barre\" }, float = true, \

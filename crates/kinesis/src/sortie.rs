@@ -2,7 +2,7 @@
 //!
 //! One output per screen of the plan: the first one carries the view (the
 //! camera that follows the focus), the others show their cell, fixed and
-//! centered. They are born at startup (`--ecrans`) or live, at the request of
+//! centered. They are born at startup (`--screens`) or live, at the request of
 //! the control socket; taking one away loses no window. Two outputs may also
 //! mirror the same screen of the plan, each one into its own buffer.
 

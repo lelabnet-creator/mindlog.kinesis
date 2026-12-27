@@ -19,7 +19,7 @@ struct Abonne {
 impl Abonne {
     fn subscribe(socket: &Path) -> Self {
         let mut flux = UnixStream::connect(socket).unwrap();
-        flux.write_all(b"{\"abonner\":null}\n").unwrap();
+        flux.write_all(b"{\"subscribe\":null}\n").unwrap();
         flux.flush().unwrap();
         flux.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut lecteur = BufReader::new(flux);
@@ -28,7 +28,7 @@ impl Abonne {
         let mut ligne = String::new();
         lecteur.read_line(&mut ligne).unwrap();
         assert!(
-            ligne.contains("\"fait\""),
+            ligne.contains("\"done\""),
             "l'abonnement n'a pas été pris : {ligne}"
         );
         Self { lecteur }
@@ -136,7 +136,7 @@ fn a_deaf_subscriber_bothers_nobody() {
     let socket = banc.dossier.join("kinesis-wayland-1.sock");
     // A mute subscriber: it will never read.
     let mut muet = UnixStream::connect(&socket).unwrap();
-    muet.write_all(b"{\"abonner\":null}\n").unwrap();
+    muet.write_all(b"{\"subscribe\":null}\n").unwrap();
     std::thread::sleep(Duration::from_millis(100));
     // A reading subscriber, then a movement up to screen 2.
     let mut abonne = Abonne::subscribe(&socket);

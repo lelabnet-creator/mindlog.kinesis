@@ -62,7 +62,7 @@ fn sharp_at_fractional_scale() {
 #[test]
 fn a_larger_monitor_centers_the_cell_without_stretching_it() {
     // The main monitor is 1280 × 800; this one, 1600 × 1000.
-    let banc = Banc::sized("1600x1000", "case = { 1280, 800 },");
+    let banc = Banc::sized("1600x1000", "cell = { 1280, 800 },");
     let _a = banc.tile("a");
     assert_eq!(banc.place("a"), [22, 22, 1236, 756]);
     wait_for("la vue est centrée", || {

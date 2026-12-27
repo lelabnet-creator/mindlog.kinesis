@@ -107,27 +107,36 @@ fn ajustement_de<'de, D: Deserializer<'de>>(desir: D) -> Result<u8, D::Error> {
 #[serde(deny_unknown_fields)]
 pub struct ReglesDefilant {
     /// In which direction the tape runs, and where the new windows appear.
+    #[serde(rename = "direction")]
     pub sens: SensBande,
     /// The width of a new column, as a fraction of the screen, from 0.1 to 1.
+    #[serde(rename = "column_width")]
     pub largeur: f64,
     /// The widths `colresize +conf` and `-conf` cycle through, comma
     /// separated, like `0.333, 0.5, 0.667, 1.0`.
+    #[serde(rename = "column_widths")]
     pub largeurs: String,
     /// How the column of the focused window enters the view: 0 centers it,
     /// 1 fits it in without moving more than needed.
     #[serde(deserialize_with = "ajustement_de")]
+    #[serde(rename = "fit_method")]
     pub ajustement: u8,
     /// Whether the view follows the focus: 0 never, 1 if the window is not
     /// visible enough, 2 as 1, without asking anything of the clicks.
+    #[serde(rename = "follow_focus")]
     pub suivre_focus: u8,
     /// The fraction of a window that must be visible for the focus to follow
     /// it, from 0 to 1.
+    #[serde(rename = "follow_min_visible")]
     pub visible_min: f64,
     /// True: a lone column spans the whole screen.
+    #[serde(rename = "fullscreen_on_one_column")]
     pub plein_sur_une_colonne: bool,
     /// The focus between columns wraps around the tape.
+    #[serde(rename = "wrap_focus")]
     pub boucle_focus: bool,
     /// `swapcol` wraps around the tape.
+    #[serde(rename = "wrap_swap")]
     pub boucle_echange: bool,
 }
 

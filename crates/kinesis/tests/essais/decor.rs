@@ -73,7 +73,7 @@ impl Config {
         let opacite = if self.opacite_active == 1.0 {
             String::new()
         } else {
-            format!("active_opacity = {},", self.opacite_active)
+            format!("    active_opacity = {},", self.opacite_active)
         };
         let flou = match self.flou {
             Some((taille, passes)) => {
@@ -96,33 +96,33 @@ fn banc_config(config: &Config) -> String {
     let base = include_str!("../../../../kinesis.lua");
     let (portee, puissance) = config.ombre.unwrap_or((4, 3.0));
     let (taille, passes) = config.flou.unwrap_or((8, 1));
-    base.replace("bordure = 2,", "bordure = 0,")
+    base.replace("border = 2,", "border = 0,")
         // No gaps: the window of Hyprland takes the whole cell, the size its
         // own monitor asks for, without a resize to lose on the way.
-        .replace("entre = 5,", "entre = 0,")
-        .replace("autour = 20,", "autour = 0,")
+        .replace("gaps_in = 5,", "gaps_in = 0,")
+        .replace("gaps_out = 20,", "gaps_out = 0,")
         .replace(
-            "arrondis = 0, --",
-            &format!("arrondis = {}, --", config.arrondis),
+            "rounding = 0, --",
+            &format!("rounding = {}, --", config.arrondis),
         )
         .replace(
-            "opacite_active = 1.0, --",
-            &format!("opacite_active = {}, --", config.opacite_active),
+            "    active_opacity = 1.0, --",
+            &format!("    active_opacity = {}, --", config.opacite_active),
         )
         .replace(
-            "actif = true, -- ombre",
-            &format!("actif = {}, -- ombre", config.ombre.is_some()),
+            "enabled = true, -- ombre",
+            &format!("enabled = {}, -- ombre", config.ombre.is_some()),
         )
-        .replace("portee = 4, --", &format!("portee = {}, --", portee))
+        .replace("range = 4, --", &format!("range = {}, --", portee))
         .replace(
-            "puissance = 3.0, -- vitesse",
-            &format!("puissance = {}, -- vitesse", puissance),
+            "power = 3.0, -- vitesse",
+            &format!("power = {}, -- vitesse", puissance),
         )
         .replace(
-            "actif = false, -- flou",
-            &format!("actif = {}, -- flou", config.flou.is_some()),
+            "enabled = true, -- flou",
+            &format!("enabled = {}, -- flou", config.flou.is_some()),
         )
-        .replace("taille = 8,", &format!("taille = {taille},"))
+        .replace("      size = 8,", &format!("      size = {taille},"))
         .replace("passes = 1,", &format!("passes = {passes},"))
         .replace(
             "-- Les raccourcis.",
@@ -718,13 +718,13 @@ fn banc_flou(verre: bool, flou: bool) -> String {
     // fenêtre de l'oracle reste opaque, et ne déclenche pas le flou elle
     // aussi.
     let opacite = if verre { ", opacity = \"0.5\"" } else { "" };
-    base.replace("bordure = 2,", "bordure = 0,")
-        .replace("entre = 5,", "entre = 0,")
-        .replace("autour = 20,", "autour = 0,")
-        .replace("actif = true, -- ombre", "actif = false, -- ombre")
+    base.replace("border = 2,", "border = 0,")
+        .replace("gaps_in = 5,", "gaps_in = 0,")
+        .replace("gaps_out = 20,", "gaps_out = 0,")
+        .replace("enabled = true, -- ombre", "enabled = false, -- ombre")
         .replace(
-            "actif = true, -- flou",
-            &format!("actif = {}, -- flou", flou),
+            "enabled = true, -- flou",
+            &format!("enabled = {}, -- flou", flou),
         )
         .replace(
             "-- Les raccourcis.",
@@ -1073,8 +1073,10 @@ fn entente_des_flous(image: &Image, places: &Places) {
 /// background alone: the blur follows the state, not the wish of the opening.
 #[test]
 fn une_fenetre_rendue_flottante_floute_celle_du_dessous() {
-    let base = include_str!("../../../../kinesis.lua")
-        .replace("opacite_active = 1.0, --", "opacite_active = 0.5, --");
+    let base = include_str!("../../../../kinesis.lua").replace(
+        "    active_opacity = 1.0, --",
+        "    active_opacity = 0.5, --",
+    );
     let banc = Banc::with_config("1280x800", &base);
     let _dessous = banc.tile("a");
     let _vitre = banc.tile("b");
@@ -1115,11 +1117,11 @@ fn l_ombre_suit_l_arc_des_coins() {
     const PORTEE: i32 = 24;
     let image = |ombre: bool| {
         let base = include_str!("../../../../kinesis.lua")
-            .replace("arrondis = 0, --", &format!("arrondis = {RAYON}, --"))
-            .replace("portee = 4, --", &format!("portee = {PORTEE}, --"))
+            .replace("rounding = 0, --", &format!("rounding = {RAYON}, --"))
+            .replace("range = 4, --", &format!("range = {PORTEE}, --"))
             .replace(
-                "actif = true, -- ombre",
-                &format!("actif = {ombre}, -- ombre"),
+                "enabled = true, -- ombre",
+                &format!("enabled = {ombre}, -- ombre"),
             )
             .replace(
                 "-- Les raccourcis.",
@@ -1190,9 +1192,12 @@ fn l_ombre_suit_l_arc_des_coins() {
 #[test]
 fn le_flou_s_arrete_a_l_arc_des_coins() {
     let base = include_str!("../../../../kinesis.lua")
-        .replace("opacite_active = 1.0, --", "opacite_active = 0.7, --")
-        .replace("arrondis = 0, --", "arrondis = 18, --")
-        .replace("bordure = 2,", "bordure = 4,")
+        .replace(
+            "    active_opacity = 1.0, --",
+            "    active_opacity = 0.7, --",
+        )
+        .replace("rounding = 0, --", "rounding = 18, --")
+        .replace("border = 2,", "border = 4,")
         .replace(
             "-- Les raccourcis.",
             "hl.window_rule({ match = { class = \"b\" }, float = true, \
@@ -1229,9 +1234,12 @@ fn le_flou_ne_coule_pas_les_images() {
         // Le flou est allumé par défaut: la course sans l'éteint, celle
         // avec rend la vitre translucide pour qu'il se déclenche.
         if flou {
-            base = base.replace("opacite_active = 1.0, --", "opacite_active = 0.5, --");
+            base = base.replace(
+                "    active_opacity = 1.0, --",
+                "    active_opacity = 0.5, --",
+            );
         } else {
-            base = base.replace("actif = true, -- flou", "actif = false, -- flou");
+            base = base.replace("enabled = true, -- flou", "enabled = false, -- flou");
         }
         let banc = Banc::with_config("1280x800", &base);
         let fenetre = banc.tile("a");
