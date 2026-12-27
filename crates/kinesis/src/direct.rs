@@ -132,6 +132,15 @@ impl Kinesis {
         }) {
             return None;
         }
+        // So is the menu of an X11 program (QUO-21).
+        let fois = Scale::from(echelle);
+        if crate::menus_x11::menus(&self.espace).any(|(_, boite)| {
+            let mut boite = boite.to_physical_precise_round(fois);
+            boite.loc -= vue;
+            boite.overlaps(plein)
+        }) {
+            return None;
+        }
         let mut trouve: Option<(&Suivie, Place)> = None;
         for (suivie, place) in visible_windows(&self.espace, &self.fenetres) {
             let rect = rect_ecran(&place, vue, echelle);

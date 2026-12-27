@@ -423,12 +423,20 @@ fn its_bar_menus_open_and_close() {
     let ouvert = |s: &Seance| s.layer("hyprdesk-catcher");
     seance.click(1258.0, 17.0);
     seance.wait_long("le calendrier", ouvert);
-    seance.click(400.0, 600.0);
-    seance.wait_long("fermé d'un clic dehors", |s| !ouvert(s));
+    // Mapped a moment before it listens, like the assistant: again until it
+    // leaves.
+    seance.wait_long("fermé d'un clic dehors", |s| {
+        s.click(400.0, 600.0);
+        std::thread::sleep(Duration::from_millis(300));
+        !ouvert(s)
+    });
     seance.click(82.0, 17.0);
     seance.wait_long("le menu Fenêtres", ouvert);
-    seance.strike(ECHAP);
-    seance.wait_long("fermé par Échap", |s| !ouvert(s));
+    seance.wait_long("fermé par Échap", |s| {
+        s.strike(ECHAP);
+        std::thread::sleep(Duration::from_millis(300));
+        !ouvert(s)
+    });
 }
 
 /// A notification sent over the bus shows, and its button answers the sender.

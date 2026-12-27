@@ -961,6 +961,21 @@ impl Scene<'_> {
         for (couche, _, place) in self.couches.iter().filter(|(_, niveau, _)| *niveau >= 2) {
             self.layer_elements(moteur, couche, place, &mut elements);
         }
+        // The menus of the X11 programs, over all the windows (QUO-21).
+        let fois = Scale::from(self.echelle);
+        for (x11, boite) in crate::menus_x11::menus(self.espace) {
+            if let Some(surface) = x11.wl_surface() {
+                let coin: Point<i32, Physical> = boite.loc.to_physical_precise_round(fois);
+                elements.extend(render_elements_from_surface_tree::<_, Element>(
+                    moteur,
+                    &surface,
+                    coin - self.vue,
+                    fois,
+                    1.0,
+                    Kind::Unspecified,
+                ));
+            }
+        }
         // The windows, from the highest to the lowest: each one is told what
         // stands under it, for the blur that shows them through (REN-1).
         let visibles: Vec<_> = visible_windows(self.espace, self.fenetres).collect();

@@ -255,16 +255,18 @@ console tty2).
 **Servi** : Xwayland lancé dans tous les modes, fenêtres X11 comme les
 autres, presse-papiers et sélection primaire deux sens, glisser deux sens
 (QUO-6), force_zero_scaling, session DRM essayée. Chaque écran virtuel est,
-pour X11, l'écran de Xwayland : ses coordonnées partent de son coin.
+pour X11, l'écran de Xwayland : ses coordonnées partent de son coin. Menus,
+bulles et lanceurs X11 (`override-redirect`) dessinés au-dessus des fenêtres,
+cliquables, sur tous les écrans (QUO-21).
 
 ### Écarts restants, avec décision
 
-1. **Steam et une application Java** ne sont pas jouables en essai
-   automatisé. **Décision : écart littéral assumé, joué au poste** — tout
-   ce qui est prouvable sans eux (tuile, clavier, presse-papiers, netteté,
-   fermeture, session DRM) l'est.
-2. **Menus et bulles X11 (`override-redirect`) ni dessinés ni cliquables** :
-   QUO-21 ; **décoration serveur X11 non dessinée**
+1. **Steam** n'est pas jouable en essai automatisé. **Décision : écart
+   littéral assumé, à jouer au poste.** Une application Java (Swing), elle,
+   est essayée : tuile, menu, choix à la souris.
+2. **Les menus X11 ne paraissent pas dans `hyprctl clients`**, où Hyprland
+   les liste ; **un texte lâché de X11 aussitôt sorti de sa fenêtre se
+   perd** (défaut de Smithay, QUO-22) ; **décoration serveur X11 non dessinée**
    (bordure Kinesis seulement) ; **`xwayland.enabled`,
    `create_abstract_socket`, `use_nearest_neighbor` sans effet** ;
    **`X11Wm::new_selection` ne flush pas** (contourné par roundtrip).

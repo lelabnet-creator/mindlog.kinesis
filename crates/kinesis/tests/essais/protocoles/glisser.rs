@@ -5,7 +5,9 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::path::Path;
+use std::time::Duration;
 
+use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::protocol::{
     wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
 };
@@ -89,6 +91,11 @@ impl Client {
         offre.receive(TEXTE.into(), ecriture.as_fd());
         self.turn();
         drop(ecriture);
+        // A giver that says nothing fails the essai, it does not hang it.
+        let mut attente = [PollFd::new(&lecture, PollFlags::IN)];
+        let delai = Timespec::try_from(Duration::from_secs(5)).unwrap();
+        let pret = rustix::event::poll(&mut attente, Some(&delai)).unwrap();
+        assert!(pret > 0, "le texte lâché ne vient pas");
         let mut texte = String::new();
         lecture.read_to_string(&mut texte).unwrap();
         offre.finish();

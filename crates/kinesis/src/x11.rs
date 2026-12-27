@@ -7,8 +7,8 @@
 
 use std::process::Stdio;
 
-use kinesis_core::Plein;
 use kinesis_core::tuiles::Coin;
+use kinesis_core::{Etat, Plein};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Client as ClientWayland;
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -27,9 +27,12 @@ use smithay::xwayland::{
     X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
 };
 use tracing::{info, warn};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 use crate::etat::Kinesis;
-use crate::fenetres::Suivie;
+use crate::fenetres::{Place, Suivie};
 use crate::hl::Prise;
 
 /// What Kinesis keeps of the X11 world while Xwayland lives.
@@ -39,8 +42,40 @@ pub struct X11 {
     /// The Wayland client Xwayland itself is: the X11 windows are its
     /// surfaces.
     pub client: ClientWayland,
-    /// The X display number, for the clients to be given `DISPLAY`.
-    pub display: u32,
+    /// Our own line to the server, for what the window manager leaves unsaid.
+    cadres: Option<Cadres>,
+}
+
+/// Tells each window that its frame is empty (`_NET_FRAME_EXTENTS`). Smithay
+/// puts the windows in a frame and does not say its width: a Java program
+/// then guesses one, cuts the top of its window by as much, and may miss the
+/// size it is given — it stays gray (QUO-21).
+struct Cadres {
+    serveur: RustConnection,
+    propriete: u32,
+}
+
+impl Cadres {
+    fn open(display: u32) -> Result<Self, Box<dyn std::error::Error>> {
+        let (serveur, _) = x11rb::connect(Some(&format!(":{display}")))?;
+        let propriete = serveur.intern_atom(false, b"_NET_FRAME_EXTENTS")?;
+        let propriete = propriete.reply()?.atom;
+        Ok(Self { serveur, propriete })
+    }
+
+    /// Told at the birth of the window, before it is shown.
+    fn announce(&self, fenetre: u32) {
+        let dit = self.serveur.change_property32(
+            PropMode::REPLACE,
+            fenetre,
+            self.propriete,
+            AtomEnum::CARDINAL,
+            &[0; 4],
+        );
+        // Waited for: the program must read it when it is framed. A window
+        // already gone answers with an error, of no consequence.
+        let _ = dit.map(|dit| dit.check());
+    }
 }
 
 impl X11 {
@@ -96,6 +131,7 @@ pub fn start(kinesis: &mut Kinesis) {
         warn!("X11 indisponible : Xwayland n'a pas pu être lancé");
         return;
     };
+    kinesis.ecran_x11 = Some(xwayland.display_number());
     let affichage = kinesis.affichage.clone();
     // The client goes to the state once only: Xwayland becomes ready once.
     let mut client_a_venir = Some(client);
@@ -127,16 +163,19 @@ pub fn start(kinesis: &mut Kinesis) {
                 if let Err(erreur) = install_default_cursor(&mut wm) {
                     warn!("curseur X11 par défaut manquant : {erreur:#}");
                 }
+                let cadres = Cadres::open(display_number)
+                    .inspect_err(|erreur| warn!("cadres X11 non annoncés : {erreur}"))
+                    .ok();
                 info!("X11 servi sur le display :{display_number}");
-                kinesis.x11 = Some(X11 {
-                    wm,
-                    client,
-                    display: display_number,
-                });
+                kinesis.x11 = Some(X11 { wm, client, cadres });
             }
-            XWaylandEvent::Error => warn!("X11 : Xwayland est mort au démarrage"),
+            XWaylandEvent::Error => {
+                kinesis.ecran_x11 = None;
+                warn!("X11 : Xwayland est mort au démarrage");
+            }
         })
     {
+        kinesis.ecran_x11 = None;
         warn!(%erreur, "X11 : la source de Xwayland ne sert pas");
     }
 }
@@ -219,6 +258,29 @@ impl Kinesis {
             self.monde.cover(numero, plein);
             self.arrange();
         }
+    }
+
+    /// A floating window goes where it asks, on its own screen.
+    fn configure_floating(
+        &mut self,
+        numero: kinesis_core::Fenetre,
+        place: Place,
+        boite: Rectangle<i32, Logical>,
+    ) {
+        let ecran = self.monde.screen_of(numero);
+        let coin = self.corner_of(ecran.unwrap_or(self.monde.active_screen()));
+        let pas = (boite.loc + coin - place.boite.loc).to_f64();
+        let taille = boite.size.to_f64();
+        match self.monde.floating_box(numero) {
+            Some(mut locale) => {
+                locale.x += pas.x;
+                locale.y += pas.y;
+                (locale.l, locale.h) = (taille.w, taille.h);
+                self.monde.set_floating_box(numero, locale);
+            }
+            None => self.monde.set_size(numero, (taille.w, taille.h)),
+        }
+        self.arrange();
     }
 
     /// A window asks for the keyboard: the plan focuses it, like a click.
@@ -322,9 +384,10 @@ impl XWaylandShellHandler for Kinesis {
         &mut self,
         _xwm: XwmId,
         wl_surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
-        _surface: X11Surface,
+        surface: X11Surface,
     ) {
         self.window_committed(&wl_surface);
+        self.serve_menu(&surface);
     }
 }
 
@@ -336,7 +399,11 @@ impl XwmHandler for Kinesis {
             .expect("gestionnaire X11 parti avant ses événements")
     }
 
-    fn new_window(&mut self, _xwm: XwmId, _surface: X11Surface) {}
+    fn new_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        if let Some(cadres) = self.x11.as_ref().and_then(|x11| x11.cadres.as_ref()) {
+            cadres.announce(surface.window_id());
+        }
+    }
 
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _surface: X11Surface) {}
 
@@ -357,13 +424,13 @@ impl XwmHandler for Kinesis {
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, surface: X11Surface) {
-        // Not managed: it stands where it asks, above everything.
-        let lieu = surface.last_configure().loc;
-        let fenetre = Window::new_x11_window(surface);
-        self.espace.map_element(fenetre, lieu, true);
+        self.open_menu(surface);
     }
 
     fn unmapped_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        if self.close_menu(&surface) {
+            return;
+        }
         let (numero, ouverte) = match self.by_x11(&surface) {
             Some(suivie) => (suivie.numero, suivie.ouverte.is_some()),
             None => return,
@@ -391,6 +458,9 @@ impl XwmHandler for Kinesis {
     }
 
     fn destroyed_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        if self.close_menu(&surface) {
+            return;
+        }
         let Some(rang) = self
             .fenetres
             .iter()
@@ -432,8 +502,6 @@ impl XwmHandler for Kinesis {
         h: Option<u32>,
         _reorder: Option<Reorder>,
     ) {
-        // The plan decides the place; the client gets its size wish only, the
-        // way a tiled window is answered.
         let mut boite = surface.last_configure();
         if let Some(x) = x {
             boite.loc.x = x;
@@ -447,7 +515,25 @@ impl XwmHandler for Kinesis {
         if let Some(h) = h {
             boite.size.h = h as i32;
         }
-        let _ = surface.configure(boite);
+        let place = self.by_x11(&surface).map(|suivie| {
+            let tenue = self
+                .prise
+                .as_ref()
+                .is_some_and(|p| p.numero == suivie.numero);
+            (suivie.numero, suivie.place, tenue)
+        });
+        match place {
+            Some((numero, Some(place), false)) if place.etat == Etat::Flottante => {
+                self.configure_floating(numero, place, boite);
+            }
+            // The plan holds its place: it is told the one it has, or X11
+            // would believe it elsewhere than where it is drawn.
+            // Smithay says it, after every request.
+            Some((_, Some(_), _)) => {}
+            _ => {
+                let _ = surface.configure(boite);
+            }
+        }
     }
 
     fn configure_notify(
@@ -457,16 +543,7 @@ impl XwmHandler for Kinesis {
         geometrie: Rectangle<i32, Logical>,
         _above: Option<smithay::xwayland::xwm::X11Window>,
     ) {
-        // An override-redirect window moved itself: it goes there.
-        let posee = self
-            .espace
-            .elements()
-            .find(|f| f.x11_surface().is_some_and(|s| s == &surface))
-            .cloned()
-            .filter(|_| surface.is_override_redirect());
-        if let Some(fenetre) = posee {
-            self.espace.map_element(fenetre, geometrie.loc, true);
-        }
+        self.move_menu(&surface, geometrie.loc);
         self.redraw();
     }
 

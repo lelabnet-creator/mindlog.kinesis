@@ -408,6 +408,8 @@ impl<'a> Scene<'a> {
                 }
             }
             "lancer" => {
+                let racine = workspace_root().display().to_string();
+                let suite = &suite.replace("{racine}", &racine);
                 self.request(&Demande::Lancer(
                     ["sh", "-c", suite].map(str::to_owned).into(),
                 ))?;
@@ -448,8 +450,15 @@ impl<'a> Scene<'a> {
                 self.request(&Demande::Geste(Geste::Fin { annule: false }))?;
                 self.rest(1.0);
             }
+            // A window by its name, or a point of the view, in pixels.
             "clic" => {
-                let [x, y] = self.middle(mots.first().context("il manque un nom")?)?;
+                let [x, y] = match (nombre(0), nombre(1)) {
+                    (Ok(x), Ok(y)) => [x, y],
+                    _ => self.middle(mots.first().context("il manque un nom")?)?,
+                };
+                // A hand never lands at once where it presses, and an X11
+                // menu wants to see it move.
+                self.move_mouse(x - 1.0, y)?;
                 self.move_mouse(x, y)?;
                 self.press(true)?;
                 self.press(false)?;

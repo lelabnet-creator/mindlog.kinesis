@@ -730,6 +730,7 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Moniteurs, échelle, rotation, miroir | AFF-2 | `moniteurs` |
 | Synchronisation, VRR, affichage direct | AFF-3 à 5 | `synco`, `tearing`, `affichage` |
 | Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
+| Menus, bulles et lanceurs X11 | QUO-21 | `x11::menus` |
 | Presse-papiers (`cliphist`), glisser X11 ↔ Wayland | QUO-6 | `x11` |
 | Raccourcis : accords, appui long, clic, glisse | QUO-4 | `raccourcis` |
 | Gestes, sur un pavé fabriqué par le noyau | QUO-4 | `gestes`, `cargo test -p xtask --test vm a_touchpad` |
@@ -787,6 +788,29 @@ doigts 2 0 0 2
 verifier zoom 2
 doigts 2 0 0 0.5
 verifier zoom 1
+```
+
+- [ ] Conforme
+
+### G3 · Menus des applications X11 (QUO-21)
+
+**À voir :** une application Java, passée par X11, s'ouvre en tuile, sa barre
+de menus entière. Le menu « Fichier » s'ouvre sous son titre, sa seconde ligne
+se choisit à la souris, et il se ferme. Tout se passe sur l'écran 2, hors du
+seul écran que X11 connaît. Il faut Java 11 ou plus.
+
+```demo
+touches alt+2
+verifier ecran 2
+lancer env -u WAYLAND_DISPLAY java {racine}/crates/kinesis/tests/essais/x11/Essai.java
+verifier reponse j/clients => "title": "pret"
+dire Un clic sur « Fichier »
+clic 72 42
+verifier reponse j/clients => "title": "ouvert"
+pause 1
+dire Puis sur la seconde ligne
+clic 122 152
+verifier reponse j/clients => "title": "seconde"
 ```
 
 - [ ] Conforme

@@ -1193,10 +1193,13 @@ impl Kinesis {
         if exclusive.is_none()
             && let Some((surface, active)) = &self.clavier_de_couche
         {
-            let tenue = layer_map_for_output(self.sortie()).layers().any(|couche| {
-                couche.wl_surface() == surface
-                    && couche.cached_state().keyboard_interactivity != KeyboardInteractivity::None
-            }) && self.monde.active() == *active;
+            let tenue = (self.is_menu(surface)
+                || layer_map_for_output(self.sortie()).layers().any(|couche| {
+                    couche.wl_surface() == surface
+                        && couche.cached_state().keyboard_interactivity
+                            != KeyboardInteractivity::None
+                }))
+                && self.monde.active() == *active;
             if tenue {
                 return;
             }
@@ -1561,6 +1564,9 @@ impl Kinesis {
                 }
             }
         }
+        if let Some((surface, loc)) = self.menu_beneath(point) {
+            return Some(Viser::Menu(surface, loc));
+        }
         if let Some(dessous) = self.beneath(point) {
             return Some(Viser::Fenetre(dessous));
         }
@@ -1587,6 +1593,8 @@ pub enum Viser {
     /// A layer: its surface that receives the gesture, and its position on
     /// the screen.
     Couche(WlSurface, Point<f64, Logical>),
+    /// A menu of an X11 program (QUO-21), and where it starts on the plane.
+    Menu(WlSurface, Point<f64, Logical>),
     /// A window, with what it touches.
     Fenetre(Dessous),
 }

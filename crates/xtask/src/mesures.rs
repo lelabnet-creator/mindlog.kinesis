@@ -85,6 +85,9 @@ const DUREE_CHARGE: Duration = Duration::from_secs(FENETRE_IMAGES.as_secs() + 2)
 /// a half times the period of the 60 Hz mode of the machine's card.
 const IMAGE_PERDUE: u64 = 25;
 
+/// How long the terminal may take before it echoes its first keystroke.
+const PATIENCE_FRAPPE: Duration = Duration::from_secs(40);
+
 /// How many pixels have to differ for a keystroke to count as echoed.
 const FRAPPE_VUE: usize = 20;
 
@@ -704,28 +707,38 @@ fn wait_for_calm(machine: &Machine) -> Result<()> {
 /// its own writing: the number is an upper bound, the same bound for both
 /// compositors.
 fn latencies(machine: &Machine) -> Result<Vec<f64>> {
+    // A lit and calm screen does not say that the shell reads yet, on a busy
+    // machine: an unmeasured keystroke first, again until it echoes.
+    let limite = Instant::now() + PATIENCE_FRAPPE;
+    while echo(machine)?.is_none() {
+        ensure!(
+            Instant::now() < limite,
+            "le terminal ne lit pas le clavier après {} s",
+            PATIENCE_FRAPPE.as_secs()
+        );
+    }
     let mut samples = Vec::new();
     for _ in 0..ECHANTILLONS {
-        wait_for_calm(machine)?;
-        let reference = capture(machine)?;
-        let depart = Instant::now();
-        machine.press_key("a", true)?;
-        machine.press_key("a", false)?;
-        let mut vue = None;
-        let limite = depart + Duration::from_secs(3);
-        while Instant::now() < limite {
-            thread::sleep(Duration::from_millis(10));
-            if pixel_differences(&reference, &capture(machine)?) > FRAPPE_VUE {
-                vue = Some(depart.elapsed());
-                break;
-            }
-        }
-        let Some(duree) = vue else {
-            bail!("la frappe n'est pas arrivée à l'écran");
-        };
+        let duree = echo(machine)?.context("la frappe n'est pas arrivée à l'écran")?;
         samples.push(duree.as_millis() as f64);
     }
     Ok(samples)
+}
+
+/// One keystroke, and the time its echo took; nothing after three seconds.
+fn echo(machine: &Machine) -> Result<Option<Duration>> {
+    wait_for_calm(machine)?;
+    let reference = capture(machine)?;
+    let depart = Instant::now();
+    machine.press_key("a", true)?;
+    machine.press_key("a", false)?;
+    while depart.elapsed() < Duration::from_secs(3) {
+        thread::sleep(Duration::from_millis(10));
+        if pixel_differences(&reference, &capture(machine)?) > FRAPPE_VUE {
+            return Ok(Some(depart.elapsed()));
+        }
+    }
+    Ok(None)
 }
 
 /// Switches the machine to another console, with ctrl + alt + key.

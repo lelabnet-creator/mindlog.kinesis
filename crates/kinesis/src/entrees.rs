@@ -681,7 +681,10 @@ impl Kinesis {
             self.arrange();
         }
         let dessous = match vise {
-            Some(crate::fenetres::Viser::Couche(surface, loc)) => Some((surface, loc)),
+            Some(
+                crate::fenetres::Viser::Couche(surface, loc)
+                | crate::fenetres::Viser::Menu(surface, loc),
+            ) => Some((surface, loc)),
             Some(crate::fenetres::Viser::Fenetre(dessous)) => dessous.surface,
             None => None,
         };
@@ -749,7 +752,10 @@ impl Kinesis {
         }
         let position = souris + self.view();
         let dessous = match self.pick_at(position) {
-            Some(crate::fenetres::Viser::Couche(surface, _)) => Some(surface),
+            Some(
+                crate::fenetres::Viser::Couche(surface, _)
+                | crate::fenetres::Viser::Menu(surface, _),
+            ) => Some(surface),
             Some(crate::fenetres::Viser::Fenetre(dessous)) => {
                 dessous.surface.map(|(surface, _)| surface)
             }
@@ -850,6 +856,8 @@ impl Kinesis {
                         return;
                     }
                 }
+                // The menu of an X11 program is its own business.
+                crate::fenetres::Viser::Menu(..) => {}
                 // An interactive layer (open panel, assistant) takes the
                 // keyboard when clicked, and keeps it: a rearrangement must
                 // not take it back from it. A mute background does not have it.

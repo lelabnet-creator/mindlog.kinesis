@@ -289,6 +289,9 @@ pub struct Kinesis {
     /// The X11 world: its window manager while Xwayland lives, and the
     /// display it serves.
     pub x11: Option<crate::x11::X11>,
+    /// The display of Xwayland, known before it serves: a program launched
+    /// with the session waits at its door, and does not leave without one.
+    pub ecran_x11: Option<u32>,
     /// The shell protocol Xwayland binds to attach its windows: kept alive so
     /// its global stays advertised.
     pub coquille_x11: XWaylandShellState,
@@ -641,6 +644,7 @@ impl Kinesis {
             presse_papiers: DataDeviceState::new::<Self>(&poignee),
             selection_primaire,
             x11: None,
+            ecran_x11: None,
             coquille_x11: XWaylandShellState::new::<Self>(&poignee),
             saisie: Saisie::new(),
             popups_saisie: Vec::new(),
@@ -800,8 +804,8 @@ impl Kinesis {
             enfant.current_dir(dossier);
         }
         // The X11 programs go through Xwayland, when it serves.
-        if let Some(x11) = &self.x11 {
-            enfant.env("DISPLAY", format!(":{}", x11.display));
+        if let Some(ecran) = self.ecran_x11 {
+            enfant.env("DISPLAY", format!(":{ecran}"));
         } else {
             enfant.env_remove("DISPLAY");
         }

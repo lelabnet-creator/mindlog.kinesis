@@ -81,7 +81,10 @@ impl Kinesis {
         // stands on the view — the same aim the pointer reads.
         let global = Point::<f64, Logical>::from((x, y)) + self.view();
         let focus = match self.pick_at(global) {
-            Some(crate::fenetres::Viser::Couche(surface, loc)) => Some((surface, loc)),
+            Some(
+                crate::fenetres::Viser::Couche(surface, loc)
+                | crate::fenetres::Viser::Menu(surface, loc),
+            ) => Some((surface, loc)),
             Some(crate::fenetres::Viser::Fenetre(dessous)) => dessous.surface,
             None => None,
         };

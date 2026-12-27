@@ -19,6 +19,7 @@ use crate::banc::{Banc, wait_for};
 
 mod client_x11;
 mod glisser;
+mod menus;
 mod presse;
 
 fn atome_de(connexion: &x11rb::rust_connection::RustConnection, nom: &str) -> u32 {
@@ -450,6 +451,30 @@ fn une_fenetre_x11_vit_comme_les_autres() {
         assert!(Instant::now() < limite, "Xwayland fuit : {restants:?}");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A program launched with the session, before Xwayland serves, finds its
+/// display all the same: it waits at its door.
+#[test]
+fn a_program_launched_early_finds_x11() {
+    if !disponible() {
+        return;
+    }
+    let banc = Banc::sized_with_x11("1280x800", "");
+    let dit = banc.dossier.join("display");
+    let commande = format!("echo $DISPLAY > {}", dit.display());
+    let commande = ["sh", "-c", &commande].map(str::to_owned).into();
+    banc.request(&kinesis_ipc::Demande::Lancer(commande));
+    wait_for("le programme", || {
+        std::fs::read_to_string(&dit).is_ok_and(|dit| dit.ends_with('\n'))
+    });
+    let dit = std::fs::read_to_string(&dit).unwrap();
+    assert_eq!(dit.trim(), format!(":{}", display_of(&banc)));
+    let client = client_x11::ClientX11::open(display_of(&banc), "tot").unwrap();
+    wait_for("une fenêtre X11 précoce", || {
+        banc.active().as_deref() == Some("tot")
+    });
+    drop(client);
 }
 
 /// The sharpness: at a fractional scale, the X11 window keeps its raw

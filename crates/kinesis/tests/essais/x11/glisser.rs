@@ -24,6 +24,8 @@ struct Vecu {
     recu: Option<String>,
     /// The taker said it has everything.
     donne: bool,
+    /// The window under the drag takes it.
+    accepte: bool,
     /// Something is held over the window.
     survole: bool,
     fini: bool,
@@ -60,6 +62,10 @@ impl GlisseX11 {
 
     fn is_given(&self) -> bool {
         self.vecu.lock().unwrap().donne
+    }
+
+    fn is_accepted(&self) -> bool {
+        self.vecu.lock().unwrap().accepte
     }
 
     fn is_offered(&self) -> bool {
@@ -242,6 +248,7 @@ impl X11 {
                 self.tell(cible, "XdndLeave", [self.fenetre, 0, 0, 0, 0]);
             }
             self.accepte = false;
+            self.vecu.lock().unwrap().accepte = false;
             self.cible = dessous;
             if let Some(cible) = dessous {
                 let texte = self.atom("UTF8_STRING");
@@ -277,6 +284,7 @@ impl X11 {
         let est = |nom| message.type_ == self.atom(nom);
         if est("XdndStatus") {
             self.accepte = donnees[1] & 1 == 1;
+            self.vecu.lock().unwrap().accepte = self.accepte;
         } else if est("XdndFinished") {
             self.vecu.lock().unwrap().donne = donnees[1] & 1 == 1;
         } else if est("XdndEnter") {
@@ -350,12 +358,25 @@ fn from_x11(ecran: u32) {
     let (x, y) = middle(&banc, "essai");
     let mut pas = 0.0;
     wait_for("l'offre à la fenêtre Wayland", || {
-        // The mouse never stops quite still.
-        pas = if pas > 20.0 { 0.0 } else { pas + 1.0 };
-        banc.move_mouse(if pas < 3.0 { 80.0 + pas } else { x + pas }, y);
+        // The mouse never stops quite still. Once over the other window, it
+        // stays there, and drops only what is accepted: Smithay loses a text
+        // dropped before the X11 side said where it is (QUO-22).
+        pas = if pas > 20.0 && !wayland.is_offered() {
+            0.0
+        } else {
+            pas + 1.0
+        };
+        banc.move_mouse(
+            if pas < 3.0 {
+                80.0 + pas
+            } else {
+                x + pas % 20.0
+            },
+            y,
+        );
         std::thread::sleep(Duration::from_millis(20));
         wayland.turn();
-        pas > 10.0 && wayland.is_offered()
+        pas > 10.0 && wayland.is_offered() && x11.is_accepted()
     });
     banc.button(GAUCHE, false);
     let mut recu = None;
@@ -389,9 +410,14 @@ fn to_x11(ecran: u32) {
     wayland.turn();
     wayland.drag("de Wayland, é");
     banc.move_mouse(x + 20.0, y);
-    // Over it, then away: nothing is dropped.
-    banc.move_mouse(60.0, 60.0);
-    wait_for("l'offre à la fenêtre X11", || x11.is_offered());
+    // Over it, then away: nothing is dropped. The X11 window may still have
+    // no image to be touched by, and a hand never stops quite still.
+    let mut pas = 0.0;
+    wait_for("l'offre à la fenêtre X11", || {
+        pas = 1.0 - pas;
+        banc.move_mouse(60.0 + pas, 60.0);
+        x11.is_offered()
+    });
     banc.move_mouse(x, y);
     wait_for("l'offre retirée", || !x11.is_offered());
     banc.move_mouse(60.0, 60.0);

@@ -162,8 +162,24 @@ impl Banc {
             self.request(&Demande::Quitter);
         }
         self.kinesis.wait().unwrap();
+        self.free_display();
         self.kinesis = self.commande.spawn().unwrap();
         self.wait_for_answer();
+    }
+
+    /// Killed, Kinesis leaves the lock of its X display behind. Two benches
+    /// that start together would both clear it, and the slower one would
+    /// clear the fresh lock of the other: both would hold the same display.
+    fn free_display(&self) {
+        for numero in 0..33 {
+            let verrou = format!("/tmp/.X{numero}-lock");
+            let sien = fs::read_to_string(&verrou)
+                .is_ok_and(|texte| texte.trim().parse() == Ok(self.kinesis.id()));
+            if sien {
+                let _ = fs::remove_file(format!("/tmp/.X11-unix/X{numero}"));
+                let _ = fs::remove_file(verrou);
+            }
+        }
     }
 
     pub fn request(&self, demande: &Demande) -> Reponse {
@@ -303,6 +319,7 @@ impl Drop for Banc {
     fn drop(&mut self) {
         let _ = self.kinesis.kill();
         let _ = self.kinesis.wait();
+        self.free_display();
         // The essai failed: its judge needs the journal, which is about to
         // be wiped out with the bench.
         if std::thread::panicking() {
