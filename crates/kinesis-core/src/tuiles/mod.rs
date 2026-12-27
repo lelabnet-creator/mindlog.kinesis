@@ -44,6 +44,33 @@ pub struct Regles {
     pub dwindle: ReglesDwindle,
     pub maitre: ReglesMaitre,
     pub defilant: ReglesDefilant,
+    #[serde(default)]
+    pub groupes: ReglesGroupes,
+}
+
+/// What the tabbed groups do by themselves, with Hyprland's defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReglesGroupes {
+    /// A new window opens into the group of the active one.
+    pub automatique: bool,
+    /// The newcomer stands after the visible tab, and not at the end.
+    pub apres_courante: bool,
+    /// The keyboard follows the window that leaves a group.
+    pub suivre_la_sortie: bool,
+    /// A window sent to a screen enters the group that stands there alone.
+    pub a_l_envoi: bool,
+}
+
+impl Default for ReglesGroupes {
+    fn default() -> Self {
+        Self {
+            automatique: true,
+            apres_courante: true,
+            suivre_la_sortie: true,
+            a_l_envoi: false,
+        }
+    }
 }
 
 impl Default for Regles {
@@ -57,6 +84,7 @@ impl Default for Regles {
             dwindle: ReglesDwindle::default(),
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),
+            groupes: ReglesGroupes::default(),
         }
     }
 }

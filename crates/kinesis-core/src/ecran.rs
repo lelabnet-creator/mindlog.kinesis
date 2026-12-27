@@ -55,12 +55,46 @@ pub struct Groupe {
     verrou: bool,
     /// Denied: no window is moved into it.
     refuse: bool,
+    /// What it measured the last time it floated.
+    #[serde(default)]
+    mesure: Option<(f64, f64)>,
+}
+
+/// How a window left its group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sortie {
+    /// It was in none.
+    Aucune,
+    /// It was the last one: it keeps the place of the group for itself.
+    Seule,
+    /// The others stay, where they were.
+    Reste,
+}
+
+/// What leaves a screen for another: a window, or its whole group.
+#[derive(Debug, Clone)]
+pub(crate) struct Colis {
+    membres: Vec<Fenetre>,
+    groupe: Option<Groupe>,
+    /// Its box, if it floated.
+    pub(crate) boite: Option<Rect>,
 }
 
 impl Groupe {
     /// The visible one.
     fn courant(&self) -> Fenetre {
         self.membres[self.actif]
+    }
+
+    /// A group around this window alone.
+    fn autour(fenetre: Fenetre) -> Self {
+        Self {
+            membres: vec![fenetre],
+            actif: 0,
+            verrou: false,
+            refuse: false,
+            mesure: None,
+        }
     }
 
     /// The windows, in tab order.
@@ -89,7 +123,7 @@ pub struct Ecran {
     flottantes: Vec<(Fenetre, Rect)>,
     pleine: Option<(Fenetre, Plein)>,
     /// The floating windows opened on top of the fullscreen one: they stay
-    /// visible.
+    /// visible. A group is there by the member that carries it.
     dessus: Vec<Fenetre>,
     /// From the oldest active one to the one that is.
     recentes: Vec<Fenetre>,
@@ -97,7 +131,8 @@ pub struct Ecran {
     muettes: HashMap<Fenetre, bool>,
     /// What a window measured the last time it floated.
     mesures: HashMap<Fenetre, (f64, f64)>,
-    /// The tabbed groups, by their first window, which carries their tile.
+    /// The tabbed groups, by the member that carries their tile, or their
+    /// box when they float.
     groupes: BTreeMap<Fenetre, Groupe>,
     /// Every group of every screen is locked: none takes a window in.
     groupes_verrouilles: bool,
@@ -162,11 +197,8 @@ impl Ecran {
             let ensemble = membres.len() > 1 && membres.iter().all(|m| !self.contains(*m));
             let tete = if ensemble { membres[0] } else { *fenetre };
             ecran.receive(tete, present.floating_box(tete), milieu, regles);
-            if ensemble {
-                ecran.add_group(
-                    membres,
-                    present.group_of(tete).map_or(tete, |g| g.1.actif()),
-                );
+            if ensemble && let Some((_, groupe)) = present.group_of(tete) {
+                ecran.add_group(tete, groupe.clone());
             }
             if let Some(a_jamais) = present.muettes.get(fenetre) {
                 ecran.muettes.insert(*fenetre, *a_jamais);
@@ -296,18 +328,120 @@ impl Ecran {
             .is_some_and(|(_, g)| g.courant() != fenetre)
     }
 
-    /// The tile a window stands for: its own, or the one of its group's
-    /// first window.
+    /// The member that carries the place of this window's group, or the
+    /// window itself.
     fn occupant(&self, fenetre: Fenetre) -> Fenetre {
         self.group_of(fenetre).map_or(fenetre, |(tete, _)| tete)
     }
 
-    /// Its tile, its group's tile, or its box if it floats.
+    /// Its tile, or its box if it floats; those of its group in a group.
     fn window_box(&self, fenetre: Fenetre) -> Option<Rect> {
-        let flottante = self.flottantes.iter().find(|(f, _)| *f == fenetre);
-        flottante
-            .map(|(_, boite)| *boite)
+        self.floating_box(fenetre)
             .or_else(|| self.tuiles.tile_of(self.occupant(fenetre)))
+    }
+
+    /// The box of a floating window, or of its floating group.
+    fn floating_mut(&mut self, fenetre: Fenetre) -> Option<&mut Rect> {
+        let porte = self.occupant(fenetre);
+        let mut flottantes = self.flottantes.iter_mut();
+        flottantes
+            .find(|(f, _)| *f == porte)
+            .map(|(_, boite)| boite)
+    }
+
+    /// Remembers the size a window asks for, for when it floats, unless it
+    /// already floated.
+    pub fn note_size(&mut self, fenetre: Fenetre, taille: (f64, f64)) {
+        if self.contains(fenetre) {
+            self.mesures.entry(fenetre).or_insert(taille);
+        }
+    }
+
+    /// Makes `nouvelle` carry the place `ancienne` carried.
+    fn rename_carrier(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        self.tuiles.replace(ancienne, nouvelle);
+        let flottantes = self.flottantes.iter_mut().map(|(f, _)| f);
+        for fenetre in flottantes.chain(self.dessus.iter_mut()) {
+            if *fenetre == ancienne {
+                *fenetre = nouvelle;
+            }
+        }
+    }
+
+    /// Takes this window out of its group, without giving it a place. The
+    /// visible one moves the way Hyprland's `CGroup::remove` does.
+    fn leave_group(&mut self, fenetre: Fenetre) -> Sortie {
+        let Some((tete, groupe)) = self.group_of(fenetre) else {
+            return Sortie::Aucune;
+        };
+        let mut groupe = groupe.clone();
+        self.groupes.remove(&tete);
+        if groupe.membres.len() == 1 {
+            return Sortie::Seule;
+        }
+        let rang = groupe.membres.iter().position(|m| *m == fenetre);
+        let rang = rang.unwrap_or_default();
+        if (groupe.actif >= rang && rang != 0)
+            || (groupe.actif >= groupe.membres.len() - 1 && groupe.actif > 0)
+        {
+            groupe.actif -= 1;
+        }
+        groupe.membres.remove(rang);
+        let porte = if fenetre == tete {
+            self.rename_carrier(tete, groupe.membres[0]);
+            groupe.membres[0]
+        } else {
+            tete
+        };
+        self.groupes.insert(porte, groupe);
+        Sortie::Reste
+    }
+
+    /// Puts this window, which has no place, into this group, and shows it.
+    fn join_group(&mut self, tete: Fenetre, fenetre: Fenetre, regles: &Regles) {
+        self.join_group_at(tete, fenetre, None, regles);
+    }
+
+    fn join_group_at(
+        &mut self,
+        tete: Fenetre,
+        fenetre: Fenetre,
+        rang: Option<usize>,
+        regles: &Regles,
+    ) {
+        let Some(groupe) = self.groupes.get_mut(&tete) else {
+            return;
+        };
+        let rang = match rang {
+            Some(rang) => rang.min(groupe.membres.len()),
+            None if regles.groupes.apres_courante => groupe.actif + 1,
+            None => groupe.membres.len(),
+        };
+        let avant = groupe.courant();
+        groupe.membres.insert(rang, fenetre);
+        groupe.actif = rang;
+        self.pass_fullscreen(avant, fenetre);
+    }
+
+    /// The full screen of a group goes to the tab it shows.
+    fn pass_fullscreen(&mut self, avant: Fenetre, apres: Fenetre) {
+        if let Some((pleine, _)) = &mut self.pleine
+            && *pleine == avant
+        {
+            *pleine = apres;
+        }
+    }
+
+    /// Gives up the tile or the box of this window, and remembers what it
+    /// measured if it floated.
+    fn give_place_up(&mut self, fenetre: Fenetre, regles: &Regles) {
+        self.dessus.retain(|f| *f != fenetre);
+        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
+            let (_, boite) = self.flottantes.remove(rang);
+            self.mesures.insert(fenetre, (boite.l, boite.h));
+        } else {
+            self.tuiles.close(fenetre, &self.zone, regles);
+        }
     }
 
     /// Deprives a window of the keyboard, forever or until it is focused.
@@ -324,7 +458,7 @@ impl Ecran {
 
     #[must_use]
     pub fn is_floating(&self, fenetre: Fenetre) -> bool {
-        self.flottantes.iter().any(|(f, _)| *f == fenetre)
+        self.floating_box(fenetre).is_some()
     }
 
     #[must_use]
@@ -363,7 +497,9 @@ impl Ecran {
             && let Some(groupe) = self.groupes.get_mut(&tete)
             && let Some(rang) = groupe.membres.iter().position(|m| *m == fenetre)
         {
+            let avant = groupe.courant();
             groupe.actif = rang;
+            self.pass_fullscreen(avant, fenetre);
         }
         self.recentes.retain(|f| *f != fenetre);
         self.recentes.push(fenetre);
@@ -374,17 +510,19 @@ impl Ecran {
         }
     }
 
+    /// The box of a floating window, or of its floating group.
     #[must_use]
     pub fn floating_box(&self, fenetre: Fenetre) -> Option<Rect> {
-        let trouvee = self.flottantes.iter().find(|(f, _)| *f == fenetre);
+        let porte = self.occupant(fenetre);
+        let trouvee = self.flottantes.iter().find(|(f, _)| *f == porte);
         trouvee.map(|(_, boite)| *boite)
     }
 
     /// Lays a floating window at this box, over the plan's own choice: the
     /// compositor's rules of placement, and the tests.
     pub fn set_floating_box(&mut self, fenetre: Fenetre, boite: Rect) {
-        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
-            self.flottantes[rang].1 = boite;
+        if let Some(place) = self.floating_mut(fenetre) {
+            *place = boite;
         }
     }
 
@@ -398,13 +536,16 @@ impl Ecran {
             // Nothing hides it.
         } else if !self.is_floating(fenetre) {
             self.pleine = None;
-        } else if !self.dessus.contains(&fenetre) {
-            self.dessus.push(fenetre);
+        } else if let porte = self.occupant(fenetre)
+            && !self.dessus.contains(&porte)
+        {
+            self.dessus.push(porte);
         }
     }
 
     /// Raises a floating window above the others.
     pub fn raise(&mut self, fenetre: Fenetre) {
+        let fenetre = self.occupant(fenetre);
         if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
             let flottante = self.flottantes.remove(rang);
             self.flottantes.push(flottante);
@@ -427,24 +568,7 @@ impl Ecran {
             self.recentes.push(fenetre);
             return;
         }
-        if entre
-            && let Some((tete, groupe)) = self.active().and_then(|active| self.group_of(active))
-            && !self.is_floating(fenetre)
-            && !groupe.verrou
-            && !groupe.refuse
-        {
-            let rang = groupe.actif + 1;
-            let groupe = self
-                .groupes
-                .get_mut(&tete)
-                .unwrap_or_else(|| unreachable!());
-            groupe.membres.insert(rang, fenetre);
-            groupe.actif = rang;
-            self.recentes.push(fenetre);
-            // Hyprland gives the keyboard to the new window for a hard
-            // reason: the scrolling tape welcomes its column.
-            self.tuiles
-                .focus(Some(self.occupant(fenetre)), RaisonFocus::Forte, &self.zone);
+        if entre && self.join_active_group(fenetre, regles) {
             return;
         }
         let sur = self.active().filter(|active| !self.is_floating(*active));
@@ -456,6 +580,25 @@ impl Ecran {
             .focus(Some(self.occupant(fenetre)), RaisonFocus::Forte, &self.zone);
     }
 
+    /// Opens this window into the group of the active one, floating or tiled,
+    /// if there is one that takes it. True when it did.
+    pub fn join_active_group(&mut self, fenetre: Fenetre, regles: &Regles) -> bool {
+        let groupe = self.active().and_then(|active| self.group_of(active));
+        let Some((tete, groupe)) = groupe.filter(|_| regles.groupes.automatique) else {
+            return false;
+        };
+        if groupe.verrou || groupe.refuse || self.contains(fenetre) {
+            return false;
+        }
+        self.join_group(tete, fenetre, regles);
+        self.recentes.push(fenetre);
+        // Hyprland gives the keyboard to the new window for a hard reason:
+        // the scrolling tape welcomes its column.
+        self.tuiles
+            .focus(Some(tete), RaisonFocus::Forte, &self.zone);
+        true
+    }
+
     /// What a new window would share, then the share it would get, gaps and
     /// border included.
     pub(crate) fn preview_share(
@@ -464,11 +607,16 @@ impl Ecran {
         souris: Point,
         regles: &Regles,
     ) -> (Rect, Rect) {
+        let mut essai = self.clone();
+        essai.open(fenetre, souris, regles, true);
+        if let Some((tete, _)) = essai.group_of(fenetre) {
+            // It takes the place of the group, tile or floating box.
+            let place = essai.window_box(tete).unwrap_or(self.zone.utile);
+            return (place, place);
+        }
         let Some(avant) = self.tile_to_share() else {
             return (self.zone.utile, self.zone.utile);
         };
-        let mut essai = self.clone();
-        essai.open(fenetre, souris, regles, true);
         (avant, essai.tuiles.tile_of(fenetre).unwrap_or(avant))
     }
 
@@ -530,52 +678,24 @@ impl Ecran {
             return;
         }
         let etait_active = self.active() == Some(fenetre);
+        let compagne = self.group_of(fenetre).map(|(_, groupe)| groupe.membres());
+        let compagne = compagne.and_then(|m| m.iter().copied().find(|m| *m != fenetre));
         self.recentes.retain(|f| *f != fenetre);
-        self.dessus.retain(|f| *f != fenetre);
         self.mesures.remove(&fenetre);
         self.muettes.remove(&fenetre);
         if self.pleine.is_some_and(|(f, _)| f == fenetre) {
             self.pleine = None;
         }
-        if let Some((tete, rang)) = self.group_of(fenetre).and_then(|(tete, g)| {
-            g.membres
-                .iter()
-                .position(|m| *m == fenetre)
-                .map(|rang| (tete, rang))
-        }) {
-            let groupe = self
-                .groupes
-                .get_mut(&tete)
-                .unwrap_or_else(|| unreachable!());
-            if (groupe.actif >= rang && rang != 0)
-                || (groupe.actif >= groupe.membres.len() - 1 && groupe.actif > 0)
-            {
-                groupe.actif -= 1;
-            }
-            groupe.membres.remove(rang);
-            if groupe.membres.is_empty() {
-                // The last one leaves: the tile goes with it.
-                self.groupes.remove(&tete);
-                let tuile = self.tuiles.tile_of(tete).unwrap_or_default();
-                self.tuiles.close(tete, &self.zone, regles);
-                if etait_active && let Some(suivante) = self.tuiles.next_focus(&tuile, regles) {
-                    self.focus_fort(suivante);
-                }
-            } else {
-                // The first one left standing carries the tile from now on.
-                let nouveau = groupe.membres[0];
-                if fenetre == tete {
-                    let groupe = self.groupes.remove(&tete).unwrap_or_else(|| unreachable!());
-                    self.groupes.insert(nouveau, groupe);
-                    self.tuiles.replace(tete, nouveau);
-                }
-                if etait_active {
-                    let courant = self.groupes[&nouveau].courant();
-                    self.focus_fort(courant);
-                }
+        if self.leave_group(fenetre) == Sortie::Reste {
+            // The others keep the place; the one they show takes the
+            // keyboard.
+            let groupe = compagne.and_then(|compagne| self.group_of(compagne));
+            if let Some(courant) = groupe.map(|(_, g)| g.courant()).filter(|_| etait_active) {
+                self.focus_fort(courant);
             }
             return;
         }
+        self.dessus.retain(|f| *f != fenetre);
         if self.is_floating(fenetre) {
             self.flottantes.retain(|(f, _)| *f != fenetre);
             return;
@@ -587,12 +707,51 @@ impl Ecran {
         }
     }
 
-    /// Removes a window leaving for elsewhere. Returns its box if it floated.
-    pub(crate) fn detach(&mut self, fenetre: Fenetre, regles: &Regles) -> Option<Rect> {
-        let flottante = self.flottantes.iter().find(|(f, _)| *f == fenetre);
-        let boite = flottante.map(|(_, boite)| *boite);
-        self.close(fenetre, regles);
-        boite
+    /// Removes a window leaving for elsewhere, with its whole group: that is
+    /// how Hyprland moves them.
+    pub(crate) fn detach(&mut self, fenetre: Fenetre, regles: &Regles) -> Colis {
+        let groupe = self.group_of(fenetre).map(|(_, groupe)| groupe.clone());
+        let colis = Colis {
+            membres: groupe
+                .as_ref()
+                .map_or_else(|| vec![fenetre], |g| g.membres.clone()),
+            groupe,
+            boite: self.floating_box(fenetre),
+        };
+        // The one that leaves hands the keyboard over last.
+        let mut partantes = colis.membres.clone();
+        partantes.retain(|membre| *membre != fenetre);
+        for membre in partantes.into_iter().chain([fenetre]) {
+            self.close(membre, regles);
+        }
+        colis
+    }
+
+    /// Receives what `detach` took elsewhere: into the only group of the
+    /// screen if the rules ask for it, at its place otherwise.
+    pub(crate) fn deliver(&mut self, colis: Colis, vers: Point, regles: &Regles) {
+        let mut tuiles = self.tuiles.tiles().into_iter().map(|(f, _)| f);
+        let seule = tuiles.next().filter(|_| tuiles.next().is_none());
+        let accueil = seule
+            .filter(|_| regles.groupes.a_l_envoi)
+            .filter(|_| colis.groupe.as_ref().is_none_or(|g| !g.verrou))
+            .filter(|seule| {
+                let groupe = self.groupes.get(seule);
+                groupe.is_some_and(|g| !g.verrou && !g.refuse)
+            });
+        if let Some(tete) = accueil {
+            self.pleine = None;
+            for membre in colis.membres {
+                self.join_group(tete, membre, regles);
+                self.recentes.push(membre);
+            }
+            return;
+        }
+        let porte = colis.membres[0];
+        self.receive(porte, colis.boite, vers, regles);
+        if let Some(groupe) = colis.groupe {
+            self.add_group(porte, groupe);
+        }
     }
 
     /// Receives a window coming from elsewhere, into its box if it floated,
@@ -620,50 +779,70 @@ impl Ecran {
         }
     }
 
-    /// Opens a group around this tiled window, or closes the one it is in:
-    /// every member tiles again, in tab order. True when a group was
-    /// created, false when one was destroyed or nothing happened.
-    pub fn toggle_group(&mut self, fenetre: Fenetre, regles: &Regles) -> bool {
-        if self.is_floating(fenetre) {
+    /// Opens a group around this window, or closes the one it is in: every
+    /// member takes a place next to the last one, which keeps the group's.
+    /// `souris` chooses their side. True when a group was created, false when
+    /// one was destroyed or nothing happened.
+    pub fn toggle_group(&mut self, fenetre: Fenetre, souris: Point, regles: &Regles) -> bool {
+        if let Some((_, groupe)) = self.group_of(fenetre) {
+            let membres = groupe.membres.clone();
+            // Alone, it keeps the place of the group, full screen or not.
+            self.pleine
+                .take_if(|(f, _)| membres.len() > 1 && membres.contains(f));
+            for membre in membres {
+                let boite = self.floating_box(membre);
+                if self.leave_group(membre) == Sortie::Reste {
+                    self.settle_beside(membre, boite, None, souris, regles);
+                }
+            }
             return false;
         }
-        if let Some((tete, groupe)) = self.group_of(fenetre) {
-            let membres = groupe.membres.to_vec();
-            self.groupes.remove(&tete);
-            // The tile is given back to the layout, then each member takes
-            // its place again, in tab order.
-            self.tuiles.close(tete, &self.zone, regles);
-            let mut precedente = None;
-            for membre in membres {
-                self.tuiles.open(
-                    membre,
-                    precedente,
-                    self.zone.utile.center(),
-                    &self.zone,
-                    regles,
-                );
-                precedente = Some(membre);
-            }
-            false
-        } else if self.tuiles.tile_of(fenetre).is_some() {
-            self.groupes.insert(
-                fenetre,
-                Groupe {
-                    membres: vec![fenetre],
-                    actif: 0,
-                    verrou: false,
-                    refuse: false,
-                },
-            );
-            // A full screen does not survive a group: Hyprland undoes it
-            // before opening one.
-            if self.pleine.is_some_and(|(pleine, _)| pleine == fenetre) {
-                self.pleine = None;
-            }
-            true
-        } else {
-            false
+        if self.window_box(fenetre).is_none() {
+            return false;
         }
+        let mut groupe = Groupe::autour(fenetre);
+        groupe.verrou = self.groupes_verrouilles;
+        self.groupes.insert(fenetre, groupe);
+        // A full screen does not survive a group: Hyprland undoes it
+        // before opening one.
+        self.pleine.take_if(|(pleine, _)| *pleine == fenetre);
+        true
+    }
+
+    /// Gives a place to a window that just left a group: floating at the
+    /// corner of its `boite` if the group floated, tiled closest to `vers`,
+    /// or to the mouse, otherwise.
+    fn settle_beside(
+        &mut self,
+        fenetre: Fenetre,
+        boite: Option<Rect>,
+        vers: Option<Point>,
+        souris: Point,
+        regles: &Regles,
+    ) {
+        if let Some(boite) = boite {
+            let (l, h) = self
+                .mesures
+                .get(&fenetre)
+                .copied()
+                .unwrap_or((boite.l, boite.h));
+            self.flottantes
+                .push((fenetre, Rect::new(boite.x, boite.y, l, h)));
+            if self.pleine.is_some() {
+                self.dessus.push(fenetre);
+            }
+            return;
+        }
+        let point = vers.unwrap_or(souris);
+        // Next to the active one, which may have stayed in the group; when
+        // it is this one, it has no tile: it comes back like a window that
+        // floated. Dwindle, itself, only looks under the point.
+        let active = self
+            .active()
+            .filter(|_| regles.rangement != Rangement::Dwindle);
+        let sur = self.occupant(active.unwrap_or(fenetre));
+        self.tuiles
+            .receive(fenetre, Some(sur), point, vers, &self.zone, regles);
     }
 
     /// Shows the next or the previous tab of this window's group. Returns
@@ -681,11 +860,7 @@ impl Ecran {
         } else {
             courant - 1
         };
-        let groupe = self.groupes.get_mut(&tete)?;
-        groupe.actif = actif;
-        let suivante = groupe.courant();
-        self.focus_dispatch(suivante);
-        Some(suivante)
+        Some(self.show_tab(tete, actif))
     }
 
     /// Shows the tab at this rank, counted from 1; none, the last one.
@@ -699,14 +874,21 @@ impl Ecran {
         } else {
             index - 1
         };
+        Some(self.show_tab(tete, rang))
+    }
+
+    /// Shows this tab of the group `tete` carries, and focuses it.
+    fn show_tab(&mut self, tete: Fenetre, rang: usize) -> Fenetre {
         let groupe = self
             .groupes
             .get_mut(&tete)
             .unwrap_or_else(|| unreachable!());
+        let avant = groupe.courant();
         groupe.actif = rang;
         let suivante = groupe.courant();
+        self.pass_fullscreen(avant, suivante);
         self.focus_dispatch(suivante);
-        Some(suivante)
+        suivante
     }
 
     /// Locks or unlocks this window's group: locked, it refuses new windows.
@@ -782,27 +964,19 @@ impl Ecran {
         )
     }
 
-    /// Restores a group that crossed over to this screen: this tab order,
-    /// this visible one. Every member becomes known to the screen.
-    pub fn add_group(&mut self, membres: &[Fenetre], actif: Fenetre) {
-        let Some(rang) = membres.iter().position(|m| *m == actif) else {
-            return;
-        };
-        let tete = membres[0];
-        self.groupes.insert(
-            tete,
-            Groupe {
-                membres: membres.to_vec(),
-                actif: rang,
-                verrou: false,
-                refuse: false,
-            },
-        );
-        for membre in membres {
+    /// Restores a group that crossed over to this screen, around the member
+    /// that carries its place. Every member becomes known to the screen, the
+    /// visible one last.
+    fn add_group(&mut self, porte: Fenetre, groupe: Groupe) {
+        let visible = groupe.courant();
+        for membre in groupe.membres.iter().filter(|m| **m != visible) {
             if !self.contains(*membre) {
                 self.recentes.push(*membre);
             }
         }
+        self.recentes.retain(|f| *f != visible);
+        self.recentes.push(visible);
+        self.groupes.insert(porte, groupe);
     }
 
     /// Locks every group of the screen, and the ones to come.
@@ -821,122 +995,108 @@ impl Ecran {
     /// Moves this window into the group standing in this direction, if
     /// there is one and the locks allow it. True when it moved.
     pub fn move_into_group(&mut self, fenetre: Fenetre, sens: Sens, regles: &Regles) -> bool {
-        let Some(cible) = self.neighbor(sens).filter(|voisine| {
-            self.group_of(*voisine).is_some_and(|(_, groupe)| {
-                !groupe.refuse
-                    && !groupe.verrou
-                    && !self.groupes_verrouilles
-                    && self
-                        .group_of(fenetre)
-                        .is_none_or(|(_, sienne)| !sienne.verrou)
-            })
-        }) else {
+        let cible = self.neighbor_of(fenetre, sens);
+        let Some((cible, _)) = cible
+            .and_then(|voisine| self.group_of(voisine))
+            .filter(|(_, groupe)| !groupe.refuse && !groupe.verrou && !self.groupes_verrouilles)
+        else {
             return false;
         };
-        // It leaves its own tile, or the group it was in.
-        if let Some((tete, rang)) = self.group_of(fenetre).and_then(|(tete, g)| {
-            g.membres
-                .iter()
-                .position(|m| *m == fenetre)
-                .map(|rang| (tete, rang))
-        }) {
-            let groupe = self
-                .groupes
-                .get_mut(&tete)
-                .unwrap_or_else(|| unreachable!());
-            if rang != 0 && groupe.actif >= rang {
-                groupe.actif -= 1;
-            }
-            groupe.membres.remove(rang);
-            if groupe.membres.is_empty() {
-                self.groupes.remove(&tete);
-                self.tuiles.close(tete, &self.zone, regles);
-            } else if fenetre == tete {
-                let nouveau = groupe.membres[0];
-                let groupe = self.groupes.remove(&tete).unwrap_or_else(|| unreachable!());
-                self.groupes.insert(nouveau, groupe);
-                self.tuiles.replace(tete, nouveau);
-            }
-        } else {
-            self.tuiles.close(fenetre, &self.zone, regles);
+        let sienne = self.group_of(fenetre);
+        if sienne.is_some_and(|(_, sienne)| sienne.verrou) {
+            return false;
         }
-        let groupe = self
-            .groupes
-            .get_mut(&cible)
-            .unwrap_or_else(|| unreachable!());
-        let rang = groupe.actif + 1;
-        groupe.membres.insert(rang, fenetre);
-        groupe.actif = rang;
+        self.pleine.take_if(|(f, _)| *f == fenetre);
+        // It leaves its own place, or the group it was in.
+        if self.leave_group(fenetre) != Sortie::Reste {
+            self.give_place_up(fenetre, regles);
+        }
+        self.join_group(cible, fenetre, regles);
         self.focus_dispatch(fenetre);
         true
     }
 
-    /// Takes this window out of its group, and tiles it again next to it, on
-    /// this side. True when it moved.
+    /// Puts this window, or its whole group, into the group of `cible`: at
+    /// this rank, or where a newcomer goes. True when it moved.
+    pub fn merge_into(
+        &mut self,
+        fenetre: Fenetre,
+        cible: Fenetre,
+        rang: Option<usize>,
+        regles: &Regles,
+    ) -> bool {
+        let Some((tete, groupe)) = self.group_of(cible) else {
+            return false;
+        };
+        let sienne = self.group_of(fenetre);
+        if groupe.verrou
+            || groupe.refuse
+            || self.groupes_verrouilles
+            || sienne.is_some_and(|(autre, sienne)| autre == tete || sienne.verrou)
+            || !self.contains(fenetre)
+        {
+            return false;
+        }
+        let membres = match self.group_of_members(fenetre) {
+            [] => vec![fenetre],
+            membres => membres.to_vec(),
+        };
+        for (i, membre) in membres.into_iter().enumerate() {
+            self.pleine.take_if(|(f, _)| *f == membre);
+            if self.leave_group(membre) != Sortie::Reste {
+                self.give_place_up(membre, regles);
+            }
+            self.join_group_at(tete, membre, rang.map(|rang| rang + i), regles);
+            self.focus_dispatch(membre);
+        }
+        true
+    }
+
+    /// Takes this window out of its group, and gives it a place next to it,
+    /// on this side, or on the side of the mouse. True when it moved.
     pub fn move_out_of_group(
         &mut self,
         fenetre: Fenetre,
         sens: Option<Sens>,
+        souris: Point,
         regles: &Regles,
     ) -> bool {
-        let Some((tete, rang)) = self.group_of(fenetre).and_then(|(tete, g)| {
-            g.membres
-                .iter()
-                .position(|m| *m == fenetre)
-                .map(|rang| (tete, rang))
-        }) else {
+        let Some((_, groupe)) = self.group_of(fenetre) else {
             return false;
         };
-        let tuile = self.tuiles.tile_of(tete).unwrap_or_default();
-        let focal = match sens {
-            Some(sens) => match sens {
-                Sens::Gauche => Rect::new(tuile.x, tuile.y, 1.0, tuile.h),
-                Sens::Droite => Rect::new(tuile.right(), tuile.y, 1.0, tuile.h),
-                Sens::Haut => Rect::new(tuile.x, tuile.y, tuile.l, 1.0),
-                Sens::Bas => Rect::new(tuile.x, tuile.bottom(), tuile.l, 1.0),
-            }
-            .center(),
-            None => tuile.center(),
-        };
-        // The same removal as `close`, without the focus that goes with it.
-        let groupe = self
-            .groupes
-            .get_mut(&tete)
-            .unwrap_or_else(|| unreachable!());
-        if rang != 0 && groupe.actif >= rang {
-            groupe.actif -= 1;
+        let compagne = groupe.membres.iter().copied().find(|m| *m != fenetre);
+        self.pleine
+            .take_if(|(f, _)| *f == fenetre && compagne.is_some());
+        let flottante = self.floating_box(fenetre);
+        let tuile = self.window_box(fenetre).unwrap_or_default();
+        if self.leave_group(fenetre) == Sortie::Reste {
+            let bord = sens.map(|sens| {
+                let milieu = tuile.center();
+                match sens {
+                    Sens::Gauche => Point {
+                        x: tuile.x,
+                        ..milieu
+                    },
+                    Sens::Droite => Point {
+                        x: tuile.right(),
+                        ..milieu
+                    },
+                    Sens::Haut => Point {
+                        y: tuile.y,
+                        ..milieu
+                    },
+                    Sens::Bas => Point {
+                        y: tuile.bottom(),
+                        ..milieu
+                    },
+                }
+            });
+            self.settle_beside(fenetre, flottante, bord, souris, regles);
         }
-        groupe.membres.remove(rang);
-        if groupe.membres.is_empty() {
-            self.groupes.remove(&tete);
-            self.tuiles.close(tete, &self.zone, regles);
-        } else if fenetre == tete {
-            let nouveau = groupe.membres[0];
-            let groupe = self.groupes.remove(&tete).unwrap_or_else(|| unreachable!());
-            self.groupes.insert(nouveau, groupe);
-            self.tuiles.replace(tete, nouveau);
-        }
-        self.recentes.retain(|f| *f != fenetre);
-        self.recentes.push(fenetre);
-        if regles.rangement == Rangement::Libre {
-            // The free plan has no tile to stand beside: the one that leaves
-            // floats at the place of the group, with the size it showed.
-            let boite = self.floating_box(tete).unwrap_or_default();
-            let taille = if boite.l > 0.0 && boite.h > 0.0 {
-                (boite.l, boite.h)
-            } else {
-                (self.zone.utile.l / 2.0, self.zone.utile.h / 2.0)
-            };
-            let milieu = if boite.l > 0.0 {
-                boite.center()
-            } else {
-                self.zone.utile.center()
-            };
-            self.pose_flottante(fenetre, milieu, taille, regles);
-            return true;
-        }
-        self.tuiles
-            .receive(fenetre, None, focal, Some(focal), &self.zone, regles);
+        let reste = compagne.and_then(|compagne| self.group_of(compagne));
+        let reste = reste.map(|(_, groupe)| groupe.courant());
+        let clavier = reste.filter(|_| !regles.groupes.suivre_la_sortie);
+        self.focus_dispatch(clavier.unwrap_or(fenetre));
         true
     }
 
@@ -1040,8 +1200,8 @@ impl Ecran {
         if self.pleine.is_some_and(|(f, _)| f == active) {
             return false;
         }
-        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == active) {
-            let libre = self.zone.libre.inset(regles.bordure.into());
+        let libre = self.zone.libre.inset(regles.bordure.into());
+        if let Some(boite) = self.floating_mut(active) {
             match sens {
                 Sens::Gauche => boite.x = libre.x,
                 Sens::Droite => boite.x = libre.right() - boite.l,
@@ -1098,7 +1258,10 @@ impl Ecran {
         if self.is_floating(active) != self.is_floating(autre) {
             return false;
         }
-        let rang = |f| self.flottantes.iter().position(|(g, _)| *g == f);
+        let rang = |f| {
+            let porte = self.occupant(f);
+            self.flottantes.iter().position(|(g, _)| *g == porte)
+        };
         if let (Some(ici), Some(la)) = (rang(active), rang(autre)) {
             let boite = self.flottantes[ici].1;
             self.flottantes[ici].1 = self.flottantes[la].1;
@@ -1123,7 +1286,7 @@ impl Ecran {
         if self.pleine.is_some_and(|(f, _)| f == active) {
             return;
         }
-        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == active) {
+        if let Some(boite) = self.floating_mut(active) {
             *boite = match coin {
                 None => Rect::around(boite.center(), boite.l + dx, boite.h + dy),
                 // The opposite corner does not move.
@@ -1152,8 +1315,9 @@ impl Ecran {
     /// Pushes the active one by `dx` and `dy` pixels, if it floats: exactly
     /// that, whatever the layout.
     pub fn push(&mut self, (dx, dy): (f64, f64)) {
-        let active = self.active();
-        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| Some(*f) == active) {
+        if let Some(active) = self.active()
+            && let Some(boite) = self.floating_mut(active)
+        {
             *boite = boite.translate(dx, dy);
         }
     }
@@ -1179,7 +1343,8 @@ impl Ecran {
             ecart_x: regles.entre.gauche + regles.entre.droite,
             ecart_y: regles.entre.haut + regles.entre.bas,
         };
-        grappes::drag(&mut self.flottantes, active, delta, retenue, &aimant)
+        let porte = self.occupant(active);
+        grappes::drag(&mut self.flottantes, porte, delta, retenue, &aimant)
     }
 
     /// Makes the active one float, or tiles it. `voulue` is the size it asks
@@ -1192,26 +1357,32 @@ impl Ecran {
         let Some(active) = self.active() else {
             return;
         };
-        if self.group_of(active).is_some() {
-            // A group floats or tiles as a whole; Hyprland floats it whole,
-            // we leave it for now (REN-1 will draw its bar).
-            return;
-        }
         let pleine = self.pleine.take_if(|(f, _)| *f == active);
-        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == active) {
+        // A group floats, or tiles, as a whole, and has a size of its own.
+        let porte = self.occupant(active);
+        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == porte) {
             let (_, boite) = self.flottantes.remove(rang);
-            self.mesures.insert(active, (boite.l, boite.h));
+            match self.groupes.get_mut(&porte) {
+                Some(groupe) => groupe.mesure = Some((boite.l, boite.h)),
+                None => {
+                    self.mesures.insert(active, (boite.l, boite.h));
+                }
+            }
             self.tuiles
-                .receive(active, Some(active), souris, None, &self.zone, regles);
-        } else if let Some(tuile) = self.tuiles.tile_of(active) {
-            self.tuiles.close(active, &self.zone, regles);
-            let (mut l, mut h) = self.mesures.get(&active).copied().unwrap_or(voulue);
+                .receive(porte, Some(porte), souris, None, &self.zone, regles);
+        } else if let Some(tuile) = self.tuiles.tile_of(porte) {
+            self.tuiles.close(porte, &self.zone, regles);
+            let mesure = match self.groupes.get(&porte) {
+                Some(groupe) => groupe.mesure,
+                None => self.mesures.get(&active).copied(),
+            };
+            let (mut l, mut h) = mesure.unwrap_or(voulue);
             // Otherwise the change would not show.
             if (l - tuile.l).abs() < 5.0 && (h - tuile.h).abs() < 5.0 {
                 (l, h) = (l + 10.0, h + 10.0);
             }
             self.flottantes
-                .push((active, Rect::around(tuile.center(), l, h)));
+                .push((porte, Rect::around(tuile.center(), l, h)));
         }
         self.pleine = self.pleine.or(pleine);
     }
@@ -1242,7 +1413,10 @@ impl Ecran {
     /// center nor pushing it off the screen.
     pub(crate) fn set_size(&mut self, fenetre: Fenetre, (l, h): (f64, f64), regles: &Regles) {
         let cadre = self.zone.libre.inset(regles.bordure.into());
-        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| *f == fenetre) {
+        if self.grouped_behind(fenetre) {
+            return;
+        }
+        if let Some(boite) = self.floating_mut(fenetre) {
             let entiere = *boite == boite.clamped_to(&cadre);
             *boite = Rect::around(boite.center(), l, h);
             if entiere {
@@ -1253,22 +1427,26 @@ impl Ecran {
 
     /// Puts a floating window back at the middle of the screen.
     pub fn recenter(&mut self) {
-        let active = self.active();
-        if let Some((_, boite)) = self.flottantes.iter_mut().find(|(f, _)| Some(*f) == active) {
-            *boite = Rect::around(self.zone.libre.center(), boite.l, boite.h);
+        let milieu = self.zone.libre.center();
+        if let Some(active) = self.active()
+            && let Some(boite) = self.floating_mut(active)
+        {
+            *boite = Rect::around(milieu, boite.l, boite.h);
         }
     }
 
     /// A `hl.dsp.layout` message.
     pub fn handle_message(&mut self, message: &str, regles: &Regles) -> Result<(), Refus> {
-        let active = self.active();
+        // The layouts know a group by the member that carries its tile.
+        let active = self.active().map(|active| self.occupant(active));
         let a_activer = self
             .tuiles
             .handle_message(active, message, &self.zone, regles)?;
         if let Some(fenetre) = a_activer {
             // Hyprland focuses it for a hard reason: the scrolling tape
             // welcomes the column again.
-            self.focus_fort(fenetre);
+            let visible = self.group_of(fenetre).map(|(_, g)| g.courant());
+            self.focus_fort(visible.unwrap_or(fenetre));
         }
         Ok(())
     }
@@ -1305,7 +1483,7 @@ impl Ecran {
                         boite,
                         etat: Etat::Rangee,
                         cachee: derriere
-                            || (self.pleine.is_some() && !self.dessus.contains(membre)),
+                            || (self.pleine.is_some() && !self.dessus.contains(&fenetre)),
                         masquee: false,
                     });
                 }

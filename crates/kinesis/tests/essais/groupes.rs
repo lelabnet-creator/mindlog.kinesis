@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use kinesis_banc::{Fenetre, Taille};
+use kinesis_ipc::{Demande, Reponse};
 
 use crate::banc::{Banc, wait_for};
 
@@ -181,13 +182,17 @@ fn un_groupe_tient_ses_fenetres_et_les_rend() {
     assert_ne!(a["at"], b["at"], "chacune sa tuile");
     assert_eq!(classes(&kinesis.clients()).len(), 3, "rien n'est perdu");
 
-    // The group closes around a: everyone tiles again, nothing is lost.
-    kinesis.ouvre("hl.dsp.focus({ direction = \"left\" })");
+    // The group closes around a: everyone tiles again, nothing is lost. The
+    // tile was higher than wide: b came out under a.
+    kinesis.ouvre("hl.dsp.focus({ direction = \"up\" })");
     kinesis.ouvre("hl.dsp.group.toggle()");
     let fenetres = kinesis.clients();
     assert_eq!(classes(&fenetres), ["a", "b", "c"], "rien n'est perdu");
     for fenetre in &fenetres {
-        assert!(groupe(fenetre).is_empty(), "plus aucun groupe");
+        assert!(
+            groupe(fenetre).is_empty(),
+            "plus aucun groupe : {fenetres:#?}"
+        );
     }
 }
 
@@ -314,4 +319,106 @@ hl.window_rule({ name = "groupes", match = { class = "a" }, group = "group set l
         "verrouillée : b reste à part"
     );
     assert_eq!(classes(&fenetres), ["a", "b"], "rien n'est perdu");
+}
+
+/// The gestures of Hyprland on the strip of tabs (QUO-9): the wheel shows
+/// another tab, a middle click closes the window of its tab, a tab dragged
+/// away leaves the group, a window dropped on a group enters it.
+#[test]
+fn la_bande_des_onglets_repond_a_la_souris() {
+    const ALT: u32 = 56;
+    const MAJ: u32 = 42;
+    const GAUCHE: u32 = 0x110;
+    const MILIEU: u32 = 0x112;
+    let banc = Banc::new();
+    let kinesis = Instance::from_kinesis(&banc.dossier);
+    let _a = tuilee(&banc, "a");
+    let b = tuilee(&banc, "b");
+    wait_for("les fenêtres", || kinesis.clients().len() == 2);
+    kinesis.ouvre("hl.dsp.group.toggle()");
+    kinesis.ouvre("hl.dsp.focus({ direction = \"left\" })");
+    kinesis.ouvre("hl.dsp.window.move({ into_group = \"right\" })");
+    let onglets = |nom: &str| -> Vec<String> {
+        let fenetres = kinesis.clients();
+        let nom_de = |adresse: String| {
+            let fenetre = fenetres.iter().find(|f| f["address"] == *adresse).unwrap();
+            fenetre["class"].as_str().unwrap().to_owned()
+        };
+        let sienne = fenetres.iter().find(|f| f["class"] == nom).unwrap();
+        groupe(sienne).into_iter().map(nom_de).collect()
+    };
+    assert_eq!(onglets("a"), ["b", "a"]);
+    // The middle of the tab at this rank, in the strip over the tile.
+    let onglet = |rang: i32| {
+        let [x, y, l, _] = banc.place(&banc.active().unwrap());
+        (f64::from(x + l * (2 * rang + 1) / 4), f64::from(y - 10))
+    };
+
+    // The wheel: a turn shows the next one, and it goes around.
+    let (x, y) = onglet(0);
+    banc.move_mouse(x, y);
+    for montree in ["b", "a"] {
+        assert_eq!(banc.request(&Demande::Molette(1)), Reponse::Fait);
+        assert_eq!(banc.active().as_deref(), Some(montree));
+    }
+
+    // Taken by its tab, a leaves the group: let go on c, which has none, it
+    // tiles next to it.
+    let _c = tuilee(&banc, "c");
+    if onglets("c").len() > 1 {
+        kinesis.ouvre("hl.dsp.window.move({ out_of_group = \"right\" })");
+        kinesis.ouvre("hl.dsp.focus({ direction = \"left\" })");
+        assert_eq!(banc.active().as_deref(), Some("a"));
+    }
+    let glisse = |depuis: (f64, f64), vers: (f64, f64)| {
+        banc.move_mouse(depuis.0, depuis.1);
+        banc.key(ALT, true);
+        banc.key(MAJ, true);
+        banc.button(GAUCHE, true);
+        banc.move_mouse(depuis.0 + 30.0, depuis.1 + 60.0);
+        banc.move_mouse(vers.0, vers.1);
+        banc.button(GAUCHE, false);
+        banc.key(MAJ, false);
+        banc.key(ALT, false);
+    };
+    let milieu = |nom: &str| {
+        let [x, y, l, h] = banc.place(nom);
+        (f64::from(x + l / 2), f64::from(y + h / 2))
+    };
+    glisse(onglet(1), milieu("c"));
+    assert_eq!(onglets("b"), ["b"], "b garde son groupe, seule");
+    assert_eq!(onglets("a"), Vec::<String>::new(), "a en est sortie");
+    assert_eq!(banc.active().as_deref(), Some("a"));
+
+    // Dropped on the window of the group, it comes back; on its strip, it
+    // takes the place it is let go at.
+    glisse(milieu("a"), milieu("b"));
+    assert_eq!(onglets("a"), ["b", "a"], "a lâchée sur b entre");
+    glisse(onglet(1), milieu("c"));
+    assert_eq!(onglets("a"), Vec::<String>::new());
+    let [x, y, ..] = banc.place("b");
+    glisse(milieu("a"), (f64::from(x + 20), f64::from(y - 10)));
+    assert_eq!(
+        onglets("a"),
+        ["a", "b"],
+        "lâchée devant b, elle passe devant"
+    );
+
+    // A floating window does not enter a tiled group: it stays over it.
+    glisse(onglet(0), milieu("c"));
+    kinesis.ouvre("hl.dsp.window.float({ action = \"toggle\" })");
+    glisse(milieu("a"), milieu("b"));
+    assert_eq!(onglets("a"), Vec::<String>::new(), "a flotte au-dessus");
+    kinesis.ouvre("hl.dsp.window.float({ action = \"toggle\" })");
+    glisse(milieu("a"), milieu("b"));
+    assert_eq!(onglets("a"), ["b", "a"]);
+
+    // A middle click closes the window of the tab, not the one shown.
+    assert_eq!(banc.active().as_deref(), Some("a"));
+    let (x, y) = onglet(0);
+    banc.move_mouse(x, y);
+    banc.button(MILIEU, true);
+    banc.button(MILIEU, false);
+    wait_for("b est priée de fermer", || b.is_closed());
+    assert_eq!(banc.active().as_deref(), Some("a"));
 }

@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::ecran::Colis;
 use crate::tuiles::{Coin, Refus, Regles};
 use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, Sens};
 
@@ -958,40 +959,30 @@ impl Monde {
         }
         self.epinglee_active = None;
         let centre = self.screen_rect().center();
-        // A grouped window crosses with its whole group.
-        let membres = self.group_members_anywhere(fenetre);
-        if membres.len() > 1 {
-            let actif = self
-                .group_actif_anywhere(fenetre)
-                .unwrap_or_else(|| unreachable!());
-            for membre in &membres {
-                self.detach_from_anywhere(*membre);
-            }
-            let numero = self.speciaux[nom].moniteur;
-            let regles = self.rules_for(numero).clone();
-            let ecran = &mut self
-                .speciaux
-                .get_mut(nom)
-                .unwrap_or_else(|| unreachable!())
-                .ecran;
-            ecran.receive(membres[0], None, centre, &regles);
-            ecran.add_group(&membres, actif);
-            if let Some(depuis) = depuis {
-                self.videe |= self.bury_if_empty(&depuis);
-            }
+        let Some(colis) = self.detach_from_anywhere(fenetre) else {
             return;
-        }
-        let boite = self.detach_from_anywhere(fenetre);
+        };
         let regles = self.rules_for(self.actif).clone();
         let ecran = &mut self
             .speciaux
             .get_mut(nom)
             .unwrap_or_else(|| unreachable!())
             .ecran;
-        ecran.receive(fenetre, boite, centre, &regles);
+        ecran.deliver(colis, centre, &regles);
         if let Some(depuis) = depuis {
             self.videe |= self.bury_if_empty(&depuis);
         }
+    }
+
+    /// True for a tab of a group that another one hides.
+    #[must_use]
+    pub fn is_grouped_behind(&self, fenetre: Fenetre) -> bool {
+        if let Some(special) = self.special_of(fenetre).and_then(|n| self.speciaux.get(n)) {
+            return special.ecran.grouped_behind(fenetre);
+        }
+        self.screen_of(fenetre)
+            .and_then(|numero| self.screen(numero))
+            .is_some_and(|ecran| ecran.grouped_behind(fenetre))
     }
 
     /// The tab order of this window's group, wherever its screen is;
@@ -1007,31 +998,6 @@ impl Monde {
             .and_then(|numero| self.screen(numero))
             .map(|ecran| ecran.group_of_members(fenetre).to_vec())
             .unwrap_or_default()
-    }
-
-    /// The tab order of this window's group, wherever its screen is.
-    fn group_members_anywhere(&self, fenetre: Fenetre) -> Vec<Fenetre> {
-        if let Some(nom) = self.special_of(fenetre)
-            && let Some(special) = self.speciaux.get(nom)
-        {
-            return special.ecran.group_of_members(fenetre).to_vec();
-        }
-        self.screen_of(fenetre)
-            .and_then(|numero| self.screen(numero))
-            .map(|ecran| ecran.group_of_members(fenetre).to_vec())
-            .unwrap_or_default()
-    }
-
-    /// The visible one of this window's group, wherever its screen is.
-    fn group_actif_anywhere(&self, fenetre: Fenetre) -> Option<Fenetre> {
-        if let Some(nom) = self.special_of(fenetre)
-            && let Some(special) = self.speciaux.get(nom)
-        {
-            return special.ecran.group_of(fenetre).map(|(_, g)| g.actif());
-        }
-        self.screen_of(fenetre)
-            .and_then(|numero| self.screen(numero))
-            .and_then(|ecran| ecran.group_of(fenetre).map(|(_, g)| g.actif()))
     }
 
     /// True when this window's group is locked, wherever its screen is:
@@ -1053,14 +1019,14 @@ impl Monde {
             .is_some_and(|(_, g)| g.verrou())
     }
 
-    /// Removes a window from wherever it is, without giving its place to
-    /// another. Returns the box it floated at.
-    fn detach_from_anywhere(&mut self, fenetre: Fenetre) -> Option<Rect> {
+    /// Removes a window from wherever it is, with its group, without giving
+    /// its place to another.
+    fn detach_from_anywhere(&mut self, fenetre: Fenetre) -> Option<Colis> {
         if let Some(numero) = self.holder_of(fenetre)
             && let Some(lieu) = self.lieux.get_mut(&numero)
         {
             let regles = lieu.regles.clone().unwrap_or_else(|| self.regles.clone());
-            return lieu.ecran.detach(fenetre, &regles);
+            return Some(lieu.ecran.detach(fenetre, &regles));
         }
         let montree = self.special_of(fenetre).map(str::to_owned);
         if let Some(nom) = montree {
@@ -1071,7 +1037,7 @@ impl Monde {
                 .get_mut(&nom)
                 .unwrap_or_else(|| unreachable!())
                 .ecran;
-            return ecran.detach(fenetre, &regles);
+            return Some(ecran.detach(fenetre, &regles));
         }
         None
     }
@@ -1084,10 +1050,11 @@ impl Monde {
         if nulle_part || ici == Some(vers) || !self.lieux.contains_key(&vers) {
             return;
         }
-        let boite = self.detach_from_anywhere(fenetre);
-        if let Some(lieu) = self.lieux.get_mut(&vers) {
+        if let Some(colis) = self.detach_from_anywhere(fenetre)
+            && let Some(lieu) = self.lieux.get_mut(&vers)
+        {
             let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-            lieu.ecran.receive(fenetre, boite, point, regles);
+            lieu.ecran.deliver(colis, point, regles);
         }
         if let Some(special) = special {
             // The gesture that empties it says itself that it is gone.
@@ -1112,9 +1079,12 @@ impl Monde {
             return;
         }
         let (ecran, regles) = self.visible();
-        let active = ecran.active().filter(|active| ecran.is_floating(*active));
+        // The view holds windows, not groups: a grouped one stays.
+        let active = ecran
+            .active()
+            .filter(|active| ecran.is_floating(*active) && ecran.group_of(*active).is_none());
         if let Some(active) = active
-            && let Some(boite) = ecran.detach(active, &regles)
+            && let Some(boite) = ecran.detach(active, &regles).boite
         {
             self.epinglees.push((active, boite));
             self.epinglee_active = Some(active);
@@ -1392,9 +1362,23 @@ impl Monde {
 
     /// Opens or closes the group of this window, wherever it stands. True
     /// when a group was created.
-    pub fn toggle_group(&mut self, fenetre: Fenetre) -> bool {
+    pub fn toggle_group(&mut self, fenetre: Fenetre, souris: Point) -> bool {
         let (ecran, regles) = self.ecran_of(fenetre);
-        ecran.toggle_group(fenetre, &regles)
+        ecran.toggle_group(fenetre, souris, &regles)
+    }
+
+    /// Opens this window into the group of the active one, if it takes it:
+    /// a floating newcomer enters only a floating group.
+    pub fn join_active_group(&mut self, fenetre: Fenetre) -> bool {
+        let (ecran, regles) = self.visible();
+        let flotte = ecran.active().is_some_and(|a| ecran.is_floating(a));
+        flotte && ecran.join_active_group(fenetre, &regles)
+    }
+
+    /// Remembers the size this window asks for, for when it floats, unless
+    /// it already floated.
+    pub fn note_size(&mut self, fenetre: Fenetre, taille: (f64, f64)) {
+        self.ecran_of(fenetre).0.note_size(fenetre, taille);
     }
 
     /// Shows the next or the previous tab of this window's group. The newly
@@ -1444,10 +1428,23 @@ impl Monde {
         ecran.move_into_group(fenetre, sens, &regles)
     }
 
-    /// Takes this window out of its group, and tiles it next to it.
-    pub fn move_out_of_group(&mut self, fenetre: Fenetre, sens: Option<Sens>) -> bool {
+    /// Puts this window, or its whole group, into the group of `cible`, if
+    /// they are on the same screen. True when it moved.
+    pub fn merge_into(&mut self, fenetre: Fenetre, cible: Fenetre, rang: Option<usize>) -> bool {
+        let (ecran, regles) = self.ecran_of(cible);
+        ecran.merge_into(fenetre, cible, rang, &regles)
+    }
+
+    /// Takes this window out of its group, and places it next to it, on this
+    /// side or on the one of the mouse.
+    pub fn move_out_of_group(
+        &mut self,
+        fenetre: Fenetre,
+        sens: Option<Sens>,
+        souris: Point,
+    ) -> bool {
         let (ecran, regles) = self.ecran_of(fenetre);
-        ecran.move_out_of_group(fenetre, sens, &regles)
+        ecran.move_out_of_group(fenetre, sens, souris, &regles)
     }
 
     /// Swaps the visible tab of this window's group with the next or the

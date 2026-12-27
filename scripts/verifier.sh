@@ -17,11 +17,16 @@ declare -A suites
 # Une durée ne se mesure pas pendant que tout le reste tourne, et les verdicts
 # occupent assez la machine pour gêner les gestes : joués après, l'un puis
 # l'autre. Les machines virtuelles aussi : dix QEMU en même temps se gênent
-# (deux fils passent toujours). Et Firefox et OBS, qui occupent la carte
+# (trois de front passent). Et Firefox et OBS, qui occupent la carte
 # pendant que d'autres essais la mesurent.
 apart=(verification:: le_flou_ne_coule_pas_les_images it_rereads_itself_in_under_100_ms an_endless_loop_does_not_freeze_the_display a_configuration_does_not_run_forever an_endless_callback_is_cut_at_5_ms an_endless_callback_does_not_block_the_next_ones kill_stops_the_clicked_program portail:: vm::)
 cargo xtask purity >"$journaux/purity" 2>&1 &
 purete=$!
+licences=
+if command -v cargo-deny >/dev/null; then
+    cargo deny --locked check --hide-inclusion-graph >"$journaux/licences" 2>&1 &
+    licences=$!
+fi
 for paquet in crates/*/; do
     paquet=$(basename "$paquet")
     # Les machines virtuelles de xtask se jouent à la fin, une seule fois.
@@ -41,12 +46,13 @@ for paquet in "${!suites[@]}"; do
 done
 wait "$purete" || echec=1
 cat "$journaux/purity"
-cargo test --locked -p kinesis --test essais -- --test-threads=1 "${apart[@]}" || echec=1
-cargo test --locked -p kinesis-config -- --test-threads=1 "${apart[@]}" || echec=1
-cargo test --locked -p xtask --test vm -- --test-threads=2 || echec=1
-[ "$echec" = 0 ]
-if command -v cargo-deny >/dev/null; then
-    cargo deny --locked check --hide-inclusion-graph
+if [ -n "$licences" ]; then
+    wait "$licences" || echec=1
+    cat "$journaux/licences"
 else
     echo "cargo-deny absent : licences et failles non vérifiées" >&2
 fi
+cargo test --locked -p kinesis --test essais -- --test-threads=1 "${apart[@]}" || echec=1
+cargo test --locked -p kinesis-config -- --test-threads=1 "${apart[@]}" || echec=1
+cargo test --locked -p xtask --test vm -- --test-threads=3 || echec=1
+[ "$echec" = 0 ]

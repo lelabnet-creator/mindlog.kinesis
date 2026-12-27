@@ -27,7 +27,7 @@ use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
 use crate::etat::Kinesis;
 use crate::hl::Action;
-use crate::reglages::Couleur;
+use crate::reglages::{BandeGroupe, Couleur};
 use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
 
 /// The place of a window on the plane, without its border.
@@ -51,32 +51,25 @@ pub struct Place {
 }
 
 /// The strip of tabs a grouped window carries (REN-2 bis): the members of
-/// its group, in tab order, and whether the group is locked — the strip
-/// takes the locked colors of the indicator for a locked one, the way the
-/// bar of Hyprland does (`col.locked_*`). Told again at every placing, the
-/// way the place is.
+/// its group, in tab order, whether the group is locked, and how the
+/// settings want the strip. Told again at every placing, the way the place
+/// is.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Onglets {
     pub membres: Vec<Numero>,
     pub verrou: bool,
+    pub bande: BandeGroupe,
 }
 
-/// The height of the strip of tabs of a grouped window (REN-2 bis): the
-/// whole band the bar of Hyprland takes at its own defaults, measured at
-/// the oracle — upper gap 2, strip of titles 14, indicator 3, gap 2. The
-/// bar of a group stands whatever the settings make of the title bands
-/// (REN-2): Hyprland draws its own with no plugin loaded, and the copy is
-/// the rule.
-pub const BANDE_ONGLETS: u32 = 21;
-
-/// The height of the strip of tabs a grouped window carries (REN-2 bis):
-/// none on a whole screen — a full screen window keeps everything, the way
-/// Hyprland leaves it.
-pub fn hauteur_onglets(etat: Etat) -> u32 {
+/// The height of the strip of tabs a grouped window carries (REN-2 bis),
+/// whatever the settings make of the title bands (REN-2). None on a whole
+/// screen: a full screen window keeps everything, the way Hyprland leaves
+/// it.
+pub fn hauteur_onglets(bande: &BandeGroupe, nombre: usize, etat: Etat) -> u32 {
     if etat == Etat::Pleine(Plein::Entier) {
         return 0;
     }
-    BANDE_ONGLETS
+    bande.height(nombre)
 }
 
 /// A window Kinesis knows of, shown or not yet.
@@ -87,6 +80,8 @@ pub struct Suivie {
     pub place: Option<Place>,
     /// Floating, it chooses its size, unless we gave it one.
     imposee: bool,
+    /// The size it asked for when it opened.
+    naturelle: (f64, f64),
     pub cadre: Cadre,
     /// What the rules make of it.
     pub jugement: Jugement,
@@ -125,6 +120,8 @@ pub struct Suivie {
     /// The button of the mouse the title band took and has not seen again:
     /// its release stays ours, the client never hears of it.
     pub barre_tenue: Option<u32>,
+    /// The tab a middle click is closing, and where it was pressed.
+    pub onglet_au_milieu: Option<(Numero, Point<f64, Logical>)>,
     /// The strip of tabs it carries when it is grouped (REN-2 bis): the
     /// members of its group, in tab order, and whether the group is
     /// locked. Told again at every placing. Empty, the window stands alone
@@ -362,7 +359,12 @@ impl Suivie {
     /// (REN-1).
     pub(crate) fn will_float(&self) -> bool {
         let voulu = self.jugement.flotte;
-        voulu.unwrap_or_else(|| self.has_parent() || self.has_fixed_size())
+        voulu.unwrap_or_else(|| self.floats_alone())
+    }
+
+    /// Floating by itself, and not by a rule: it enters no group alone.
+    fn floats_alone(&self) -> bool {
+        self.has_parent() || self.has_fixed_size()
     }
 
     fn shows_content(&self) -> bool {
@@ -480,6 +482,7 @@ impl Kinesis {
             fenetre,
             place: None,
             imposee: false,
+            naturelle: (0.0, 0.0),
             cadre: Cadre::default(),
             jugement: Jugement::default(),
             propres: Vec::new(),
@@ -498,6 +501,7 @@ impl Kinesis {
             apparue: None,
             barre_clic: None,
             barre_tenue: None,
+            onglet_au_milieu: None,
             onglets: Onglets::default(),
             hauteur: 0,
             coucher: None,
@@ -953,9 +957,13 @@ impl Kinesis {
             .groupe
             .iter()
             .any(|regle| matches!(regle, regles::GroupeRegle::Refusee));
+        let entre = !barree && !epinglee && plein.is_none() && !self.fenetres[rang].floats_alone();
         let gestes = |monde: &mut Monde| {
             match parent {
                 _ if !flotte => monde.open(numero, souris, !barree),
+                // Into the floating group that has the keyboard, like in
+                // Hyprland; a window that floats by itself stays apart.
+                None if entre && monde.join_active_group(numero) => return,
                 Some(parent) => monde.open_dialog(numero, parent, finale),
                 None => monde.open_floating(numero, finale),
             }
@@ -1010,7 +1018,7 @@ impl Kinesis {
         {
             // A `group` rule: it opens as a group of its own, locked if the
             // rule says so.
-            if self.monde.toggle_group(numero) {
+            if self.monde.toggle_group(numero, souris) {
                 let adresse = self.adresse_de(numero);
                 self.emit_event("togglegroup", &format!("1,{adresse}"));
             }
@@ -1021,6 +1029,7 @@ impl Kinesis {
         let dits = {
             let suivie = &mut self.fenetres[rang];
             suivie.imposee = imposee;
+            suivie.naturelle = voulue;
             suivie.feint = jugement.reported().map(|dit| (etat, dit));
             suivie.pseudo = jugement.pseudo.then(|| taille.unwrap_or_default());
             let premiere = suivie.ouverte.is_none();
@@ -1271,6 +1280,7 @@ impl Kinesis {
         let poses = self.monde.placements(vue);
         let active = self.monde.active();
         let teintes = self.configuration.reglages.fenetres.clone();
+        let groupes = self.configuration.reglages.groupes.clone();
         for suivie in &mut self.fenetres {
             if suivie.place.is_some() && poses.iter().all(|p| p.pose.fenetre != suivie.numero) {
                 suivie.place = None;
@@ -1328,10 +1338,11 @@ impl Kinesis {
             // group carries it, the way they all tell the tile — the title
             // band of the settings otherwise.
             let membres = self.monde.group_of_anywhere(pose.fenetre);
+            let groupee = !membres.is_empty();
             let barre = if membres.is_empty() {
                 hauteur_barre(&self.configuration.reglages.decor.barre, pose.etat, false)
             } else {
-                hauteur_onglets(pose.etat)
+                hauteur_onglets(&groupes.bande, membres.len(), pose.etat)
             };
             let boite = match pose.etat {
                 Etat::Rangee => {
@@ -1356,6 +1367,7 @@ impl Kinesis {
                 Onglets {
                     verrou: self.monde.group_lock_anywhere(pose.fenetre),
                     membres,
+                    bande: groupes.bande,
                 }
             } else {
                 Onglets::default()
@@ -1369,18 +1381,29 @@ impl Kinesis {
                 epinglee: self.monde.anchor_of(pose.fenetre) == Some(Ancre::Vue),
             };
             let avant = suivie.place.replace(place);
-            if avant.is_some_and(|avant| avant.etat != place.etat) {
-                // It floats at the size we chose for it.
+            if groupee || avant.is_some_and(|avant| avant.etat != place.etat) {
+                // It floats at the size we chose for it, or its group.
                 suivie.imposee = true;
             }
             let libre = place.etat == Etat::Flottante && !suivie.imposee;
             suivie.tell_state(place.etat, (!libre).then_some(place.boite.size));
             let (jugement, est_active) = (&suivie.jugement, Some(suivie.numero) == active);
-            let teinte = match (est_active, &jugement.teintes[..]) {
-                (true, [active, ..]) => *active,
-                (false, [_, inactive]) => *inactive,
-                (true, _) => teintes.active,
-                (false, _) => teintes.inactive,
+            let verrou = groupee && self.monde.group_lock_anywhere(pose.fenetre);
+            let du_groupe = match (est_active, verrou) {
+                (true, false) => groupes.active,
+                (false, false) => groupes.inactive,
+                (true, true) => groupes.active_verrouillee,
+                (false, true) => groupes.inactive_verrouillee,
+            };
+            let (teinte, alpha) = match (est_active, &jugement.teintes[..]) {
+                (true, [active, ..]) => (*active, 1.0),
+                (false, [_, inactive]) => (*inactive, 1.0),
+                _ if groupee => {
+                    let [r, v, b, alpha] = du_groupe.0;
+                    (Couleur([r, v, b]), alpha)
+                }
+                (true, _) => (teintes.active, 1.0),
+                (false, _) => (teintes.inactive, 1.0),
             };
             // The opacity of a rule wins; else the decor of the settings
             // says so (REN-1), like Hyprland's active_opacity.
@@ -1399,7 +1422,7 @@ impl Kinesis {
                 _ => decor.opacite_inactive,
             };
             suivie.actif = est_active;
-            suivie.cadre.paint(teinte, suivie.opacite);
+            suivie.cadre.paint(teinte, suivie.opacite * alpha);
             if place.cachee || place.masquee {
                 self.espace.unmap_elem(&suivie.fenetre);
             } else {
@@ -1447,6 +1470,16 @@ impl Kinesis {
         let taille = ((plan.largeur * 0.6).round(), (plan.hauteur * 0.65).round());
         self.monde.toggle_float(taille, self.mouse_on_screen());
         self.arrange();
+    }
+
+    /// The windows of this group, once out of it, float at the size they
+    /// asked for.
+    pub fn note_group_sizes(&mut self, numero: Numero) {
+        for membre in self.monde.group_of_anywhere(numero) {
+            if let Some(suivie) = self.fenetres.iter().find(|f| f.numero == membre) {
+                self.monde.note_size(membre, suivie.naturelle);
+            }
+        }
     }
 
     /// The active one now floats at the size we give it, no longer its own.
@@ -1512,7 +1545,18 @@ impl Kinesis {
 
     /// The window under this point, and its rank in the pile.
     fn window_beneath(&self, point: Point<f64, Logical>) -> Option<(Dessous, usize)> {
-        self.visible_windows().find_map(|(suivie, place)| {
+        self.window_beneath_but(point, None)
+    }
+
+    /// The same, seen through this one.
+    pub fn window_beneath_but(
+        &self,
+        point: Point<f64, Logical>,
+        sauf: Option<Numero>,
+    ) -> Option<(Dessous, usize)> {
+        let mut fenetres = self.visible_windows();
+        let mut fenetres = fenetres.by_ref().filter(|(f, _)| Some(f.numero) != sauf);
+        fenetres.find_map(|(suivie, place)| {
             let bord = suivie.bord;
             let origine = place.boite.loc - suivie.fenetre.geometry().loc;
             let relatif = point - origine.to_f64();

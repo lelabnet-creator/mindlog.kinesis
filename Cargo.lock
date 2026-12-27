@@ -1163,10 +1163,13 @@ name = "kinesis-banc"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "noto-sans-mono-bitmap",
  "serde",
  "serde_json",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-misc",
+ "xkbcommon",
 ]
 
 [[package]]

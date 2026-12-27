@@ -149,11 +149,11 @@ const INDICATEUR: i32 = 3;
 const SOUS_INDICATEUR: i32 = 2;
 
 /// The blend of the indicator over the flat black of the bench: its alpha
-/// is 0x66, the yellow of the visible tab and the gray of the others, the
+/// is 0x66, the yellow of the active tab and the olive of the others, the
 /// defaults of the bar of Hyprland (`col.active`, `col.inactive`) — the
 /// color times the 0.4 of the alpha, the black behind it.
 const ACTIF: [u8; 3] = [102, 102, 0];
-const INACTIF: [u8; 3] = [47, 47, 47];
+const INACTIF: [u8; 3] = [48, 48, 0];
 
 /// Two pixels stand for the same one when none of their channels drifts by
 /// more than this.
@@ -316,7 +316,7 @@ fn la_bande_des_onglets_se_rend() {
     let vu = image.pixel(ix as u32, iy as u32);
     assert!(
         proche(vu, INACTIF, 4),
-        "l'indicateur de a (en attente) montre {vu:?}, le gris {INACTIF:?} attendu"
+        "l'indicateur de a (en attente) montre {vu:?}, l'olive {INACTIF:?} attendu"
     );
     let (ix, iy) = {
         let i = indicateur(t, 1, 2);
@@ -400,7 +400,7 @@ fn le_clic_sur_un_ongle_montre_son_membre() {
     let vu = image.pixel(ix as u32, iy as u32);
     assert!(
         proche(vu, INACTIF, 4),
-        "l'indicateur de b (en attente) montre {vu:?}, le gris {INACTIF:?} attendu"
+        "l'indicateur de b (en attente) montre {vu:?}, l'olive {INACTIF:?} attendu"
     );
 
     // The click on the tab of b, back: the checkerboard shows again, the

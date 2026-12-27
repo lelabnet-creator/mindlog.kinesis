@@ -13,6 +13,10 @@ serde.workspace = true
 serde_json.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
+wayland-protocols-misc.workspace = true
+# La petite méthode de saisie de la démonstration (QUO-8).
+noto-sans-mono-bitmap = { version = "0.4", features = ["regular", "size_20"] }
+xkbcommon = { path = "../xkbcommon" }
 
 [lints]
 workspace = true

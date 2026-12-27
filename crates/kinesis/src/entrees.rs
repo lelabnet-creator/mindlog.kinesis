@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use kinesis_core::Etat;
 use kinesis_core::Plein;
 use kinesis_core::tuiles::Coin;
-use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::backend::input::{AxisSource, ButtonState, InputTime, KeyState};
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, Layout, XkbConfig};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Scale};
+use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale};
 use smithay::wayland::input_method::InputMethodSeat;
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::text_input::TextInputSeat;
@@ -23,6 +23,8 @@ use crate::saisie::Ecrit;
 
 /// The evdev code of the left button.
 pub const BOUTON_GAUCHE: u32 = 0x110;
+/// The evdev code of the middle button.
+pub const BOUTON_MILIEU: u32 = 0x112;
 
 /// A move the mouse says itself: with its curve, and as its sensor read it.
 #[derive(Debug, Clone, Copy)]
@@ -857,6 +859,13 @@ impl Kinesis {
                 .find(|f| f.barre_tenue == Some(bouton))
             {
                 suivie.barre_tenue = None;
+                let onglet = suivie.onglet_au_milieu.take();
+                if let Some((membre, depuis)) = onglet.filter(|_| bouton == BOUTON_MILIEU)
+                    && depuis == self.mouse_or_center()
+                    && let Some(membre) = self.by_number(membre)
+                {
+                    membre.ask_close();
+                }
                 return;
             }
         }
@@ -950,6 +959,17 @@ impl Kinesis {
             && let Some(bande) = crate::decor::bande_onglets_de(&place, &onglets, echelle)
             && bande.place.contains(point)
         {
+            if bouton == BOUTON_MILIEU {
+                // It closes the window of the tab, if it is let go there.
+                let membre = crate::decor::onglet_sous(&bande, point)
+                    .and_then(|rang| onglets.membres.get(rang).copied())
+                    .filter(|_| onglets.bande.fermer_au_milieu);
+                let souris = self.mouse_or_center();
+                if let Some(suivie) = self.by_number(numero) {
+                    suivie.onglet_au_milieu = membre.map(|membre| (membre, souris));
+                }
+                return true;
+            }
             if let Some(rang) = crate::decor::onglet_sous(&bande, point)
                 && let Some(membre) = onglets.membres.get(rang)
                 && *membre != numero
@@ -1067,8 +1087,104 @@ impl Kinesis {
             // The capture holds the wheel too (ENT-3).
             return;
         }
+        if self.wheel_on_tabs(&trame) {
+            return;
+        }
         pointeur.axis(self, trame);
         pointeur.frame(self);
+    }
+
+    /// The strip of tabs under the mouse: the visible window of its group,
+    /// the strip, and the point, in pixels of the screen.
+    fn tabs_beneath(
+        &self,
+        sauf: Option<kinesis_core::Fenetre>,
+    ) -> Option<(
+        kinesis_core::Fenetre,
+        crate::decor::BandeOnglets,
+        Point<i32, Physical>,
+    )> {
+        let point = self.mouse_or_center() + self.view();
+        let (dessous, _) = self.window_beneath_but(point, sauf)?;
+        let suivie = self.fenetres.iter().find(|f| f.numero == dessous.numero)?;
+        let echelle = self.scale();
+        let bande = crate::decor::bande_onglets_de(&suivie.place?, &suivie.onglets, echelle)
+            .filter(|_| dessous.bande)?;
+        let point = point.to_physical_precise_round(Scale::from(echelle));
+        Some((dessous.numero, bande, point))
+    }
+
+    /// The wheel over a strip of tabs shows the next or the previous one.
+    /// False, the turn is for somebody else.
+    fn wheel_on_tabs(&mut self, trame: &AxisFrame) -> bool {
+        let (x, y) = trame.axis;
+        let sens = if y == 0.0 { x } else { y };
+        if sens == 0.0 || !self.configuration.reglages.groupes.bande.molette {
+            return false;
+        }
+        let point = self.mouse_or_center() + self.view();
+        if !matches!(self.pick_at(point), Some(crate::fenetres::Viser::Fenetre(d)) if d.bande) {
+            return false;
+        }
+        let Some((numero, ..)) = self.tabs_beneath(None) else {
+            return false;
+        };
+        // The fingers send many small moves where the wheel sends one.
+        let doigts = trame.source == Some(AxisSource::Finger);
+        if doigts && self.molette.is_some_and(|m| m.elapsed() < ENTRE_DEUX_CRANS) {
+            return true;
+        }
+        self.molette = Some(Instant::now());
+        self.monde.cycle_group(numero, sens > 0.0);
+        self.arrange();
+        true
+    }
+
+    /// A window let go over a group enters it, the way the settings of the
+    /// groups allow. False, it stays where it was let go.
+    fn drop_into_group(&mut self, prise: &FenetrePrise) -> bool {
+        let reglage = self.configuration.reglages.groupes.clone();
+        let numero = prise.numero;
+        let groupe = !self.monde.group_of_anywhere(numero).is_empty();
+        let refusee = self
+            .fenetres
+            .iter()
+            .find(|f| f.numero == numero)
+            .is_none_or(|f| {
+                f.jugement
+                    .groupe
+                    .contains(&crate::regles::GroupeRegle::Refusee)
+            });
+        if reglage.glisser == 0 || refusee || (groupe && !reglage.fondre) {
+            return false;
+        }
+        let bande = self.tabs_beneath(Some(numero));
+        let cible = match &bande {
+            Some((cible, ..)) => *cible,
+            None => {
+                let point = self.mouse_or_center() + self.view();
+                match self.window_beneath_but(point, Some(numero)) {
+                    Some((dessous, _)) => dessous.numero,
+                    None => return false,
+                }
+            }
+        };
+        // Only a window that was a tile enters a tiled group.
+        let flottante_en_rangee = !prise.rangee && !self.is_floating(cible);
+        let rang = match bande {
+            Some((_, bande, point)) => {
+                if (groupe && !reglage.fondre_sur_la_bande)
+                    || (flottante_en_rangee && !reglage.flottante_sur_la_bande)
+                {
+                    return false;
+                }
+                let empilee = reglage.bande.empilee;
+                Some(crate::decor::rang_lache(&bande, point, empilee))
+            }
+            None if reglage.glisser != 1 || flottante_en_rangee => return false,
+            None => None,
+        };
+        self.monde.merge_into(numero, cible, rang)
     }
 
     /// Takes the view, or the window under the mouse.
@@ -1090,11 +1206,26 @@ impl Kinesis {
             return;
         }
         let point = souris + self.view();
-        let Some(dessous) = self.beneath(point) else {
+        let Some(mut dessous) = self.beneath(point) else {
             return;
         };
         self.monde.focus(dessous.numero);
         self.arrange();
+        // Taken by its tab, a window leaves its group.
+        if sorte == Prise::Fenetre
+            && let Some((numero, bande, point)) = self.tabs_beneath(None)
+            && let Some(rang) = crate::decor::onglet_sous(&bande, point)
+        {
+            let membres = self.monde.group_of_anywhere(numero);
+            if let Some(membre) = membres.get(rang).copied().filter(|_| membres.len() > 1) {
+                self.note_group_sizes(numero);
+                let place = self.mouse_on_screen();
+                self.monde.move_out_of_group(membre, None, place);
+                self.monde.focus(membre);
+                self.arrange();
+                dessous.numero = membre;
+            }
+        }
         let Some(place) = self.active_window().and_then(|suivie| suivie.place) else {
             return;
         };
@@ -1170,7 +1301,15 @@ impl Kinesis {
         if let Some(prise) = self.prise.take_if(|prise| prise.bouton == bouton) {
             let place = self.active_window().and_then(|suivie| suivie.place);
             let encore = self.monde.active() == Some(prise.numero);
-            if encore && prise.rangee && place.is_some_and(|place| place.etat == Etat::Flottante) {
+            let lachee = prise.sorte == Prise::Fenetre
+                && prise.partie
+                && place.is_some_and(|place| place.etat == Etat::Flottante);
+            if encore && lachee && self.drop_into_group(&prise) {
+                // The group gave it a place.
+            } else if encore
+                && prise.rangee
+                && place.is_some_and(|place| place.etat == Etat::Flottante)
+            {
                 let souris = self.mouse_on_screen();
                 self.monde.toggle_float((0.0, 0.0), souris);
             }

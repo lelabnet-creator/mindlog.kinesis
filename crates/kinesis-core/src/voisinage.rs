@@ -95,8 +95,9 @@ fn by_angle(depart: &Rect, sens: Sens, candidates: &[Candidate]) -> Option<Fenet
             Sens::Bas => dy,
         };
         let angle = (avance / distance).acos();
-        // Two coinciding centers have no angle.
-        if angle.is_nan() || angle > PI / 2.0 {
+        // Two coinciding centers have no angle: met first, such a window is
+        // kept whatever comes next, on every side, like at Hyprland's.
+        if angle > PI / 2.0 {
             continue;
         }
         let mieux = choix.is_none_or(|(_, d, a)| {

@@ -141,6 +141,77 @@
 ---`swapcol` fait le tour de la bande.
 ---@field boucle_echange? boolean
 
+---Les groupes en onglets, `group` chez Hyprland.
+---@class kinesis.Groupes
+---Une nouvelle fenêtre s'ouvre dans le groupe de l'active.
+---@field automatique? boolean
+---Elle se met après l'onglet montré ; sinon, à la fin.
+---@field apres_courante? boolean
+---Le clavier suit la fenêtre qui sort d'un groupe.
+---@field suivre_la_sortie? boolean
+---Une fenêtre envoyée sur un écran entre dans le groupe qui y est seul.
+---@field a_l_envoi? boolean
+---Une fenêtre lâchée sur un groupe y entre : 0 jamais, 1 partout, 2 sur sa bande.
+---@field glisser? 0|1|2
+---Un groupe entier peut être lâché dans un autre.
+---@field fondre? boolean
+---De même, sur sa bande d'onglets.
+---@field fondre_sur_la_bande? boolean
+---Une flottante lâchée sur la bande d'un groupe rangé y entre.
+---@field flottante_sur_la_bande? boolean
+---La bordure d'une fenêtre groupée ; l'alpha parle (`#rrggbbaa`).
+---@field active? string
+---@field inactive? string
+---Dans un groupe verrouillé.
+---@field active_verrouillee? string
+---@field inactive_verrouillee? string
+---La bande d'onglets, `group:groupbar` chez Hyprland, en pixels logiques.
+---@field bande? kinesis.BandeGroupe
+
+---@class kinesis.BandeGroupe
+---@field actif? boolean
+---Pas de bande pour un groupe d'une seule fenêtre.
+---@field cachee_si_seule? boolean
+---Hauteur d'un titre, sans le trait ni les écarts.
+---@field hauteur? integer
+---Hauteur du trait qui dit l'onglet actif.
+---@field indicateur? integer
+---@field ecart_indicateur? integer
+---Sous la bande, et au-dessus si `ecart_du_haut`.
+---@field ecart_dehors? integer
+---@field ecart_du_haut? boolean
+---Entre deux onglets.
+---@field ecart_entre? integer
+---Les onglets l'un au-dessus de l'autre.
+---@field empilee? boolean
+---@field titres? boolean
+---@field taille_texte? integer
+---@field marge_texte? integer
+---Vers le haut s'il est positif.
+---@field decalage_texte? integer
+---@field texte? string
+---Absente, celle de l'onglet actif.
+---@field texte_inactive? string
+---@field texte_active_verrouillee? string
+---@field texte_inactive_verrouillee? string
+---Un fond derrière les titres, de la couleur du trait.
+---@field fonds? boolean
+---Arrondi du trait.
+---@field arrondis? integer
+---Seulement aux deux bouts de la bande.
+---@field arrondis_aux_bouts? boolean
+---@field arrondis_fonds? integer
+---@field arrondis_fonds_aux_bouts? boolean
+---Le trait de l'onglet qui a le clavier.
+---@field active? string
+---@field inactive? string
+---@field active_verrouillee? string
+---@field inactive_verrouillee? string
+---La molette sur la bande change d'onglet.
+---@field molette? boolean
+---Un clic du milieu ferme la fenêtre de l'onglet.
+---@field fermer_au_milieu? boolean
+
 ---Vide, un texte laisse le choix à XKB.
 ---@class kinesis.Clavier
 ---Comme "fr", ou "fr,us" pour en avoir deux.
@@ -368,6 +439,7 @@
 ---@field dwindle? kinesis.Dwindle
 ---@field maitre? kinesis.Maitre
 ---@field defilant? kinesis.Defilant
+---@field groupes? kinesis.Groupes
 ---@field fond? kinesis.Fond
 ---@field session? kinesis.Session
 ---@field bords? kinesis.Bords

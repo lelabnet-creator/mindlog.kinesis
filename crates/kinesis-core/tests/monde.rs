@@ -359,7 +359,7 @@ fn un_groupe_se_ouvre_et_se_referme() {
     monde.open(Fenetre(1), MILIEU, true);
     monde.open(Fenetre(2), MILIEU, true);
     assert_eq!(monde.groups_of(1).len(), 0);
-    assert!(monde.toggle_group(Fenetre(1)));
+    assert!(monde.toggle_group(Fenetre(1), MILIEU));
     let groupes = monde.groups_of(1);
     assert_eq!(groupes.len(), 1, "un groupe autour de 1");
     let (_, membres, actif, _) = groupes[0].clone();
@@ -375,7 +375,7 @@ fn un_groupe_se_ouvre_et_se_referme() {
     assert_eq!(monde.cycle_group(Fenetre(2), true), Some(Fenetre(1)));
     assert_eq!(monde.active(), Some(Fenetre(1)));
     // 2 leaves: it tiles again next to the group.
-    assert!(monde.move_out_of_group(Fenetre(2), Some(Sens::Droite)));
+    assert!(monde.move_out_of_group(Fenetre(2), Some(Sens::Droite), MILIEU));
     assert_eq!(monde.groups_of(1).len(), 1);
     assert_eq!(monde.screen(1).unwrap().occupants(), 2);
     assert_eq!(monde.screen_of(Fenetre(2)), Some(1));

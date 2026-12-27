@@ -168,6 +168,9 @@ pub(crate) struct Instantane {
     /// The workspace of each placed window; a pinned one has none.
     ecrans: BTreeMap<u64, String>,
     flottantes: BTreeSet<u64>,
+    /// The windows of a group of several, and those behind its shown tab.
+    groupees: BTreeSet<u64>,
+    derriere: BTreeSet<u64>,
     epinglees: BTreeSet<u64>,
     /// The screens counted: not empty, or active, or persistent.
     comptes: BTreeSet<String>,
@@ -222,6 +225,12 @@ impl Kinesis {
                 continue;
             };
             let numero = suivie.numero.0;
+            if suivie.onglets.membres.len() > 1 {
+                un.groupees.insert(numero);
+                if self.monde.is_grouped_behind(suivie.numero) {
+                    un.derriere.insert(numero);
+                }
+            }
             match place.etat {
                 Etat::Flottante => {
                     un.flottantes.insert(numero);
@@ -401,7 +410,12 @@ impl Kinesis {
             // has no more mode to change.
             let reste =
                 maintenant.ecrans.contains_key(&fenetre) || maintenant.epinglees.contains(&fenetre);
-            if !flotte && !reste {
+            // Hyprland tells a group by its shown tab, and nothing of a
+            // window that takes the mode of the group it enters.
+            let groupee = maintenant.groupees.contains(&fenetre);
+            let muette = maintenant.derriere.contains(&fenetre)
+                || (groupee && !avant.groupees.contains(&fenetre));
+            if (!flotte && !reste) || muette {
                 continue;
             }
             let adresse = self.address_of(Numero(fenetre));

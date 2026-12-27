@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 
 use kinesis_config::Valeur;
-use kinesis_core::tuiles::{self, Regles, ReglesDefilant, ReglesDwindle, ReglesMaitre};
+use kinesis_core::tuiles::{
+    self, Regles, ReglesDefilant, ReglesDwindle, ReglesGroupes, ReglesMaitre,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value as Json;
 
@@ -17,6 +19,7 @@ pub struct Reglages {
     pub dwindle: ReglesDwindle,
     pub maitre: ReglesMaitre,
     pub defilant: ReglesDefilant,
+    pub groupes: Groupes,
     pub fond: Fond,
     pub session: Session,
     pub bords: Bords,
@@ -268,6 +271,12 @@ impl Reglages {
             dwindle: self.dwindle.clone(),
             maitre: self.maitre.clone(),
             defilant: self.defilant.clone(),
+            groupes: ReglesGroupes {
+                automatique: self.groupes.automatique,
+                apres_courante: self.groupes.apres_courante,
+                suivre_la_sortie: self.groupes.suivre_la_sortie,
+                a_l_envoi: self.groupes.a_l_envoi,
+            },
         }
     }
 }
@@ -282,6 +291,217 @@ pub struct Fond {
     pub contour: Couleur,
     pub force_contour: f32,
     pub parallaxe: f32,
+}
+
+/// The tabbed groups, with the defaults of Hyprland's `group` (QUO-9).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Groupes {
+    /// See [`ReglesGroupes`] for these four.
+    pub automatique: bool,
+    pub apres_courante: bool,
+    pub suivre_la_sortie: bool,
+    pub a_l_envoi: bool,
+    /// A window dropped on a group enters it: 0 never, 1 anywhere on it, 2
+    /// on its strip of tabs only.
+    pub glisser: u8,
+    /// A group can be dropped into another one, and onto its strip.
+    pub fondre: bool,
+    pub fondre_sur_la_bande: bool,
+    /// A floating window dropped on the strip of a tiled group enters it.
+    pub flottante_sur_la_bande: bool,
+    /// The border of a grouped window, and of one of a locked group.
+    pub active: CouleurAlpha,
+    pub inactive: CouleurAlpha,
+    pub active_verrouillee: CouleurAlpha,
+    pub inactive_verrouillee: CouleurAlpha,
+    pub bande: BandeGroupe,
+}
+
+/// The strip of tabs of a group, Hyprland's `group:groupbar`. The lengths
+/// are in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BandeGroupe {
+    pub actif: bool,
+    /// No strip for a group of one.
+    pub cachee_si_seule: bool,
+    /// The height of a title, without the indicator nor the gaps.
+    pub hauteur: u8,
+    /// The line that tells the active tab, and its gap to the title.
+    pub indicateur: u8,
+    pub ecart_indicateur: u8,
+    /// Below the strip, and above it if `ecart_du_haut`.
+    pub ecart_dehors: u8,
+    pub ecart_du_haut: bool,
+    pub ecart_entre: u8,
+    /// One tab above the other.
+    pub empilee: bool,
+    pub titres: bool,
+    pub taille_texte: u8,
+    pub marge_texte: u8,
+    /// Up if positive.
+    pub decalage_texte: i8,
+    pub texte: CouleurAlpha,
+    /// None, the one of the active tab; then the same for a locked group.
+    pub texte_inactive: Option<CouleurAlpha>,
+    pub texte_active_verrouillee: Option<CouleurAlpha>,
+    pub texte_inactive_verrouillee: Option<CouleurAlpha>,
+    /// A background behind the titles, of the color of the indicator.
+    pub fonds: bool,
+    pub arrondis: u8,
+    /// Only the two ends of the strip are rounded.
+    pub arrondis_aux_bouts: bool,
+    pub arrondis_fonds: u8,
+    pub arrondis_fonds_aux_bouts: bool,
+    pub active: CouleurAlpha,
+    pub inactive: CouleurAlpha,
+    pub active_verrouillee: CouleurAlpha,
+    pub inactive_verrouillee: CouleurAlpha,
+    /// The wheel over the strip shows another tab.
+    pub molette: bool,
+    /// A middle click closes the window of the tab.
+    pub fermer_au_milieu: bool,
+}
+
+impl Default for Groupes {
+    fn default() -> Self {
+        let regles = ReglesGroupes::default();
+        Self {
+            automatique: regles.automatique,
+            apres_courante: regles.apres_courante,
+            suivre_la_sortie: regles.suivre_la_sortie,
+            a_l_envoi: regles.a_l_envoi,
+            glisser: 1,
+            fondre: true,
+            fondre_sur_la_bande: true,
+            flottante_sur_la_bande: false,
+            active: CouleurAlpha::argb(0x66, 0xff, 0xff, 0x00),
+            inactive: CouleurAlpha::argb(0x66, 0x77, 0x77, 0x00),
+            active_verrouillee: CouleurAlpha::argb(0x66, 0x77, 0x55, 0x00),
+            inactive_verrouillee: CouleurAlpha::argb(0x66, 0xff, 0x55, 0x00),
+            bande: BandeGroupe::default(),
+        }
+    }
+}
+
+impl Default for BandeGroupe {
+    fn default() -> Self {
+        Self {
+            actif: true,
+            cachee_si_seule: false,
+            hauteur: 14,
+            indicateur: 3,
+            ecart_indicateur: 0,
+            ecart_dehors: 2,
+            ecart_du_haut: true,
+            ecart_entre: 2,
+            empilee: false,
+            titres: true,
+            taille_texte: 8,
+            marge_texte: 0,
+            decalage_texte: 0,
+            texte: CouleurAlpha::argb(0xff, 0xff, 0xff, 0xff),
+            texte_inactive: None,
+            texte_active_verrouillee: None,
+            texte_inactive_verrouillee: None,
+            fonds: false,
+            arrondis: 1,
+            arrondis_aux_bouts: true,
+            arrondis_fonds: 2,
+            arrondis_fonds_aux_bouts: true,
+            active: CouleurAlpha::argb(0x66, 0xff, 0xff, 0x00),
+            inactive: CouleurAlpha::argb(0x66, 0x77, 0x77, 0x00),
+            active_verrouillee: CouleurAlpha::argb(0x66, 0xff, 0x55, 0x00),
+            inactive_verrouillee: CouleurAlpha::argb(0x66, 0x77, 0x55, 0x00),
+            molette: true,
+            fermer_au_milieu: true,
+        }
+    }
+}
+
+impl BandeGroupe {
+    /// What one tab takes from top to bottom, with the gap under it.
+    fn tab_height(&self) -> u32 {
+        let titre = if self.titres || self.fonds {
+            self.hauteur
+        } else {
+            0
+        };
+        [
+            titre,
+            self.ecart_indicateur,
+            self.indicateur,
+            self.ecart_dehors,
+        ]
+        .into_iter()
+        .map(u32::from)
+        .sum()
+    }
+
+    /// The height of the whole strip, for this number of tabs.
+    pub fn height(&self, nombre: usize) -> u32 {
+        if !self.actif || nombre == 0 || (nombre == 1 && self.cachee_si_seule) {
+            return 0;
+        }
+        let etages = if self.empilee { nombre as u32 } else { 1 };
+        let haut = if self.ecart_du_haut {
+            u32::from(self.ecart_dehors)
+        } else {
+            0
+        };
+        self.tab_height() * etages + haut
+    }
+
+    /// What each tab takes of a strip of this size, in logical pixels: all
+    /// of it, its title, its indicator. Hyprland's own computation, a stack
+    /// being counted from the bottom.
+    pub fn tabs(&self, nombre: usize, (l, h): (f64, f64)) -> Vec<[kinesis_core::Rect; 3]> {
+        use kinesis_core::Rect;
+        let onglet = f64::from(self.tab_height());
+        let dehors = f64::from(self.ecart_dehors);
+        let indicateur = f64::from(self.indicateur);
+        let titre = onglet - dehors - indicateur - f64::from(self.ecart_indicateur);
+        let entre = f64::from(self.ecart_entre);
+        (0..nombre)
+            .map(|rang| {
+                let (x, largeur, bas) = if self.empilee {
+                    (0.0, l, h - onglet * (nombre - 1 - rang) as f64)
+                } else {
+                    let nombre = nombre as f64;
+                    let largeur = ((l - entre * (nombre - 1.0)) / nombre).max(0.0);
+                    (rang as f64 * (largeur + entre), largeur, h)
+                };
+                let tout = if self.empilee {
+                    Rect::new(x, bas - onglet, largeur, onglet - dehors)
+                } else {
+                    Rect::new(x, 0.0, largeur, h)
+                };
+                [
+                    tout,
+                    Rect::new(x, bas - onglet, largeur, titre),
+                    Rect::new(x, bas - dehors - indicateur, largeur, indicateur),
+                ]
+            })
+            .collect()
+    }
+
+    /// The colors of a tab: its indicator, and its title.
+    pub fn colors(&self, active: bool, verrou: bool) -> (CouleurAlpha, CouleurAlpha) {
+        let inactive = self.texte_inactive.unwrap_or(self.texte);
+        match (active, verrou) {
+            (true, false) => (self.active, self.texte),
+            (false, false) => (self.inactive, inactive),
+            (true, true) => (
+                self.active_verrouillee,
+                self.texte_active_verrouillee.unwrap_or(self.texte),
+            ),
+            (false, true) => (
+                self.inactive_verrouillee,
+                self.texte_inactive_verrouillee.unwrap_or(inactive),
+            ),
+        }
+    }
 }
 
 /// How the windows are dressed: rounded corners, opacity, shadow (REN-1).
@@ -517,6 +737,7 @@ impl Default for Reglages {
             },
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),
+            groupes: Groupes::default(),
             fond: Fond::default(),
             session: Session::default(),
             bords: Bords::default(),
@@ -952,6 +1173,31 @@ mod tests {
 
     fn to_valeur(json: Json) -> Valeur {
         json.into()
+    }
+
+    /// The strip as measured at Hyprland's: 21 pixels, and its cells.
+    #[test]
+    fn the_strip_of_tabs_has_the_measures_of_hyprland() {
+        let bande = BandeGroupe::default();
+        assert_eq!([bande.height(1), bande.height(2)], [21, 21]);
+        let [[_, titre, trait_], [tout, ..]] = bande.tabs(2, (102.0, 21.0))[..] else {
+            panic!("deux onglets");
+        };
+        let boite = |r: kinesis_core::Rect| (r.x, r.y, r.l, r.h);
+        assert_eq!(boite(titre), (0.0, 2.0, 50.0, 14.0));
+        assert_eq!(boite(trait_), (0.0, 16.0, 50.0, 3.0));
+        assert_eq!(boite(tout), (52.0, 0.0, 50.0, 21.0));
+
+        // Stacked, the last one is at the bottom, and each one has its row.
+        let bande = BandeGroupe {
+            empilee: true,
+            cachee_si_seule: true,
+            ..bande
+        };
+        assert_eq!([bande.height(1), bande.height(2)], [0, 40]);
+        let onglets = bande.tabs(2, (102.0, 40.0));
+        assert_eq!(boite(onglets[0][1]), (0.0, 2.0, 102.0, 14.0));
+        assert_eq!(boite(onglets[1][1]), (0.0, 21.0, 102.0, 14.0));
     }
 
     #[test]

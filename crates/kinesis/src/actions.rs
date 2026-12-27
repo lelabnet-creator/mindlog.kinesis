@@ -436,7 +436,9 @@ impl Kinesis {
                 let Some(active) = self.monde.active() else {
                     return Ok(());
                 };
-                let creee = self.monde.toggle_group(active);
+                self.note_group_sizes(active);
+                let souris = self.mouse_on_screen();
+                let creee = self.monde.toggle_group(active, souris);
                 let adresse = self.adresse_de(active);
                 self.emit_event("togglegroup", &format!("{},{}", u8::from(creee), adresse));
             }
@@ -513,7 +515,8 @@ impl Kinesis {
                     let Some(voisine) = self.monde.neighbor_of(active, *sens) else {
                         return Ok(());
                     };
-                    if !self.monde.toggle_group(voisine) {
+                    let souris = self.mouse_on_screen();
+                    if !self.monde.toggle_group(voisine, souris) {
                         return Ok(());
                     }
                     let adresse = self.adresse_de(voisine);
@@ -528,7 +531,9 @@ impl Kinesis {
                 let Some(active) = self.monde.active() else {
                     return Ok(());
                 };
-                if self.monde.move_out_of_group(active, *sens) {
+                self.note_group_sizes(active);
+                let souris = self.mouse_on_screen();
+                if self.monde.move_out_of_group(active, *sens, souris) {
                     self.dit_en_groupe(active, "moveoutofgroup");
                 }
             }

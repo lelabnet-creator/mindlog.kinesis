@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kinesis_banc::{Action, Oracle};
 use kinesis_core::tuiles::{
-    Cote, Orientation, Rangement, Regles, SensBande, StatutNouvelle, VoisinageNouvelle,
+    Cote, Orientation, Rangement, Regles, ReglesGroupes, SensBande, StatutNouvelle,
+    VoisinageNouvelle,
 };
 use kinesis_core::{Ecran, Etat, Fenetre, Marges, Plein, Point, Rect, Sens};
 
@@ -173,6 +174,8 @@ struct Duel {
     souris: Point,
     /// Draws the states too: floating, fullscreen, maximized.
     etats: bool,
+    /// Draws the gestures of the tabbed groups too.
+    groupes: bool,
     journal: Vec<String>,
 }
 
@@ -204,7 +207,9 @@ impl Duel {
         let regles = self.regles.clone();
         let faire = |texte: String| Action::Faire(texte);
         let tirage = if nombre < 2 { 0 } else { hasard.under(100) };
-        let tirage = if self.etats && tirage >= 70 {
+        let tirage = if self.groupes && nombre > 0 && hasard.under(5) < 2 {
+            300
+        } else if self.etats && tirage >= 70 {
             tirage + 100
         } else {
             tirage
@@ -237,15 +242,17 @@ impl Duel {
                     self.souris = pose.boite.center();
                     let milieu = self.souris;
                     let warp = Action::Faire(format!(
-                        "hl.cursor.move({{ x = {}, y = {} }})",
+                        "hl.dsp.cursor.move({{ x = {}, y = {} }})",
                         milieu.x, milieu.y
                     ));
                     let ligne_warp = format!("{warp:?}");
-                    let _ = self.oracle.play(&ligne_warp, &warp).unwrap();
+                    let etape = self.oracle.play(&ligne_warp, &warp).unwrap();
+                    assert_eq!(etape.reponse, "ok", "{ligne_warp}");
                     self.journal.push(format!("{ligne_warp} → ok"));
                 }
                 let souris = self.souris;
                 self.ecran.open(fenetre, souris, &regles, true);
+                self.ecran.note_size(fenetre, TAILLE);
                 self.noms.insert(nom.clone(), fenetre);
                 if self.etats {
                     Action::OuvrirFixe(nom)
@@ -253,6 +260,7 @@ impl Duel {
                     Action::Ouvrir(nom)
                 }
             }
+            300 => faire(self.play_group(hasard)),
             0..33 => {
                 let rang = hasard.under(nombre as u64) as usize;
                 let (nom, fenetre) = self.noms.iter().nth(rang).unwrap();
@@ -397,12 +405,82 @@ impl Duel {
         self.compare();
     }
 
+    /// One gesture of the tabbed groups, played by the core and returned for
+    /// Hyprland.
+    fn play_group(&mut self, hasard: &mut Hasard) -> String {
+        let (sens, direction) = hasard.among(&SENS);
+        let (souris, regles) = (self.souris, self.regles.clone());
+        let Some(active) = self.ecran.active() else {
+            return "hl.dsp.group.next()".into();
+        };
+        let avant = hasard.under(2) == 0;
+        match hasard.under(16) {
+            0..3 => {
+                self.ecran.toggle_group(active, souris, &regles);
+                "hl.dsp.group.toggle()".into()
+            }
+            3 => {
+                self.ecran.cycle_group(active, avant);
+                format!("hl.dsp.group.{}()", if avant { "next" } else { "prev" })
+            }
+            4 => {
+                let rang = 1 + hasard.under(3) as usize;
+                self.ecran.set_group_active(active, rang);
+                format!("hl.dsp.group.active({{ index = {rang} }})")
+            }
+            5 => {
+                self.ecran.swap_group_tab(active, avant);
+                format!("hl.dsp.group.move_window({{ forward = {avant} }})")
+            }
+            6..9 => {
+                self.ecran.move_out_of_group(active, None, souris, &regles);
+                "hl.dsp.window.move({ out_of_group = true })".into()
+            }
+            9 | 10 => {
+                self.ecran
+                    .move_out_of_group(active, Some(sens), souris, &regles);
+                format!("hl.dsp.window.move({{ out_of_group = \"{direction}\" }})")
+            }
+            _ => {
+                self.ecran.move_into_group(active, sens, &regles);
+                format!("hl.dsp.window.move({{ into_group = \"{direction}\" }})")
+            }
+        }
+    }
+
     fn compare(&self) {
         let vues = self.oracle.json("clients").unwrap();
         let active = self.oracle.json("activewindow").unwrap();
         let mut ecarts = Vec::new();
+        let noms: BTreeMap<&str, &str> = vues
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|vue| Some((vue["address"].as_str()?, vue["class"].as_str()?)))
+            .collect();
         for vue in vues.as_array().unwrap() {
             let nom = vue["class"].as_str().unwrap();
+            let groupe: Vec<&str> = vue["grouped"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|adresse| noms[adresse.as_str().unwrap()])
+                .collect();
+            let sien: Vec<String> = self
+                .ecran
+                .group_of_members(self.noms[nom])
+                .iter()
+                .map(|f| format!("f{}", f.0))
+                .collect();
+            if groupe != sien {
+                ecarts.push(format!(
+                    "groupe de {nom} : Hyprland {groupe:?}, Kinesis {sien:?}"
+                ));
+            }
+            let flotte = self.ecran.is_floating(self.noms[nom]);
+            if vue["floating"] != flotte {
+                ecarts.push(format!("{nom} flotte : Kinesis dit {flotte}"));
+            }
             let nombre = |champ: &str, i: usize| vue[champ][i].as_f64().unwrap();
             let vue = Rect::new(
                 nombre("at", 0),
@@ -453,8 +531,29 @@ impl Duel {
 }
 
 fn duel(rangement: Rangement, etats: bool, graine: u64) {
+    play_duel(rangement, etats, false, graine);
+}
+
+fn play_duel(rangement: Rangement, etats: bool, groupes: bool, graine: u64) {
     let mut hasard = Hasard::new(graine);
-    let (regles, lua) = random_settings(rangement, &mut hasard);
+    let (mut regles, mut lua) = random_settings(rangement, &mut hasard);
+    if groupes {
+        let mut une_fois_sur = |n| hasard.under(n) == 0;
+        regles.groupes = ReglesGroupes {
+            automatique: !une_fois_sur(3),
+            apres_courante: !une_fois_sur(2),
+            suivre_la_sortie: !une_fois_sur(2),
+            a_l_envoi: false,
+        };
+        // Without their strip of tabs, which the core does not know.
+        lua = format!(
+            "{lua} hl.config({{ group = {{ auto_group = {}, insert_after_current = {}, \
+             focus_removed_window = {}, groupbar = {{ enabled = false }} }} }})",
+            regles.groupes.automatique,
+            regles.groupes.apres_courante,
+            regles.groupes.suivre_la_sortie
+        );
+    }
     let banc = Banc::new();
     let hote = banc.dossier.join("wayland-1");
     let oracle = Oracle::launch(&hote, &banc.dossier.join("oracle"), &lua).unwrap();
@@ -466,6 +565,7 @@ fn duel(rangement: Rangement, etats: bool, graine: u64) {
         prochain: 0,
         souris: Point::default(),
         etats,
+        groupes,
         journal: vec![format!("graine {graine} : {lua}")],
     };
     let gestes = std::env::var("KINESIS_GESTES")
@@ -508,6 +608,15 @@ pub fn draws(nombre: u64, duel: impl Fn(u64) + Sync + std::panic::RefUnwindSafe)
 #[test]
 fn dwindle_against_hyprland() {
     draws(3, |graine| duel(Rangement::Dwindle, false, graine));
+}
+
+/// The tabbed groups, tiled and floating, whatever `group.*` says (QUO-9).
+#[test]
+fn groups_against_hyprland() {
+    draws(4, |graine| {
+        let rangement = [Rangement::Dwindle, Rangement::Maitre][graine as usize % 2];
+        play_duel(rangement, true, true, graine);
+    });
 }
 
 #[test]

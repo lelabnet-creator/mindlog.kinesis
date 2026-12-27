@@ -124,7 +124,8 @@ pub fn workspace_root() -> PathBuf {
 
 fn compile(racine: &Path) -> Result<bool> {
     let statut = Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "kinesis"])
+        // With the programs of the demonstrations.
+        .args(["build", "--quiet", "-p", "kinesis", "-p", "kinesis-banc"])
         .current_dir(racine)
         .status()
         .context("cargo build")?;

@@ -1,0 +1,18 @@
+# Un groupe flottant : flotter, glisser, agrandir, changer d'espace, revenir.
+ouvrir a
+ouvrir b
+faire hl.dsp.focus({ direction = "left" })
+faire hl.dsp.group.toggle()
+faire hl.dsp.focus({ direction = "right" })
+faire hl.dsp.window.move({ into_group = "left" })
+faire hl.dsp.window.float({ action = "toggle" })
+faire hl.dsp.group.next()
+faire hl.dsp.window.resize({ relative = true, x = 40, y = 20 })
+faire hl.dsp.window.move({ workspace = "2" })
+faire hl.dsp.group.prev()
+faire hl.dsp.window.float({ action = "toggle" })
+faire hl.dsp.window.float({ action = "toggle" })
+faire hl.dsp.window.move({ out_of_group = true })
+faire hl.dsp.focus({ workspace = "1" })
+fermer b
+fermer a

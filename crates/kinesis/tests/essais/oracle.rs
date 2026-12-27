@@ -67,6 +67,7 @@ fn screens() {
 #[test]
 fn groups() {
     verify("groupes");
+    verify("groupes_flottants");
 }
 
 /// The names that `kinesis-config` accepts are those of Hyprland's `hl`.

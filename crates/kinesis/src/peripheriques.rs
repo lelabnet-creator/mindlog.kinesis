@@ -46,11 +46,10 @@ const TAP_COURSE: f64 = 0.06;
 /// A contact starting this soon after a tap holds the button: a drag.
 const TRAINE: Duration = Duration::from_millis(350);
 
-use crate::entrees::BOUTON_GAUCHE;
+use crate::entrees::{BOUTON_GAUCHE, BOUTON_MILIEU};
 
-/// The evdev code of the right button, then of the middle one.
-const BOUTON_DROIT: u32 = 0x112;
-const BOUTON_MILIEU: u32 = 0x114;
+/// The evdev code of the right button.
+const BOUTON_DROIT: u32 = 0x111;
 
 /// What kind of device it is, for the settings that apply to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

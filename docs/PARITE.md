@@ -161,24 +161,20 @@ FEN-3 du duel est refermé.
 
 ### Écarts restants, avec décision
 
-1. **`toggle_float` sur une fenêtre groupée** : sans effet chez nous,
-   Hyprland fait flotter le groupe entier. **Décision (2026-12-26, PAR-1) :
-   imitée au lot 5** (ticket DRI-grappes, avec l'aimantation) — la
-   sémantique de groupe flottant touche le modèle et le rendu ensemble.
-2. **La géométrie de dissolution d'un groupe de N>1** peut différer de
-   Hyprland (les membres re-tuilent dans l'ordre des onglets ; chez eux le
-   layout décide). **Décision : l'égalité des événements est le contrat ;
-   la géométrie de dissolution n'est pas comparée par les duels et reste
-   nôtre**, tant qu'aucun scénario d'oracle ne la joue.
-3. **Les réglages `group.*`** (`auto_group`, `insert_after_current`,
-   `focus_removed_window`, `group_bar`) sont acceptés mais nos valeurs
-   restent les défauts. **Décision : les valeurs d'Hyprland portées au
-   lot 5**, avec le duel qui les tire (les défauts actuels sont les siens
-   — la parité des défauts est déjà vraie).
-4. **L'habillage des onglets** (couleur du membre actif, style hyprbars
-   complet) est rendu ; restent `bar_blur` et les polices configurables :
-   **décision : refusé sans flou de bande** (REN-1 n'en a pas) et fonte
-   bitmap unique (QUA-6, Rust pur) — noté identique.
+1. **Un groupe flotte, se déplace et change d'espace d'un bloc** (QUO-9),
+   comme sous Hyprland. Seul refus : épingler une fenêtre groupée. La vue
+   tient des fenêtres, pas des groupes. **Décision : écart ouvert.**
+2. **La sortie et la dissolution d'un groupe** rendent les mêmes places
+   qu'Hyprland (QUO-9) : `groups_against_hyprland` compare places, onglets,
+   mode et fenêtre active, en `dwindle` et en `master`. Le défilant n'y est
+   pas : son propre duel a encore des écarts de vue (RAN-2).
+3. **Les réglages `group.*`** ont leur effet (QUO-9), sauf `blur`, les
+   familles et graisses de police, les dégradés à plusieurs couleurs et les
+   `rounding_power` de la bande. **Décision : police unique (QUA-6) ; le
+   reste, écart ouvert.**
+4. **Les gestes sur la bande** (QUO-9) : molette, clic du milieu, onglet
+   tiré, fenêtre lâchée sur un groupe. Écrits d'après le code d'Hyprland,
+   jugés chez nous seulement : le banc ne pilote pas la souris de l'oracle.
 
 ## Entrées (ENT-1)
 

@@ -726,6 +726,8 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Capture d'écran et de fenêtre | PRO-2 | `capture` |
 | Saisie, touches mortes | ENT-2 | `saisie` |
 | Fenêtre de candidats | QUO-8 | `candidates` |
+| Groupes comparés à Hyprland | QUO-9 | `groups_against_hyprland` |
+| Souris sur la bande d'onglets | QUO-9 | `la_bande_des_onglets` |
 | Barre cliquable sur chaque écran du plan | QUO-8 | `a_layer_answers` |
 | Verrouillage qui survit à un plantage | SEC-1 | `protocoles` |
 | Permissions | SEC-2 | `protocoles` |
@@ -858,6 +860,80 @@ pause 3
 dire La règle de flou est posée
 regler hl.layer_rule({ match = { namespace = "launcher" }, blur = true, ignore_alpha = 0.2 })
 pause 3
+```
+
+- [ ] Conforme
+
+### G6 · Fenêtre de candidats (QUO-8)
+
+**À voir :** on tape « bon » dans un champ GTK. Les lettres restent soulignées,
+et la liste des mots s'ouvre juste sous elles. Un clic sur « bonsoir » l'écrit
+dans le champ, qui garde le clavier. Au second mot, la liste a suivi le
+curseur. fcitx5 ferait de même ; une petite méthode de saisie d'essai le
+remplace ici. Il faut GTK 4 et ses liaisons Python.
+
+```demo
+lancer {racine}/target/debug/candidats
+lancer env GTK_IM_MODULE=wayland GDK_BACKEND=wayland python3 {racine}/crates/kinesis/tests/essais/clients/champ.py
+verifier reponse j/clients => "title": "champ"
+pause 1
+dire On tape « bon » : la liste s'ouvre sous le curseur
+touches b
+touches o
+touches n
+pause 2
+dire Un clic sur « bonsoir »
+clic 120 160
+verifier reponse j/clients => "title": "champ bonsoir"
+pause 1
+dire Un second mot : la liste a suivi le curseur
+touches b
+touches o
+touches n
+pause 3
+```
+
+- [ ] Conforme
+
+### G7 · Groupes flottants et bande d'onglets (QUO-9)
+
+**À voir :** « beta » rejoint le groupe d'« alpha » ; la molette sur la bande
+change d'onglet. Le groupe se met à flotter, d'un bloc, puis revient. La bande
+change d'allure à chaud, avec les réglages d'Hyprland : fonds de couleur, puis
+onglets empilés. Enfin, un onglet tiré hors de la bande quitte le groupe, et la
+fenêtre lâchée dessus y revient.
+
+```demo
+ouvrir alpha #3a2a4a
+ouvrir beta #1b4a3a
+faire hl.dsp.group.toggle()
+faire hl.dsp.focus({ direction = "left" })
+faire hl.dsp.window.move({ into_group = "right" })
+ouvrir gamma #4a3a1b
+faire hl.dsp.window.move({ out_of_group = "right" })
+pause 1
+dire La molette sur la bande change d'onglet
+faire hl.dsp.focus({ direction = "left" })
+souris 0.2 0.04
+molette 1
+pause 1
+molette 1
+dire Le groupe entier flotte, puis revient
+faire hl.dsp.window.float({ action = "toggle" })
+pause 1
+faire hl.dsp.window.float({ action = "toggle" })
+dire Des fonds de couleur, puis des onglets empilés
+regler hl.config({ group = { groupbar = { gradients = true, height = 18, font_size = 11, gradient_rounding = 6 } } })
+pause 2
+regler hl.config({ group = { groupbar = { stacked = true } } })
+pause 2
+regler hl.config({ group = { groupbar = { stacked = false } } })
+dire Tiré par son onglet, « alpha » quitte le groupe
+glisser 480 34 480 400
+pause 2
+dire Lâchée sur le groupe, elle y revient
+glisser alpha -600 0
+pause 1
 ```
 
 - [ ] Conforme

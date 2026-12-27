@@ -1,0 +1,2417 @@
+{
+  "version": "0.57.2",
+  "etapes": [
+    {
+      "action": "ouvrir a",
+      "reponse": "",
+      "evenements": [
+        "windowtitle>>fenetre-1",
+        "windowtitlev2>>fenetre-1,a",
+        "openwindow>>fenetre-1,1,a,a",
+        "activewindow>>a,a",
+        "activewindowv2>>fenetre-1"
+      ],
+      "etat": {
+        "active": "fenetre-1",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-1",
+            "lastwindowtitle": "a",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              21
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              758
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "ouvrir b",
+      "reponse": "",
+      "evenements": [
+        "windowtitle>>fenetre-2",
+        "windowtitlev2>>fenetre-2,b",
+        "openwindow>>fenetre-2,1,b,b",
+        "activewindow>>b,b",
+        "activewindowv2>>fenetre-2"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 2
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              21
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              758
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              646,
+              21
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              758
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.focus({ direction = \"left\" })",
+      "reponse": "ok",
+      "evenements": [
+        "activewindow>>a,a",
+        "activewindowv2>>fenetre-1"
+      ],
+      "etat": {
+        "active": "fenetre-1",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-1",
+            "lastwindowtitle": "a",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 2
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              21
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              758
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              646,
+              21
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              758
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.group.toggle()",
+      "reponse": "ok",
+      "evenements": [
+        "togglegroup>>1,fenetre-1"
+      ],
+      "etat": {
+        "active": "fenetre-1",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-1",
+            "lastwindowtitle": "a",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 2
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              42
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              737
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              646,
+              21
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              758
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.focus({ direction = \"right\" })",
+      "reponse": "ok",
+      "evenements": [
+        "activewindow>>b,b",
+        "activewindowv2>>fenetre-2"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 2
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              42
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              737
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              646,
+              21
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              613,
+              758
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.window.move({ into_group = \"left\" })",
+      "reponse": "ok",
+      "evenements": [
+        "activewindow>>b,b",
+        "activewindowv2>>fenetre-2",
+        "moveintogroup>>fenetre-2"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": false,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              42
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": false,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              42
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.window.float({ action = \"toggle\" })",
+      "reponse": "ok",
+      "evenements": [
+        "changefloatingmode>>fenetre-2,1"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": false,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              32
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": false,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              32
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.group.next()",
+      "reponse": "ok",
+      "evenements": [
+        "activewindow>>,",
+        "activewindowv2>>",
+        "activewindow>>a,a",
+        "activewindowv2>>fenetre-1"
+      ],
+      "etat": {
+        "active": "fenetre-1",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-1",
+            "lastwindowtitle": "a",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              32
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": false,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              32
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": false,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.window.resize({ relative = true, x = 40, y = 20 })",
+      "reponse": "ok",
+      "evenements": [],
+      "etat": {
+        "active": "fenetre-1",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "fenetre-1",
+            "lastwindowtitle": "a",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": false,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": false,
+            "workspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.window.move({ workspace = \"2\" })",
+      "reponse": "ok",
+      "evenements": [
+        "createworkspace>>2",
+        "createworkspacev2>>2,2",
+        "movewindow>>fenetre-1,2",
+        "movewindowv2>>fenetre-1,2,2",
+        "movewindow>>fenetre-2,2",
+        "movewindowv2>>fenetre-2,2,2",
+        "activewindow>>a,a",
+        "activewindowv2>>fenetre-1",
+        "workspace>>2",
+        "workspacev2>>2,2",
+        "activewindow>>a,a",
+        "activewindowv2>>fenetre-1",
+        "destroyworkspace>>1",
+        "destroyworkspacev2>>1,1"
+      ],
+      "etat": {
+        "active": "fenetre-1",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "2",
+            "hasfullscreen": false,
+            "id": 2,
+            "ispersistent": false,
+            "lastwindow": "fenetre-1",
+            "lastwindowtitle": "a",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "2",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": false,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": false,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.group.prev()",
+      "reponse": "ok",
+      "evenements": [
+        "activewindow>>,",
+        "activewindowv2>>",
+        "activewindow>>b,b",
+        "activewindowv2>>fenetre-2"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "2",
+            "hasfullscreen": false,
+            "id": 2,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "2",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": false,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": false,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.window.float({ action = \"toggle\" })",
+      "reponse": "ok",
+      "evenements": [
+        "changefloatingmode>>fenetre-2,0"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "2",
+            "hasfullscreen": false,
+            "id": 2,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "2",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": false,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              42
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": false,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              21,
+              42
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": false,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1238,
+              737
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.window.float({ action = \"toggle\" })",
+      "reponse": "ok",
+      "evenements": [
+        "changefloatingmode>>fenetre-2,1"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "2",
+            "hasfullscreen": false,
+            "id": 2,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "2",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": false,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": false,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1",
+              "fenetre-2"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.window.move({ out_of_group = true })",
+      "reponse": "ok",
+      "evenements": [
+        "activewindow>>b,b",
+        "activewindowv2>>fenetre-2",
+        "moveoutofgroup>>fenetre-2"
+      ],
+      "etat": {
+        "active": "fenetre-2",
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "2",
+            "hasfullscreen": false,
+            "id": 2,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "2",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 2
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              620,
+              760
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "faire hl.dsp.focus({ workspace = \"1\" })",
+      "reponse": "ok",
+      "evenements": [
+        "createworkspace>>1",
+        "createworkspacev2>>1,1",
+        "activewindow>>,",
+        "activewindowv2>>",
+        "workspace>>1",
+        "workspacev2>>1,1"
+      ],
+      "etat": {
+        "active": null,
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "2",
+            "hasfullscreen": false,
+            "id": 2,
+            "ispersistent": false,
+            "lastwindow": "fenetre-2",
+            "lastwindowtitle": "b",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "2",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 2
+          },
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "0x0",
+            "lastwindowtitle": "",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 0
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 1,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          },
+          {
+            "acceptsInput": true,
+            "address": "fenetre-2",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "b",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "b",
+            "initialTitle": "b",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              620,
+              760
+            ],
+            "stableId": "18000001",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "b",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "fermer b",
+      "reponse": "",
+      "evenements": [
+        "closewindow>>fenetre-2"
+      ],
+      "etat": {
+        "active": null,
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "2",
+            "hasfullscreen": false,
+            "id": 2,
+            "ispersistent": false,
+            "lastwindow": "0x0",
+            "lastwindowtitle": "",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "2",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 1
+          },
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "0x0",
+            "lastwindowtitle": "",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 0
+          }
+        ],
+        "fenetres": [
+          {
+            "acceptsInput": true,
+            "address": "fenetre-1",
+            "allowedOverFullscreen": true,
+            "at": [
+              1,
+              22
+            ],
+            "class": "a",
+            "contentType": "none",
+            "floating": true,
+            "focusHistoryID": 0,
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+            "fullscreenHandler": "default",
+            "grouped": [
+              "fenetre-1"
+            ],
+            "hidden": false,
+            "inhibitingIdle": false,
+            "initialClass": "a",
+            "initialTitle": "a",
+            "mapped": true,
+            "monitor": 0,
+            "pinFullscreened": false,
+            "pinned": false,
+            "size": [
+              1278,
+              757
+            ],
+            "stableId": "18000000",
+            "swallowing": "0x0",
+            "tags": [],
+            "tearingHint": false,
+            "title": "a",
+            "visible": true,
+            "workspace": {
+              "address": "2",
+              "id": 2,
+              "name": "2",
+              "type": "normal"
+            },
+            "xdgDescription": "",
+            "xdgTag": "",
+            "xwayland": false
+          }
+        ]
+      }
+    },
+    {
+      "action": "fermer a",
+      "reponse": "",
+      "evenements": [
+        "closewindow>>fenetre-1",
+        "destroyworkspace>>2",
+        "destroyworkspacev2>>2,2"
+      ],
+      "etat": {
+        "active": null,
+        "ecrans": [
+          {
+            "activeWorkspace": {
+              "address": "1",
+              "id": 1,
+              "name": "1",
+              "type": "normal"
+            },
+            "focused": true,
+            "height": 800,
+            "id": 0,
+            "name": "WAYLAND-1",
+            "reserved": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "specialWorkspace": {
+              "address": "",
+              "name": "",
+              "type": ""
+            },
+            "width": 1280,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "espaces": [
+          {
+            "address": "1",
+            "hasfullscreen": false,
+            "id": 1,
+            "ispersistent": false,
+            "lastwindow": "0x0",
+            "lastwindowtitle": "",
+            "monitor": "WAYLAND-1",
+            "monitorID": 0,
+            "name": "1",
+            "tiledLayout": "dwindle",
+            "type": "normal",
+            "windows": 0
+          }
+        ],
+        "fenetres": []
+      }
+    }
+  ]
+}

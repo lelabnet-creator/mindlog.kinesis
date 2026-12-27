@@ -740,6 +740,8 @@ enum Passage {
     Couleur,
     /// A color of a shadow, with its alpha: `aarrggbb`.
     CouleurAlpha,
+    /// The same, or `-1`: the color of another setting.
+    CouleurOuRien,
     Ecart,
     /// `dwindle.force_split`.
     Cote,
@@ -875,6 +877,199 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     (
         "scrolling.wrap_swapcol",
         "defilant.boucle_echange",
+        Passage::Logique,
+    ),
+    // The tabbed groups (QUO-9).
+    ("group.auto_group", "groupes.automatique", Passage::Logique),
+    (
+        "group.insert_after_current",
+        "groupes.apres_courante",
+        Passage::Logique,
+    ),
+    (
+        "group.focus_removed_window",
+        "groupes.suivre_la_sortie",
+        Passage::Logique,
+    ),
+    (
+        "group.group_on_movetoworkspace",
+        "groupes.a_l_envoi",
+        Passage::Logique,
+    ),
+    ("group.drag_into_group", "groupes.glisser", Passage::Tel),
+    (
+        "group.merge_groups_on_drag",
+        "groupes.fondre",
+        Passage::Logique,
+    ),
+    (
+        "group.merge_groups_on_groupbar",
+        "groupes.fondre_sur_la_bande",
+        Passage::Logique,
+    ),
+    (
+        "group.merge_floated_into_tiled_on_groupbar",
+        "groupes.flottante_sur_la_bande",
+        Passage::Logique,
+    ),
+    (
+        "group.col.border_active",
+        "groupes.active",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.col.border_inactive",
+        "groupes.inactive",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.col.border_locked_active",
+        "groupes.active_verrouillee",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.col.border_locked_inactive",
+        "groupes.inactive_verrouillee",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.groupbar.enabled",
+        "groupes.bande.actif",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.disable_when_only",
+        "groupes.bande.cachee_si_seule",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.height",
+        "groupes.bande.hauteur",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.indicator_height",
+        "groupes.bande.indicateur",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.indicator_gap",
+        "groupes.bande.ecart_indicateur",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.gaps_out",
+        "groupes.bande.ecart_dehors",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.keep_upper_gap",
+        "groupes.bande.ecart_du_haut",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.gaps_in",
+        "groupes.bande.ecart_entre",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.stacked",
+        "groupes.bande.empilee",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.render_titles",
+        "groupes.bande.titres",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.font_size",
+        "groupes.bande.taille_texte",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.text_padding",
+        "groupes.bande.marge_texte",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.text_offset",
+        "groupes.bande.decalage_texte",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.text_color",
+        "groupes.bande.texte",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.groupbar.text_color_inactive",
+        "groupes.bande.texte_inactive",
+        Passage::CouleurOuRien,
+    ),
+    (
+        "group.groupbar.text_color_locked_active",
+        "groupes.bande.texte_active_verrouillee",
+        Passage::CouleurOuRien,
+    ),
+    (
+        "group.groupbar.text_color_locked_inactive",
+        "groupes.bande.texte_inactive_verrouillee",
+        Passage::CouleurOuRien,
+    ),
+    (
+        "group.groupbar.gradients",
+        "groupes.bande.fonds",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.rounding",
+        "groupes.bande.arrondis",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.round_only_edges",
+        "groupes.bande.arrondis_aux_bouts",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.gradient_rounding",
+        "groupes.bande.arrondis_fonds",
+        Passage::Tel,
+    ),
+    (
+        "group.groupbar.gradient_round_only_edges",
+        "groupes.bande.arrondis_fonds_aux_bouts",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.col.active",
+        "groupes.bande.active",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.groupbar.col.inactive",
+        "groupes.bande.inactive",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.groupbar.col.locked_active",
+        "groupes.bande.active_verrouillee",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.groupbar.col.locked_inactive",
+        "groupes.bande.inactive_verrouillee",
+        Passage::CouleurAlpha,
+    ),
+    (
+        "group.groupbar.scrolling",
+        "groupes.bande.molette",
+        Passage::Logique,
+    ),
+    (
+        "group.groupbar.middle_click_close",
+        "groupes.bande.fermer_au_milieu",
         Passage::Logique,
     ),
     // The decor (REN-1): the windows render like Hyprland's.
@@ -1224,7 +1419,8 @@ pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)
         (Passage::Suivi, Valeur::Entier(_)) => return Err(Refus::PlusTard("ENT-1")),
         (Passage::Ecart, _) => gap(cle, valeur)?,
         (Passage::Couleur, _) => color(cle, valeur)?,
-        (Passage::CouleurAlpha, _) => color_alpha(cle, valeur)?,
+        (Passage::CouleurOuRien, Valeur::Entier(-1)) => Json::Null,
+        (Passage::CouleurAlpha | Passage::CouleurOuRien, _) => color_alpha(cle, valeur)?,
         (Passage::Decalage, _) => offset(cle, valeur)?,
         _ => return fault(format!("{cle} : valeur inattendue")),
     };

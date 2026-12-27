@@ -458,7 +458,7 @@ fn the_free_plan_keeps_every_box() {
 fn a_group_crosses_the_free_plan_whole() {
     let regles = Regles::default();
     let mut ecran = three_windows(&regles);
-    assert!(ecran.toggle_group(Fenetre(1), &regles));
+    assert!(ecran.toggle_group(Fenetre(1), ZONE.center(), &regles));
     assert!(ecran.move_into_group(Fenetre(2), Sens::Gauche, &regles));
     let libre = Regles {
         rangement: Rangement::Libre,

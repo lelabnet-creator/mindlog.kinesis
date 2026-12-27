@@ -42,6 +42,8 @@ const TOUCHES: &[(&str, u32)] = &[
     ("c", 46),
     ("f", 33),
     ("j", 36),
+    ("n", 49),
+    ("o", 24),
     ("p", 25),
     ("s", 31),
     ("v", 47),
@@ -463,9 +465,17 @@ impl<'a> Scene<'a> {
                 self.press(true)?;
                 self.press(false)?;
             }
+            // From a window, or a point of the view, by so much.
             "glisser" => {
-                let depart = self.middle(mots.first().context("il manque un nom")?)?;
-                self.drag(&["alt", "maj"], depart, [nombre(1)?, nombre(2)?])?;
+                let (depart, rang) = match (nombre(0), nombre(1)) {
+                    (Ok(x), Ok(y)) if mots.len() == 4 => ([x, y], 2),
+                    _ => (self.middle(mots.first().context("il manque un nom")?)?, 1),
+                };
+                self.drag(&["alt", "maj"], depart, [nombre(rang)?, nombre(rang + 1)?])?;
+            }
+            // So many notches of the wheel, where the mouse is.
+            "molette" => {
+                self.request(&Demande::Molette(nombre(0)? as i32))?;
             }
             "promener" => {
                 let (l, h) = self.view_size()?;
@@ -482,7 +492,7 @@ impl<'a> Scene<'a> {
             "verifier" => self.check(suite)?,
             _ => bail!("geste inconnu"),
         }
-        if ["faire", "touches", "regler", "clic"].contains(&verbe) {
+        if ["faire", "touches", "regler", "clic", "molette"].contains(&verbe) {
             self.rest(0.7);
         }
         Ok(())

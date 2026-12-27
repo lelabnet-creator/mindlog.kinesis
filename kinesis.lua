@@ -60,6 +60,47 @@ kinesis.config({
     boucle_focus = true, -- le focus entre colonnes fait le tour de la bande
     boucle_echange = true, -- swapcol fait le tour de la bande
   },
+  groupes = { -- les onglets
+    automatique = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active
+    apres_courante = true, -- elle se met après l'onglet montré ; sinon, à la fin
+    suivre_la_sortie = true, -- le clavier suit la fenêtre qui sort d'un groupe
+    a_l_envoi = false, -- une fenêtre envoyée sur un écran entre dans le groupe qui y est seul
+    glisser = 1, -- une fenêtre lâchée sur un groupe y entre : 0 jamais, 1 partout, 2 sur sa bande
+    fondre = true, -- un groupe entier peut être lâché dans un autre
+    fondre_sur_la_bande = true, -- de même, sur sa bande d'onglets
+    flottante_sur_la_bande = false, -- une flottante lâchée sur la bande d'un groupe rangé y entre
+    active = "#ffff0066", -- la bordure d'une fenêtre groupée ; l'alpha parle (`#rrggbbaa`)
+    inactive = "#77770066",
+    active_verrouillee = "#77550066", -- dans un groupe verrouillé
+    inactive_verrouillee = "#ff550066",
+    bande = {
+      actif = true,
+      cachee_si_seule = false, -- pas de bande pour un groupe d'une seule fenêtre
+      hauteur = 14, -- hauteur d'un titre, sans le trait ni les écarts
+      indicateur = 3, -- hauteur du trait qui dit l'onglet actif
+      ecart_indicateur = 0,
+      ecart_dehors = 2, -- sous la bande, et au-dessus si `ecart_du_haut`
+      ecart_du_haut = true,
+      ecart_entre = 2, -- entre deux onglets
+      empilee = false, -- les onglets l'un au-dessus de l'autre
+      titres = true,
+      taille_texte = 8,
+      marge_texte = 0,
+      decalage_texte = 0, -- vers le haut s'il est positif
+      texte = "#ffffffff",
+      fonds = false, -- un fond derrière les titres, de la couleur du trait
+      arrondis = 1, -- arrondi du trait
+      arrondis_aux_bouts = true, -- seulement aux deux bouts de la bande
+      arrondis_fonds = 2,
+      arrondis_fonds_aux_bouts = true,
+      active = "#ffff0066", -- le trait de l'onglet qui a le clavier
+      inactive = "#77770066",
+      active_verrouillee = "#ff550066",
+      inactive_verrouillee = "#77550066",
+      molette = true, -- la molette sur la bande change d'onglet
+      fermer_au_milieu = true, -- un clic du milieu ferme la fenêtre de l'onglet
+    },
+  },
   fond = {
     haut = "#101214",
     bas = "#0a0c0e",

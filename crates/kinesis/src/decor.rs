@@ -405,23 +405,19 @@ pub(crate) fn bouton_sous(
         .map(|(bouton, _)| *bouton)
 }
 
-/// The strip of tabs of a grouped window (REN-2 bis), seen from the plane:
-/// where the band stands, and one cell per member, all in pixels of the
-/// screen. The drawing and the gestures read this one layout, so a click
-/// lands where a pixel is.
+/// The strip of tabs of a grouped window (REN-2 bis), seen from the plane,
+/// in pixels of the screen. The drawing and the gestures read this one
+/// layout, so a click lands where a pixel is.
 pub(crate) struct BandeOnglets {
     /// The band itself, above the client box.
     pub place: Rectangle<i32, Physical>,
-    /// One equal cell per member, laid over the band the way the bar of
-    /// Hyprland lays its own out: a member, a cell of `width / members`,
-    /// the title centered in it. The cells are counted from the band's own
-    /// corner, the way the buttons of a title band are.
-    pub cellules: Vec<Rectangle<i32, Physical>>,
+    /// Each tab, counted from the corner of the band: all of it, its title,
+    /// its indicator.
+    pub cellules: Vec<[Rectangle<i32, Physical>; 3]>,
 }
 
-/// The strip of tabs of a window, from its place and its group (REN-2
-/// bis). None when the window carries no strip — alone, or too small a
-/// tile for the band.
+/// The strip of tabs of a window, from its place and its group. None when
+/// the window carries no strip — alone, or too small a tile for the band.
 pub(crate) fn bande_onglets_de(
     place: &Place,
     onglets: &crate::fenetres::Onglets,
@@ -436,81 +432,133 @@ pub(crate) fn bande_onglets_de(
     if boite.size.w <= 0 || hauteur <= 0 {
         return None;
     }
-    let place_bande = Rectangle::new(
-        boite.loc - Point::from((0, hauteur)),
-        Size::from((boite.size.w, hauteur)),
-    );
-    let cellules = (0..nombre)
-        .map(|rang| {
-            let debut = (boite.size.w * rang as i32) / nombre as i32;
-            let fin = (boite.size.w * (rang as i32 + 1)) / nombre as i32;
-            Rectangle::new(Point::from((debut, 0)), Size::from((fin - debut, hauteur)))
-        })
-        .collect();
+    let logique = (f64::from(place.boite.size.w), f64::from(place.barre));
+    let cellules = onglets.bande.tabs(nombre, logique);
     Some(BandeOnglets {
-        place: place_bande,
-        cellules,
+        place: Rectangle::new(
+            boite.loc - Point::from((0, hauteur)),
+            Size::from((boite.size.w, hauteur)),
+        ),
+        cellules: cellules
+            .into_iter()
+            .map(|parts| {
+                parts.map(|part| {
+                    let bord = |p: f64| (p * echelle).round() as i32;
+                    let coin = Point::from((bord(part.x), bord(part.y)));
+                    let fin = Point::from((bord(part.right()), bord(part.bottom())));
+                    Rectangle::from_extremities(coin, fin)
+                })
+            })
+            .collect(),
     })
 }
 
 /// Which tab this point of the strip touches: the rank of its member in
-/// the group, from the cell the point falls in.
+/// the group. None between two tabs.
 pub(crate) fn onglet_sous(bande: &BandeOnglets, point: Point<i32, Physical>) -> Option<usize> {
     let relatif = point - bande.place.loc;
     bande
         .cellules
         .iter()
-        .position(|cellule| cellule.contains(relatif))
+        .position(|[tout, ..]| tout.contains(relatif))
 }
 
-/// The white of the titles of the strip of tabs (REN-2 bis): the
-/// `text_color` of the bar of Hyprland, its default.
-const TEINTE_ONGLET: [f32; 3] = [1.0, 1.0, 1.0];
+/// Where a window dropped at this point of the strip enters the group:
+/// before the tab whose first half it is on, after it otherwise.
+pub(crate) fn rang_lache(
+    bande: &BandeOnglets,
+    point: Point<i32, Physical>,
+    empilee: bool,
+) -> usize {
+    let relatif = (point - bande.place.loc).to_f64();
+    let avant = |[tout, ..]: &&[Rectangle<i32, Physical>; 3]| {
+        let tout = tout.to_f64();
+        if empilee {
+            tout.loc.y + tout.size.h / 2.0 <= relatif.y
+        } else {
+            tout.loc.x + tout.size.w / 2.0 <= relatif.x
+        }
+    };
+    bande.cellules.iter().filter(avant).count()
+}
 
-/// The indicator of a tab (REN-2 bis): the defaults of the bar of Hyprland
-/// (`group:groupbar:col.active`, `col.inactive`) — the yellow of the
-/// visible tab, the gray of the others, at alpha 0x66 — and their locked
-/// pair (`col.locked_active`, `col.locked_inactive`) when the group is.
-/// The colors are premultiplied by their alpha: the frame blends the plain
-/// pieces that way (one, one minus the source alpha).
-const ONGLET_ACTIF: Color32F =
-    Color32F::new(1.0 * 102.0 / 255.0, 1.0 * 102.0 / 255.0, 0.0, 102.0 / 255.0);
-const ONGLET_INACTIF: Color32F = Color32F::new(
-    119.0 / 255.0 * 102.0 / 255.0,
-    119.0 / 255.0 * 102.0 / 255.0,
-    119.0 / 255.0 * 102.0 / 255.0,
-    102.0 / 255.0,
-);
-const ONGLET_ACTIF_VERROUILLE: Color32F = Color32F::new(
-    1.0 * 102.0 / 255.0,
-    85.0 / 255.0 * 102.0 / 255.0,
-    0.0,
-    102.0 / 255.0,
-);
-const ONGLET_INACTIF_VERROUILLE: Color32F = Color32F::new(
-    119.0 / 255.0 * 102.0 / 255.0,
-    85.0 / 255.0 * 102.0 / 255.0,
-    0.0,
-    102.0 / 255.0,
-);
+/// A flat rectangle of the strip, its two ends rounded or not.
+fn aplat(
+    moteur: &mut GlesRenderer,
+    place: Rectangle<i32, Physical>,
+    reglages::CouleurAlpha([r, v, b, a]): reglages::CouleurAlpha,
+    opacite: f32,
+    rayon: i32,
+    [gauche, droite]: [bool; 2],
+) -> Option<Piece> {
+    let (l, h) = (place.size.w, place.size.h);
+    if l <= 0 || h <= 0 || a <= 0.0 {
+        return None;
+    }
+    let rayon = rayon.min(l / 2).min(h / 2);
+    if rayon <= 0 || !(gauche || droite) {
+        return Some(Piece::from(SolidColorRenderElement::new(
+            Id::new(),
+            place,
+            CommitCounter::default(),
+            Color32F::new(r * a, v * a, b * a, a) * opacite,
+            Kind::Unspecified,
+        )));
+    }
+    // How much of this pixel the arc of its corner covers.
+    let part = |x: i32, y: i32| {
+        let dx = if gauche && x < rayon {
+            rayon - x
+        } else if droite && x >= l - rayon {
+            x + 1 - (l - rayon)
+        } else {
+            return 1.0;
+        };
+        let dy = if y < rayon {
+            rayon - y
+        } else if y >= h - rayon {
+            y + 1 - (h - rayon)
+        } else {
+            return 1.0;
+        };
+        let distance = (dx as f32 - 0.5).hypot(dy as f32 - 0.5);
+        (rayon as f32 - distance + 0.5).clamp(0.0, 1.0)
+    };
+    let mut pixels = Vec::with_capacity((l * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..l {
+            let a = a * part(x, y);
+            pixels.extend([r * a, v * a, b * a, a].map(|c| (c * 255.0).round() as u8));
+        }
+    }
+    let dessin = MemoryRenderBuffer::from_slice(
+        &pixels,
+        Fourcc::Abgr8888,
+        (l, h),
+        1,
+        Transform::Normal,
+        None,
+    );
+    MemoryRenderBufferRenderElement::from_buffer(
+        moteur,
+        place.loc.to_f64(),
+        &dessin,
+        Some(opacite),
+        None,
+        None,
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(Piece::Annonce)
+}
 
-/// The strip of the indicator (REN-2 bis): 3 logical pixels, the
-/// `indicator_height` of the bar of Hyprland.
-const HAUTEUR_INDICATEUR: i32 = 3;
-/// The strip of the titles of the band (REN-2 bis): 14 logical pixels, the
-/// `height` of the bar of Hyprland, with a gap of 2 above it and a gap of 2
-/// below the indicator — the 21 the tile gives up in all.
-const HAUTEUR_TITRES_ONGLETS: i32 = 14;
-
-/// The pieces of the strip of tabs of a grouped window (REN-2 bis): the
-/// title of each member in its cell, the indicator of the visible one
-/// under them — no background painted, the way the band of Hyprland paints
-/// none and lets the background show through. The titles come first in the
-/// list: the painter walks it backwards, so they end up over the contents,
-/// as the pieces of a title band do (REN-2).
+/// The pieces of the strip of tabs of a grouped window (REN-2 bis), as the
+/// bar of Hyprland draws them: the title of each member in its cell, the
+/// indicator under it, and a background behind it if the settings want one.
+/// The titles come first in the list: the painter walks it backwards, so
+/// they end up over the rest.
 pub(crate) fn pieces_onglets(
     moteur: &mut GlesRenderer,
-    decor: &reglages::Decor,
     suivie: &Suivie,
     place: Place,
     membres: &[&Suivie],
@@ -520,43 +568,38 @@ pub(crate) fn pieces_onglets(
     let Some(bande) = bande_onglets_de(&place, &suivie.onglets, echelle) else {
         return Vec::new();
     };
+    let reglage = suivie.onglets.bande;
     let lieu = bande.place.loc - vue;
-    let actif = suivie
-        .onglets
-        .membres
-        .iter()
-        .position(|membre| *membre == suivie.numero);
-    // The anatomy of the band, at the scale of the screen: a gap of 2
-    // logical pixels above the strip of the titles of 14, the indicator of
-    // 3 under it, and a gap of 2 below — the layout the bar of Hyprland
-    // lays its own out with at its defaults, measured at the oracle. One
-    // pixel kept clear on each side of a cell: the gap it keeps between two
-    // tabs (`gaps_in` 2), and at the ends.
-    let au_dessus = (2.0 * echelle).round() as i32;
-    let titres = (f64::from(HAUTEUR_TITRES_ONGLETS) * echelle).round() as i32;
-    let indicateur = (f64::from(HAUTEUR_INDICATEUR) * echelle).round() as i32;
-    let ecart = echelle.round().max(1.0) as i32;
+    let pixels = |longueur: f64| (longueur * echelle).round() as i32;
+    let couleurs = |rang: usize| {
+        // The tab that has the keyboard, and not only the one shown.
+        let actif = suivie.actif && suivie.onglets.membres.get(rang) == Some(&suivie.numero);
+        reglage.colors(actif, suivie.onglets.verrou)
+    };
     let mut pieces = Vec::new();
-    for (rang, cellule) in bande.cellules.iter().enumerate() {
-        let Some(membre) = membres.get(rang) else {
-            continue;
-        };
-        // The title of the member, centered in its cell, cut at the width
-        // the cell gives it — held in the strip of titles, above the
-        // indicator.
-        let titre = membre.names().1;
+    for (rang, ([_, titre, _], membre)) in bande.cellules.iter().zip(membres).enumerate() {
+        if !reglage.titres {
+            break;
+        }
+        // Centered in its cell, and cut at the width it has.
+        let marge = pixels(f64::from(reglage.marge_texte));
+        let reglages::CouleurAlpha([r, v, b, alpha]) = couleurs(rang).1;
         if let Some((dessin, lieu_titre)) = texte_bande(
-            &titre,
-            TEINTE_ONGLET,
-            decor.barre.taille_texte,
-            cellule.size.w,
-            titres,
+            &membre.names().1,
+            [r, v, b],
+            u32::from(reglage.taille_texte),
+            titre.size.w - 2 * marge,
+            titre.size.h,
             echelle,
         ) && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
             moteur,
-            (lieu + cellule.loc + Point::from((0, au_dessus)) + lieu_titre).to_f64(),
+            (lieu
+                + titre.loc
+                + lieu_titre
+                + Point::from((marge, -pixels(f64::from(reglage.decalage_texte)))))
+            .to_f64(),
             &dessin,
-            Some(suivie.opacite),
+            Some(suivie.opacite * alpha),
             None,
             None,
             Kind::Unspecified,
@@ -564,25 +607,22 @@ pub(crate) fn pieces_onglets(
             pieces.push(Piece::Annonce(element));
         }
     }
-    for (rang, cellule) in bande.cellules.iter().enumerate() {
-        let teinte = match (Some(rang) == actif, suivie.onglets.verrou) {
-            (true, false) => ONGLET_ACTIF,
-            (false, false) => ONGLET_INACTIF,
-            (true, true) => ONGLET_ACTIF_VERROUILLE,
-            (false, true) => ONGLET_INACTIF_VERROUILLE,
+    let derniere = bande.cellules.len() - 1;
+    for (rang, [_, titre, trait_]) in bande.cellules.iter().enumerate() {
+        let couleur = couleurs(rang).0;
+        let mut poser = |part: &Rectangle<i32, Physical>, rayon: u8, aux_bouts: bool| {
+            let bouts = [!aux_bouts || rang == 0, !aux_bouts || rang == derniere];
+            let part = Rectangle::new(lieu + part.loc, part.size);
+            let rayon = i32::from(rayon);
+            pieces.extend(aplat(moteur, part, couleur, suivie.opacite, rayon, bouts));
         };
-        let place_indicateur = Rectangle::new(
-            lieu + cellule.loc + Point::from((ecart, au_dessus + titres)),
-            Size::from((cellule.size.w - 2 * ecart, indicateur)),
-        );
-        if place_indicateur.size.w > 0 {
-            pieces.push(Piece::from(SolidColorRenderElement::new(
-                Id::new(),
-                place_indicateur,
-                CommitCounter::default(),
-                teinte * suivie.opacite,
-                Kind::Unspecified,
-            )));
+        poser(trait_, reglage.arrondis, reglage.arrondis_aux_bouts);
+        if reglage.fonds {
+            poser(
+                titre,
+                reglage.arrondis_fonds,
+                reglage.arrondis_fonds_aux_bouts,
+            );
         }
     }
     pieces
@@ -606,7 +646,7 @@ pub(crate) fn pieces_bande(
     if suivie.onglets.membres.is_empty() {
         pieces_barre(moteur, habillage, decor, suivie, place, vue, echelle)
     } else {
-        pieces_onglets(moteur, decor, suivie, place, membres, vue, echelle)
+        pieces_onglets(moteur, suivie, place, membres, vue, echelle)
     }
 }
 

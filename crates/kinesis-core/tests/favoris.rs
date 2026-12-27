@@ -87,7 +87,7 @@ fn the_dead_are_forgotten_and_the_newcomers_stay() {
     let favori = monde.bookmark();
     monde.close(Fenetre(3));
     monde.open(Fenetre(5), MILIEU, true);
-    monde.toggle_group(Fenetre(5));
+    monde.toggle_group(Fenetre(5), MILIEU);
     monde.open(Fenetre(6), MILIEU, true);
     monde.recall(&favori);
     let ici: BTreeSet<_> = monde.windows_of(1).into_iter().map(|f| f.0).collect();
@@ -170,7 +170,7 @@ fn nobody_is_lost_or_doubled() {
                     (5, Some(une)) => monde.send_to(une, 1 + hasard.below(4) as u32),
                     (6, Some(une)) => monde.send_to_special(une, "magic"),
                     (7, Some(une)) => {
-                        monde.toggle_group(une);
+                        monde.toggle_group(une, MILIEU);
                     }
                     (8, Some(une)) => monde.focus(une),
                     (9, _) => monde.toggle_pin(),

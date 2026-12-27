@@ -167,7 +167,13 @@ fn same_sequences_as_the_oracle() {
     }
     // One pair of compositors per scenario: the addresses of a closed
     // window may serve again at Hyprland's, and would color the next one.
-    for nom in ["evenements", "tuiles", "espaces", "groupes"] {
+    for nom in [
+        "evenements",
+        "tuiles",
+        "espaces",
+        "groupes",
+        "groupes_flottants",
+    ] {
         duel(nom);
     }
 }
