@@ -490,6 +490,7 @@ impl Kinesis {
                     serial: SERIAL_COUNTER.next_serial(),
                     time: temps,
                 };
+                let dessous = self.pointed_at(dessous);
                 pointeur.motion(self, dessous, &mouvement);
                 pointeur.frame(self);
             }
@@ -578,7 +579,7 @@ impl Kinesis {
         // the pointer rests outside the region it watches.
         let mut garde = Garde::Libre;
         let mut tenue: Option<(WlSurface, Point<f64, Logical>)> = None;
-        if let Some(surface) = pointeur.current_focus()
+        if let Some(surface) = pointeur.current_focus().map(|vise| vise.surface)
             && let Some(etendue) = self.surface_extent(&surface)
         {
             let loc = etendue.loc;
@@ -652,9 +653,10 @@ impl Kinesis {
         let ecart = ancien.map_or_else(|| Point::from((0.0, 0.0)), |avant| sur_vue - avant);
         if garde != Garde::Libre && cible == avant {
             if ecart != Point::from((0.0, 0.0)) {
+                let vise = self.pointed_at(tenue.clone());
                 pointeur.relative_motion(
                     self,
-                    tenue.clone(),
+                    vise,
                     &RelativeMotionEvent {
                         delta: ecart,
                         delta_unaccel: ecart,
@@ -689,9 +691,10 @@ impl Kinesis {
             tenue.clone()
         };
         if ecart != Point::from((0.0, 0.0)) {
+            let vise = self.pointed_at(focus_relatif);
             pointeur.relative_motion(
                 self,
-                focus_relatif,
+                vise,
                 &RelativeMotionEvent {
                     delta: ecart,
                     delta_unaccel: ecart,
@@ -712,7 +715,8 @@ impl Kinesis {
             serial: SERIAL_COUNTER.next_serial(),
             time: temps,
         };
-        pointeur.motion(self, focus.clone(), &mouvement);
+        let vise = self.pointed_at(focus.clone());
+        pointeur.motion(self, vise, &mouvement);
         pointeur.frame(self);
         // A constraint whose region now holds the pointer wakes up: it was
         // waiting for the pointer to come to it.
@@ -751,7 +755,9 @@ impl Kinesis {
             }
             None => None,
         };
-        if pointeur.current_location() != position || pointeur.current_focus() != dessous {
+        if pointeur.current_location() != position
+            || pointeur.current_focus().map(|vise| vise.surface) != dessous
+        {
             // Already a point of the view: no lens to go through again.
             self.move_pointer_vu(souris, InputTime::now());
         }

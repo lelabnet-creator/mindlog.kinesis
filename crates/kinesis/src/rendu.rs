@@ -34,7 +34,7 @@ use smithay::utils::{
 use smithay::wayland::seat::WaylandFocus as _;
 
 use crate::annonce::{self, Annonce};
-use crate::etat::{Client, Kinesis};
+use crate::etat::Kinesis;
 use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::regles::Cm;
 use crate::veille::Veilleuse;
@@ -43,7 +43,7 @@ use kinesis_core::Plein;
 use smithay::desktop::LayerSurface as Couche;
 use smithay::reexports::wayland_protocols::wp::content_type::v1::server::wp_content_type_v1;
 use smithay::wayland::commit_timing::CommitTimerBarrierStateUserData;
-use smithay::wayland::compositor::with_states;
+use smithay::wayland::compositor::{CompositorHandler, with_states};
 use smithay::wayland::content_type::ContentTypeSurfaceCachedState;
 use smithay::wayland::fifo::FifoBarrierCachedState;
 use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
@@ -460,14 +460,7 @@ impl Kinesis {
         let a_delivrer = !delivres.is_empty();
         let affichage = self.affichage.clone();
         for client in delivres {
-            let etat = crate::x11::compositor_state_of(&client)
-                .map(|etat| etat as &smithay::wayland::compositor::CompositorClientState)
-                .unwrap_or_else(|| {
-                    &client
-                        .get_data::<Client>()
-                        .expect("client sans données")
-                        .compositeur
-                });
+            let etat = self.client_compositor_state(&client);
             etat.blocker_cleared(self, &affichage);
         }
         for une in &self.sorties {
@@ -752,14 +745,7 @@ impl Kinesis {
         }
         let affichage = self.affichage.clone();
         for client in delivres {
-            let etat = crate::x11::compositor_state_of(&client)
-                .map(|etat| etat as &smithay::wayland::compositor::CompositorClientState)
-                .unwrap_or_else(|| {
-                    &client
-                        .get_data::<Client>()
-                        .expect("client sans données")
-                        .compositeur
-                });
+            let etat = self.client_compositor_state(&client);
             etat.blocker_cleared(self, &affichage);
         }
         self.redraw();

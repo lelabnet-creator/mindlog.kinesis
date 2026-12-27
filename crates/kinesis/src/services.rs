@@ -33,6 +33,7 @@ use smithay::wayland::pointer_warp::PointerWarpHandler;
 use smithay::wayland::security_context::{
     SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
 };
+use smithay::wayland::selection::ext_data_control;
 use smithay::wayland::selection::wlr_data_control::{DataControlHandler, DataControlState};
 use smithay::wayland::session_lock::{
     LockSurface, LockSurfaceConfigure, SessionLockHandler, SessionLockManagerState, SessionLocker,
@@ -137,7 +138,8 @@ impl Kinesis {
             return;
         };
         let dessous = self.lock_beneath(souris);
-        if pointeur.current_focus() == dessous.as_ref().map(|(surface, _)| surface.clone()) {
+        let dessous = self.pointed_at(dessous);
+        if pointeur.current_focus().as_ref() == dessous.as_ref().map(|(vise, _)| vise) {
             return;
         }
         let mouvement = MotionEvent {
@@ -295,6 +297,14 @@ impl ForeignToplevelListHandler for Kinesis {
     }
 }
 
+/// The standard twin of the protocol of wlroots: the clipboard managers of
+/// today ask for it first.
+impl ext_data_control::DataControlHandler for Kinesis {
+    fn data_control_state(&mut self) -> &mut ext_data_control::DataControlState {
+        &mut self.controles_ext
+    }
+}
+
 impl DataControlHandler for Kinesis {
     fn data_control_state(&mut self) -> &mut DataControlState {
         &mut self.controles
@@ -409,7 +419,10 @@ impl PointerWarpHandler for Kinesis {
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
-        if pointeur.current_focus().as_ref() != Some(&surface) {
+        if pointeur
+            .current_focus()
+            .is_none_or(|vise| vise.surface != surface)
+        {
             return;
         }
         let Some(boite) = self.surface_extent(&surface) else {
@@ -459,7 +472,10 @@ impl Kinesis {
     /// it rests on it at all.
     fn pointer_point_on_surface(&self, surface: &WlSurface) -> Option<PointSmithay<i32, Logical>> {
         let pointeur = self.siege.get_pointer()?;
-        if pointeur.current_focus().as_ref() != Some(surface) {
+        if pointeur
+            .current_focus()
+            .is_none_or(|vise| vise.surface != *surface)
+        {
             return None;
         }
         let sur_vue = pointeur.current_location() - self.view();

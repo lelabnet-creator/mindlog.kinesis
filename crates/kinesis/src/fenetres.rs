@@ -1270,6 +1270,7 @@ impl Kinesis {
             veilleuse.place = None;
         }
         let echelle = self.sorties[0].echelle();
+        let vue = self.view_size().to_f64();
         // From the lowest to the highest: the order in which we place them is
         // the one of the pile.
         for (hauteur, posee) in poses.iter().enumerate() {
@@ -1394,12 +1395,19 @@ impl Kinesis {
                 self.espace
                     .map_element(suivie.fenetre.clone(), place.boite.loc, false);
                 // An X11 window is told its box itself: the plan drives its
-                // place, the client never moves itself.
-                if suivie.x11_boite != Some(place.boite)
+                // place, the client never moves itself. X11 knows one screen,
+                // no plane: outside of it, the mouse is lost. Every one of
+                // our screens is that screen.
+                let ecran = posee.ecran.unwrap_or(self.monde.active_screen());
+                let case = self.monde.cell_of(ecran).unwrap_or_default();
+                let coin = self.monde.plan().frame_of(case, vue.into());
+                let mut boite = place.boite;
+                boite.loc -= Point::from((coin.x, coin.y)).to_i32_round();
+                if suivie.x11_boite != Some(boite)
                     && let Some(x11) = suivie.fenetre.x11_surface().cloned()
-                    && x11.configure(place.boite).is_ok()
+                    && x11.configure(boite).is_ok()
                 {
-                    suivie.x11_boite = Some(place.boite);
+                    suivie.x11_boite = Some(boite);
                 }
             }
         }

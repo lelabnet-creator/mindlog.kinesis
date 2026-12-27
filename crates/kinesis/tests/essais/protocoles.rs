@@ -96,6 +96,8 @@ use xkbcommon::xkb;
 
 use crate::banc::{Banc, Image, wait_for};
 
+pub(crate) mod glisser;
+
 /// The capture of the inputs of Hyprland, generated from the XML of the
 /// sources: the very description the server serves (ENT-3), and the one
 /// the essai of the permissions uses to force a refused bind (SEC-2).
@@ -250,6 +252,8 @@ struct Sujet {
 
 /// Everything the client keeps, without the event queue.
 struct Etat {
+    /// The drag this client gives or receives.
+    glisse: glisser::Glisse,
     poignee: QueueHandle<Etat>,
     objets: GlobalList,
     compositeur: wl_compositor::WlCompositor,
@@ -422,6 +426,7 @@ impl Sujet {
             dessins_lease: Vec::new(),
             capture: None,
             siege_tablette: None,
+            glisse: glisser::Glisse::default(),
         };
         let mut sujet = Self { file, etat };
         sujet.roundtrip();
@@ -2264,7 +2269,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Etat {
                 });
             }
             wl_pointer::Event::Leave { .. } => etat.dits.push(Dit::PointeurSorti),
-            wl_pointer::Event::Button { .. } => etat.dits.push(Dit::Clic),
+            wl_pointer::Event::Button { serial, .. } => {
+                etat.glisse.serie = serial;
+                etat.dits.push(Dit::Clic);
+            }
             _ => {}
         }
     }

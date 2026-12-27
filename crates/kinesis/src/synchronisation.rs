@@ -31,13 +31,13 @@ use smithay::backend::drm::DrmDeviceFd;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource as _};
 use smithay::utils::DeviceFd;
-use smithay::wayland::compositor::{self, BufferAssignment, SurfaceAttributes};
+use smithay::wayland::compositor::{self, BufferAssignment, CompositorHandler, SurfaceAttributes};
 use smithay::wayland::drm_syncobj::{
     DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd,
 };
 use tracing::{info, warn};
 
-use crate::etat::{Client, Kinesis};
+use crate::etat::Kinesis;
 
 /// The state of the protocol, and the card its timelines are imported on.
 pub(crate) struct Syncobj {
@@ -143,12 +143,10 @@ impl Kinesis {
         let _ = boucle.insert_source(source, move |_, (), kinesis| {
             if surface.is_alive() {
                 let affichage = kinesis.affichage.clone();
-                if let Ok(client) = affichage.get_client(surface.id())
-                    && let Some(donnees) = client.get_data::<Client>()
-                {
-                    donnees
-                        .compositeur
-                        .blocker_cleared::<Kinesis>(kinesis, &affichage);
+                // Xwayland too: its windows draw on the card like the others.
+                if let Ok(client) = affichage.get_client(surface.id()) {
+                    let etat = kinesis.client_compositor_state(&client);
+                    etat.blocker_cleared::<Kinesis>(kinesis, &affichage);
                 }
             }
             Ok(())

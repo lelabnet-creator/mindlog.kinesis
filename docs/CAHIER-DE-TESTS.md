@@ -730,6 +730,7 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Moniteurs, échelle, rotation, miroir | AFF-2 | `moniteurs` |
 | Synchronisation, VRR, affichage direct | AFF-3 à 5 | `synco`, `tearing`, `affichage` |
 | Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
+| Presse-papiers (`cliphist`), glisser X11 ↔ Wayland | QUO-6 | `x11` |
 | Raccourcis : accords, appui long, clic, glisse | QUO-4 | `raccourcis` |
 | Gestes, sur un pavé fabriqué par le noyau | QUO-4 | `gestes`, `cargo test -p xtask --test vm a_touchpad` |
 | Veille, consoles, plantage, périphériques | AFF-1, ENT-1, SÛR-1 | `cargo test -p xtask --test vm` |

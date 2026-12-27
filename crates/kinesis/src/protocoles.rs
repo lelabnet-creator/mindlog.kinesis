@@ -44,6 +44,7 @@ use smithay::wayland::shell::xdg::{
 use smithay::wayland::shm::{ShmHandler, ShmState};
 
 use crate::etat::{Client, Kinesis};
+use crate::pointe::Pointe;
 
 impl CompositorHandler for Kinesis {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -360,7 +361,7 @@ impl Kinesis {
 
 impl SeatHandler for Kinesis {
     type KeyboardFocus = WlSurface;
-    type PointerFocus = WlSurface;
+    type PointerFocus = Pointe;
     type TouchFocus = WlSurface;
 
     fn seat_state(&mut self) -> &mut SeatState<Self> {

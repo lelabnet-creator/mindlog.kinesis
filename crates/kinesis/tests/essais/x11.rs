@@ -18,6 +18,12 @@ use wayland_protocols_wlr::data_control::v1::client::{
 use crate::banc::{Banc, wait_for};
 
 mod client_x11;
+mod glisser;
+mod presse;
+
+fn atome_de(connexion: &x11rb::rust_connection::RustConnection, nom: &str) -> u32 {
+    client_x11::atome(connexion, nom).unwrap()
+}
 
 /// True when the machine can play the tests: the external program Xwayland
 /// is there. Without it, the essais say so and give up honestly.

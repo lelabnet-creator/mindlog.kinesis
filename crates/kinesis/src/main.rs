@@ -35,6 +35,7 @@ mod peripheriques;
 mod permissions;
 mod pilotage;
 mod plantage;
+mod pointe;
 mod protocoles;
 mod raccourcis;
 mod reglages;

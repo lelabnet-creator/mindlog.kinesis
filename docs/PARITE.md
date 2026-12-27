@@ -253,8 +253,9 @@ console tty2).
 ## XWayland (X11-1)
 
 **Servi** : Xwayland lancé dans tous les modes, fenêtres X11 comme les
-autres, presse-papiers et sélection primaire deux sens, force_zero_scaling,
-session DRM essayée.
+autres, presse-papiers et sélection primaire deux sens, glisser deux sens
+(QUO-6), force_zero_scaling, session DRM essayée. Chaque écran virtuel est,
+pour X11, l'écran de Xwayland : ses coordonnées partent de son coin.
 
 ### Écarts restants, avec décision
 
@@ -262,11 +263,12 @@ session DRM essayée.
    automatisé. **Décision : écart littéral assumé, joué au poste** — tout
    ce qui est prouvable sans eux (tuile, clavier, presse-papiers, netteté,
    fermeture, session DRM) l'est.
-2. **DND X11↔Wayland non essayé** ; **décoration serveur X11 non dessinée**
+2. **Menus et bulles X11 (`override-redirect`) ni dessinés ni cliquables** :
+   QUO-21 ; **décoration serveur X11 non dessinée**
    (bordure Kinesis seulement) ; **`xwayland.enabled`,
    `create_abstract_socket`, `use_nearest_neighbor` sans effet** ;
    **`X11Wm::new_selection` ne flush pas** (contourné par roundtrip).
-   **Décisions : DND au lot 5** ; décoration serveur refusée (le décor
+   **Décisions :** décoration serveur refusée (le décor
    Kinesis est celui du lot) ; les trois champs restent acceptés sans
    effet (les défauts d'Hyprland les laissent off) ; le flush est noté
    P6 (notre fork de smithay le fermera).

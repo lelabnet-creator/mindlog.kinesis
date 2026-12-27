@@ -46,6 +46,7 @@ use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::security_context::{SecurityContext, SecurityContextState};
 use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::ext_data_control;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::selection::wlr_data_control::DataControlState;
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
@@ -315,6 +316,7 @@ pub struct Kinesis {
     pub etrangers_connus: BTreeMap<u64, ForeignToplevelHandle>,
     /// The clipboard of the clipboard managers.
     pub controles: DataControlState,
+    pub controles_ext: ext_data_control::DataControlState,
     /// The requests to activate a window.
     pub activation: XdgActivationState,
     /// The desktop layers (bars, docks), laid onto the screen.
@@ -505,6 +507,11 @@ impl Kinesis {
         let selection_primaire = PrimarySelectionState::new::<Self>(&poignee);
         let controles =
             DataControlState::new::<Self, _>(&poignee, Some(&selection_primaire), |_| true);
+        let controles_ext = ext_data_control::DataControlState::new::<Self, _>(
+            &poignee,
+            Some(&selection_primaire),
+            |_| true,
+        );
         let claviers_virtuels = VirtualKeyboardManagerState::new::<Self, _>(
             &poignee,
             crate::permissions::keyboard_filter(),
@@ -646,6 +653,7 @@ impl Kinesis {
             etrangers,
             etrangers_connus: BTreeMap::new(),
             controles,
+            controles_ext,
             activation,
             couches: WlrLayerShellState::new::<Self>(&poignee),
             couches_attendues: Vec::new(),

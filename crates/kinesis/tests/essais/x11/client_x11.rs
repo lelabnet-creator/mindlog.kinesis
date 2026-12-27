@@ -259,7 +259,7 @@ impl Drop for ClientX11 {
     }
 }
 
-fn atome(connexion: &RustConnection, nom: &str) -> Result<u32, String> {
+pub fn atome(connexion: &RustConnection, nom: &str) -> Result<u32, String> {
     connexion
         .intern_atom(false, nom.as_bytes())
         .map_err(|e| e.to_string())?
@@ -387,7 +387,7 @@ fn repondre(
 }
 
 /// Tells the requester that the answer stands in its property.
-fn envoi(connexion: &RustConnection, requete: &SelectionRequestEvent, propriete: u32) {
+pub fn envoi(connexion: &RustConnection, requete: &SelectionRequestEvent, propriete: u32) {
     let notify = SelectionNotifyEvent {
         response_type: SELECTION_NOTIFY_EVENT,
         sequence: 0,
