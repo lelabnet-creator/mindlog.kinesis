@@ -21,6 +21,7 @@ mod client_x11;
 mod glisser;
 mod menus;
 mod presse;
+mod reprise;
 
 fn atome_de(connexion: &x11rb::rust_connection::RustConnection, nom: &str) -> u32 {
     client_x11::atome(connexion, nom).unwrap()

@@ -104,6 +104,8 @@ pub struct Suivie {
     /// The box last told to the X11 client: a configure leaves only when it
     /// changes.
     x11_boite: Option<Rectangle<i32, Logical>>,
+    /// The process of an X11 window that does not say it itself.
+    pub pid_x11: Option<u32>,
     /// What we told it the last time.
     dite: Option<Annonce>,
     /// The thickness of its border.
@@ -559,6 +561,9 @@ impl Kinesis {
     /// Starts tracking a window that has said nothing of itself yet.
     pub fn track(&mut self, fenetre: Window) {
         self.prochain += 1;
+        let x11 = fenetre.x11_surface().filter(|x11| x11.pid().is_none());
+        let pid_x11 = x11.and_then(|x11| x11.get_client_pid().ok());
+        let pid_x11 = pid_x11.filter(|pid| *pid > 0);
         self.fenetres.push(Suivie {
             numero: Numero(self.prochain),
             fenetre,
@@ -576,6 +581,7 @@ impl Kinesis {
             demande: None,
             dite: None,
             x11_boite: None,
+            pid_x11,
             bord: 0,
             opacite: 1.0,
             actif: false,
@@ -1388,6 +1394,12 @@ impl Kinesis {
         let echelle = self.sorties[0].echelle();
         let vue = self.view_size().to_f64();
         let sans_case = Rectangle::new(self.view(), vue);
+        // While the view glides to its screen, what the hand carries there
+        // stays under the mouse (QUO-12).
+        let portee = self.carried();
+        let but = self.view_target();
+        let glissement = (self.view() - Point::from((but.x, but.y))).to_i32_round();
+        let principal = self.main_screen();
         // From the lowest to the highest: the order in which we place them is
         // the one of the pile.
         for (hauteur, posee) in poses.iter().enumerate() {
@@ -1468,8 +1480,12 @@ impl Kinesis {
             } else {
                 Onglets::default()
             };
+            let mut boite = to_rectangle(&boite);
+            if portee == Some(suivie.numero) && posee.ecran == Some(principal) {
+                boite.loc += glissement;
+            }
             let place = Place {
-                boite: to_rectangle(&boite),
+                boite,
                 etat: pose.etat,
                 barre,
                 cachee: pose.cachee,

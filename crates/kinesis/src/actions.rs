@@ -144,7 +144,14 @@ impl Kinesis {
                 // windows make room behind the one one goes to.
                 self.cache_special_dit();
                 let numero = self.screen_number(lieu);
-                self.monde.goto(numero);
+                match self.carried() {
+                    // The hand does not let go of its window (QUO-12).
+                    Some(tenue) => {
+                        self.monde.send_to(tenue, numero);
+                        self.monde.focus(tenue);
+                    }
+                    None => self.monde.goto(numero),
+                }
             }
             Action::AllerMoniteur(moniteur) => {
                 let rang = self.output_of_monitor(moniteur)?;

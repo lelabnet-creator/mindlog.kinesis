@@ -220,7 +220,7 @@ impl Kinesis {
     /// own buffer (AFF-4), and the counters of compositions freeze.
     pub fn render_frame(&mut self) -> Result<()> {
         let en_route = self.advance();
-        if self.monde.has_pinned() {
+        if self.monde.has_pinned() || (en_route && self.carried().is_some()) {
             self.place();
         }
         self.frame_main();

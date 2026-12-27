@@ -57,6 +57,71 @@ fn an_edge_moves_the_view_as_long_as_the_mouse_stays() {
     assert_eq!(banc.state().numero, 1);
 }
 
+/// A window in hand goes through the edge with the view, and never leaves
+/// the mouse on the way (QUO-12); a tile finds a tile's place there.
+#[test]
+fn a_window_in_hand_crosses_the_edge() {
+    let (banc, _fenetres) = three_screens("{ defiler = true, delai = 100 }");
+    let place = |nom: &str| {
+        let etat = banc.state();
+        let f = etat.fenetres.iter().find(|f| f.application == nom).unwrap();
+        let x = f64::from(f.position.0) - etat.camera.0;
+        let y = f64::from(f.position.1) - etat.camera.1;
+        (x, y, etat.en_mouvement)
+    };
+    let crosses = |nom: &str, vers: u32| {
+        banc.move_mouse(640.0, 400.0);
+        // ALT + SHIFT and the left button.
+        banc.key(56, true);
+        banc.key(42, true);
+        banc.button(272, true);
+        banc.move_mouse(700.0, 420.0);
+        banc.move_mouse(1279.0, 420.0);
+        let (x, y, ..) = place(nom);
+        let mut en_route = 0;
+        wait_for("la vue arrive", || {
+            let (a, b, bouge) = place(nom);
+            en_route += u32::from(bouge);
+            assert!(
+                (a - x).abs() <= 1.0 && (b - y).abs() <= 1.0,
+                "{a}, {b} et non {x}, {y}"
+            );
+            banc.state().numero == vers && !bouge
+        });
+        assert!(en_route > 3, "la vue a sauté");
+        banc.move_mouse(900.0, 420.0);
+        banc.button(272, false);
+        banc.key(42, false);
+        banc.key(56, false);
+        rest();
+        assert_eq!(banc.active().as_deref(), Some(nom));
+        let etat = banc.state();
+        let f = etat.fenetres.iter().find(|f| f.application == nom).unwrap();
+        assert_eq!(f.ecran, Some(vers));
+        f.etat
+    };
+    assert_eq!(crosses("b", 3), kinesis_ipc::EtatFenetre::Flottante);
+    go(&banc, 2);
+    let _tuile = banc.tile("tuile");
+    assert_eq!(crosses("tuile", 3), kinesis_ipc::EtatFenetre::Rangee);
+    // A shortcut takes it along as well; the others lie over its middle.
+    banc.move_mouse(100.0, 700.0);
+    assert_eq!(banc.active().as_deref(), Some("tuile"));
+    banc.key(56, true);
+    banc.key(42, true);
+    banc.button(272, true);
+    banc.move_mouse(160.0, 680.0);
+    banc.key(42, false);
+    banc.key(2, true);
+    banc.key(2, false);
+    arrives(&banc, 1);
+    banc.button(272, false);
+    banc.key(56, false);
+    let etat = banc.state();
+    let tuile = etat.fenetres.iter().find(|f| f.application == "tuile");
+    assert_eq!(tuile.unwrap().ecran, Some(1));
+}
+
 #[test]
 fn a_mouse_that_only_passes_moves_nothing() {
     let (banc, _fenetres) = three_screens("{ defiler = true, delai = 400 }");

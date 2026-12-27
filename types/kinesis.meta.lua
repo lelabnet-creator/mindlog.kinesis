@@ -46,7 +46,8 @@
 ---@field reprendre? boolean
 
 ---@class kinesis.Bords
----La souris posée contre un bord mène la vue à l'écran voisin (DRI-8).
+---La souris posée contre un bord mène la vue à l'écran voisin (DRI-8), avec
+---la fenêtre qu'elle tient.
 ---@field defiler? boolean
 ---Les millisecondes avant de partir, et entre deux écrans ; 50 au moins.
 ---@field delai? integer

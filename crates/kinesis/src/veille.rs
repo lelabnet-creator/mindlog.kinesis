@@ -305,7 +305,7 @@ impl Kinesis {
     /// themselves, their Wayland client is Xwayland.
     pub fn owner_of(&self, suivie: &Suivie) -> Option<u32> {
         match suivie.fenetre.x11_surface() {
-            Some(x11) => x11.pid(),
+            Some(x11) => x11.pid().or(suivie.pid_x11),
             None => u32::try_from(self.pid(suivie)).ok().filter(|pid| *pid > 0),
         }
     }
@@ -446,26 +446,34 @@ impl Kinesis {
         if suivie.is_dialog() {
             return None;
         }
-        let (classe, _) = suivie.names();
+        let (classe, titre) = suivie.names();
         let pid = self.owner_of(suivie);
         let reveils: Vec<_> = self
             .veilleuses
             .iter()
             .filter_map(|v| {
                 let (lance, depuis) = v.reveil?;
-                Some((v.numero, v.classe == classe, lance, depuis))
+                let ressemblance = (v.classe == classe, v.titre == titre);
+                Some((v.numero, ressemblance, lance, depuis))
             })
             .collect();
-        for (numero, _, lance, _) in &reveils {
-            if pid.is_some_and(|pid| crate::etat::descends_from(pid, *lance)) {
-                return Some(*numero);
-            }
+        // The windows of one program come back in the order it likes: each
+        // takes the place of the one it looks like most (QUO-12), and of the
+        // first one, all being equal.
+        let siennes = reveils.iter().filter(|(_, _, lance, _)| {
+            pid.is_some_and(|pid| crate::etat::descends_from(pid, *lance))
+        });
+        if let Some((numero, ..)) = siennes
+            .rev()
+            .max_by_key(|(_, ressemblance, ..)| *ressemblance)
+        {
+            return Some(*numero);
         }
         // A program already running took the request over, and the one we
         // started is gone: the class tells whose window it is.
         reveils
             .into_iter()
-            .find(|(_, meme, lance, depuis)| {
+            .find(|(_, (meme, _), lance, depuis)| {
                 *meme && depuis.elapsed() < RELAIS && !self.still_runs(*lance)
             })
             .map(|(numero, ..)| numero)

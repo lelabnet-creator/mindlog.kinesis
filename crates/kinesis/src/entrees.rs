@@ -1239,6 +1239,16 @@ impl Kinesis {
         });
     }
 
+    /// The window the mouse carries, once it left its place.
+    pub fn carried(&self) -> Option<kinesis_core::Fenetre> {
+        let prise = self.prise.as_ref()?;
+        (prise.sorte == Prise::Fenetre
+            && prise.partie
+            && self.monde.active() == Some(prise.numero)
+            && self.is_floating(prise.numero))
+        .then_some(prise.numero)
+    }
+
     /// The mouse moved, a window in hand.
     fn drag(&mut self, souris: Point<f64, Logical>) {
         let Some(mut prise) = self.prise.take() else {

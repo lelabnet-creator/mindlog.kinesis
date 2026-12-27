@@ -476,6 +476,12 @@ impl<'a> Scene<'a> {
                 };
                 self.drag(&["alt", "maj"], depart, [nombre(rang)?, nombre(rang + 1)?])?;
             }
+            // A window carried against the right edge, held there so many
+            // seconds, then brought back to the middle.
+            "porter" => {
+                let depart = self.middle(mots.first().context("il manque un nom")?)?;
+                self.carry(depart, nombre(1)?)?;
+            }
             // So many notches of the wheel, where the mouse is.
             "molette" => {
                 self.request(&Demande::Molette(nombre(0)? as i32))?;
@@ -621,7 +627,25 @@ impl<'a> Scene<'a> {
     }
 
     /// Drags from this point, these keys held, slowly enough to be seen.
-    fn drag(&self, tenues: &[&str], [x, y]: [f64; 2], [dx, dy]: [f64; 2]) -> Result<()> {
+    fn drag(&self, tenues: &[&str], depart: [f64; 2], geste: [f64; 2]) -> Result<()> {
+        self.drag_through(tenues, depart, &[(geste, 0.0)])
+    }
+
+    fn carry(&self, [x, y]: [f64; 2], pause: f64) -> Result<()> {
+        let (l, _) = self.view_size()?;
+        let bord = [l - 1.0 - x, 0.0];
+        let retour = [l / 2.0 - x, 0.0];
+        self.drag_through(&["alt", "maj"], [x, y], &[(bord, pause), (retour, 0.0)])
+    }
+
+    /// The same, by several points counted from the first one, with a rest
+    /// at each.
+    fn drag_through(
+        &self,
+        tenues: &[&str],
+        [x, y]: [f64; 2],
+        etapes: &[([f64; 2], f64)],
+    ) -> Result<()> {
         self.move_mouse(x, y)?;
         let tenir = |enfoncee: bool| -> Result<()> {
             for touche in tenues {
@@ -633,10 +657,16 @@ impl<'a> Scene<'a> {
         tenir(true)?;
         self.press(true)?;
         const PAS: i32 = 50;
-        for pas in 1..=PAS {
-            let part = f64::from(pas) / f64::from(PAS);
-            self.move_mouse(x + dx * part, y + dy * part)?;
-            self.rest(0.02);
+        let [mut ax, mut ay] = [0.0, 0.0];
+        for ([bx, by], pause) in etapes {
+            for pas in 1..=PAS {
+                let part = f64::from(pas) / f64::from(PAS);
+                self.move_mouse(x + ax + (bx - ax) * part, y + ay + (by - ay) * part)?;
+                self.rest(0.02);
+            }
+            [ax, ay] = [*bx, *by];
+            // What it waits for takes its time, seen or not.
+            std::thread::sleep(Duration::from_secs_f64(pause.clamp(0.0, 30.0)));
         }
         self.press(false)?;
         tenir(false)?;

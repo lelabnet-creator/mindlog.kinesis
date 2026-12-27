@@ -32,7 +32,7 @@ for paquet in crates/*/; do
     # Les machines virtuelles de xtask se jouent à la fin, une seule fois.
     cibles=()
     [ "$paquet" != xtask ] || cibles=(--lib --bins)
-    cargo test --locked -p "$paquet" "${cibles[@]}" -- "${apart[@]/#/--skip=}" >"$journaux/$paquet" 2>&1 &
+    cargo test --locked -p "$paquet" "${cibles[@]}" -- "${apart[@]/#/--skip=}" --skip=feuilles:: >"$journaux/$paquet" 2>&1 &
     suites[$paquet]=$!
 done
 echec=0
@@ -52,6 +52,8 @@ if [ -n "$licences" ]; then
 else
     echo "cargo-deny absent : licences et failles non vérifiées" >&2
 fi
+# Les mouvements comparés image par image : trois de front, sans rien d'autre.
+cargo test --locked -p kinesis --test essais -- --test-threads=3 feuilles:: || echec=1
 cargo test --locked -p kinesis --test essais -- --test-threads=1 "${apart[@]}" || echec=1
 cargo test --locked -p kinesis-config -- --test-threads=1 "${apart[@]}" || echec=1
 cargo test --locked -p xtask --test vm -- --test-threads=3 || echec=1

@@ -117,9 +117,11 @@ impl Kinesis {
 
     fn cross_edge(&mut self, zone: Zone) {
         // Neither under the lock, nor in the middle of a gesture, nor over a
-        // full screen: a game throws its mouse at the edges.
+        // full screen: a game throws its mouse at the edges. A window in hand
+        // goes along (QUO-12), by an edge alone: a corner is its place too.
+        let portee = self.carried().is_some() && matches!(zone, Zone::Bord(_));
         let tenue = self.glisse.is_some()
-            || self.prise.is_some()
+            || (self.prise.is_some() && !portee)
             || self.siege.get_pointer().is_some_and(|p| p.is_grabbed());
         let plein = self
             .active_window()

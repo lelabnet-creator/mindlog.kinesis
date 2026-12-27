@@ -1018,6 +1018,46 @@ verifier reponse j/activewindow => dessus
 
 - [ ] Conforme
 
+### G10 · Fenêtre portée par le bord, session complète (QUO-12)
+
+**À voir :** « b », tenue à la souris contre le bord droit, reste sous la main
+pendant que la vue glisse vers l'écran 2, où elle se pose. Puis Kinesis
+redémarre : le widget « horloge » revient à son point du plan, « b » sur
+l'écran 2. Il faut `bords.defiler`, éteint dans la configuration livrée.
+
+À la main : `Alt + Maj + glisser` jusqu'au bord ; ou, la fenêtre en main,
+lâcher `Maj` et faire `Alt + 2`.
+
+```demo
+configurer kinesis.config({ bords = { defiler = true, delai = 400 } })
+ouvrir horloge #3a2a4a
+touches alt+v
+faire hl.dsp.window.resize({ x = 300, y = 180 })
+faire kinesis.dsp.window.anchor({ to = "plan" })
+touches alt+2
+ouvrir c #2b2f12
+touches alt+1
+ouvrir a #12343b
+ouvrir b #3b1f2b
+pause 1
+dire « b » part vers l'écran 2, sans quitter la souris
+porter b 0.7
+verifier ecran 2
+verifier active b
+pause 1
+retenir
+dire Kinesis redémarre
+relancer
+verifier fenetres 4
+verifier places
+verifier ecran 2
+dire Et le widget est à sa place, sur l'écran 1
+touches alt+1
+verifier ecran 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

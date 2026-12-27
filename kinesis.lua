@@ -118,6 +118,7 @@ kinesis.config({
   bords = {
     -- La souris posée contre un bord mène la vue à l'écran voisin ; dans un
     -- coin, à l'espace qu'on lui donne : "1", "previous", "name:web" (DRI-8).
+    -- Une fenêtre tenue à la souris passe le bord avec elle (QUO-12).
     defiler = false,
     delai = 400, -- millisecondes avant de partir, et entre deux écrans
     coins = { haut_gauche = "", haut_droite = "", bas_gauche = "", bas_droite = "" },

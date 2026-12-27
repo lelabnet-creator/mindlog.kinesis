@@ -14,9 +14,9 @@ use kinesis_ipc::Demande;
 use crate::banc::{Banc, wait_for};
 
 /// The time a change takes to reach the disk, and some more.
-const ECRITURE: Duration = Duration::from_millis(1500);
+pub const ECRITURE: Duration = Duration::from_millis(1500);
 
-fn ouvre(banc: &Banc, quoi: &str) {
+pub fn ouvre(banc: &Banc, quoi: &str) {
     // The folder of a killed Kinesis stays: the one that answers is ours.
     let mut instances = fs::read_dir(banc.dossier.join("hypr")).unwrap().flatten();
     let mut flux = instances
@@ -60,19 +60,46 @@ fn client_trois() {
     client("trois");
 }
 
-fn shown(banc: &Banc, nom: &str) -> bool {
+/// One program, two windows: the second time, they come the other way round.
+#[test]
+#[ignore = "lancé par Kinesis, pas à la main"]
+fn client_paire() {
+    let dossier = std::env::var("XDG_RUNTIME_DIR").unwrap();
+    let socket = Path::new(&dossier).join(std::env::var("WAYLAND_DISPLAY").unwrap());
+    let deja = Path::new(&dossier).join("paire");
+    let mut noms = ["gauche", "droite"];
+    if deja.exists() {
+        noms.reverse();
+    }
+    fs::write(deja, "").unwrap();
+    let fenetres = noms.map(|nom| {
+        let fenetre = Fenetre::open(&socket, nom, Taille::Suivie(400, 300)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        fenetre
+    });
+    let depart = Instant::now();
+    while !fenetres.iter().all(Fenetre::is_closed) && depart.elapsed() < Duration::from_secs(40) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn shown(banc: &Banc, nom: &str) -> bool {
     let etat = banc.state();
     etat.fenetres.iter().any(|f| f.application == nom)
 }
 
-fn launch(banc: &Banc, nom: &str) {
+pub fn launch(banc: &Banc, nom: &str) {
+    launch_test(banc, &format!("reprise::client_{nom}"));
+    wait_for("le programme s'affiche", || shown(banc, nom));
+}
+
+pub fn launch_test(banc: &Banc, essai: &str) {
     let programme = std::env::current_exe().unwrap();
     banc.request(&Demande::Lancer(vec![
         programme.to_string_lossy().into_owned(),
         "--ignored".into(),
-        format!("reprise::client_{nom}"),
+        essai.into(),
     ]));
-    wait_for("le programme s'affiche", || shown(banc, nom));
 }
 
 const NOMS: [&str; 3] = ["un", "deux", "trois"];
@@ -96,7 +123,7 @@ fn spread(banc: &Banc) {
 }
 
 /// Everything one finds again: the windows, the active one, the view.
-fn look(banc: &Banc) -> String {
+pub fn look(banc: &Banc) -> String {
     let etat = banc.state();
     let mut fenetres: Vec<_> = etat
         .fenetres
@@ -183,4 +210,35 @@ fn a_session_can_start_empty() {
     std::thread::sleep(ECRITURE);
     let etat = banc.state();
     assert!(etat.fenetres.is_empty() && etat.veilleuses.is_empty());
+}
+
+/// A widget stays at its point of the plan, and the two windows of one
+/// program each find their own place, whatever the order they open in
+/// (QUO-12).
+#[test]
+fn a_widget_and_a_program_with_two_windows_come_back() {
+    let mut banc = Banc::new();
+    launch_test(&banc, "reprise::client_paire");
+    let deux = |banc: &Banc| shown(banc, "gauche") && shown(banc, "droite");
+    wait_for("les deux fenêtres", || deux(&banc));
+    ouvre(&banc, r#"hl.dsp.focus({ window = "class:droite" })"#);
+    ouvre(&banc, "hl.dsp.window.float()");
+    ouvre(&banc, "hl.dsp.window.resize({ x = 420, y = 260 })");
+    launch(&banc, "un");
+    ouvre(&banc, r#"hl.dsp.focus({ window = "class:un" })"#);
+    ouvre(&banc, r#"kinesis.dsp.window.anchor({ to = "plan" })"#);
+    ouvre(&banc, "hl.dsp.focus({ workspace = 2 })");
+    wait_for("la vue est posée", || !banc.state().en_mouvement);
+    let avant = look(&banc);
+    std::thread::sleep(ECRITURE);
+    banc.restart(true);
+    wait_for("les fenêtres reviennent", || {
+        deux(&banc) && shown(&banc, "un")
+    });
+    assert_eq!(look(&banc), avant);
+    // The widget is still one: it stays there when the view comes to it.
+    let place = banc.place("un");
+    ouvre(&banc, "hl.dsp.focus({ workspace = 1 })");
+    wait_for("la vue est posée", || !banc.state().en_mouvement);
+    assert_eq!(banc.place("un"), place);
 }
