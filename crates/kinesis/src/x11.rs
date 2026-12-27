@@ -315,8 +315,8 @@ impl Kinesis {
             sorte: if coin { Prise::Coin } else { Prise::Fenetre },
             souris,
             coin: Coin {
-                gauche: souris.x + self.view().x < milieu.x,
-                haut: souris.y + self.view().y < milieu.y,
+                gauche: souris.x + self.mouse_view().x < milieu.x,
+                haut: souris.y + self.mouse_view().y < milieu.y,
             },
             rangee: place.etat == kinesis_core::Etat::Rangee,
             retenue: (0.0, 0.0),

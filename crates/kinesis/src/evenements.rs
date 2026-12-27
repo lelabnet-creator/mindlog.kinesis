@@ -287,7 +287,7 @@ impl Kinesis {
     pub(crate) fn montre_special(&mut self, nom: &str, siege: Siege) -> bool {
         let ici = self.monde.active_screen();
         let (creee, _) = self.monde.show_special(ici, nom);
-        let moniteur = self.sortie().name();
+        let moniteur = self.monitor_name_of(self.monde.active_screen());
         let nom_special = self.describe_screen(ici).nom;
         let _ = nom_special;
         let nom = format!("special:{nom}");
@@ -303,7 +303,7 @@ impl Kinesis {
         if self.monde.hide_special(ici).is_none() {
             return false;
         }
-        let moniteur = self.sortie().name();
+        let moniteur = self.monitor_name_of(self.monde.active_screen());
         self.emit_event("activespecial", &format!(",{moniteur}"));
         self.emit_event("activespecialv2", &format!(",,{moniteur}"));
         true
@@ -382,7 +382,7 @@ impl Kinesis {
         if self.monde.special_emptied() {
             for numero in avant.montrees.keys() {
                 if !maintenant.montrees.contains_key(numero) {
-                    let moniteur = self.sortie().name();
+                    let moniteur = self.monitor_name_of(*numero);
                     self.dire(Siege::ApresFocus, "activespecial", &format!(",{moniteur}"));
                     self.dire(
                         Siege::ApresFocus,

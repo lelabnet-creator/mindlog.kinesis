@@ -208,6 +208,7 @@ kinesis.config({
     sensibilite = 0.0, -- vitesse du pointeur, de -1 à 1
     facteur_molette = 1.0, -- ce que fait défiler un cran de molette
     main_gauche = false, -- les deux boutons principaux échangés
+    sans_saut = false, -- la souris reste sur son moniteur quand le clavier en change
     seuil_de_glisse = 0, -- pixels parcourus avant de déplacer plutôt que cliquer
     acceleration = "", -- "adaptive" (comme vide), "flat" ou "custom <pas> <points>"
     sans_acceleration = false, -- les pas bruts de la souris, sans vitesse ni courbe

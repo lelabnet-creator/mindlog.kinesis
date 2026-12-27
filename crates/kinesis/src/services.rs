@@ -114,10 +114,11 @@ impl Kinesis {
         if !self.verrouille {
             return None;
         }
-        self.surfaces_verrou
-            .iter()
-            .find(|surface| surface.alive())
-            .map(|surface| surface.wl_surface().clone())
+        // The one under the mouse, like in Hyprland.
+        self.lock_surface_of(self.mouse_output()).or_else(|| {
+            let mut vivantes = self.surfaces_verrou.iter().filter(|s| s.alive());
+            vivantes.next().map(|surface| surface.wl_surface().clone())
+        })
     }
 
     /// The lock surface under this point of the view, and where it starts in
@@ -126,10 +127,10 @@ impl Kinesis {
         &self,
         sur_vue: PointSmithay<f64, Logical>,
     ) -> Option<(WlSurface, PointSmithay<f64, Logical>)> {
-        let surface = self.locked_surface()?;
+        let surface = self.lock_surface_of(self.mouse_output())?;
         let (dessous, decalage) =
             under_from_surface_tree(&surface, sur_vue, (0, 0), WindowSurfaceType::ALL)?;
-        Some((dessous, self.view() + decalage.to_f64()))
+        Some((dessous, self.mouse_view() + decalage.to_f64()))
     }
 
     /// Puts the mouse back on what it touches under the lock.
@@ -143,7 +144,7 @@ impl Kinesis {
             return;
         }
         let mouvement = MotionEvent {
-            location: souris + self.view(),
+            location: souris + self.mouse_view(),
             serial: SERIAL_COUNTER.next_serial(),
             time: InputTime::now(),
         };
@@ -251,21 +252,25 @@ impl SessionLockHandler for Kinesis {
         self.end_lock();
     }
 
-    fn new_surface(&mut self, surface: LockSurface, _: WlOutput) {
+    fn new_surface(&mut self, surface: LockSurface, sortie: WlOutput) {
         // A lock surface exists only under a lock: an unlocked session
         // tracks nothing.
         if !self.verrouille {
             return;
         }
-        // The lock covers the view, at its size.
-        let vue = self.view_size();
+        // The lock covers its output, at its size.
+        let sortie = smithay::output::Output::from_resource(&sortie);
+        let rang = sortie.and_then(|sortie| self.rank_of_output(&sortie));
+        let sortie = &self.sorties[rang.unwrap_or(0)];
+        let (vue, sortie) = (sortie.vue(), sortie.rang);
         surface.with_pending_state(|etat| {
             etat.size = Some(smithay::utils::Size::<u32, smithay::utils::Logical>::from(
                 (vue.w as u32, vue.h as u32),
             ))
         });
         surface.send_configure();
-        self.surfaces_verrou.push(surface);
+        self.surfaces_verrou
+            .push(crate::moniteurs::SurfaceVerrou { surface, sortie });
         self.redraw();
     }
 
@@ -313,38 +318,33 @@ impl DataControlHandler for Kinesis {
 
 impl VirtualKeyboardHandler for Kinesis {
     fn process_virtual_keyboard_event(&mut self, evenement: InputEvent<VirtualKeyboardBackend>) {
-        match evenement {
-            InputEvent::Keyboard { event } => {
-                let temps = event.time();
-                self.note_activity();
-                // The keys an input method forwards come back through its own
-                // virtual keyboard: they reach the focused surface directly,
-                // without falling into its grab again, and without playing
-                // the shortcuts a second time.
-                let de_la_prise = self.siege.input_method().keyboard_grab_client();
-                let forwarded = event
-                    .device()
-                    .client()
-                    .zip(de_la_prise)
-                    .is_some_and(|(appareil, prise)| appareil == prise);
-                if forwarded {
-                    let Some(clavier) = self.siege.get_keyboard() else {
-                        return;
-                    };
-                    clavier.input_forward_bypassing_grab(
-                        self,
-                        event.key_code(),
-                        event.state(),
-                        SERIAL_COUNTER.next_serial(),
-                        temps,
-                        true,
-                    );
-                } else {
-                    self.press_key(event.key_code(), event.state(), temps, true);
-                }
-            }
-            autre => {
-                eprintln!("DEBUG clavier virtuel : autre événement {autre:?}");
+        if let InputEvent::Keyboard { event } = evenement {
+            let temps = event.time();
+            self.note_activity();
+            // The keys an input method forwards come back through its own
+            // virtual keyboard: they reach the focused surface directly,
+            // without falling into its grab again, and without playing
+            // the shortcuts a second time.
+            let de_la_prise = self.siege.input_method().keyboard_grab_client();
+            let forwarded = event
+                .device()
+                .client()
+                .zip(de_la_prise)
+                .is_some_and(|(appareil, prise)| appareil == prise);
+            if forwarded {
+                let Some(clavier) = self.siege.get_keyboard() else {
+                    return;
+                };
+                clavier.input_forward_bypassing_grab(
+                    self,
+                    event.key_code(),
+                    event.state(),
+                    SERIAL_COUNTER.next_serial(),
+                    temps,
+                    true,
+                );
+            } else {
+                self.press_key(event.key_code(), event.state(), temps, true);
             }
         }
     }
@@ -354,11 +354,10 @@ impl VirtualPointerHandler for Kinesis {
     fn process_virtual_pointer_event(&mut self, evenement: InputEvent<VirtualPointerBackend>) {
         match evenement {
             InputEvent::PointerMotionAbsolute { event } => {
-                let vue = self.view_size();
-                let point = event.position_transformed(vue);
+                let point = event.position_transformed(self.layout_size());
                 let temps = event.time();
                 self.note_activity();
-                self.move_pointer(point, temps);
+                self.move_on_layout(point, temps);
             }
             InputEvent::PointerButton { event } => {
                 let temps = event.time();
@@ -433,7 +432,7 @@ impl PointerWarpHandler for Kinesis {
         }
         // The wish is a place of the surface: on the view, it sits at the
         // origin of the surface plus this difference.
-        let cible = boite.loc + pos - self.view();
+        let cible = boite.loc + pos - self.mouse_view();
         self.move_pointer(cible, InputTime::now());
     }
 }
@@ -540,12 +539,13 @@ impl Kinesis {
                 return Some(Rectangle::new(origine.to_f64(), geometry.size.to_f64()));
             }
         }
-        let carte = smithay::desktop::layer_map_for_output(self.sortie());
+        let rang = self.layer_output(surface)?;
+        let carte = smithay::desktop::layer_map_for_output(&self.sorties[rang].poignee);
         for couche in carte.layers() {
             if couche.wl_surface() == surface {
                 // The layers stay on the view, wherever it looks.
                 let mut boite = carte.layer_geometry(couche)?.to_f64();
-                boite.loc += self.view();
+                boite.loc += self.view_of(rang);
                 return Some(boite);
             }
         }

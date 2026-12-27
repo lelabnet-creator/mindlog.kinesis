@@ -174,7 +174,7 @@ impl Kinesis {
             }
             Demande::Souris { x, y, bouton } => {
                 let temps = InputTime::now();
-                self.move_pointer((x, y).into(), temps);
+                self.move_on_layout((x, y).into(), temps);
                 if let Some(enfonce) = bouton {
                     let etat = if enfonce {
                         ButtonState::Pressed
@@ -357,7 +357,10 @@ impl Kinesis {
             })
             .collect();
         Etat {
-            camera: (self.camera[0].position, self.camera[1].position),
+            camera: (
+                self.sorties[0].camera[0].position,
+                self.sorties[0].camera[1].position,
+            ),
             ecran: (self.active_cell().colonne, self.active_cell().ligne),
             numero: self.monde.active_screen(),
             sous_mode: self.sous_mode.clone(),

@@ -215,9 +215,7 @@ impl Kinesis {
         info!("session reprise : {} fenêtres", self.veilleuses.len());
         self.arrange();
         // The view is there at once: nothing glides at a start.
-        for ressort in &mut self.camera {
-            ressort.poser(ressort.cible, 0.0);
-        }
+        self.aim_cameras(true);
         self.arrange();
         self.set_zoom(gardee.zoom);
         for numero in a_lancer {

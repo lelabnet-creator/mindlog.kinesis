@@ -243,6 +243,8 @@
 ---@field facteur_molette? number
 ---Les deux boutons principaux sont échangés.
 ---@field main_gauche? boolean
+---La souris reste sur son moniteur quand une action mène à un autre.
+---@field sans_saut? boolean
 ---Pixels parcourus, un bouton tenu, avant de déplacer plutôt que cliquer.
 ---@field seuil_de_glisse? integer
 ---"adaptive", la courbe de libinput (comme vide), "flat", ou "custom" suivi

@@ -173,7 +173,7 @@ impl Kinesis {
         let coin = self
             .monde
             .plan()
-            .frame_of(case, self.view_size().to_f64().into());
+            .frame_of(case, self.view_size_of(ecran).to_f64().into());
         Point::<f64, Logical>::from((coin.x, coin.y)).to_i32_round()
     }
 

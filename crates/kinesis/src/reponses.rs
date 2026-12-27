@@ -423,7 +423,21 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
 }
 
 /// The bars and the backgrounds: none, until PRO-1.
-pub fn layers_text(moniteur: &str, json: bool, couches: &[crate::couches::FicheCouche]) -> String {
+pub fn layers_text(json: bool, moniteurs: &[(String, Vec<crate::couches::FicheCouche>)]) -> String {
+    let mut dits = moniteurs
+        .iter()
+        .map(|(nom, couches)| monitor_layers_text(nom, json, couches));
+    if json {
+        return format!("{{\n{}\n}}\n", dits.collect::<Vec<_>>().join(",\n"));
+    }
+    dits.by_ref().collect::<String>() + "\n"
+}
+
+fn monitor_layers_text(
+    moniteur: &str,
+    json: bool,
+    couches: &[crate::couches::FicheCouche],
+) -> String {
     // By level, from the lowest to the highest: namespace, place and size.
     let mut dites = format!("Monitor {moniteur}:\n");
     let mut json_niveaux = Vec::new();
@@ -473,12 +487,12 @@ pub fn layers_text(moniteur: &str, json: bool, couches: &[crate::couches::FicheC
     }
     if json {
         return format!(
-            "{{\n{}: {{\n    \"levels\": {{\n\n{}\n    }}\n}}\n}}\n",
+            "{}: {{\n    \"levels\": {{\n\n{}\n    }}\n}}",
             json_string(moniteur),
             json_niveaux.join(",\n")
         );
     }
-    dites + "\n\n"
+    dites + "\n"
 }
 
 pub fn devices_text(

@@ -303,15 +303,9 @@ impl Kinesis {
     fn rectangles_ecrans(&self) -> Vec<(i32, i32, i32, i32)> {
         self.sorties
             .iter()
-            .filter_map(|sortie| {
-                let geometrie = self.espace.output_geometry(&sortie.poignee)?;
-                let loc = geometrie.loc;
-                Some((
-                    loc.x,
-                    loc.y,
-                    loc.x + geometrie.size.w - 1,
-                    loc.y + geometrie.size.h - 1,
-                ))
+            .map(|sortie| {
+                let (loc, taille) = (sortie.place(), sortie.vue());
+                (loc.x, loc.y, loc.x + taille.w - 1, loc.y + taille.h - 1)
             })
             .collect()
     }
@@ -552,14 +546,10 @@ impl Dispatch2<SessionCapture, Kinesis> for DonneesSession {
                     // Hyprland warps straight to the point, without going
                     // through the capture again: a release that lands
                     // across the barrier must not wake it back. The point
-                    // is a global pixel; the view wants it logical, past
-                    // the camera.
+                    // is a global pixel; the layout wants it logical.
                     let echelle = etat.scale();
-                    let vue = etat.view();
-                    let point = Point::from((
-                        vers_pixel(x) / echelle - vue.x,
-                        vers_pixel(y) / echelle - vue.y,
-                    ));
+                    let point = Point::from((vers_pixel(x) / echelle, vers_pixel(y) / echelle));
+                    let point = etat.enter_layout(point);
                     etat.move_pointer_point(point, InputTime::now());
                 }
             }

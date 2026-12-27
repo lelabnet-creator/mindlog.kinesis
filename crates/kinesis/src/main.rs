@@ -36,6 +36,7 @@ mod hote;
 mod hyprctl;
 mod lease;
 mod menus_x11;
+mod moniteurs;
 mod partage;
 mod peripheriques;
 mod permissions;

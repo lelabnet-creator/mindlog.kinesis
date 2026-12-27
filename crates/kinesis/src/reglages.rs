@@ -141,6 +141,9 @@ pub struct Souris {
     pub facteur_molette: f64,
     /// The two main buttons of the mouse are swapped.
     pub main_gauche: bool,
+    /// The mouse stays on its monitor when an action leads the focus to
+    /// another one.
+    pub sans_saut: bool,
     /// How far the mouse goes, a button held, before it is a drag and no
     /// longer a click, in pixels.
     pub seuil_de_glisse: u16,
@@ -897,6 +900,7 @@ impl Default for Souris {
             sensibilite: 0.0,
             facteur_molette: 1.0,
             main_gauche: false,
+            sans_saut: false,
             seuil_de_glisse: 0,
             acceleration: String::new(),
             sans_acceleration: false,

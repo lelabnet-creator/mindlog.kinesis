@@ -530,7 +530,7 @@ impl Kinesis {
         if self.captures.partages.is_empty() || self.curseur.is_none() {
             return;
         }
-        let nom = self.sorties[0].nom();
+        let nom = self.sorties[self.mouse_output()].nom();
         self.output_changed(&nom, true);
         if let Some(active) = self.monde.active() {
             self.window_changed(active);
@@ -834,7 +834,8 @@ impl Kinesis {
             bail!("le dmabuf n'a pas la taille de l'écran");
         }
         let vue = self.camera_of(rang);
-        let couches = if rang == 0 { self.layers() } else { Vec::new() };
+        let couches = self.layers_of(rang);
+        let sous_souris = rang == self.mouse_output();
         let annonce = if rang == 0 {
             self.annonce
                 .as_ref()
@@ -853,7 +854,7 @@ impl Kinesis {
             &self.veilleuses,
             &self.departs,
             &self.fond[rang],
-            rang == 0,
+            self.sorties[rang].rang,
             self.habillage.as_ref(),
             &self.configuration.reglages.decor,
             &self.configuration.reglages.animations,
@@ -861,19 +862,21 @@ impl Kinesis {
             couches,
             self.candidates(),
             self.verrouille,
-            &self.surfaces_verrou,
+            self.lock_surface_of(rang),
             taille,
             vue,
             echelle,
         );
         // The screen shows the magnified view when the lens stands (A11Y-1):
-        // a capture of the main output reads the same image.
-        let recadrage = (rang == 0 && self.zoom.actif()).then(|| self.recadrage_zoom(taille));
+        // a capture of the output under the mouse reads the same image.
+        let recadrage = (sous_souris && self.zoom.actif()).then(|| self.recadrage_zoom(taille));
         let moteur = self.surface.renderer();
         let mut cible = moteur.bind(&mut dmabuf)?;
-        let dessine = curseur.then_some(self.curseur.as_mut()).flatten();
+        let dessine = (curseur && sous_souris)
+            .then_some(self.curseur.as_mut())
+            .flatten();
         crate::rendu::rendre_capture(
-            &scene, dessine, rang, taille, echelle, transform, moteur, &mut cible, recadrage,
+            &scene, dessine, taille, echelle, transform, moteur, &mut cible, recadrage,
         )
     }
 }

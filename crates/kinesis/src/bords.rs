@@ -59,7 +59,7 @@ impl Kinesis {
     /// The mouse moved to this point of the screen: it enters an edge, stays
     /// there, or leaves it.
     pub fn watch_edges(&mut self, sur_ecran: Point<f64, Logical>) {
-        let zone = zone(sur_ecran, self.view_size()).filter(|zone| self.edge_serves(*zone));
+        let zone = zone(sur_ecran, self.mouse_view_size()).filter(|zone| self.edge_serves(*zone));
         if zone == self.repos_au_bord.as_ref().map(|repos| repos.zone) {
             return;
         }

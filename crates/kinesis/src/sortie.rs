@@ -17,6 +17,8 @@ use smithay::utils::{Logical, Physical, Point, Size, Transform};
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufState};
 use tracing::{info, warn};
 
+use kinesis_motion::Ressort;
+
 use crate::etat::Kinesis;
 use crate::surface::Surface;
 
@@ -30,6 +32,8 @@ pub struct Sortie {
     pub poignee: Output,
     /// True for a mirror: it follows the output whose screen it shares.
     pub miroir: bool,
+    /// Where it looks on the plane, gliding (QUO-23).
+    pub camera: [Ressort; 2],
     /// The global to remove when the screen is unplugged.
     pub global: GlobalId,
     /// Its own follow-up of the damage: each output ages its own buffers.
@@ -146,9 +150,7 @@ impl Kinesis {
         self.sorties[0].poignee.set_preferred(mode);
         // The cells follow the size of the view: we stay on its own.
         self.remeasure();
-        let but = self.view_target();
-        self.camera[0].poser(but.x, 0.0);
-        self.camera[1].poser(but.y, 0.0);
+        self.aim_cameras(true);
         self.redraw();
     }
 
@@ -186,7 +188,7 @@ impl Kinesis {
     /// show on: the one showing it, the one a hidden screen was last on, or
     /// for a new one the output that has the focus — the way a workspace of
     /// Hyprland keeps its monitor.
-    fn output_for(&self, numero: u32) -> usize {
+    pub fn output_for(&self, numero: u32) -> usize {
         let montre = |une: &Sortie| une.numero == numero && !une.miroir;
         let rang = |rang: u32| self.sorties.iter().position(|une| une.rang == rang);
         self.sorties
@@ -362,15 +364,23 @@ impl Kinesis {
             Ok(fond) => self.fond.push(fond),
             Err(erreur) => warn!("fond de la sortie non créé : {erreur:#}"),
         }
+        let raideur = self.configuration.reglages.mouvement.raideur;
         self.sorties.push(Sortie {
             rang,
             numero,
             miroir,
+            camera: [Ressort::immobile(0.0, raideur); 2],
             poignee,
             global,
             degats,
         });
         self.rendus.push(Default::default());
+        self.remeasure();
+        let place = self.sorties.len() - 1;
+        let but = self.target_of(place);
+        let [x, y] = &mut self.sorties[place].camera;
+        x.poser(but.x, 0.0);
+        y.poser(but.y, 0.0);
         self.emit_event("monitoradded", &format!("KINESIS-{rang}"));
         self.redraw();
         info!(rang, numero, "écran branché");
@@ -419,6 +429,7 @@ impl Kinesis {
             self.announce_scale(refuge);
         }
         let nom = self.sorties[position].nom();
+        self.leave_output(position);
         let sortie = self.sorties.remove(position);
         self.foyers.retain(|_, ou| *ou != sortie.rang);
         // A mirror left alone shows the screen on its own account.
@@ -431,8 +442,14 @@ impl Kinesis {
         self.rendus.remove(position);
         self.affichage.remove_global::<Self>(sortie.global);
         self.surface.remove_memory_texture(position);
+        for rang in 0..self.sorties.len() {
+            let place = self.place_de(rang);
+            self.sorties[rang]
+                .poignee
+                .change_current_state(None, None, None, Some(place));
+        }
         self.emit_event("monitorremoved", &nom);
-        self.arrange();
+        self.remeasure();
         self.redraw();
         info!(rang, numero, "écran débranché");
         Ok(())
@@ -457,7 +474,6 @@ impl Kinesis {
             .context("écran inconnu")?;
         let transform = transform.map(parse_transform);
         let echelle = echelle.map(|echelle| Scale::Fractional(echelle.max(0.1)));
-        let principale = position == 0;
         let avant;
         {
             let une = &self.sorties[position];
@@ -482,12 +498,11 @@ impl Kinesis {
                 .poignee
                 .change_current_state(None, None, None, Some(place));
         }
-        if principale && (echelle.is_some() || transform.is_some()) {
-            // The cells take the size of the main view: it changed.
+        if echelle.is_some() || transform.is_some() {
+            // The cells take the size of the largest view: it may change.
+            self.arrange_layers();
             self.remeasure();
-            let but = self.view_target();
-            self.camera[0].poser(but.x, 0.0);
-            self.camera[1].poser(but.y, 0.0);
+            self.aim_cameras(true);
         }
         if echelle.is_some() {
             // The clients of this screen render themselves again at the new

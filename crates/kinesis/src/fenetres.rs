@@ -23,7 +23,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::input_method::InputMethodSeat;
-use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer};
+use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
 use crate::etat::Kinesis;
@@ -722,12 +722,14 @@ impl Kinesis {
         // The view stops centered on the active screen, unless another
         // output shows it: the mouse is not over it then, its middle stands
         // for it.
-        let souris = if self.focused_output() == 0 {
+        let rang = self.focused_output();
+        let vue = self.sorties[rang].vue().to_f64();
+        let souris = if rang == self.mouse_output() {
             self.mouse_or_center()
         } else {
-            self.view_size().to_f64().downscale(2.0).to_point()
+            vue.downscale(2.0).to_point()
         };
-        let marge = self.monde.plan().margin(self.view_size().to_f64().into());
+        let marge = self.monde.plan().margin(vue.into());
         PointDuPlan {
             x: souris.x + marge.x,
             y: souris.y + marge.y,
@@ -1252,6 +1254,7 @@ impl Kinesis {
             self.apply_screen_rules();
         }
         self.judge_windows();
+        self.fit_screens();
         self.place();
         let active = self.active_window().map(|suivie| suivie.fenetre.clone());
         for suivie in &self.fenetres {
@@ -1272,20 +1275,10 @@ impl Kinesis {
             self.recentes.insert(0, active);
         }
         self.follow_active_screen();
-        let but = self.view_target();
-        if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
-            if self.configuration.reglages.animations.mouvement_reduit {
-                // The reduced motion of the accessibility (A11Y-1): the
-                // camera poses itself on its screen this very image — no
-                // glide, no in-between place.
-                self.camera[0].poser(but.x, 0.0);
-                self.camera[1].poser(but.y, 0.0);
-            } else {
-                self.camera[0].cible = but.x;
-                self.camera[1].cible = but.y;
-            }
-            self.derniere_image = None;
-        }
+        // The reduced motion of the accessibility (A11Y-1): the cameras pose
+        // themselves on their screen this very image — no glide, no
+        // in-between place.
+        self.aim_cameras(self.configuration.reglages.animations.mouvement_reduit);
         self.report_changes();
         self.remember_session();
         self.redraw();
@@ -1307,12 +1300,7 @@ impl Kinesis {
         if exclusive.is_none()
             && let Some((surface, active)) = &self.clavier_de_couche
         {
-            let tenue = (self.is_menu(surface)
-                || layer_map_for_output(self.sortie()).layers().any(|couche| {
-                    couche.wl_surface() == surface
-                        && couche.cached_state().keyboard_interactivity
-                            != KeyboardInteractivity::None
-                }))
+            let tenue = (self.is_menu(surface) || self.layer_wants_keyboard(surface))
                 && self.monde.active() == *active;
             if tenue {
                 return;
@@ -1344,7 +1332,8 @@ impl Kinesis {
 
     /// What the view will show once placed in front of this window.
     pub fn view_frame(&self, suivie: &Suivie) -> Rectangle<i32, Logical> {
-        let vue = self.view_size();
+        let ecran = self.monde.screen_of(suivie.numero);
+        let vue = ecran.map_or(self.view_size(), |numero| self.view_size_of(numero));
         let case = self
             .monde
             .screen_of(suivie.numero)
@@ -1397,8 +1386,9 @@ impl Kinesis {
         // While the view glides to its screen, what the hand carries there
         // stays under the mouse (QUO-12).
         let portee = self.carried();
-        let but = self.view_target();
-        let glissement = (self.view() - Point::from((but.x, but.y))).to_i32_round();
+        let sous = self.mouse_output();
+        let but = self.target_of(sous);
+        let glissement = (self.view_of(sous) - Point::from((but.x, but.y))).to_i32_round();
         let principal = self.main_screen();
         // From the lowest to the highest: the order in which we place them is
         // the one of the pile.
@@ -1606,15 +1596,6 @@ impl Kinesis {
         }
     }
 
-    /// Where the view settles: the screen of the main output is centered in
-    /// it, the active one unless another output shows it.
-    pub fn view_target(&self) -> PointDuPlan {
-        self.monde.plan().frame_of(
-            self.monde.cell_of(self.main_screen()).unwrap_or_default(),
-            self.view_size().to_f64().into(),
-        )
-    }
-
     /// The cell of the active screen.
     pub fn active_cell(&self) -> Case {
         self.monde
@@ -1653,10 +1634,8 @@ impl Kinesis {
     /// The top left corner of the view, once placed in front of the active
     /// screen.
     pub fn view_origin(&self) -> Point<i32, Logical> {
-        let but = self
-            .monde
-            .plan()
-            .frame_of(self.active_cell(), self.view_size().to_f64().into());
+        let vue = self.sorties[self.focused_output()].vue().to_f64();
+        let but = self.monde.plan().frame_of(self.active_cell(), vue.into());
         Point::<f64, Logical>::from((but.x, but.y)).to_i32_round()
     }
 
@@ -1806,8 +1785,8 @@ impl Kinesis {
         {
             return Some(Viser::Menu(surface, loc.to_f64()));
         }
-        let carte = layer_map_for_output(self.sortie());
-        let vue = self.view();
+        let carte = layer_map_for_output(&self.sorties[self.mouse_output()].poignee);
+        let vue = self.mouse_view();
         let sur_vue = point - vue;
         for niveau in [WlrLayer::Overlay, WlrLayer::Top] {
             if let Some(couche) = carte.layer_under(niveau, sur_vue) {

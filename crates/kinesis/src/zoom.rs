@@ -182,12 +182,12 @@ impl crate::etat::Kinesis {
         self.show_notice(texte, TEINTE, Some(DUREE));
     }
 
-    /// The geometry of the lens over the frame (see [`Recadrage`]). The main
-    /// view alone is magnified — or drawn again smaller, at the dezoom — the
-    /// one the camera follows, where the pointer lives.
+    /// The geometry of the lens over the frame (see [`Recadrage`]). The view
+    /// the pointer is on is magnified — or drawn again smaller, at the
+    /// dezoom — alone, like in Hyprland.
     #[must_use]
     pub fn recadrage_zoom(&self, taille: Size<i32, Physical>) -> Recadrage {
-        let echelle = self.scale();
+        let echelle = self.sorties[self.mouse_output()].echelle();
         let ancre: Point<i32, Physical> = self.mouse_or_center().to_physical_precise_round(echelle);
         let facteur = self.zoom.facteur;
         let ecran = Size::<i32, Logical>::from((
@@ -237,8 +237,9 @@ impl crate::etat::Kinesis {
         if !self.zoom.actif() {
             return ecran;
         }
-        let recadrage = self.recadrage_zoom(self.sorties[0].tampon());
-        let echelle = self.scale();
+        let sortie = &self.sorties[self.mouse_output()];
+        let recadrage = self.recadrage_zoom(sortie.tampon());
+        let echelle = sortie.echelle();
         if recadrage.facteur < 1.0 {
             // The reduced frame: what the screen shows at this place is the
             // view at the same share of the drawn frame (DRI-2).

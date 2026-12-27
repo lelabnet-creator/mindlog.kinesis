@@ -1207,6 +1207,7 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     // The magnifier of the accessibility (A11Y-1): Hyprland says the level
     // of its lens here, Kinesis opens its own by the same words.
     ("cursor.zoom_factor", "zoom.facteur", Passage::Tel),
+    ("cursor.no_warps", "souris.sans_saut", Passage::Logique),
     ("input.kb_layout", "clavier.disposition", Passage::Tel),
     ("input.kb_variant", "clavier.variante", Passage::Tel),
     ("input.kb_model", "clavier.modele", Passage::Tel),

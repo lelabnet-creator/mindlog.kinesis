@@ -54,6 +54,8 @@ pub enum Plan {
 /// The last image of something that is gone, on its way out.
 pub struct Depart {
     pub plan: Plan,
+    /// The `rang` of the output it stands on, when it is fixed to a screen.
+    sortie: u32,
     image: GlesTexture,
     /// What the image covers, borders and shadow included.
     entiere: Boite,
@@ -77,6 +79,11 @@ impl Depart {
     /// True for what stands on the screen, wherever the view goes.
     pub fn is_fixed(&self) -> bool {
         matches!(self.plan, Plan::Couche(_) | Plan::Menu { fixe: true })
+    }
+
+    /// True if the output of this `rang` shows it.
+    pub fn shows_on(&self, sortie: u32) -> bool {
+        !self.is_fixed() || self.sortie == sortie
     }
 
     fn advance(&mut self, animations: &Animations, maintenant: Instant) -> bool {
@@ -248,6 +255,8 @@ struct Naissance {
     /// What its image covers.
     lieu: Rectangle<i32, Logical>,
     genre: Genre,
+    /// The `rang` of its output.
+    sortie: u32,
 }
 
 type Fiche = Mutex<Option<Naissance>>;
@@ -301,6 +310,7 @@ fn note_birth(
     surface: &WlSurface,
     lieu: Rectangle<i32, Logical>,
     genre: Genre,
+    sortie: u32,
     maintenant: Instant,
 ) {
     if !with_renderer_surface_state(surface, |etat| etat.buffer().is_some()).unwrap_or_default() {
@@ -314,6 +324,7 @@ fn note_birth(
                 depuis,
                 lieu,
                 genre,
+                sortie,
             });
         }
     });
@@ -344,7 +355,7 @@ impl Kinesis {
     }
 
     /// Every menu and every layer, with the place of its image.
-    fn surfaces_apart(&self) -> Vec<(WlSurface, Rectangle<i32, Logical>, Genre)> {
+    fn surfaces_apart(&self) -> Vec<(WlSurface, Rectangle<i32, Logical>, Genre, u32)> {
         let image =
             |surface: &WlSurface, coin: Point<i32, Logical>| bbox_from_surface_tree(surface, coin);
         let mut toutes = Vec::new();
@@ -355,34 +366,38 @@ impl Kinesis {
             let coin = suivie.place_now(place).boite.loc;
             for (menu, decalage) in menus_of(&surface) {
                 let lieu = image(&menu, coin + decalage);
-                toutes.push((menu, lieu, Genre::Menu { fixe: false }));
+                toutes.push((menu, lieu, Genre::Menu { fixe: false }, 1));
             }
         }
-        for montree in self.layers() {
+        let couches = self.sorties.iter().enumerate().flat_map(|(rang, une)| {
+            let montrees = self.layers_of(rang).into_iter();
+            montrees.map(|montree| (montree, une.rang))
+        });
+        for (montree, sortie) in couches {
             let surface = montree.couche.wl_surface();
             for (menu, decalage) in menus_of(surface) {
                 let lieu = image(&menu, montree.boite.loc + decalage);
-                toutes.push((menu, lieu, Genre::Menu { fixe: true }));
+                toutes.push((menu, lieu, Genre::Menu { fixe: true }, sortie));
             }
             let genre = Genre::Couche {
                 niveau: montree.niveau,
                 regle: montree.animation.clone(),
                 flou: montree.flou,
             };
-            toutes.push((surface.clone(), montree.place, genre));
+            toutes.push((surface.clone(), montree.place, genre, sortie));
         }
         for (x11, boite) in crate::menus_x11::menus(&self.espace) {
             if let Some(surface) = x11.wl_surface() {
                 let lieu = image(&surface, boite.loc);
-                toutes.push((surface, lieu, Genre::MenuX11));
+                toutes.push((surface, lieu, Genre::MenuX11, 1));
             }
         }
         toutes
     }
 
     fn note_births(&self, maintenant: Instant) {
-        for (surface, lieu, genre) in self.surfaces_apart() {
-            note_birth(&surface, lieu, genre, maintenant);
+        for (surface, lieu, genre, sortie) in self.surfaces_apart() {
+            note_birth(&surface, lieu, genre, sortie, maintenant);
         }
     }
 
@@ -420,7 +435,7 @@ impl Kinesis {
 
     pub fn keep_window_image(&mut self, numero: kinesis_core::Fenetre) {
         let animations = &self.configuration.reglages.animations;
-        let echelle = self.sorties[0].echelle();
+        let echelle = self.sorties[self.window_output(numero)].echelle();
         let Some(suivie) = self.fenetres.iter().find(|f| f.numero == numero) else {
             return;
         };
@@ -489,6 +504,7 @@ impl Kinesis {
                 hauteur: suivie.hauteur,
                 etat: place.etat,
             },
+            sortie: 1,
             image,
             entiere: entiere.to_f64(),
             source,
@@ -518,7 +534,9 @@ impl Kinesis {
             return;
         };
         let animations = &self.configuration.reglages.animations;
-        let ecran = Rectangle::from_size(self.view_size().to_f64());
+        let sienne = self.sorties.iter().find(|une| une.rang == ne.sortie);
+        let sienne = sienne.unwrap_or(&self.sorties[0]);
+        let ecran = Rectangle::from_size(sienne.vue().to_f64());
         let source = ne.lieu.to_f64();
         let (plan, feuilles, but, flou) = match ne.genre {
             Genre::Menu { fixe } => (
@@ -556,7 +574,7 @@ impl Kinesis {
             return;
         }
         let maintenant = Instant::now();
-        let echelle = self.sorties[0].echelle();
+        let echelle = sienne.echelle();
         let fois = Scale::from(echelle);
         let coin = bbox_from_surface_tree(surface, (0, 0)).loc;
         let moteur = self.surface.renderer();
@@ -569,6 +587,7 @@ impl Kinesis {
         };
         self.departs.push(Depart {
             plan,
+            sortie: ne.sortie,
             image,
             entiere: source,
             source,

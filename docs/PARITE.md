@@ -279,8 +279,8 @@ chaque espace garde son écran ; focus, déplacement et échange d'espaces d'un
 
 ### Écart restant, avec décision
 
-1. **La vraie session n'allume qu'un écran**, et la souris, les couches et le
-   verrou ne vivent que sur l'écran principal. **Décision : QUO-23.**
+1. **La vraie session n'allume qu'un écran**, au lieu de tous. La souris,
+   les couches et le verrou vivent déjà sur chacun, au banc. **Décision : QUO-23.**
 
 ## Protocoles restants (PRO-3)
 

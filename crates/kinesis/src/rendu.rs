@@ -51,7 +51,6 @@ use smithay::wayland::compositor::{CompositorHandler, with_states};
 use smithay::wayland::content_type::ContentTypeSurfaceCachedState;
 use smithay::wayland::fifo::FifoBarrierCachedState;
 use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
-use smithay::wayland::session_lock::LockSurface;
 use tracing::info;
 
 /// True when this window commits as game or video content (`AFF-5`): what
@@ -224,7 +223,7 @@ impl Kinesis {
             self.place();
         }
         self.frame_main();
-        let couches = self.layers();
+        let sous = self.mouse_output();
         let candidats = self.candidates();
         // The damage of each output, for the captures waiting on it.
         let mut dommages: Vec<Option<Vec<Rectangle<i32, Physical>>>> =
@@ -239,7 +238,8 @@ impl Kinesis {
             // is magnified about the pointer — or drawn again smaller, at
             // the dezoom (DRI-2) — and the screen may read nothing but that
             // image — no window goes as it is.
-            let zoome = principale && self.zoom.actif();
+            let sous_souris = rang == sous;
+            let zoome = sous_souris && self.zoom.actif();
             let taille_vue = self.sorties[rang].tampon();
             let recadrage = zoome.then(|| self.recadrage_zoom(taille_vue));
             if zoome {
@@ -295,7 +295,7 @@ impl Kinesis {
             // The cursor this output would draw: a flip may only go direct
             // when the screen already carries this very cursor — the last
             // composed frame put it there.
-            let signature = if principale {
+            let signature = if sous_souris {
                 self.curseur.as_ref().and_then(|c| c.signature(echelle))
             } else {
                 None
@@ -343,7 +343,7 @@ impl Kinesis {
                 departs: self
                     .departs
                     .iter()
-                    .filter(|d| principale || !d.is_fixed())
+                    .filter(|d| d.shows_on(self.sorties[rang].rang))
                     .collect(),
                 fond: &self.fond[rang],
                 habillage: self.habillage.as_ref(),
@@ -357,14 +357,10 @@ impl Kinesis {
                 } else {
                     None
                 },
-                couches: if principale {
-                    couches.clone()
-                } else {
-                    Vec::new()
-                },
+                couches: self.layers_of(rang),
                 candidats: candidats.clone(),
                 verrouille: self.verrouille,
-                surfaces_verrou: &self.surfaces_verrou,
+                surface_verrou: self.lock_surface_of(rang),
                 plein: Rectangle::from_size(taille_vue),
                 vue,
                 echelle,
@@ -403,7 +399,7 @@ impl Kinesis {
                             )?
                         } else {
                             let mut elements = scene.elements(moteur);
-                            if principale && let Some(curseur) = curseur {
+                            if sous_souris && let Some(curseur) = curseur {
                                 let dessus = curseur.elements(moteur, echelle)?;
                                 elements.splice(0..0, dessus.into_iter().map(Element::from));
                             }
@@ -482,11 +478,13 @@ impl Kinesis {
                 });
             }
         }
-        for CoucheMontree { couche, .. } in &couches {
-            let poignee = self.sorties[0].poignee.clone();
-            couche.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
-                Some(poignee.clone())
-            });
+        for une in &self.sorties {
+            let poignee = une.poignee.clone();
+            for couche in smithay::desktop::layer_map_for_output(&poignee).layers() {
+                couche.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
+                    Some(poignee.clone())
+                });
+            }
         }
         // The lock draws its next images like anyone: without its turn, the
         // password would be read but never shown (QUO-3).
@@ -719,8 +717,8 @@ impl Kinesis {
             .filter_map(|fenetre| fenetre.wl_surface().map(|surface| surface.into_owned()))
             .collect();
         surfaces.extend(
-            self.layers()
-                .into_iter()
+            (0..self.sorties.len())
+                .flat_map(|rang| self.layers_of(rang))
                 .map(|montree| montree.couche.wl_surface().clone()),
         );
         surfaces.extend(
@@ -793,7 +791,8 @@ impl Kinesis {
         // The pieces that a method would borrow `self` for, computed while
         // nothing else is borrowed: the scene takes the fields apart.
         let vue = self.camera_of(rang);
-        let couches = if rang == 0 { self.layers() } else { Vec::new() };
+        let couches = self.layers_of(rang);
+        let sous_souris = rang == self.mouse_output();
         let annonce = if rang == 0 {
             self.annonce
                 .as_ref()
@@ -810,7 +809,7 @@ impl Kinesis {
             &self.veilleuses,
             &self.departs,
             &self.fond[rang],
-            rang == 0,
+            self.sorties[rang].rang,
             self.habillage.as_ref(),
             &self.configuration.reglages.decor,
             &self.configuration.reglages.animations,
@@ -818,24 +817,25 @@ impl Kinesis {
             couches,
             self.candidates(),
             self.verrouille,
-            &self.surfaces_verrou,
+            self.lock_surface_of(rang),
             taille,
             vue,
             echelle,
         );
         // The screen shows the magnified view when the lens stands (A11Y-1):
-        // a capture of the main output reads the same image.
-        let recadrage = (rang == 0 && self.zoom.actif()).then(|| self.recadrage_zoom(taille));
+        // a capture of the output under the mouse reads the same image.
+        let recadrage = (sous_souris && self.zoom.actif()).then(|| self.recadrage_zoom(taille));
         let moteur = self.surface.renderer();
         let mut texture: GlesTexture =
             moteur.create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())?;
         let pixels = {
             let mut tampon = moteur.bind(&mut texture)?;
-            let dessine = curseur.then_some(self.curseur.as_mut()).flatten();
+            let dessine = (curseur && sous_souris)
+                .then_some(self.curseur.as_mut())
+                .flatten();
             rendre_capture(
                 &scene,
                 dessine,
-                rang,
                 taille,
                 echelle,
                 transform,
@@ -856,7 +856,7 @@ impl Kinesis {
 
 impl Kinesis {
     /// The output whose scale a captured window is drawn at.
-    fn window_output(&self, numero: Numero) -> usize {
+    pub(crate) fn window_output(&self, numero: Numero) -> usize {
         let ecran = self.monde.screen_of(numero);
         ecran.map_or(0, |ecran| self.monitor_rank_of(ecran))
     }
@@ -887,9 +887,10 @@ impl Kinesis {
         let suivie = self.fenetres.iter().find(|une| une.numero == numero);
         let suivie = suivie.context("fenêtre de capture partie")?;
         let coin = suivie.place.as_ref().map(|place| place.boite.loc.to_f64());
+        let sous_souris = rang == self.mouse_output();
         let moteur = self.surface.renderer();
         let mut elements = crate::direct::contenu_seul(moteur, suivie, echelle);
-        if rang == 0
+        if sous_souris
             && curseur
             && let Some(coin) = coin
             && let Some(dessine) = self.curseur.as_mut()
@@ -957,7 +958,8 @@ pub(crate) struct Scene<'a> {
     /// True while the session is locked: the lock's surfaces cover
     /// everything, or the plain black of a lock whose client is gone.
     verrouille: bool,
-    surfaces_verrou: &'a [LockSurface],
+    /// The surface of the lock on this output.
+    surface_verrou: Option<WlSurface>,
     /// The whole image, where the black of the lock is laid.
     plein: Rectangle<i32, Physical>,
     vue: Point<i32, Physical>,
@@ -976,7 +978,7 @@ impl<'a> Scene<'a> {
         veilleuses: &'a [Veilleuse],
         departs: &'a [Depart],
         fond: &'a Fond,
-        principale: bool,
+        sortie: u32,
         habillage: Option<&'a crate::decor::Habillage>,
         decor: &'a reglages::Decor,
         animations: &'a reglages::Animations,
@@ -984,7 +986,7 @@ impl<'a> Scene<'a> {
         couches: Vec<CoucheMontree>,
         candidats: Option<(WlSurface, Rectangle<i32, Logical>)>,
         verrouille: bool,
-        surfaces_verrou: &'a [LockSurface],
+        surface_verrou: Option<WlSurface>,
         taille: Size<i32, Physical>,
         vue: Point<i32, Physical>,
         echelle: f64,
@@ -995,7 +997,7 @@ impl<'a> Scene<'a> {
             veilleuses,
             departs: departs
                 .iter()
-                .filter(|depart| principale || !depart.is_fixed())
+                .filter(|depart| depart.shows_on(sortie))
                 .collect(),
             fond,
             habillage,
@@ -1005,7 +1007,7 @@ impl<'a> Scene<'a> {
             couches,
             candidats,
             verrouille,
-            surfaces_verrou,
+            surface_verrou,
             plein: Rectangle::from_size(taille),
             vue,
             echelle,
@@ -1023,14 +1025,10 @@ impl Scene<'_> {
             // below them the plain black — so that nothing of the desktop,
             // not even through a transparent lock surface, may show. A lock
             // whose client is gone has no living surface left: black only.
-            for surface in self
-                .surfaces_verrou
-                .iter()
-                .filter(|surface| surface.alive())
-            {
+            if let Some(surface) = &self.surface_verrou {
                 elements.extend(render_elements_from_surface_tree::<_, Element>(
                     moteur,
-                    surface.wl_surface(),
+                    surface,
                     Point::<i32, Physical>::from((0, 0)),
                     Scale::from(self.echelle),
                     1.0,
@@ -1500,7 +1498,6 @@ impl Scene<'_> {
 pub(crate) fn rendre_capture(
     scene: &Scene<'_>,
     curseur: Option<&mut curseur::Curseur>,
-    rang: usize,
     taille: Size<i32, Physical>,
     echelle: f64,
     transform: Transform,
@@ -1514,9 +1511,7 @@ pub(crate) fn rendre_capture(
         }
         None => {
             let mut elements = scene.elements(moteur);
-            if rang == 0
-                && let Some(curseur) = curseur
-            {
+            if let Some(curseur) = curseur {
                 let dessus = curseur.elements(moteur, echelle)?;
                 elements.splice(0..0, dessus.into_iter().map(Element::from));
             }

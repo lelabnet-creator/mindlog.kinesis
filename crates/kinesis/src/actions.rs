@@ -31,6 +31,7 @@ impl Kinesis {
 
     /// Does this gesture, or says why it is impossible.
     pub fn try_perform(&mut self, action: &Action) -> Result<()> {
+        let depuis = self.focused_output();
         match action {
             Action::Rien | Action::Prendre(_) => return Ok(()),
             Action::Fonction(numero) => {
@@ -300,7 +301,7 @@ impl Kinesis {
                             let numero = self.screen_number(lieu);
                             self.monde.send_to(fenetre, numero);
                             if montree {
-                                let moniteur = self.sortie().name();
+                                let moniteur = self.monitor_name_of(self.monde.active_screen());
                                 self.dit_apres_fenetres("activespecial", &format!(",{moniteur}"));
                                 self.dit_apres_fenetres(
                                     "activespecialv2",
@@ -336,7 +337,7 @@ impl Kinesis {
                 });
                 self.monde.send_to(fenetre, numero);
                 if montree {
-                    let moniteur = self.sortie().name();
+                    let moniteur = self.monitor_name_of(self.monde.active_screen());
                     self.dit_apres_fenetres("activespecial", &format!(",{moniteur}"));
                     self.dit_apres_fenetres("activespecialv2", &format!(",,{moniteur}"));
                 }
@@ -351,7 +352,9 @@ impl Kinesis {
                 let Some(ici) = self.active_place().filter(|p| p.etat == Etat::Flottante) else {
                     return Ok(());
                 };
-                let coin = self.view_origin();
+                // The place is told in the layout of the monitors.
+                let moniteur = self.sorties[self.focused_output()].place();
+                let coin = self.view_origin() - moniteur;
                 let delta = if *relatif {
                     (*x, *y)
                 } else {
@@ -574,6 +577,9 @@ impl Kinesis {
             }
         }
         self.arrange();
+        if self.focused_output() != depuis {
+            self.bring_mouse();
+        }
         Ok(())
     }
 

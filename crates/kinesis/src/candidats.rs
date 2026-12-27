@@ -127,10 +127,11 @@ impl Kinesis {
                 rang,
             ));
         }
-        let carte = layer_map_for_output(self.sortie());
+        let rang = self.layer_output(&racine)?;
+        let carte = layer_map_for_output(&self.sorties[rang].poignee);
         let couche = carte.layers().find(|c| *c.wl_surface() == racine)?;
-        let place = carte.layer_geometry(couche)?.loc + self.view().to_i32_round();
-        Some((place + menu.unwrap_or_default() + ecart, 0))
+        let place = carte.layer_geometry(couche)?.loc + self.view_of(rang).to_i32_round();
+        Some((place + menu.unwrap_or_default() + ecart, rang))
     }
 
     /// Tells the input method where the cursor is, seen from its window: it

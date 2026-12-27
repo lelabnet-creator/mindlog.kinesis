@@ -197,11 +197,15 @@ impl Kinesis {
             (self.view_frame(suivie), place.boite.loc)
         } else {
             // The menu of a bar stays on the screen with it.
-            let couches = self.layers();
-            let Some(montree) = couches.iter().find(|c| *c.couche.wl_surface() == racine) else {
+            let Some(une) = self.layer_output(&racine).map(|rang| &self.sorties[rang]) else {
                 return;
             };
-            (Rectangle::from_size(self.view_size()), montree.place.loc)
+            let carte = smithay::desktop::layer_map_for_output(&une.poignee);
+            let couche = carte.layers().find(|c| *c.wl_surface() == racine);
+            let Some(place) = couche.and_then(|couche| carte.layer_geometry(couche)) else {
+                return;
+            };
+            (Rectangle::from_size(une.vue()), place.loc)
         };
         // The computation is done with respect to the parent of the menu.
         cible.loc -= get_popup_toplevel_coords(&sorte);
@@ -349,7 +353,7 @@ impl DmabufHandler for Kinesis {
 
 impl FractionalScaleHandler for Kinesis {
     fn new_fractional_scale(&mut self, surface: WlSurface) {
-        let echelle = self.sortie().current_scale().fractional_scale();
+        let echelle = self.sorties[self.focused_output()].echelle();
         with_states(&surface, |etats| {
             with_fractional_scale(etats, |fraction| fraction.set_preferred_scale(echelle));
         });
@@ -431,7 +435,9 @@ impl TextInputActivation for Kinesis {
 /// calls these while it holds the input method: none may ask the seat for it.
 impl InputMethodHandler for Kinesis {
     fn new_popup(&mut self, surface: PopupSaisie) {
-        self.sortie().enter(surface.wl_surface());
+        self.sorties[self.focused_output()]
+            .poignee
+            .enter(surface.wl_surface());
         self.candidats = Some(crate::candidats::Candidats::new(surface));
         self.redraw();
     }

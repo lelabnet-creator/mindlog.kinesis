@@ -349,7 +349,13 @@ impl Kinesis {
             }
             "monitors" if mots.len() > 2 => "too many args".into(),
             "monitors" => reponses::monitors_text(&self.describe_monitors(), json),
-            "layers" => reponses::layers_text(&self.sortie().name(), json, &self.describe_layers()),
+            "layers" => {
+                let sorties = self.sorties.iter().enumerate();
+                let couches: Vec<_> = sorties
+                    .map(|(rang, une)| (une.nom(), self.describe_layers(rang)))
+                    .collect();
+                reponses::layers_text(json, &couches)
+            }
             "devices" => {
                 let (souris, claviers) = self.describe_devices();
                 let disposition = self.describe_layout();
@@ -362,7 +368,7 @@ impl Kinesis {
             }
             "binds" => reponses::shortcuts_text(&self.configuration.raccourcis, json),
             "cursorpos" => {
-                let souris = self.mouse_or_center();
+                let souris = self.mouse_in_layout();
                 reponses::mouse_text(souris.x.floor() as i32, souris.y.floor() as i32, json)
             }
             "version" => reponses::version_text(json),

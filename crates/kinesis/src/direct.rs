@@ -111,14 +111,16 @@ impl Kinesis {
         // What the compositor lays above the windows, when it lays any: the
         // notice, and the layers in front (bar, dock). Below the windows, a
         // full screen covers them.
+        if self.layers_of(rang).iter().any(|couche| couche.niveau >= 2) {
+            return None;
+        }
         if principale
             && (self
                 .annonce
                 .as_ref()
                 .or(self.avis.as_ref())
                 .and_then(Annonce::drawing)
-                .is_some()
-                || self.layers().iter().any(|couche| couche.niveau >= 2))
+                .is_some())
         {
             return None;
         }

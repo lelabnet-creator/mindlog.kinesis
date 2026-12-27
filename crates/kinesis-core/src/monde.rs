@@ -118,6 +118,10 @@ pub struct Monde {
     /// The one among the pinned that has the keyboard, if it is not on the
     /// active screen.
     epinglee_active: Option<Fenetre>,
+    /// What the monitor of a screen shows of its cell, and what its bars
+    /// take, when it is not the whole cell and the bars of all (QUO-23).
+    #[serde(skip)]
+    cadres: BTreeMap<Numero, (Rect, Marges)>,
 }
 
 impl Monde {
@@ -138,13 +142,15 @@ impl Monde {
             fixees: BTreeSet::new(),
             muettes: BTreeSet::new(),
             epinglee_active: None,
+            cadres: BTreeMap::new(),
         };
         monde.place_screen(1, Case::default());
         monde
     }
 
     fn place_screen(&mut self, numero: Numero, case: Case) {
-        let ecran = Ecran::new(self.screen_rect(), self.reserve, &self.regles);
+        let (cadre, reserve) = self.frame(numero);
+        let ecran = Ecran::new(cadre, reserve, &self.regles);
         let lieu = Lieu {
             case,
             ecran,
@@ -157,6 +163,37 @@ impl Monde {
     /// A screen, in its own coordinates.
     fn screen_rect(&self) -> Rect {
         Rect::new(0.0, 0.0, self.plan.largeur, self.plan.hauteur)
+    }
+
+    /// Where the windows of this screen spread, in its own coordinates, and
+    /// what the bars take of it.
+    fn frame(&self, numero: Numero) -> (Rect, Marges) {
+        let sien = self.cadres.get(&numero).copied();
+        sien.unwrap_or_else(|| (self.screen_rect(), self.reserve))
+    }
+
+    /// Fits the screens to the monitors that show them; one that is not
+    /// named takes its whole cell and the bars of all.
+    pub fn fit_screens(&mut self, cadres: BTreeMap<Numero, (Rect, Marges)>) {
+        if cadres == self.cadres {
+            return;
+        }
+        self.cadres = cadres;
+        self.relayout_all();
+    }
+
+    fn relayout_all(&mut self) {
+        let numeros: Vec<_> = self.lieux.keys().copied().collect();
+        for numero in numeros {
+            let (cadre, reserve) = self.frame(numero);
+            let regles = self.rules_for(numero).clone();
+            if let Some(lieu) = self.lieux.get_mut(&numero) {
+                lieu.ecran.relayout(cadre, reserve, &regles);
+            }
+            for special in self.speciaux.values_mut().filter(|s| s.moniteur == numero) {
+                special.ecran.relayout(cadre, reserve, &regles);
+            }
+        }
     }
 
     #[must_use]
@@ -178,7 +215,7 @@ impl Monde {
 
     /// Gives a screen its own settings; none, it takes back those of all.
     pub fn customize(&mut self, numero: Numero, regles: Option<Regles>) {
-        let (cadre, reserve) = (self.screen_rect(), self.reserve);
+        let (cadre, reserve) = self.frame(numero);
         if let Some(lieu) = self.lieux.get_mut(&numero)
             && lieu.regles != regles
         {
@@ -196,26 +233,7 @@ impl Monde {
     /// Screens keep their cell, their special workspaces their own layout.
     pub fn configure(&mut self, plan: Plan, reserve: Marges, regles: Regles) {
         (self.plan, self.reserve, self.regles) = (plan, reserve, regles);
-        let cadre = self.screen_rect();
-        for lieu in self.lieux.values_mut() {
-            let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
-            lieu.ecran.relayout(cadre, reserve, regles);
-        }
-        let leurs: Vec<_> = self
-            .speciaux
-            .keys()
-            .cloned()
-            .map(|nom| {
-                let moniteur = self.speciaux[&nom].moniteur;
-                let siennes = self.rules_for(moniteur).clone();
-                (nom, siennes)
-            })
-            .collect();
-        for (nom, siennes) in leurs {
-            if let Some(special) = self.speciaux.get_mut(&nom) {
-                special.ecran.relayout(cadre, reserve, &siennes);
-            }
-        }
+        self.relayout_all();
     }
 
     /// The number of the active screen.
@@ -299,7 +317,8 @@ impl Monde {
         let cree = !self.speciaux.contains_key(nom);
         if cree {
             self.venues.push(Venue::Special(nom.to_owned()));
-            let ecran = Ecran::new(self.screen_rect(), self.reserve, self.rules_for(numero));
+            let (cadre, reserve) = self.frame(numero);
+            let ecran = Ecran::new(cadre, reserve, self.rules_for(numero));
             self.speciaux.insert(
                 nom.to_owned(),
                 Special {
@@ -319,8 +338,7 @@ impl Monde {
         });
         self.montrees.insert(numero, nom.to_owned());
         let regles = self.rules_for(numero).clone();
-        let cadre = self.screen_rect();
-        let reserve = self.reserve;
+        let (cadre, reserve) = self.frame(numero);
         if let Some(special) = self.speciaux.get_mut(nom) {
             special.moniteur = numero;
             special.ecran.relayout(cadre, reserve, &regles);
@@ -510,7 +528,7 @@ impl Monde {
                     }
                 }
             }
-            let place = (self.screen_rect(), self.reserve);
+            let place = self.frame(numero);
             let regles = self.rules_for(numero).clone();
             if let Some(lieu) = self.lieux.get_mut(&numero) {
                 lieu.ecran = memoire.recalled(&lieu.ecran, &vivantes, place, &regles);
@@ -645,7 +663,8 @@ impl Monde {
     /// The middle of what the bars leave.
     #[must_use]
     pub fn center(&self) -> Point {
-        self.screen_rect().inset(self.reserve).center()
+        let (cadre, reserve) = self.frame(self.actif);
+        cadre.inset(reserve).center()
     }
 
     /// Swaps the places of the active one and this window, if both are tiled
@@ -948,7 +967,8 @@ impl Monde {
         }
         if !self.speciaux.contains_key(nom) {
             self.venues.push(Venue::Special(nom.to_owned()));
-            let ecran = Ecran::new(self.screen_rect(), self.reserve, self.rules_for(self.actif));
+            let (cadre, reserve) = self.frame(self.actif);
+            let ecran = Ecran::new(cadre, reserve, self.rules_for(self.actif));
             self.speciaux.insert(
                 nom.to_owned(),
                 Special {
@@ -958,7 +978,7 @@ impl Monde {
             );
         }
         self.epinglee_active = None;
-        let centre = self.screen_rect().center();
+        let centre = self.frame(self.actif).0.center();
         let Some(colis) = self.detach_from_anywhere(fenetre) else {
             return;
         };
@@ -1043,7 +1063,7 @@ impl Monde {
     }
 
     fn carry(&mut self, fenetre: Fenetre, vers: Numero, point: Option<Point>) {
-        let point = point.unwrap_or(self.screen_rect().center());
+        let point = point.unwrap_or(self.frame(vers).0.center());
         let ici = self.holder_of(fenetre);
         let special = self.special_of(fenetre).map(str::to_owned);
         let nulle_part = ici.is_none() && special.is_none();
@@ -1233,7 +1253,8 @@ impl Monde {
         souris: Point,
     ) -> (Rect, Rect) {
         let mut essai = self.screen(numero).cloned().unwrap_or_default();
-        essai.relayout(self.screen_rect(), self.reserve, regles);
+        let (cadre, reserve) = self.frame(numero);
+        essai.relayout(cadre, reserve, regles);
         essai.preview_share(fenetre, souris, regles)
     }
 
@@ -1248,7 +1269,8 @@ impl Monde {
         souris: Point,
     ) -> Option<Rect> {
         let mut essai = self.screen(numero).cloned().unwrap_or_default();
-        essai.relayout(self.screen_rect(), self.reserve, regles);
+        let (cadre, reserve) = self.frame(numero);
+        essai.relayout(cadre, reserve, regles);
         essai.open(fenetre, souris, regles, true);
         let poses = essai.placements(regles);
         let pose = poses.iter().find(|pose| pose.fenetre == fenetre)?;

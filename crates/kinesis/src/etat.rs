@@ -49,7 +49,7 @@ use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::ext_data_control;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::selection::wlr_data_control::DataControlState;
-use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
+use smithay::wayland::session_lock::SessionLockManagerState;
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
@@ -221,7 +221,10 @@ pub struct Kinesis {
     /// The visible windows, where they are, from the lowest to the highest.
     pub espace: Space<Window>,
     pub menus: PopupManager,
-    pub camera: [Ressort; 2],
+    /// The `rang` of the output the mouse is on (QUO-23).
+    pub souris_sur: u32,
+    /// What the bars of each output take, in the order of `sorties`.
+    pub reserves: Vec<kinesis_core::Marges>,
     /// The screen magnifier of the accessibility (A11Y-1): the lens the
     /// shortcuts walk through. 1.0, closed.
     pub zoom: crate::zoom::Zoom,
@@ -327,7 +330,7 @@ pub struct Kinesis {
     /// None while locked means its client is gone: the session stays locked
     /// (black, no input), until a new client takes the lock over.
     pub verrou_actif: Option<ExtSessionLockV1>,
-    pub surfaces_verrou: Vec<LockSurface>,
+    pub surfaces_verrou: Vec<crate::moniteurs::SurfaceVerrou>,
     /// What the other compositors see of our windows.
     pub etrangers: ForeignToplevelListState,
     pub etrangers_connus: BTreeMap<u64, ForeignToplevelHandle>,
@@ -338,7 +341,7 @@ pub struct Kinesis {
     pub activation: XdgActivationState,
     /// The desktop layers (bars, docks), laid onto the screen.
     pub couches: WlrLayerShellState,
-    pub couches_attendues: Vec<CouchePosee>,
+    pub couches_attendues: Vec<(CouchePosee, Output)>,
     /// What these layers reserve on the edges of the view, the last time it
     /// was measured: if it changes, the windows move aside.
     pub reserve: Marges,
@@ -456,10 +459,12 @@ impl Kinesis {
         let (sortie, global) = crate::sortie::create_output(&poignee, &surface, 1, (0, 0).into());
         let degats = OutputDamageTracker::from_output(&sortie);
         // One background per output: each one looks elsewhere.
+        let ressort = Ressort::immobile(0.0, Reglages::default().mouvement.raideur);
         let sortie_principale = crate::sortie::Sortie {
             rang: 1,
             numero: 1,
             miroir: false,
+            camera: [ressort; 2],
             poignee: sortie,
             global,
             degats,
@@ -493,7 +498,6 @@ impl Kinesis {
         let leases = crate::lease::Bail::open(&poignee, carte);
 
         let reglages = Reglages::default();
-        let ressort = Ressort::immobile(0.0, reglages.mouvement.raideur);
 
         let mut sieges = SeatState::new();
         let mut siege = sieges.new_wl_seat(&poignee, "kinesis");
@@ -627,7 +631,8 @@ impl Kinesis {
             a_tuer: false,
             peripheriques: Vec::new(),
             clavier_en_place: Clavier::default(),
-            camera: [ressort; 2],
+            souris_sur: 1,
+            reserves: Vec::new(),
             zoom: crate::zoom::Zoom::default(),
             derniere_image: None,
             glisse: None,
@@ -867,10 +872,10 @@ impl Kinesis {
         self.sorties[0].vue()
     }
 
-    /// The mouse on the view, at the center by default.
+    /// The mouse on the view of its output, at the center by default.
     pub fn mouse_or_center(&self) -> Point<f64, Logical> {
         self.souris
-            .unwrap_or_else(|| self.view_size().to_f64().downscale(2.0).to_point())
+            .unwrap_or_else(|| self.mouse_view_size().to_f64().downscale(2.0).to_point())
     }
 
     /// Re-does the place after a change of size, of settings or of the
@@ -878,9 +883,10 @@ impl Kinesis {
     /// they do in Hyprland.
     pub fn remeasure(&mut self) {
         let reglages = &self.configuration.reglages;
-        let plan = plan_for(self.view_size(), reglages);
+        let plan = plan_for(self.largest_view(), reglages);
         let regles = reglages.rules();
-        self.reserve = self.exclusive_zones();
+        self.reserves = self.exclusive_zones();
+        self.reserve = self.reserves[0];
         self.monde.configure(plan, self.reserve, regles);
         self.arrange();
     }
@@ -893,9 +899,7 @@ impl Kinesis {
     /// the screen: a view set between two pixels would render all the text
     /// blurry.
     pub fn view_at_pixel(&self) -> Point<i32, Physical> {
-        Point::<f64, Logical>::from((self.camera[0].position, self.camera[1].position))
-            .to_physical(self.scale())
-            .to_i32_round()
+        self.camera_of(0)
     }
 
     /// The same corner, in logical pixels.
@@ -903,21 +907,11 @@ impl Kinesis {
         self.view_at_pixel().to_f64().to_logical(self.scale())
     }
 
-    /// Where this output looks, snapped to its own pixel: the main one
-    /// follows the focus, the others keep their cell of the plan centered,
-    /// whatever the view does.
+    /// Where this output looks, snapped to its own pixel.
     pub fn camera_of(&self, rang: usize) -> Point<i32, Physical> {
         let une = &self.sorties[rang];
-        if rang == 0 {
-            return self.view_at_pixel();
-        }
-        let vue = une.vue();
-        let case = self.monde.cell_of(une.numero).unwrap_or_default();
-        let cadre = self
-            .monde
-            .plan()
-            .frame_of(case, (f64::from(vue.w), f64::from(vue.h)));
-        Point::<f64, Logical>::from((cadre.x, cadre.y))
+        let [x, y] = &une.camera;
+        Point::<f64, Logical>::from((x.position, y.position))
             .to_physical(une.echelle())
             .to_i32_round()
     }
@@ -925,7 +919,7 @@ impl Kinesis {
     /// Applies the settings that just changed, without interrupting anything.
     pub fn apply_settings(&mut self, avant: &Reglages) {
         let reglages = &self.configuration.reglages;
-        for ressort in &mut self.camera {
+        for ressort in self.sorties.iter_mut().flat_map(|une| &mut une.camera) {
             ressort.raideur = reglages.mouvement.raideur;
         }
         // The magnifier follows the setting: Hyprland lays its zoom down by
@@ -940,7 +934,7 @@ impl Kinesis {
         // The reduced motion asks the camera to pose, where it stands: the
         // way it would look once settled, this very image (A11Y-1).
         if reglages.animations.mouvement_reduit {
-            for ressort in &mut self.camera {
+            for ressort in self.sorties.iter_mut().flat_map(|une| &mut une.camera) {
                 ressort.poser(ressort.cible, 0.0);
             }
         }
@@ -981,14 +975,17 @@ impl Kinesis {
         };
         let elan = self.configuration.reglages.mouvement.elan;
         let portee = |ressort: &Ressort, v: f64| ressort.position + v * elan;
+        let rang = self.mouse_output();
+        let vue = self.sorties[rang].vue().to_f64();
+        let camera = &mut self.sorties[rang].camera;
         let vise = PointDuPlan {
-            x: portee(&self.camera[0], vitesse.0),
-            y: portee(&self.camera[1], vitesse.1),
+            x: portee(&camera[0], vitesse.0),
+            y: portee(&camera[1], vitesse.1),
         };
-        self.camera[0].vitesse = vitesse.0;
-        self.camera[1].vitesse = vitesse.1;
+        camera[0].vitesse = vitesse.0;
+        camera[1].vitesse = vitesse.1;
         let plan = self.monde.plan();
-        let marge = plan.margin(self.view_size().to_f64().into());
+        let marge = plan.margin(vue.into());
         self.visit_cell(plan.closest(PointDuPlan {
             x: vise.x - marge.x,
             y: vise.y - marge.y,
@@ -1006,7 +1003,7 @@ impl Kinesis {
             .derniere_image
             .map_or(1.0 / 120.0, |avant| (maintenant - avant).as_secs_f64());
         let mut en_route = false;
-        for ressort in &mut self.camera {
+        for ressort in self.sorties.iter_mut().flat_map(|une| &mut une.camera) {
             ressort.avancer(dt);
             en_route |= !ressort.conclure();
         }
@@ -1020,8 +1017,9 @@ impl Kinesis {
     pub fn is_moving(&self) -> bool {
         self.glisse.is_some()
             || self
-                .camera
+                .sorties
                 .iter()
+                .flat_map(|une| &une.camera)
                 .any(|ressort| ressort.position != ressort.cible)
     }
 }

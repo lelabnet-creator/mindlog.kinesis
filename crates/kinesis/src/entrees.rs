@@ -467,12 +467,9 @@ impl Kinesis {
     pub fn push_pointer(&mut self, pousse: Pousse, temps: InputTime) {
         let depart = self.curseur.as_ref().map(|curseur| curseur.position);
         let depart = depart.unwrap_or_else(|| self.mouse_or_center());
-        let taille = self.view_size().to_f64();
-        let but = Point::from((
-            (depart.x + pousse.ecart.x).clamp(0.0, taille.w - 1.0),
-            (depart.y + pousse.ecart.y).clamp(0.0, taille.h - 1.0),
-        ));
-        if but != depart {
+        let avant = self.souris_sur;
+        let but = self.end_of_push(depart, pousse.ecart);
+        if but != depart || self.souris_sur != avant {
             if let Some(curseur) = &mut self.curseur {
                 curseur.position = but;
             }
@@ -516,7 +513,7 @@ impl Kinesis {
             // window follows it, no other client sees it.
             let dessous = self.lock_beneath(sur_vue);
             if let Some(pointeur) = self.siege.get_pointer() {
-                let position = sur_vue + self.view();
+                let position = sur_vue + self.mouse_view();
                 let mouvement = MotionEvent {
                     location: position,
                     serial: SERIAL_COUNTER.next_serial(),
@@ -532,9 +529,9 @@ impl Kinesis {
         // segment this move drew, from the old global place to the new one,
         // may cross a barrier of an enabled session. The session then takes
         // the inputs, the pointer included, and the move stops here.
-        let vue = self.view();
-        let nouveau = sur_vue + vue;
-        let avant_global = ancien.map_or(nouveau, |avant| avant + vue);
+        let place = self.sorties[self.mouse_output()].place().to_f64();
+        let nouveau = sur_vue + place;
+        let avant_global = ancien.map_or(nouveau, |avant| avant + place);
         if self.capture_entrees_motion(avant_global, nouveau) {
             return;
         }
@@ -587,7 +584,8 @@ impl Kinesis {
             glisse.vitesse = (lisser(glisse.vitesse.0, dx), lisser(glisse.vitesse.1, dy));
             glisse.souris = sur_vue;
             glisse.instant = maintenant;
-            let [x, y] = &mut self.camera;
+            let rang = self.mouse_output();
+            let [x, y] = &mut self.sorties[rang].camera;
             x.poser(x.position + dx, 0.0);
             y.poser(y.position + dy, 0.0);
             self.redraw();
@@ -600,8 +598,8 @@ impl Kinesis {
         let Some(pointeur) = self.siege.get_pointer() else {
             return;
         };
-        let position = sur_vue + self.view();
-        let avant = ancien.map_or(position, |avant| avant + self.view());
+        let position = sur_vue + self.mouse_view();
+        let avant = ancien.map_or(position, |avant| avant + self.mouse_view());
         // What a constraint of the surface the pointer rests on leaves of
         // the move (PRO-3): a lock freezes the pointer in place, a
         // confinement keeps every axis that would leave inside. The target
@@ -687,7 +685,7 @@ impl Kinesis {
         // A held pointer stays where it is for the next move too: without
         // it, it would slip to the edge behind the back of its holder.
         if garde != Garde::Libre && self.pousse.is_some() {
-            let tenu = cible - self.view();
+            let tenu = cible - self.mouse_view();
             self.souris = Some(tenu);
             if let Some(curseur) = &mut self.curseur {
                 curseur.position = tenu;
@@ -783,7 +781,7 @@ impl Kinesis {
         if self.glisse.is_some() || self.prise.is_some() || pointeur.is_grabbed() {
             return;
         }
-        let position = souris + self.view();
+        let position = souris + self.mouse_view();
         let dessous = match self.pick_at(position) {
             Some(
                 crate::fenetres::Viser::Couche(surface, _)
@@ -941,9 +939,9 @@ impl Kinesis {
             };
             (place, suivie.onglets.clone())
         };
-        let echelle = self.scale();
-        let point =
-            (self.mouse_or_center() + self.view()).to_physical_precise_round(Scale::from(echelle));
+        let echelle = self.sorties[self.mouse_output()].echelle();
+        let point = (self.mouse_or_center() + self.mouse_view())
+            .to_physical_precise_round(Scale::from(echelle));
         // The strip of tabs of a group (REN-2 bis): a press on the cell of a
         // member shows it, the way the bar of Hyprland switches to the tab
         // it took (onMouseButton) — the keyboard goes with it, the cycle
@@ -1098,7 +1096,7 @@ impl Kinesis {
         crate::decor::BandeOnglets,
         Point<i32, Physical>,
     )> {
-        let point = self.mouse_or_center() + self.view();
+        let point = self.mouse_or_center() + self.mouse_view();
         let (dessous, _) = self.window_beneath_but(point, sauf)?;
         let suivie = self.fenetres.iter().find(|f| f.numero == dessous.numero)?;
         let echelle = self.scale();
@@ -1116,7 +1114,7 @@ impl Kinesis {
         if sens == 0.0 || !self.configuration.reglages.groupes.bande.molette {
             return false;
         }
-        let point = self.mouse_or_center() + self.view();
+        let point = self.mouse_or_center() + self.mouse_view();
         if !matches!(self.pick_at(point), Some(crate::fenetres::Viser::Fenetre(d)) if d.bande) {
             return false;
         }
@@ -1156,7 +1154,7 @@ impl Kinesis {
         let cible = match &bande {
             Some((cible, ..)) => *cible,
             None => {
-                let point = self.mouse_or_center() + self.view();
+                let point = self.mouse_or_center() + self.mouse_view();
                 match self.window_beneath_but(point, Some(numero)) {
                     Some((dessous, _)) => dessous.numero,
                     None => return false,
@@ -1199,7 +1197,7 @@ impl Kinesis {
             });
             return;
         }
-        let point = souris + self.view();
+        let point = souris + self.mouse_view();
         let Some(mut dessous) = self.beneath(point) else {
             return;
         };
@@ -1282,7 +1280,7 @@ impl Kinesis {
         let Some(avant) = boite(self) else {
             return;
         };
-        let point = souris + self.view();
+        let point = souris + self.mouse_view();
         self.monde
             .toggle_float((avant.size.w, avant.size.h), self.mouse_on_screen());
         self.arrange();

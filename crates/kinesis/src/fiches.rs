@@ -130,6 +130,7 @@ impl Kinesis {
         let origine = self.view_frame(suivie).loc;
         let actif = self.monde.active_screen();
         let numero = self.monde.screen_of(suivie.numero).unwrap_or(actif);
+        let moniteur = self.monitor_rank_of(numero);
         // Its workspace: a screen, or the special it stands in.
         let ecran = match self.monde.workspace_of(suivie.numero) {
             Some(Ok(n)) => self.describe_screen(n),
@@ -153,8 +154,9 @@ impl Kinesis {
             titre,
             initiale: suivie.initiale.clone(),
             ecran,
-            moniteur: self.monitor_rank_of(numero),
-            place: (place.boite.loc - origine).into(),
+            moniteur,
+            // In the layout of the monitors, like the mouse.
+            place: (place.boite.loc - origine + self.sorties[moniteur].place()).into(),
             taille: place.boite.size.into(),
             active: self.monde.active() == Some(suivie.numero),
             // Hyprland says visible the one of a screen we are not looking at.
@@ -508,7 +510,7 @@ impl Kinesis {
             "hl.get_loaded_plugins" => Valeur::list([]),
             "hl.get_devices" => self.devices_value(),
             "hl.get_cursor_pos" => {
-                let souris = self.mouse_or_center();
+                let souris = self.mouse_in_layout();
                 point_value(souris.x, souris.y)
             }
             "hl.get_current_submap" => self.sous_mode.clone().into(),

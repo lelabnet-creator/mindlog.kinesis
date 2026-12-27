@@ -1,0 +1,305 @@
+//! Several monitors, one mouse (QUO-23): which output the pointer is on, how
+//! it goes from one to the other, and what each output shows of the plane.
+//!
+//! The mouse is told by its place on the view of its output; the outputs
+//! stand side by side in the layout, where it walks. Every output has a
+//! camera of its own.
+
+use std::collections::BTreeMap;
+
+use kinesis_core::{Point as PointDuPlan, Rect};
+use smithay::backend::input::InputTime;
+use smithay::output::Output;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::wayland::pointer_constraints::with_pointer_constraint;
+use smithay::wayland::session_lock::LockSurface;
+
+use crate::etat::Kinesis;
+
+/// A lock surface, and the output it covers.
+pub struct SurfaceVerrou {
+    pub surface: LockSurface,
+    /// The `rang` of its output.
+    pub sortie: u32,
+}
+
+impl std::ops::Deref for SurfaceVerrou {
+    type Target = LockSurface;
+
+    fn deref(&self) -> &LockSurface {
+        &self.surface
+    }
+}
+
+impl Kinesis {
+    /// The rank in `sorties` of the output the mouse is on.
+    pub fn mouse_output(&self) -> usize {
+        let sur = self.souris_sur;
+        let rang = self.sorties.iter().position(|une| une.rang == sur);
+        rang.unwrap_or(0)
+    }
+
+    /// The corner, on the plane, of what this output shows.
+    pub fn view_of(&self, rang: usize) -> Point<f64, Logical> {
+        let echelle = self.sorties[rang].echelle();
+        self.camera_of(rang).to_f64().to_logical(echelle)
+    }
+
+    /// The corner of the view the mouse is on.
+    pub fn mouse_view(&self) -> Point<f64, Logical> {
+        self.view_of(self.mouse_output())
+    }
+
+    pub fn mouse_view_size(&self) -> Size<i32, Logical> {
+        self.sorties[self.mouse_output()].vue()
+    }
+
+    /// Where the mouse is in the layout of the outputs.
+    pub fn mouse_in_layout(&self) -> Point<f64, Logical> {
+        self.mouse_or_center() + self.sorties[self.mouse_output()].place().to_f64()
+    }
+
+    /// The rank of this output, given by its handle.
+    pub fn rank_of_output(&self, sortie: &Output) -> Option<usize> {
+        self.sorties.iter().position(|une| une.poignee == *sortie)
+    }
+
+    /// The output that holds this point of the layout. A mirror holds none:
+    /// the mouse is on the one it copies.
+    fn output_at(&self, lieu: Point<f64, Logical>) -> Option<usize> {
+        self.sorties.iter().position(|une| {
+            let cadre = Rectangle::new(une.place(), une.vue());
+            !une.miroir && cadre.to_f64().contains(lieu)
+        })
+    }
+
+    /// The size of the view that shows this screen of the plane, or would.
+    pub fn view_size_of(&self, numero: u32) -> Size<i32, Logical> {
+        self.sorties[self.monitor_rank_of(numero)].vue()
+    }
+
+    /// Where the camera of this output settles: its screen is centered.
+    pub fn target_of(&self, rang: usize) -> PointDuPlan {
+        let numero = if rang == 0 {
+            self.main_screen()
+        } else {
+            self.sorties[rang].numero
+        };
+        let case = self.monde.cell_of(numero).unwrap_or_default();
+        let vue = self.sorties[rang].vue().to_f64();
+        self.monde.plan().frame_of(case, vue.into())
+    }
+
+    /// Leads every camera to its screen; at once, when nothing may glide.
+    pub fn aim_cameras(&mut self, d_un_coup: bool) {
+        for rang in 0..self.sorties.len() {
+            let but = self.target_of(rang);
+            let [x, y] = &mut self.sorties[rang].camera;
+            if d_un_coup {
+                x.poser(but.x, 0.0);
+                y.poser(but.y, 0.0);
+            } else if (x.cible, y.cible) != (but.x, but.y) {
+                (x.cible, y.cible) = (but.x, but.y);
+                self.derniere_image = None;
+            }
+        }
+    }
+
+    /// The largest view: a cell of the plane holds it.
+    pub fn largest_view(&self) -> Size<i32, Logical> {
+        let vues = self.sorties.iter().filter(|une| !une.miroir);
+        vues.fold(self.view_size(), |plus, une| {
+            let vue = une.vue();
+            (plus.w.max(vue.w), plus.h.max(vue.h)).into()
+        })
+    }
+
+    /// Fits every screen of the plane to the output that shows it: its size,
+    /// unless the settings give one to the cells, and its bars.
+    pub fn fit_screens(&mut self) {
+        let plan = self.monde.plan();
+        let entiere = Rect::new(0.0, 0.0, plan.largeur, plan.hauteur);
+        let imposee = self.configuration.reglages.espace.case.is_some();
+        let mut cadres = BTreeMap::new();
+        for (numero, ..) in self.monde.screens() {
+            let rang = self.output_for(numero);
+            let vue = self.sorties[rang].vue().to_f64();
+            let cadre = if imposee {
+                entiere
+            } else {
+                let marge = plan.margin(vue.into());
+                Rect::new(marge.x, marge.y, vue.w, vue.h)
+            };
+            let reserve = self.reserves.get(rang).copied().unwrap_or_default();
+            if cadre != entiere || reserve != self.reserve {
+                cadres.insert(numero, (cadre, reserve));
+            }
+        }
+        self.monde.fit_screens(cadres);
+    }
+
+    /// The mouse goes to this point of the layout, on whichever output it is.
+    pub fn move_on_layout(&mut self, lieu: Point<f64, Logical>, temps: InputTime) {
+        let sur_vue = self.enter_layout(lieu);
+        self.move_pointer(sur_vue, temps);
+    }
+
+    /// Passes to the output of this point of the layout: where it is there.
+    pub fn enter_layout(&mut self, lieu: Point<f64, Logical>) -> Point<f64, Logical> {
+        let ici = self.mouse_output();
+        if let Some(rang) = self.output_at(lieu).filter(|rang| *rang != ici) {
+            self.cross_to(rang);
+        }
+        lieu - self.sorties[self.mouse_output()].place().to_f64()
+    }
+
+    /// What the outputs cover together.
+    pub fn layout_size(&self) -> Size<i32, Logical> {
+        let coins = self.sorties.iter().filter(|une| !une.miroir);
+        coins.fold(Size::default(), |plus: Size<i32, Logical>, une| {
+            let bout = une.place() + une.vue().to_point();
+            (plus.w.max(bout.x), plus.h.max(bout.y)).into()
+        })
+    }
+
+    /// Where a move of the mouse ends: on the output it reaches, or at the
+    /// edge of its own.
+    pub fn end_of_push(
+        &mut self,
+        depart: Point<f64, Logical>,
+        ecart: Point<f64, Logical>,
+    ) -> Point<f64, Logical> {
+        let ici = self.mouse_output();
+        let lieu = self.sorties[ici].place().to_f64() + depart + ecart;
+        if let Some(rang) = self.output_at(lieu).filter(|rang| *rang != ici) {
+            self.cross_to(rang);
+        }
+        let sortie = &self.sorties[self.mouse_output()];
+        let (but, vue) = (lieu - sortie.place().to_f64(), sortie.vue().to_f64());
+        Point::from((but.x.clamp(0.0, vue.w - 1.0), but.y.clamp(0.0, vue.h - 1.0)))
+    }
+
+    /// The mouse joins the monitor an action led the focus to, at its middle,
+    /// like in Hyprland (`cursor.no_warps` keeps it).
+    pub fn bring_mouse(&mut self) {
+        let rang = self.focused_output();
+        if self.configuration.reglages.souris.sans_saut
+            || self.verrouille
+            || rang == self.mouse_output()
+            || self.prise.is_some()
+            || !self.cross_to(rang)
+        {
+            return;
+        }
+        // No window takes the focus on the way: what it touches there is
+        // told once the view is settled.
+        let milieu = self.mouse_view_size().to_f64().downscale(2.0).to_point();
+        self.souris = Some(milieu);
+        if let Some(curseur) = &mut self.curseur {
+            curseur.position = milieu;
+        }
+        self.redraw();
+    }
+
+    /// True while a program holds the mouse.
+    fn pointer_held(&self) -> bool {
+        let Some(pointeur) = self.siege.get_pointer() else {
+            return false;
+        };
+        let Some(surface) = pointeur.current_focus().map(|vise| vise.surface) else {
+            return false;
+        };
+        with_pointer_constraint(&surface, &pointeur, |constraint| {
+            constraint.is_some_and(|constraint| constraint.is_active())
+        })
+    }
+
+    /// The mouse passes to this output, with the window it carries, and the
+    /// focus follows. False: it is held where it is.
+    fn cross_to(&mut self, rang: usize) -> bool {
+        if self.glisse.is_some() || self.pointer_held() {
+            return false;
+        }
+        let portee = self.carried();
+        let avant = &self.sorties[self.mouse_output()];
+        let (place, vue) = (avant.place(), avant.vue().to_f64());
+        self.leave_edges();
+        let sortie = &self.sorties[rang];
+        self.souris_sur = sortie.rang;
+        // Its place of before, told in the words of its new view: the move
+        // is the one the hand made.
+        let decalage = (place - sortie.place()).to_f64();
+        if let Some(souris) = &mut self.souris {
+            *souris += decalage;
+        }
+        self.redraw();
+        let (numero, neuve) = (sortie.numero, sortie.vue().to_f64());
+        let libre = self.siege.get_pointer().is_none_or(|p| !p.is_grabbed());
+        if self.verrouille {
+            self.grant_keyboard();
+            return true;
+        }
+        let Some(fenetre) = portee.filter(|_| self.monde.active_screen() != numero) else {
+            if let Some(prise) = &mut self.prise {
+                prise.souris += decalage;
+            } else if libre && self.monde.active_screen() != numero {
+                self.monde.goto(numero);
+                self.arrange();
+            }
+            return true;
+        };
+        // The window keeps its place in its cell: the hand asks for the way
+        // from there, less the margins the two views leave around them.
+        self.monde.send_to(fenetre, numero);
+        self.monde.focus(fenetre);
+        let plan = self.monde.plan();
+        let (ici, la) = (plan.margin(vue.into()), plan.margin(neuve.into()));
+        if let Some(prise) = &mut self.prise {
+            prise.souris += Point::from((ici.x - la.x, ici.y - la.y));
+        }
+        self.arrange();
+        true
+    }
+
+    /// The lock surface of this output.
+    pub fn lock_surface_of(&self, rang: usize) -> Option<WlSurface> {
+        let sortie = self.sorties[rang].rang;
+        let mut vivantes = self.surfaces_verrou.iter().filter(|s| s.alive());
+        let sienne = vivantes.find(|s| s.sortie == sortie)?;
+        Some(sienne.wl_surface().clone())
+    }
+
+    /// An output leaves: its layers close, and the mouse goes to the first.
+    pub fn leave_output(&mut self, rang: usize) {
+        let poignee = self.sorties[rang].poignee.clone();
+        let mut carte = smithay::desktop::layer_map_for_output(&poignee);
+        let couches: Vec<_> = carte.layers().cloned().collect();
+        for couche in couches {
+            carte.unmap_layer(&couche);
+            couche.layer_surface().send_close();
+        }
+        drop(carte);
+        let sien = self.sorties[rang].rang;
+        self.surfaces_verrou.retain(|s| s.sortie != sien);
+        if self.souris_sur == sien {
+            self.leave_edges();
+            self.prise = None;
+            self.glisse = None;
+            self.souris_sur = self.sorties[0].rang;
+            self.souris = None;
+            if let Some(curseur) = &mut self.curseur {
+                let vue = self.sorties[0].vue().to_f64();
+                curseur.position = vue.downscale(2.0).to_point();
+            }
+        }
+    }
+
+    /// The rank of the output that carries this layer.
+    pub fn layer_output(&self, surface: &WlSurface) -> Option<usize> {
+        self.sorties.iter().position(|une| {
+            let carte = smithay::desktop::layer_map_for_output(&une.poignee);
+            carte.layers().any(|couche| couche.wl_surface() == surface)
+        })
+    }
+}

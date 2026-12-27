@@ -723,7 +723,7 @@ impl Kinesis {
                 None => Prise::Rien,
             },
             Effet::Redimensionner => {
-                let point = self.mouse_or_center() + self.view();
+                let point = self.mouse_or_center() + self.mouse_view();
                 place.map_or(Prise::Rien, |place| {
                     self.impose_size();
                     Prise::Coin(crate::entrees::nearest_corner(place.boite, point))
@@ -874,7 +874,8 @@ impl Kinesis {
             self.arrange();
             return;
         };
-        let taille = self.view_size().to_f64();
+        let rang = self.focused_output();
+        let taille = self.sorties[rang].vue().to_f64();
         let plan = self.monde.plan();
         let cadre = |numero: Numero| {
             let case = self.monde.cell_for(numero);
@@ -882,7 +883,7 @@ impl Kinesis {
         };
         let (depart, arrivee) = (cadre(balade.depuis), cadre(but));
         let part = balade.delta.abs() / distance;
-        let [x, y] = &mut self.camera;
+        let [x, y] = &mut self.sorties[rang].camera;
         x.poser(depart.x + (arrivee.x - depart.x) * part, 0.0);
         y.poser(depart.y + (arrivee.y - depart.y) * part, 0.0);
         self.redraw();

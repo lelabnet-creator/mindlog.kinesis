@@ -577,7 +577,6 @@ impl Peripherique {
                 &mut self.defilement,
             );
         }
-        let taille = kinesis.view_size().to_f64();
         let (dx, dy) = std::mem::take(&mut self.deplacement);
         let [x, y] = match &mut self.lecture {
             Lecture::Absolu(absolu) => std::mem::take(absolu),
@@ -598,14 +597,16 @@ impl Peripherique {
             };
             kinesis.push_pointer(pousse, temps);
         }
+        // An absolute device covers all the monitors.
+        let taille = kinesis.layout_size().to_f64();
+        let ici = depart + kinesis.sorties[kinesis.mouse_output()].place().to_f64();
         let but: Point<f64, Logical> = (
-            x.map_or(depart.x, |x| x * taille.w)
-                .clamp(0.0, taille.w - 1.0),
-            y.map_or(depart.y, |y| y * taille.h)
-                .clamp(0.0, taille.h - 1.0),
+            x.map_or(ici.x, |x| x * taille.w).clamp(0.0, taille.w - 1.0),
+            y.map_or(ici.y, |y| y * taille.h).clamp(0.0, taille.h - 1.0),
         )
             .into();
-        if (x.is_some() || y.is_some()) && but != depart {
+        if (x.is_some() || y.is_some()) && but != ici {
+            let but = kinesis.enter_layout(but);
             if let Some(curseur) = &mut kinesis.curseur {
                 curseur.position = but;
             }
@@ -853,7 +854,7 @@ impl Doigts {
         deplacement: &mut (f64, f64),
         defilement: &mut (f64, f64),
     ) {
-        let taille = kinesis.view_size().to_f64();
+        let taille = kinesis.mouse_view_size().to_f64();
         if self.tenu.is_none() {
             let (gestes, voie) = self.main.follow(&self.points(taille), taille.w);
             if self.main.is_playing() {
