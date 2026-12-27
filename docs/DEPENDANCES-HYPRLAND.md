@@ -75,6 +75,8 @@ compositeur n'est pas Hyprland.
 hyprdesk gère des entrées `wayland-sessions` et son greeter greetd
 (`hyprdesk-greeter`, indépendant du compositeur). **Kinesis devra avoir sa
 propre entrée de session** pour la bascule — **lot 3** (AFF-1, bascule).
+Fait : l'entrée est dans `session/` (QUO-2), et l'écran de connexion lui-même
+tourne sur Kinesis quand Hyprland n'est pas installé (QUO-18).
 
 ### 5. `hyprshot` (capture CLI, optionnel)
 hyprdesk le propose comme outil de capture externe. Sans Hyprland, il reste

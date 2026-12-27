@@ -85,6 +85,21 @@ impl Machine {
         Ok(machine)
     }
 
+    /// The same, on a system the caller shapes: `preparer` fills the exchange
+    /// directory before the boot, and the script `preparer` it leaves there
+    /// runs as root before systemd, over a `/usr` it may write in.
+    pub fn start_prepared(
+        racine: &Path,
+        arguments: &[&str],
+        materiel: Materiel,
+        memoire: &str,
+        preparer: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Self> {
+        let mut machine = Self::launch_prepared(racine, arguments, materiel, memoire, preparer)?;
+        machine.wait_until_ready()?;
+        Ok(machine)
+    }
+
     /// Launches the machine and its session, without waiting for Kinesis to
     /// answer: the caller times the boot itself, or drives a session that
     /// is not Kinesis's (the measures name Hyprland there). The spawn
@@ -99,6 +114,16 @@ impl Machine {
         arguments: &[&str],
         materiel: Materiel,
         memoire: &str,
+    ) -> Result<Self> {
+        Self::launch_prepared(racine, arguments, materiel, memoire, |_| Ok(()))
+    }
+
+    fn launch_prepared(
+        racine: &Path,
+        arguments: &[&str],
+        materiel: Materiel,
+        memoire: &str,
+        preparer: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Self> {
         let statut = Command::new(env!("CARGO"))
             .args([
@@ -138,6 +163,7 @@ impl Machine {
             echange.join("kinesis-hyprdesk"),
         )?;
         fs::write(echange.join("arguments"), arguments.join("\n"))?;
+        preparer(&echange)?;
         let noyau = kernel_dir()?;
         write_initrd(&noyau, &programmes.join("kinesis-amorce"), &dossier)?;
 

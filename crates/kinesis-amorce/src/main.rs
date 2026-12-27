@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -287,6 +287,7 @@ fn systemd() -> Result<()> {
         Path::new("/etc/systemd/logind.conf"),
         "[Login]\nHandlePowerKey=ignore\n",
     )?;
+    preparer()?;
     let erreur = Command::new("/usr/lib/systemd/systemd")
         .arg(format!("--unit={service}.service"))
         .arg("--show-status=false")
@@ -294,6 +295,37 @@ fn systemd() -> Result<()> {
         .env("PATH", "/usr/bin")
         .exec();
     Err(erreur).context("systemd")
+}
+
+/// A test may shape the machine before its system starts (QUO-18): programs
+/// put in `/usr` or taken away from it, as an installation does. It writes in
+/// memory, over the `/usr` of the host, which stays read-only.
+fn preparer() -> Result<()> {
+    let script = Path::new("/echange/preparer");
+    if !script.exists() {
+        return Ok(());
+    }
+    for dossier in ["/run/usr/dessus", "/run/usr/travail"] {
+        fs::create_dir_all(dossier)?;
+    }
+    // Loaded before the mount hides the modules of the host for a moment.
+    let _ = Command::new("/usr/bin/modprobe").arg("overlay").status();
+    monter(
+        "overlay",
+        "/usr",
+        "overlay",
+        MountFlags::empty(),
+        "lowerdir=/usr,upperdir=/run/usr/dessus,workdir=/run/usr/travail",
+    )?;
+    let statut = Command::new("/usr/bin/bash")
+        .arg("-e")
+        .arg(script)
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .status()
+        .context("préparation")?;
+    anyhow::ensure!(statut.success(), "la préparation a échoué ({statut})");
+    Ok(())
 }
 
 /// Les arguments de Kinesis, un par ligne.
@@ -370,7 +402,6 @@ fn relayer(session: &str) -> Result<()> {
     // Un port ne s'ouvre qu'une fois : la même poignée lit et écrit.
     let port = OpenOptions::new().read(true).write(true).open(port)?;
     let mut lecture = BufReader::new(&port);
-    let socket = Path::new(session).join("kinesis-wayland-1.sock");
     loop {
         let mut demande = String::new();
         if lecture.read_line(&mut demande)? == 0 {
@@ -378,14 +409,14 @@ fn relayer(session: &str) -> Result<()> {
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
-        if !attendre_la_session(&socket) {
+        let Some(socket) = attendre_la_session(Path::new(session)) else {
             // La session n'est pas là, et n'est pas près d'y être : la même
             // forme qu'une réponse de Kinesis, « Erreur », plutôt qu'une
             // demande perdue.
             let erreur = "{\"erreur\":\"Kinesis ne répond pas\"}\n";
             let _ = (&port).write_all(erreur.as_bytes());
             continue;
-        }
+        };
         let Some(mut flux) = brancher(&socket, &port) else {
             // La demande a déjà reçu sa réponse (une erreur explicite) : la
             // suivante sera pour un autre Kinesis.
@@ -400,15 +431,29 @@ fn relayer(session: &str) -> Result<()> {
 
 /// Attend le socket de la session, sans laisse courte : la machine peut
 /// être lente à amener Kinesis debout, et une demande lue ici ne doit pas
-/// se perdre avec un relais qui mourrait en attendant. Faux quand l'attente
+/// se perdre avec un relais qui mourrait en attendant. Rien quand l'attente
 /// s'épuise, et que l'erreur explicite doit répondre à la place.
-fn attendre_la_session(socket: &Path) -> bool {
+///
+/// Tant que l'utilisateur n'a pas de session, l'écran de connexion répond,
+/// sous son propre compte.
+fn attendre_la_session(session: &Path) -> Option<PathBuf> {
+    const NOM: &str = "kinesis-wayland-1.sock";
     let limite = Instant::now() + Duration::from_secs(20);
-    while !socket.exists() {
+    loop {
+        let sienne = session.join(NOM);
+        if sienne.exists() {
+            return Some(sienne);
+        }
+        if session == Path::new(SESSION_LOGIND) {
+            let autres = fs::read_dir("/run/user").into_iter().flatten().flatten();
+            let mut autres = autres.map(|dossier| dossier.path().join(NOM));
+            if let Some(autre) = autres.find(|socket| socket.exists()) {
+                return Some(autre);
+            }
+        }
         if Instant::now() >= limite {
-            return false;
+            return None;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    true
 }

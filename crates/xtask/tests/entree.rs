@@ -20,6 +20,39 @@ fn files(dossier: &Path) -> Vec<PathBuf> {
     trouves
 }
 
+/// A copy of hyprdesk left in the system, older, must not come before the one
+/// the user installed: seen on a real machine (QUO-18).
+#[test]
+fn the_launcher_prefers_the_hyprdesk_of_the_user() {
+    let lanceur = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../session/kinesis-hyprdesk");
+    let dossier = std::env::temp_dir().join(format!("kinesis-lanceur-{}", std::process::id()));
+    let programme = |chemin: &str, texte: &str| {
+        let chemin = dossier.join(chemin);
+        fs::create_dir_all(chemin.parent().unwrap()).unwrap();
+        fs::write(&chemin, format!("#!/bin/sh\n{texte}\n")).unwrap();
+        fs::set_permissions(&chemin, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    programme("kinesis/kinesis", "command -v hyprctl hyprdesk");
+    programme("kinesis/hyprctl", "");
+    programme("systeme/hyprctl", "");
+    programme("systeme/hyprdesk", "");
+    programme("maison/.local/bin/hyprdesk", "");
+    let systeme = dossier.join("systeme");
+    let statut = Command::new(lanceur)
+        .env("KINESIS_DOSSIER", dossier.join("kinesis"))
+        .env("HOME", dossier.join("maison"))
+        .env("XDG_STATE_HOME", dossier.join("etat"))
+        .env("PATH", format!("{}:/usr/bin", systeme.display()))
+        .status()
+        .unwrap();
+    assert!(statut.success());
+    let journal = fs::read_to_string(dossier.join("etat/kinesis/session.log")).unwrap();
+    let attendu = ["kinesis/hyprctl", "maison/.local/bin/hyprdesk"]
+        .map(|programme| dossier.join(programme).display().to_string());
+    assert_eq!(journal.lines().collect::<Vec<_>>(), attendu);
+    fs::remove_dir_all(dossier).unwrap();
+}
+
 #[test]
 fn the_entry_comes_and_goes_beside_the_others() {
     let session = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../session");

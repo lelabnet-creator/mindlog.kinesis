@@ -1247,13 +1247,22 @@ fichiers et ne touche à aucune entrée existante.
     sudo session/installer.sh
 
 Se déconnecter, choisir « hyprdesk sur Kinesis ». Pour y retrouver tes écrans,
-copier d'abord les règles `hl.monitor` de `~/.config/hypr/monitors.lua` dans
-`~/.config/kinesis/kinesis.lua` (sans ce fichier, la configuration livrée sert).
+ton clavier et tes raccourcis, écrire d'abord dans
+`~/.config/kinesis/kinesis.lua` (sans ce fichier, la configuration livrée sert) :
+
+    kinesis.include("~/.config/hypr/hyprland.lua")
 
 **À voir :** hyprdesk démarre, barre comprise ; se déconnecter ramène à l'écran
 de connexion ; l'entrée « hyprdesk » d'avant ouvre toujours Hyprland, sans rien
 réparer. En cas d'ennui, `Ctrl + Alt + F3` donne une console, et le journal est
 dans `~/.local/state/kinesis/session.log`.
+
+L'écran de connexion reste sur Hyprland tant qu'il est installé. Sans lui,
+Kinesis le porte (QUO-18) : se voit en machine virtuelle, photos comprises, avec
+un hyprdesk de la branche `kinesis/installation-diagnostic`.
+
+    KINESIS_PHOTOS=/un/dossier HYPRDESK_BINAIRE=/chemin/de/hyprdesk \
+      cargo test -p xtask --test vm -- one_logs_in
 
 Pour tout retirer : `sudo session/installer.sh --retirer`.
 

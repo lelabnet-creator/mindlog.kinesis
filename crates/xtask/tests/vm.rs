@@ -316,6 +316,163 @@ fn the_login_entry_opens_the_desktop() {
     assert!(journal.contains("configuration appliquée"), "{journal}");
 }
 
+/// What the machine of QUO-18 becomes before its system starts: Kinesis by its
+/// own installer, hyprdesk where its package puts it, its login screen by its
+/// own setup, and nothing of Hyprland.
+const PREPARER: &str = r#"
+rm -f /usr/bin/Hyprland /usr/bin/hyprland /usr/bin/start-hyprland /usr/bin/hyprctl /usr/bin/hyprpm /usr/bin/cage
+rm -f /usr/share/wayland-sessions/* /usr/share/xsessions/* /usr/share/xdg-desktop-portal/hyprland-portals.conf
+rm -f /usr/share/xdg-desktop-portal/portals/hyprland.portal
+# A hyprdesk of the host, in the way of the one that is tried.
+rm -f /usr/local/bin/hyprdesk*
+# The card of the machine is not the one of the host.
+rm -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+PROGRAMMES=/kinesis sh /echange/session/installer.sh
+install -m755 /echange/hyprdesk /echange/hyprdesk-greeter /usr/bin
+install -m644 /echange/hyprdesk.desktop /usr/share/wayland-sessions
+echo 'greeter:x:946:946::/var/lib/hyprdesk-greeter:/usr/bin/nologin' >> /etc/passwd
+echo 'greeter:x:946:' >> /etc/group
+cat > /etc/shadow <<FIN
+root:!:20000::::::
+greeter:!:20000::::::
+essai:$(cat /echange/empreinte):20000::::::
+FIN
+chmod 600 /etc/shadow
+cat > /etc/pam.d/greetd <<FIN
+auth required pam_unix.so
+account required pam_unix.so
+session required pam_unix.so
+session required pam_systemd.so
+FIN
+mkdir -p /run/systemd/system
+/usr/bin/hyprdesk greeter setup install /echange/profil.json
+rm -f /etc/systemd/system/greetd.service
+mkdir -p /etc/systemd/system/greetd.service.d
+cat > /etc/systemd/system/greetd.service.d/essai.conf <<FIN
+[Unit]
+After=systemd-logind.service dbus.socket polkit.service
+Wants=systemd-logind.service dbus.socket polkit.service relais.service journal.service
+FIN
+# What the programs of the login say, when something fails.
+cat > /etc/systemd/system/journal.service <<FIN
+[Service]
+StandardOutput=append:/dev/ttyS0
+ExecStart=/usr/bin/journalctl -b -f -n all -o cat _SYSTEMD_UNIT=greetd.service + _COMM=greetd + _COMM=systemd-logind + _COMM=kinesis + _COMM=hyprdesk-greete + _COMM=hyprdesk
+FIN
+"#;
+
+/// The programs of hyprdesk, without their debug information, or nothing if
+/// they do not know Kinesis yet (QUO-18).
+fn hyprdesk_programs(echange: &Path) -> bool {
+    let Some(hyprdesk) = std::env::var_os("HYPRDESK_BINAIRE").map(std::path::PathBuf::from) else {
+        return false;
+    };
+    let greeter = hyprdesk.with_file_name("hyprdesk-greeter");
+    [(hyprdesk, "hyprdesk"), (greeter, "hyprdesk-greeter")]
+        .iter()
+        .all(|(programme, nom)| {
+            let statut = std::process::Command::new("strip")
+                .arg("-o")
+                .arg(echange.join(nom))
+                .arg(programme)
+                .status();
+            statut.is_ok_and(|statut| statut.success())
+        })
+}
+
+/// QUO-18: on a machine without Hyprland, greetd opens the login screen of
+/// hyprdesk on Kinesis; the password of an account opens « hyprdesk sur
+/// Kinesis », and hyprdesk draws its bar there.
+///
+/// `HYPRDESK_BINAIRE` names the hyprdesk to play, whose neighbor is its login
+/// screen; without it, the test gives up.
+#[test]
+fn one_logs_in_without_hyprland() {
+    if !Machine::available() || !Path::new("/usr/bin/greetd").exists() {
+        eprintln!("QEMU, KVM ou greetd absent : non essayé");
+        return;
+    }
+    if std::env::var_os("HYPRDESK_BINAIRE").is_none() {
+        eprintln!("HYPRDESK_BINAIRE ne dit pas quel hyprdesk jouer : non essayé");
+        return;
+    }
+    let racine = workspace_root();
+    let materiel = Materiel {
+        fenetre: false,
+        partage: true,
+        logind: true,
+        ecrans: 1,
+    };
+    let machine =
+        Machine::start_prepared(&racine, &["/usr/bin/greetd"], materiel, "4G", |echange| {
+            anyhow::ensure!(hyprdesk_programs(echange), "hyprdesk ne se copie pas");
+            fs::create_dir(echange.join("session"))?;
+            for nom in [
+                "installer.sh",
+                "kinesis-hyprdesk",
+                "kinesis-hyprdesk.desktop",
+                "kinesis-portals.conf",
+            ] {
+                fs::copy(
+                    racine.join("session").join(nom),
+                    echange.join("session").join(nom),
+                )?;
+            }
+            // The entry of hyprdesk on Hyprland, which must not be offered.
+            fs::write(
+                echange.join("hyprdesk.desktop"),
+                "[Desktop Entry]\nType=Application\nName=hyprdesk\nExec=start-hyprland\nTryExec=Hyprland\nDesktopNames=hyprdesk;Hyprland\n",
+            )?;
+            fs::write(
+                echange.join("profil.json"),
+                r#"{"layout":"us","lang":"C.UTF-8"}"#,
+            )?;
+            // The invented password of the invented account of the machine.
+            let empreinte = std::process::Command::new("openssl")
+                .args(["passwd", "-6", "-salt", "kinesis", "essai"])
+                .output()?;
+            fs::write(echange.join("empreinte"), empreinte.stdout.trim_ascii())?;
+            fs::write(echange.join("preparer"), PREPARER)?;
+            // The login screen and the session write there under their own
+            // accounts.
+            let ouvert = std::os::unix::fs::PermissionsExt::from_mode(0o777);
+            fs::set_permissions(echange, ouvert)?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Who runs the compositor that answers, and the layers it shows.
+    let couches = |attendu: &str| {
+        let fichier = machine.exchange().join(format!("couches-{attendu}"));
+        let commande = "/usr/lib/kinesis/hyprctl layers > /tmp/couches; \
+                        cp --remove-destination /tmp/couches /echange/couches-$(id -un); rm /tmp/couches";
+        let commande = ["sh", "-c", commande].map(str::to_owned).to_vec();
+        let _ = machine.request(&Demande::Lancer(commande));
+        std::thread::sleep(Duration::from_secs(1));
+        fs::read_to_string(fichier).unwrap_or_default()
+    };
+    wait_for(&machine, "l'écran de connexion sur Kinesis", || {
+        couches("greeter").contains("hyprdesk")
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    let photo = |nom: &str| {
+        if let Some(dossier) = std::env::var_os("KINESIS_PHOTOS") {
+            machine.screenshot(&Path::new(&dossier).join(nom)).unwrap();
+        }
+    };
+    photo("connexion.png");
+    // The account, then its password, asked once greetd knows the account.
+    type_text(&machine, "essai\n");
+    std::thread::sleep(Duration::from_secs(2));
+    photo("mot-de-passe.png");
+    type_text(&machine, "essai\n");
+    wait_for(&machine, "hyprdesk dans la session ouverte", || {
+        couches("essai").contains("hyprdesk")
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    photo("bureau.png");
+}
+
 /// AFF-4: a fullscreen window is shown from its own buffer. The terminal
 /// covers the screen; what QEMU shows stays the pixels of the terminal, and
 /// the decision of the direct path sees the window as the whole image.

@@ -8,8 +8,9 @@ dossier=${KINESIS_DOSSIER:-/usr/lib/kinesis}
 bureau=${KINESIS_BUREAU:-hyprdesk start}
 
 # Notre hyprctl passe devant celui d'Hyprland, dans cette session seulement ;
-# hyprdesk s'installe chez l'utilisateur, que l'écran de connexion ignore.
-PATH=$dossier:$PATH:$HOME/.local/bin
+# hyprdesk s'installe chez l'utilisateur, que l'écran de connexion ignore :
+# le sien passe devant une copie plus ancienne du système.
+PATH=$dossier:$HOME/.local/bin:$PATH
 export PATH
 
 # Le journal de cette session, et celui d'avant.
