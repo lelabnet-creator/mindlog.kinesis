@@ -82,15 +82,48 @@ pub enum Demande {
     /// [`Demande::Configurer`].
     #[serde(rename = "undo")]
     Annuler,
-    /// Declares things without Lua (QUO-25): all of them, or none. The answer
-    /// says why it is refused, and then nothing was written nor applied.
+    /// Declares things without Lua (QUO-25), and keeps what the clients have
+    /// of their own (QUO-26): all of them, or none. The answer says why it is
+    /// refused, and then nothing was written nor applied.
     #[serde(rename = "configure")]
-    Configurer {
-        /// What the history will say of it.
-        #[serde(rename = "reason", default)]
-        motif: String,
-        #[serde(rename = "changes")]
-        changements: Vec<Declaration>,
+    Configurer(Configurer),
+    /// What a client keeps in its domain, whole. Never declared, its version
+    /// is 0.
+    #[serde(rename = "read-domain")]
+    LireDomaine {
+        #[serde(rename = "domain")]
+        domaine: String,
+    },
+    /// The domains declared, and their version.
+    #[serde(rename = "list-domains")]
+    Domaines,
+    /// The last batches that touch this domain, the most recent first;
+    /// `kinesis` for the settings of the compositor.
+    #[serde(rename = "history")]
+    Historique {
+        #[serde(rename = "domain")]
+        domaine: String,
+        #[serde(rename = "limit", default = "history_page")]
+        combien: u32,
+        /// Only those before this one.
+        #[serde(rename = "before", default)]
+        avant: Option<i64>,
+    },
+    /// Takes back the last batch that touches this domain, whole: what it
+    /// changed elsewhere, and the version, come back with it.
+    #[serde(rename = "undo-domain")]
+    AnnulerDomaine {
+        #[serde(rename = "domain")]
+        domaine: String,
+    },
+    /// Follows what changes in these domains: the connection stays open.
+    /// First `done`, then a `changed` for each batch that touches one of
+    /// them, whoever wrote it, and a `lua-changed`. Who watches first and
+    /// reads next misses nothing.
+    #[serde(rename = "watch")]
+    Suivre {
+        #[serde(rename = "domains")]
+        domaines: Vec<String>,
     },
     /// What the tools declared, of this kind or of all. The Lua is not in it.
     #[serde(rename = "read-configuration")]
@@ -99,7 +132,7 @@ pub enum Demande {
         espece: Option<Espece>,
     },
     /// The Lua the database keeps for this domain: `kinesis`, for the
-    /// compositor itself.
+    /// compositor itself. That of another is kept without being run.
     #[serde(rename = "read-lua")]
     LireLua {
         #[serde(rename = "domain")]
@@ -310,6 +343,125 @@ pub struct Declaration {
     pub valeur: Option<serde_json::Value>,
 }
 
+fn history_page() -> u32 {
+    50
+}
+
+/// What is to be changed at once: in the compositor, and in the domains of
+/// its clients.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Configurer {
+    /// What the history will say of it.
+    #[serde(rename = "reason", default)]
+    pub motif: String,
+    #[serde(rename = "changes", default)]
+    pub changements: Vec<Declaration>,
+    #[serde(
+        rename = "domains",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub domaines: BTreeMap<String, Depot>,
+}
+
+/// What a client puts in its domain. Kinesis keeps it without knowing what it
+/// means.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Depot {
+    /// The version of its schema these values are written for.
+    pub version: u32,
+    /// The version it comes from, 0 the first time: the domain moves to
+    /// `version` along with these values. Absent, it is already there.
+    #[serde(rename = "from", default, skip_serializing_if = "Option::is_none")]
+    pub depuis: Option<u32>,
+    /// Null: forgotten.
+    #[serde(rename = "values", default)]
+    pub valeurs: BTreeMap<String, Option<serde_json::Value>>,
+}
+
+/// Why something is refused: in a kind of the compositor, or in a domain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Faute {
+    #[serde(rename = "kind", default, skip_serializing_if = "Option::is_none")]
+    pub espece: Option<Espece>,
+    #[serde(rename = "domain", default, skip_serializing_if = "Option::is_none")]
+    pub domaine: Option<String>,
+    /// Empty, it is about the whole.
+    #[serde(rename = "name")]
+    pub nom: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for Faute {
+    fn fmt(&self, sortie: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ou = self.domaine.as_deref();
+        let ou = ou.or(self.espece.map(Espece::name)).unwrap_or_default();
+        match (ou, self.nom.as_str()) {
+            ("", "") => write!(sortie, "{}", self.message),
+            // The screens that no rule names have an empty name.
+            (ou, "") if self.espece.is_none() => write!(sortie, "{ou} : {}", self.message),
+            (ou, nom) => write!(sortie, "{ou} « {nom} » : {}", self.message),
+        }
+    }
+}
+
+/// Several things changed at once: what, by whom, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Lot {
+    /// Greater than that of any batch before.
+    #[serde(rename = "batch")]
+    pub numero: i64,
+    /// The batch it takes back, for an undo.
+    #[serde(rename = "undoes", default, skip_serializing_if = "Option::is_none")]
+    pub defait: Option<i64>,
+    /// In seconds since 1970.
+    #[serde(rename = "at")]
+    pub instant: i64,
+    pub pid: i64,
+    #[serde(rename = "program")]
+    pub programme: String,
+    #[serde(rename = "reason")]
+    pub motif: String,
+    /// In the compositor.
+    #[serde(rename = "changes")]
+    pub changements: Vec<Changement>,
+    #[serde(rename = "domains")]
+    pub domaines: BTreeMap<String, Evolution>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Changement {
+    #[serde(rename = "kind")]
+    pub espece: Espece,
+    #[serde(rename = "name")]
+    pub nom: String,
+    #[serde(flatten)]
+    pub passage: Passage,
+}
+
+/// From what to what; null, the database said nothing of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Passage {
+    #[serde(rename = "before")]
+    pub avant: Option<serde_json::Value>,
+    #[serde(rename = "after")]
+    pub apres: Option<serde_json::Value>,
+}
+
+/// What changes in the domain of a client.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Evolution {
+    /// Only when the version moves: the new one, and the one before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    #[serde(rename = "from", default, skip_serializing_if = "Option::is_none")]
+    pub depuis: Option<u32>,
+    #[serde(rename = "values")]
+    pub valeurs: BTreeMap<String, Passage>,
+}
+
 /// A configuration in Lua: its texts, and the one that runs first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Programme {
@@ -343,8 +495,39 @@ pub enum Reponse {
         #[serde(rename = "remarks")]
         remarques: Vec<String>,
     },
+    /// The batch is not taken: everything that is wrong in it.
+    #[serde(rename = "refused")]
+    Refuse(Vec<Faute>),
     #[serde(rename = "configuration")]
-    Configuration(Vec<Declaration>),
+    Configuration {
+        /// The last change these take into account.
+        #[serde(rename = "batch")]
+        lot: i64,
+        #[serde(rename = "declarations")]
+        declarations: Vec<Declaration>,
+    },
+    #[serde(rename = "domain")]
+    Domaine {
+        version: u32,
+        /// The last change these take into account.
+        #[serde(rename = "batch")]
+        lot: i64,
+        #[serde(rename = "values")]
+        valeurs: BTreeMap<String, serde_json::Value>,
+    },
+    #[serde(rename = "domains")]
+    Domaines(BTreeMap<String, u32>),
+    #[serde(rename = "history")]
+    Historique(Vec<Lot>),
+    /// What has just changed: to who watches, and to who undoes.
+    #[serde(rename = "changed")]
+    Change(Lot),
+    /// To who watches: the Lua of this domain is another one.
+    #[serde(rename = "lua-changed")]
+    LuaChange {
+        #[serde(rename = "domain")]
+        domaine: String,
+    },
     /// What was put back the way it was before.
     #[serde(rename = "undone")]
     Annule(Vec<Declaration>),
@@ -515,6 +698,21 @@ pub enum EtatFenetre {
     Maximisee,
 }
 
+/// Follows these domains: gives what the compositor says, as it comes, the
+/// first `done` included. The end: it is no longer there, or we read too
+/// slowly.
+pub fn watch(
+    socket: &Path,
+    domaines: Vec<String>,
+) -> io::Result<impl Iterator<Item = io::Result<Reponse>> + use<>> {
+    let mut flux = UnixStream::connect(socket)?;
+    let mut ligne = serde_json::to_vec(&Demande::Suivre { domaines })?;
+    ligne.push(b'\n');
+    flux.write_all(&ligne)?;
+    let lignes = BufReader::new(flux).lines();
+    Ok(lignes.map(|ligne| Ok(serde_json::from_str(&ligne?)?)))
+}
+
 /// Sends a request and waits for its response.
 pub fn request(socket: &Path, demande: &Demande) -> io::Result<Reponse> {
     request_with_timeout(socket, demande, Duration::from_secs(5))
@@ -545,6 +743,65 @@ pub fn request_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the clients write by hand, in another language: these forms are
+    /// a promise.
+    #[test]
+    fn the_domains_are_written_so() {
+        let demande = r#"{"configure":{"reason":"thème","domains":{"desktop":
+            {"version":4,"from":3,"values":{"bar.height":32,"dock.size":null}}}}}"#;
+        let Demande::Configurer(voulu) = serde_json::from_str(demande).unwrap() else {
+            panic!();
+        };
+        let depot = &voulu.domaines["desktop"];
+        assert_eq!((depot.version, depot.depuis), (4, Some(3)));
+        assert_eq!(depot.valeurs["bar.height"], Some(32.into()));
+        assert_eq!(depot.valeurs["dock.size"], None);
+        // A misspelt word is said, not ignored.
+        let faute = r#"{"configure":{"domain":{}}}"#;
+        assert!(serde_json::from_str::<Demande>(faute).is_err());
+        let page = serde_json::from_str(r#"{"history":{"domain":"desktop"}}"#).unwrap();
+        let Demande::Historique { combien, avant, .. } = page else {
+            panic!();
+        };
+        assert_eq!((combien, avant), (50, None));
+
+        let passage = |avant: Option<i32>, apres: Option<i32>| Passage {
+            avant: avant.map(Into::into),
+            apres: apres.map(Into::into),
+        };
+        let lot = Reponse::Change(Lot {
+            numero: 118,
+            defait: None,
+            instant: 1000,
+            pid: 7,
+            programme: "essai".into(),
+            motif: String::new(),
+            changements: vec![Changement {
+                espece: Espece::Reglage,
+                nom: "windows.border".into(),
+                passage: passage(Some(3), Some(4)),
+            }],
+            domaines: BTreeMap::from([(
+                "desktop".into(),
+                Evolution {
+                    version: Some(4),
+                    depuis: Some(3),
+                    valeurs: BTreeMap::from([("bar.height".into(), passage(Some(28), None))]),
+                },
+            )]),
+        });
+        let texte = serde_json::to_string(&lot).unwrap();
+        assert_eq!(
+            texte,
+            r#"{"changed":{"batch":118,"at":1000,"pid":7,"program":"essai","reason":"","#
+                .to_owned()
+                + r#""changes":[{"kind":"setting","name":"windows.border","before":3,"after":4}],"#
+                + r#""domains":{"desktop":{"version":4,"from":3,"#
+                + r#""values":{"bar.height":{"before":28,"after":null}}}}}}"#
+        );
+        assert_eq!(serde_json::from_str::<Reponse>(&texte).unwrap(), lot);
+    }
 
     #[test]
     fn a_request_survives_the_round_trip() {

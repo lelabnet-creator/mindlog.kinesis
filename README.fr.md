@@ -145,6 +145,11 @@ la fonction `hl.*` du même nom. Un programme fait de même par le socket que
 nomme `KINESIS_SOCKET`, un JSON par ligne :
 `{"configure": {"reason": "…", "changes": [{"kind": …, "name": …, "value": …}]}}`.
 
+Un programme peut garder ses propres réglages dans la même base, sous son nom et
+avec sa propre version de schéma, et être prévenu quand ils changent ;
+`kinesis domain` les lit de partout. Les messages sont dans
+[docs/KINESIS-DB.md](docs/KINESIS-DB.md).
+
 ## État
 
 | Fonctionne, couvert par des essais | Pas encore là |

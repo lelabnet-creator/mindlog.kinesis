@@ -1322,6 +1322,43 @@ pause 1
 
 - [ ] Conforme
 
+### G19 · Un programme range ses réglages dans kinesis.db (QUO-26)
+
+**À voir :** un programme déclare ses propres réglages et épaissit la bordure du
+même coup. Il passe ensuite à la version 2 de ses réglages. Kinesis redémarre :
+la bordure et les réglages sont encore là. L'annulation rend la version 1.
+
+Kinesis ne connaît pas le sens de ces réglages : rien ne change à l'écran, à part
+la bordure. C'est au bureau de s'en servir (son dépôt, REGLAGES-PROG.6).
+
+À la main, depuis un terminal du bac : `kinesis domain read desktop` les montre,
+et `kinesis domain watch desktop` dit chaque changement.
+
+```demo
+ouvrir a #12343b
+dire Un programme range ses réglages, et change la bordure du même coup
+declarer {"reason":"cahier","changes":[{"kind":"setting","name":"windows.border","value":12}],"domains":{"desktop":{"version":1,"from":0,"values":{"bar":28}}}}
+verifier domaine desktop => 1 {"bar":28}
+verifier reponse getoption general:border_size => int: 12
+pause 2
+dire Il passe à la version 2 : la valeur change de nom
+declarer {"reason":"cahier","changes":[{"kind":"setting","name":"windows.border","value":4}],"domains":{"desktop":{"version":2,"from":1,"values":{"bar":null,"bar.height":28}}}}
+verifier domaine desktop => 2 {"bar.height":28}
+pause 2
+dire Après un redémarrage, tout est encore là
+relancer
+verifier domaine desktop => 2 {"bar.height":28}
+verifier reponse getoption general:border_size => int: 4
+pause 2
+dire Annuler rend la version 1, et la bordure qui allait avec
+declarer
+verifier domaine desktop => 1 {"bar":28}
+verifier reponse getoption general:border_size => int: 12
+pause 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

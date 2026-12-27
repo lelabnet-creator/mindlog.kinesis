@@ -1,6 +1,7 @@
 //! The control socket: one request per line, one answer per line.
 
 use std::io::{ErrorKind, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -23,7 +24,7 @@ use crate::gestes::Mouvement;
 
 /// Beyond this, the line is not a request: we cut. A whole configuration in
 /// Lua holds in one.
-const LIGNE_MAX: usize = 8 << 20;
+pub const LIGNE_MAX: usize = 8 << 20;
 
 /// Opens the socket and serves the requests without ever blocking the loop.
 pub fn listen_ipc(boucle: &EventLoop<'static, Kinesis>, socket: &Path) -> Result<()> {
@@ -56,6 +57,8 @@ fn read_requests(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Re
     let qui = qui.map(|cred| i64::from(cred.pid.as_raw_pid()));
     flux.set_nonblocking(true)?;
     let mut recu = Vec::new();
+    // Once it watches, it has nothing left to ask.
+    let mut suivi: Option<u64> = None;
     poignee
         .insert_source(
             Generic::new(flux, Interest::READ, Mode::Level),
@@ -69,11 +72,19 @@ fn read_requests(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Re
                 // the source for sure.
                 loop {
                     match flux.read(&mut morceau) {
-                        Ok(0) => return Ok(PostAction::Remove),
-                        Ok(lus) => recu.extend_from_slice(&morceau[..lus]),
+                        Ok(lus) if lus > 0 => recu.extend_from_slice(&morceau[..lus]),
                         Err(erreur) if erreur.kind() == ErrorKind::WouldBlock => break,
-                        Err(_) => return Ok(PostAction::Remove),
+                        _ => {
+                            if let Some(rang) = suivi {
+                                kinesis.forget_watcher(rang);
+                            }
+                            return Ok(PostAction::Remove);
+                        }
                     }
+                }
+                if suivi.is_some() {
+                    recu.clear();
+                    return Ok(PostAction::Continue);
                 }
                 let Some(fin) = recu.iter().position(|&octet| octet == b'\n') else {
                     return Ok(if recu.len() > LIGNE_MAX {
@@ -100,6 +111,20 @@ fn read_requests(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Re
                     }
                     kinesis.souscriptions.insert(qui, flux.try_clone()?);
                     return Ok(PostAction::Continue);
+                }
+                if let Ok(Demande::Suivre { domaines }) = demande {
+                    match kinesis.watch(flux.try_clone()?, domaines) {
+                        Ok(rang) => {
+                            suivi = Some(rang);
+                            recu.clear();
+                            return Ok(PostAction::Continue);
+                        }
+                        Err(erreur) => {
+                            let reponse = Reponse::Erreur(erreur);
+                            send_answer(&kinesis.boucle, flux.try_clone()?, &reponse);
+                            return Ok(PostAction::Remove);
+                        }
+                    }
                 }
                 // The answer of these ones comes once the Lua is in place.
                 let demande = match demande {
@@ -170,7 +195,7 @@ fn send_answer(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream, reponse
 }
 
 /// Writes what the stream takes. Says whether it will take the rest later.
-fn push_bytes(mut flux: &UnixStream, reste: &mut Vec<u8>) -> bool {
+pub fn push_bytes(mut flux: &UnixStream, reste: &mut Vec<u8>) -> bool {
     while !reste.is_empty() {
         match flux.write(reste) {
             Ok(0) => return false,
@@ -208,8 +233,14 @@ impl Kinesis {
             return;
         };
         ligne.push(b'\n');
-        self.souscriptions
-            .retain(|_, flux| flux.write_all(&ligne).and_then(|_| flux.flush()).is_ok());
+        self.souscriptions.retain(|_, flux| {
+            let lu = flux.write_all(&ligne).and_then(|_| flux.flush()).is_ok();
+            if !lu {
+                // Closed, it knows it has to come back.
+                let _ = flux.shutdown(Shutdown::Both);
+            }
+            lu
+        });
     }
 
     fn handle_request(&mut self, demande: Demande) -> Reponse {
@@ -218,7 +249,8 @@ impl Kinesis {
             Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),
         };
         match demande {
-            Demande::Abonner => Reponse::Fait,
+            // Served apart: their connection stays open.
+            Demande::Abonner | Demande::Suivre { .. } => Reponse::Fait,
             Demande::Etat => Reponse::Etat(self.state()),
             Demande::Lancer(commande) => fait(self.launch(&commande, Vec::new())),
             Demande::Ecran { colonne, ligne } => {
@@ -376,7 +408,18 @@ impl Kinesis {
             // Served apart: their answer waits.
             Demande::Injecter { .. } | Demande::AnnulerLua { .. } => Reponse::Fait,
             Demande::Annuler => self.undo_change(),
-            Demande::Configurer { motif, changements } => self.configure(&motif, &changements),
+            Demande::Configurer(voulu) => self.configure(&voulu),
+            Demande::LireDomaine { domaine } => self.read_domain(&domaine),
+            Demande::Domaines => self.list_domains(),
+            Demande::Historique {
+                domaine,
+                combien,
+                avant,
+            } => self.read_history(&domaine, avant, combien),
+            Demande::AnnulerDomaine { domaine } => match self.undo_domain(&domaine) {
+                Ok(lot) => Reponse::Change(lot),
+                Err(erreur) => Reponse::Erreur(erreur),
+            },
             Demande::LireConfiguration { espece } => self.read_configuration(espece),
             Demande::Quitter => {
                 self.arret.stop();

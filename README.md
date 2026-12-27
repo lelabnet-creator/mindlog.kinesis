@@ -139,6 +139,11 @@ which are those of [kinesis.lua](kinesis.lua), the values take the fields of the
 `KINESIS_SOCKET`, one JSON per line:
 `{"configure": {"reason": "…", "changes": [{"kind": …, "name": …, "value": …}]}}`.
 
+A program can keep settings of its own in the same database, under its name and
+with a schema version of its own, and be told when they change; `kinesis domain`
+reads them from anywhere. The messages are in [docs/KINESIS-DB.md](docs/KINESIS-DB.md)
+(in French).
+
 ## Status
 
 | Working, covered by tests | Not there yet |

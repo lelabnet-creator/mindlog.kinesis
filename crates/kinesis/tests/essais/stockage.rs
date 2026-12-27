@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use kinesis_base::Base;
+use kinesis_base::{Base, COMPOSITEUR};
 use kinesis_ipc::{Declaration, Espece, Reponse};
 
 use crate::banc::wait_for;
@@ -178,7 +178,7 @@ fn a_cut_loses_nothing_validated() {
     {
         let base = Base::open(&database_path(&dossier)).unwrap();
         assert_eq!(base.check().unwrap(), Vec::<String>::new());
-        assert_eq!(base.schema_version().unwrap(), 10);
+        assert_eq!(base.schema_version().unwrap(), 17);
         assert_eq!(
             base.rows()
                 .unwrap()
@@ -323,7 +323,7 @@ fn every_change_can_be_undone() {
     // The base has no history anymore, and it stays sound.
     sujet.cut();
     let base = Base::open(&database_path(&dossier)).unwrap();
-    assert_eq!(base.latest_batch().unwrap(), None);
+    assert_eq!(base.history(COMPOSITEUR, None, 9).unwrap(), []);
     assert_eq!(base.check().unwrap(), Vec::<String>::new());
 }
 
@@ -339,16 +339,16 @@ fn the_history_tells() {
     );
     sujet.cut();
     let base = Base::open(&database_path(&dossier)).unwrap();
-    let Some((_, lignes)) = base.latest_batch().unwrap() else {
-        panic!("pas de lot en historique");
-    };
+    let lot = base.history(COMPOSITEUR, None, 9).unwrap().remove(0);
+    let lignes = &lot.lignes;
     assert_eq!(lignes[0].nom, "windows.border");
     // Nothing before in the base: the Lua had the word.
     assert_eq!(lignes[0].ancienne, None);
     assert_eq!(lignes[0].nouvelle.as_deref(), Some("19"));
-    // The batch is written in the same second as the test: the instant is
-    // from today.
-    let _ = qui;
+    assert_eq!(lot.auteur.pid, qui);
+    assert!(lot.auteur.programme.starts_with("essais"), "{lot:?}");
+    let depuis = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+    assert!((0..60).contains(&(depuis - lot.instant)), "{lot:?}");
     drop(base);
     drop(sujet);
 }

@@ -5,9 +5,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use kinesis_base::{Base, Declaration, Erreur};
+use kinesis_base::{Auteur, Base, COMPOSITEUR, Declaration, Erreur, Ligne, VALEUR, VERSION};
 
 static RANG: AtomicU32 = AtomicU32::new(0);
 
@@ -316,10 +316,22 @@ fn lua_goes_in_and_comes_back() {
 }
 
 fn declaration(espece: &str, nom: &str, valeur: Option<&str>) -> Declaration {
+    declaration_of(COMPOSITEUR, espece, nom, valeur)
+}
+
+fn declaration_of(domaine: &str, espece: &str, nom: &str, valeur: Option<&str>) -> Declaration {
     Declaration {
+        domaine: domaine.to_owned(),
         espece: espece.to_owned(),
         nom: nom.to_owned(),
         valeur: valeur.map(str::to_owned),
+    }
+}
+
+fn moi() -> Auteur {
+    Auteur {
+        pid: 7,
+        programme: "essai".to_owned(),
     }
 }
 
@@ -334,12 +346,12 @@ fn a_batch_goes_in_whole_and_comes_undone() {
         declaration("bind", "SUPER + T", Some("\"un\"")),
         declaration("env", "EDITOR", Some("\"vi\"")),
     ];
-    let un = base.amend(7, "le premier", &premier).unwrap();
+    let un = base.amend(&moi(), "le premier", &premier).unwrap();
     assert_eq!(base.declarations().unwrap(), premier);
 
     let deux = base
         .amend(
-            7,
+            &moi(),
             "le second",
             &[
                 declaration("setting", "windows.border", None),
@@ -349,7 +361,7 @@ fn a_batch_goes_in_whole_and_comes_undone() {
             ],
         )
         .unwrap();
-    assert_eq!(deux, un + 1);
+    assert_eq!(deux.numero, un.numero + 1);
     assert_eq!(
         base.declarations().unwrap(),
         [
@@ -358,17 +370,273 @@ fn a_batch_goes_in_whole_and_comes_undone() {
         ]
     );
 
-    let (lot, lignes) = base.latest_batch().unwrap().unwrap();
-    assert_eq!(lot, deux);
-    assert_eq!(lignes[1].ancienne.as_deref(), Some("\"un\""));
-    assert_eq!(lignes[1].nouvelle, None);
-    base.undo_batch(lot, &lignes).unwrap();
+    // What the history tells is what the writing told.
+    assert_eq!(
+        base.history(COMPOSITEUR, None, 9).unwrap(),
+        [deux.clone(), un]
+    );
+    assert_eq!(deux.lignes[1].ancienne.as_deref(), Some("\"un\""));
+    assert_eq!(deux.lignes[1].nouvelle, None);
+    let defait = base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
+    assert_eq!(defait.defait, Some(deux.numero));
+    // A number never comes back: who follows the changes compares them.
+    assert_eq!(defait.numero, deux.numero + 1);
+    assert_eq!(base.last_batch().unwrap(), defait.numero);
+    // The other way round, the last one first.
+    assert_eq!(defait.lignes[2].ancienne, None);
+    assert_eq!(defait.lignes[2].nouvelle.as_deref(), Some("\"un\""));
     assert_eq!(base.declarations().unwrap(), premier);
 
-    let (lot, lignes) = base.latest_batch().unwrap().unwrap();
-    base.undo_batch(lot, &lignes).unwrap();
+    base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
     assert_eq!(base.declarations().unwrap(), []);
-    assert_eq!(base.latest_batch().unwrap(), None);
+    assert_eq!(base.undo(COMPOSITEUR, &moi()).unwrap(), None);
+    assert_eq!(base.history(COMPOSITEUR, None, 9).unwrap(), []);
+}
+
+/// A client has its own version and its own values; both change together,
+/// alone or along with what is the compositor's, and come undone together.
+#[test]
+fn a_domain_evolves_and_comes_undone() {
+    let dossier = Dossier::new();
+    let base = Base::open(&dossier.db_path()).unwrap();
+    let chez = |espece, nom, valeur| declaration_of("bureau", espece, nom, valeur);
+    let etat = || {
+        let (version, valeurs) = base.domain("bureau").unwrap();
+        let valeurs: Vec<_> = valeurs
+            .into_iter()
+            .map(|(n, v)| format!("{n}={v}"))
+            .collect();
+        (version, valeurs.join(" "))
+    };
+    let amend = |voulues: &[Declaration]| base.amend(&moi(), "", voulues).unwrap();
+    assert_eq!(etat(), (0, String::new()));
+    let premier = amend(&[
+        chez(VERSION, "", Some("1")),
+        chez(VALEUR, "barre", Some("28")),
+        chez(VALEUR, "dock", Some("48")),
+    ]);
+    assert_eq!(etat(), (1, "barre=28 dock=48".to_owned()));
+    // The same name elsewhere is another thing.
+    amend(&[declaration_of("autre", VALEUR, "barre", Some("0"))]);
+    assert_eq!(base.domains().unwrap(), [("bureau".to_owned(), 1)].into());
+    // The second version calls it otherwise, and thickens the borders.
+    let evolution = amend(&[
+        chez(VERSION, "", Some("2")),
+        chez(VALEUR, "barre", None),
+        chez(VALEUR, "barre.hauteur", Some("28")),
+        declaration("setting", "windows.border", Some("3")),
+    ]);
+    let apres = (2, "barre.hauteur=28 dock=48".to_owned());
+    assert_eq!(etat(), apres);
+    assert_eq!(evolution.lignes[0].ancienne.as_deref(), Some("1"));
+    assert_eq!(
+        base.history("bureau", None, 9).unwrap(),
+        [evolution.clone(), premier.clone()]
+    );
+    assert_eq!(
+        base.history("bureau", Some(evolution.numero), 9).unwrap(),
+        [premier]
+    );
+
+    // Someone changed the borders since: undoing the evolution would erase
+    // it, so nothing moves.
+    amend(&[declaration("setting", "windows.border", Some("9"))]);
+    let refus = base.undo("bureau", &moi()).unwrap_err();
+    assert!(matches!(refus, Erreur::Depasse(_)), "{refus}");
+    assert!(
+        refus.to_string().contains("kinesis « windows.border »"),
+        "{refus}"
+    );
+    assert_eq!(etat(), apres);
+    base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
+    base.undo("bureau", &moi()).unwrap().unwrap();
+    assert_eq!(etat(), (1, "barre=28 dock=48".to_owned()));
+    assert_eq!(base.read("windows.border").unwrap(), None);
+    base.undo("bureau", &moi()).unwrap().unwrap();
+    assert_eq!(etat(), (0, String::new()));
+    assert_eq!(base.domain("autre").unwrap().1.len(), 1);
+}
+
+/// A batch shared by two domains does not come undone across a change of
+/// version: neither when the version changed since, nor when it is the one
+/// that changed it.
+#[test]
+fn a_version_holds_back_the_undo_of_the_others() {
+    let bord = |valeur| declaration("setting", "windows.border", Some(valeur));
+    let version = |valeur| declaration_of("bureau", VERSION, "", Some(valeur));
+    let barre = |valeur| declaration_of("bureau", VALEUR, "barre", Some(valeur));
+    let dock = |valeur| declaration_of("bureau", VALEUR, "dock", Some(valeur));
+    for (partage, ensuite) in [
+        ([bord("3"), barre("30")], [version("2"), dock("1")]),
+        ([bord("3"), version("2")], [barre("30"), dock("1")]),
+    ] {
+        let dossier = Dossier::new();
+        let base = Base::open(&dossier.db_path()).unwrap();
+        base.amend(&moi(), "", &[version("1"), barre("28")])
+            .unwrap();
+        base.amend(&moi(), "", &partage).unwrap();
+        base.amend(&moi(), "", &ensuite).unwrap();
+        let avant = base.domain("bureau").unwrap();
+        let refus = base.undo(COMPOSITEUR, &moi()).unwrap_err();
+        assert!(refus.to_string().contains("bureau"), "{refus}");
+        assert_eq!(base.domain("bureau").unwrap(), avant);
+        assert_eq!(base.read("windows.border").unwrap().as_deref(), Some("3"));
+        base.undo("bureau", &moi()).unwrap().unwrap();
+        base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
+        assert_eq!(base.domain("bureau").unwrap().0, 1);
+        assert_eq!(base.domain("bureau").unwrap().1["barre"], "28");
+    }
+}
+
+/// Saying again what already is leaves no trace: an undo then takes back a
+/// real change.
+#[test]
+fn what_changes_nothing_is_no_batch() {
+    let dossier = Dossier::new();
+    let base = Base::open(&dossier.db_path()).unwrap();
+    let barre = declaration_of("bureau", VALEUR, "barre", Some("28"));
+    let absente = declaration_of("bureau", VALEUR, "dock", None);
+    let un = base
+        .amend(&moi(), "", std::slice::from_ref(&barre))
+        .unwrap();
+    let rien = base.amend(&moi(), "", &[barre, absente]).unwrap();
+    assert_eq!((rien.numero, rien.lignes.len()), (un.numero, 0));
+    assert_eq!(base.history("bureau", None, 9).unwrap(), [un]);
+}
+
+/// A client that writes all the time does not push the others out of the
+/// history, and does not make it grow forever.
+#[test]
+fn each_domain_has_its_share_of_the_history() {
+    let dossier = Dossier::new();
+    let base = Base::open(&dossier.db_path()).unwrap();
+    // The rare batch also touches the talkative one: it stays whole.
+    let rare = [
+        declaration("setting", "windows.border", Some("3")),
+        declaration_of("bavard", VALEUR, "y", Some("0")),
+    ];
+    let rare = base.amend(&moi(), "rare", &rare).unwrap();
+    for rang in 0..1150 {
+        let valeur = declaration_of("bavard", VALEUR, "x", Some(&rang.to_string()));
+        base.amend(&moi(), "", &[valeur]).unwrap();
+    }
+    assert_eq!(base.history(COMPOSITEUR, None, 9).unwrap(), [rare]);
+    let gardes = base.history("bavard", None, 5000).unwrap();
+    assert!((1000..1052).contains(&gardes.len()), "{}", gardes.len());
+    let ligne = |valeur: &str, avant: &str| Ligne {
+        domaine: "bavard".to_owned(),
+        espece: VALEUR.to_owned(),
+        nom: "x".to_owned(),
+        ancienne: Some(avant.to_owned()),
+        nouvelle: Some(valeur.to_owned()),
+    };
+    assert_eq!(gardes[0].lignes, [ligne("1149", "1148")]);
+}
+
+/// Reading the database of someone else leaves no trace, whether it is held
+/// or not; one of before is left as it is.
+#[test]
+fn a_look_changes_nothing() {
+    let dossier = Dossier::new();
+    let fichier = dossier.db_path();
+    let base = Base::open(&fichier).unwrap();
+    let barre = declaration_of("bureau", VALEUR, "barre", Some("28"));
+    base.amend(&moi(), "", &[barre]).unwrap();
+    let image = || {
+        let mut fichiers: Vec<_> = std::fs::read_dir(&dossier.0)
+            .unwrap()
+            .map(|entree| entree.unwrap().path())
+            .map(|chemin| (chemin.clone(), std::fs::read(chemin).unwrap()))
+            .collect();
+        fichiers.sort();
+        fichiers
+    };
+    let regarder = || {
+        let avant = image();
+        let sortie = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "--nocapture", "someone_looks"])
+            .env("KINESIS_BASE_ESSAI", &fichier)
+            .output()
+            .unwrap();
+        assert_eq!(image(), avant);
+        String::from_utf8(sortie.stdout).unwrap()
+    };
+    assert!(
+        regarder().contains("lu : Some(Some(\"28\"))"),
+        "{}",
+        regarder()
+    );
+    drop(base);
+    assert!(
+        regarder().contains("lu : Some(Some(\"28\"))"),
+        "{}",
+        regarder()
+    );
+
+    let ancienne = Dossier::new();
+    let etape = ["CREATE TABLE reglage (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)"];
+    drop(Base::open_with(&ancienne.db_path(), &etape).unwrap());
+    let regarde = |fichier: &Path| Base::look(fichier, Base::last_batch);
+    assert_eq!(regarde(&ancienne.db_path()).unwrap(), None);
+    let absente = ancienne.0.join("absente.db");
+    assert!(regarde(&absente).is_err());
+    assert!(!absente.exists());
+}
+
+/// Who writes without a stop makes no reading fail, nor lie: the two values
+/// always change together.
+#[test]
+fn a_look_gets_through_the_writings() {
+    let dossier = Dossier::new();
+    let fichier = dossier.db_path();
+    let base = Base::open(&fichier).unwrap();
+    let ecrire = |rang: usize| {
+        let texte = format!("\"{rang}{}\"", "x".repeat(rang % 40 * 200));
+        let voulues =
+            ["barre", "dock"].map(|nom| declaration_of("bureau", VALEUR, nom, Some(&texte)));
+        base.amend(&moi(), "", &voulues).unwrap();
+    };
+    ecrire(0);
+    let mut lecteur = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--ignored", "--nocapture", "someone_looks"])
+        .env("KINESIS_BASE_ESSAI", &fichier)
+        .env("KINESIS_BASE_DUREE", "3")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut rang = 0;
+    while lecteur.try_wait().unwrap().is_none() {
+        rang += 1;
+        ecrire(rang);
+    }
+    let sortie = lecteur.wait_with_output().unwrap();
+    let dit = String::from_utf8_lossy(&sortie.stdout);
+    assert!(sortie.status.success(), "{dit}");
+    assert!(dit.contains("lectures : "), "{dit}");
+}
+
+/// Not a test: the other process of the two above.
+#[test]
+#[ignore]
+fn someone_looks() {
+    let Some(fichier) = std::env::var_os("KINESIS_BASE_ESSAI") else {
+        return;
+    };
+    let fichier = Path::new(&fichier);
+    let regarde = || Base::look(fichier, |base| base.domain("bureau")).unwrap();
+    let Ok(duree) = std::env::var("KINESIS_BASE_DUREE") else {
+        let lu = regarde().map(|(_, mut valeurs)| valeurs.remove("barre"));
+        println!("lu : {lu:?}");
+        return;
+    };
+    let (debut, duree) = (Instant::now(), Duration::from_secs(duree.parse().unwrap()));
+    let mut lectures = 0;
+    while debut.elapsed() < duree {
+        let (_, valeurs) = regarde().unwrap();
+        assert_eq!(valeurs["barre"], valeurs["dock"]);
+        lectures += 1;
+    }
+    println!("lectures : {lectures}");
 }
 
 /// The history a Kinesis of before had written is still there, and undoes
@@ -393,9 +661,11 @@ fn the_history_of_before_is_taken_back() {
         base.write(&[("windows.border", "9")]).unwrap();
     }
     let base = Base::open(&dossier.db_path()).unwrap();
-    let (lot, lignes) = base.latest_batch().unwrap().unwrap();
-    assert_eq!((lot, lignes.len()), (4, 1));
-    assert_eq!(lignes[0].nom, "windows.border");
-    base.undo_batch(lot, &lignes).unwrap();
+    let lot = base.history(COMPOSITEUR, None, 9).unwrap().remove(0);
+    assert_eq!((lot.numero, lot.auteur.pid, lot.lignes.len()), (4, 7, 1));
+    assert_eq!(lot.lignes[0].nom, "windows.border");
+    assert_eq!(base.last_batch().unwrap(), 4);
+    base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
+    assert_eq!(base.last_batch().unwrap(), 5);
     assert_eq!(base.read("windows.border").unwrap().as_deref(), Some("1"));
 }

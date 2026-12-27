@@ -396,6 +396,10 @@ pub struct Kinesis {
     pub qui_ecrit: Option<i64>,
     /// The clients subscribed to the view, by the number of their descriptor.
     pub souscriptions: BTreeMap<i64, std::os::unix::net::UnixStream>,
+    /// Those that follow what changes in the database, and the last number
+    /// given to one.
+    pub veilleurs: BTreeMap<u64, crate::domaines::Veilleur>,
+    pub dernier_veilleur: u64,
     /// What we pushed to them the last time: the snapped view, the active
     /// screen, whether the movement still goes, and the lens of the
     /// magnifier (A11Y-1). Nothing leaves as long as
@@ -714,6 +718,8 @@ impl Kinesis {
             injection: None,
             qui_ecrit: None,
             souscriptions: BTreeMap::new(),
+            veilleurs: BTreeMap::new(),
+            dernier_veilleur: 0,
             derniere_vue_poussee: None,
             _inhibes: inhibes,
             _claviers_virtuels: claviers_virtuels,

@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use kinesis_ipc::{Declaration, Demande, Espece, EtatFenetre, Geste, Reponse};
+use kinesis_ipc::{Configurer, Declaration, Demande, Espece, EtatFenetre, Geste, Reponse};
 use serde_json::json;
 
 use crate::banc::{Banc, wait_for};
@@ -167,14 +167,15 @@ fn the_fingers_lead_the_view() {
 fn a_gesture_needs_no_lua() {
     let mut banc = Banc::with_config("1280x800", "");
     let declarer = |banc: &Banc, valeur| {
-        let demande = Demande::Configurer {
+        let demande = Demande::Configurer(Configurer {
             motif: String::new(),
             changements: vec![Declaration {
                 espece: Espece::Gesture,
                 nom: "agrandir".into(),
                 valeur,
             }],
-        };
+            ..Configurer::default()
+        });
         let reponse = banc.request(&demande);
         assert!(matches!(reponse, Reponse::Configure { .. }), "{reponse:?}");
     };

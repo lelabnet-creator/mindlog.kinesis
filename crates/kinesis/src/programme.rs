@@ -16,9 +16,9 @@ use kinesis_ipc::{Demande, Programme, Reponse};
 
 use crate::base;
 use crate::configuration::{self, DOMAINE, Verdict};
-use crate::declarations;
 use crate::etat::Kinesis;
 use crate::pilotage::Rendre;
+use crate::{declarations, domaines};
 
 const USAGE: &str = "\
 usage: kinesis lua inject FILE.lua   puts this file and the modules it loads in kinesis.db
@@ -114,7 +114,9 @@ pub fn check_current() -> Result<(String, Verdict)> {
     for declaree in declarations::read(&acces, None)? {
         match declarations::judge(&[declaree]) {
             Ok(remarques) => verdict.a_voir.extend(remarques),
-            Err(faute) => verdict.fautes.push(faute),
+            Err(fautes) => verdict
+                .fautes
+                .extend(fautes.iter().map(ToString::to_string)),
         }
     }
     Ok((quoi.into(), verdict))
@@ -368,12 +370,12 @@ fn edit(nom: Option<&str>) -> Result<()> {
 }
 
 impl Kinesis {
-    /// The database, if it is the one the configuration comes from.
+    /// The database, if it is the one the Lua of this domain comes from.
     fn lua_base(&self, domaine: &str) -> Result<&Base, String> {
-        if domaine != DOMAINE {
-            return Err(format!("domaine inconnu : {domaine}"));
-        }
-        if let Some(fichier) = configuration::config_file() {
+        domaines::check_name(domaine)?;
+        if domaine == DOMAINE
+            && let Some(fichier) = configuration::config_file()
+        {
             return Err(format!(
                 "cette session lit {} ({}), pas kinesis.db",
                 fichier.display(),
@@ -382,14 +384,51 @@ impl Kinesis {
         }
         self.base
             .as_ref()
-            .ok_or_else(|| "cette session n'a pas pu ouvrir kinesis.db".into())
+            .ok_or_else(|| declarations::SANS_BASE.into())
     }
 
     pub fn read_lua(&self, domaine: &str) -> Reponse {
-        match self.lua_base(domaine) {
-            Ok(_) => Reponse::Lua(self.kept_programme()),
-            Err(erreur) => Reponse::Erreur(erreur),
+        let lire = |base: &Base| {
+            let lu = base.injection(domaine, 0).map_err(|e| e.to_string())?;
+            Ok(lu.map(from_injection))
+        };
+        self.lua_base(domaine)
+            .and_then(lire)
+            .map_or_else(Reponse::Erreur, Reponse::Lua)
+    }
+
+    /// Keeps the Lua of a client, which alone knows how to run it.
+    fn keep_lua(
+        &self,
+        domaine: &str,
+        motif: &str,
+        programme: &Programme,
+        perimes: &[String],
+    ) -> Result<(), String> {
+        let base = self.lua_base(domaine)?;
+        if !perimes.is_empty() {
+            return Err("« obsolete » ne vaut que pour le Lua du compositeur".into());
         }
+        let Programme {
+            dossier,
+            entree,
+            sources,
+        } = programme;
+        if !sources.contains_key(entree) {
+            return Err(format!("« {entree} » n'est pas dans les sources"));
+        }
+        base.inject(domaine, motif, (dossier, entree, sources), &[])
+            .map_err(|erreur| erreur.to_string())
+    }
+
+    /// Goes back to the Lua a client had before.
+    fn forget_lua(&self, domaine: &str) -> Result<(), String> {
+        let base = self.lua_base(domaine)?;
+        let dire = |erreur: kinesis_base::Erreur| erreur.to_string();
+        base.injection(domaine, 0)
+            .map_err(dire)?
+            .ok_or("rien à annuler")?;
+        base.undo_injection(domaine).map_err(dire)
     }
 
     /// Tries this Lua, then keeps it.
@@ -401,6 +440,10 @@ impl Kinesis {
         perimes: Vec<String>,
         rendre: Rendre,
     ) {
+        if domaine != DOMAINE {
+            let fait = self.keep_lua(domaine, &motif, &programme, &perimes);
+            return self.answer_lua(domaine, fait, rendre);
+        }
         if let Err(erreur) = self.lua_base(domaine) {
             return rendre(&Reponse::Erreur(erreur));
         }
@@ -420,13 +463,25 @@ impl Kinesis {
                         base.inject(DOMAINE, &motif, (dossier, entree, sources), &perimes)
                             .map_err(|erreur| format!("appliqué, mais pas gardé : {erreur}"))
                     });
-                rendre(&bien.map_or_else(Reponse::Erreur, |()| Reponse::Fait));
+                kinesis.answer_lua(DOMAINE, bien, rendre);
             }),
         );
     }
 
+    /// Answers, and tells who watches if it is another one.
+    fn answer_lua(&mut self, domaine: &str, fait: Result<(), String>, rendre: Rendre) {
+        if fait.is_ok() {
+            self.announce_lua(domaine);
+        }
+        rendre(&fait.map_or_else(Reponse::Erreur, |()| Reponse::Fait));
+    }
+
     /// Tries the Lua of before, then forgets the last one.
     pub fn undo_lua(&mut self, domaine: &str, rendre: Rendre) {
+        if domaine != DOMAINE {
+            let fait = self.forget_lua(domaine);
+            return self.answer_lua(domaine, fait, rendre);
+        }
         let avant = self.lua_base(domaine).and_then(|base| {
             let lire = |rang| {
                 base.injection(DOMAINE, rang)
@@ -447,7 +502,7 @@ impl Kinesis {
                     base.undo_injection(DOMAINE)
                         .map_err(|erreur| erreur.to_string())
                 });
-                rendre(&bien.map_or_else(Reponse::Erreur, |()| Reponse::Fait));
+                kinesis.answer_lua(DOMAINE, bien, rendre);
             }),
         );
     }

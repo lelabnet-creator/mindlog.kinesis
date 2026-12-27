@@ -16,7 +16,7 @@ use tracing::{info, warn};
 
 use crate::etat::Kinesis;
 use crate::reglages::Reglages;
-use crate::{configuration, declarations};
+use crate::{configuration, declarations, domaines};
 
 /// Opens the database. Without it, nothing of this session will be kept.
 pub fn open(kinesis: &mut Kinesis) {
@@ -85,8 +85,9 @@ pub fn persist(kinesis: &mut Kinesis, avant: &Reglages) {
         return;
     }
     let changes = declarations::to_base(&changes);
-    if let Err(erreur) = base.amend(kinesis.writer(), "", &changes) {
-        warn!("réglages non écrits dans la base : {erreur}");
+    match base.amend(&kinesis.writer(), "", &changes) {
+        Ok(lot) => kinesis.announce_batch(&domaines::tell(lot)),
+        Err(erreur) => warn!("réglages non écrits dans la base : {erreur}"),
     }
 }
 

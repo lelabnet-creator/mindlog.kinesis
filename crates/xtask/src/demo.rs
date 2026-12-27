@@ -15,7 +15,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use kinesis_ipc::{Demande, Etat, Geste, Reponse};
+use kinesis_ipc::{Configurer, Demande, Etat, Geste, Reponse};
 
 use crate::bac::{Bac, Options, workspace_root};
 
@@ -423,10 +423,15 @@ impl<'a> Scene<'a> {
             "declarer" => {
                 let demande = match suite {
                     "" => Demande::Annuler,
-                    suite => Demande::Configurer {
+                    // A whole batch, or only what it changes in Kinesis.
+                    suite if suite.starts_with('{') => {
+                        Demande::Configurer(serde_json::from_str(suite)?)
+                    }
+                    suite => Demande::Configurer(Configurer {
                         motif: "cahier".into(),
                         changements: serde_json::from_str(suite)?,
-                    },
+                        ..Configurer::default()
+                    }),
                 };
                 self.request(&demande)?;
             }
@@ -533,6 +538,10 @@ impl<'a> Scene<'a> {
     fn request(&self, demande: &Demande) -> Result<Reponse> {
         match kinesis_ipc::request(&self.socket, demande)? {
             Reponse::Erreur(erreur) => bail!(erreur),
+            Reponse::Refuse(fautes) => {
+                let lignes: Vec<_> = fautes.iter().map(ToString::to_string).collect();
+                bail!(lignes.join("\n"))
+            }
             reponse => Ok(reponse),
         }
     }
@@ -775,6 +784,21 @@ impl<'a> Scene<'a> {
                         return Ok(Ok(()));
                     }
                     (reponse, attendu.to_owned())
+                }
+                // What a client keeps of its own: its version, then its values.
+                ["domaine", nom, ..] => {
+                    let demande = Demande::LireDomaine {
+                        domaine: (*nom).to_owned(),
+                    };
+                    let Reponse::Domaine {
+                        version, valeurs, ..
+                    } = self.request(&demande)?
+                    else {
+                        bail!("domaine attendu");
+                    };
+                    let suite = quoi.split_once(" => ").context("« => » est attendu")?.1;
+                    let vu = format!("{version} {}", serde_json::to_string(&valeurs)?);
+                    (vu, suite.to_owned())
                 }
                 _ => bail!("vérification inconnue"),
             };

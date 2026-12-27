@@ -20,6 +20,7 @@ mod decor;
 mod defilement;
 mod dialogues;
 mod doctor;
+mod domaines;
 mod espace;
 mod evenements;
 mod favoris;

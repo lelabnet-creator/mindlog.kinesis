@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use kinesis_ipc::{Declaration, Demande, Espece, EtatFenetre, Reponse};
+use kinesis_ipc::{Configurer, Declaration, Demande, Espece, EtatFenetre, Reponse};
 use serde_json::{Value as Json, json};
 
 use crate::banc::{Banc, wait_for};
@@ -20,14 +20,15 @@ fn declare(espece: Espece, nom: &str, valeur: impl Into<Option<Json>>) -> Declar
 }
 
 fn configure(changements: Vec<Declaration>) -> Demande {
-    Demande::Configurer {
+    Demande::Configurer(Configurer {
         motif: "essai".into(),
         changements,
-    }
+        ..Configurer::default()
+    })
 }
 
 impl Maison {
-    fn ask(&self, demande: &Demande) -> Reponse {
+    pub fn ask(&self, demande: &Demande) -> Reponse {
         kinesis_ipc::request(&self.socket(), demande).unwrap()
     }
 
@@ -40,14 +41,17 @@ impl Maison {
 
     fn refused(&self, changements: Vec<Declaration>) -> String {
         match self.ask(&configure(changements.clone())) {
-            Reponse::Erreur(erreur) => erreur,
+            Reponse::Refuse(fautes) => {
+                let lignes: Vec<_> = fautes.iter().map(ToString::to_string).collect();
+                lignes.join("\n")
+            }
             autre => panic!("refus attendu, reçu {autre:?} : {changements:?}"),
         }
     }
 
     fn kept(&self) -> Vec<Declaration> {
         match self.ask(&Demande::LireConfiguration { espece: None }) {
-            Reponse::Configuration(toutes) => toutes,
+            Reponse::Configuration { declarations, .. } => declarations,
             autre => panic!("{autre:?}"),
         }
     }
@@ -198,7 +202,8 @@ fn each_kind_is_declared_outlives_a_restart_and_comes_undone() {
     let Reponse::Annule(rendues) = maison.ask(&Demande::Annuler) else {
         panic!("annulation refusée");
     };
-    assert_eq!(rendues.len(), 9);
+    // The absent one changed nothing: there is nothing of it to give back.
+    assert_eq!(rendues.len(), 8);
     assert_eq!(maison.kept(), []);
     assert_eq!(maison.view(), avant);
     maison.stop();
@@ -339,7 +344,6 @@ fn a_refusal_says_why_and_writes_nothing() {
         (bon.clone(), "déclaré deux fois"),
     ] {
         let dit = maison.refused(vec![bon.clone(), fautive.clone()]);
-        assert!(dit.starts_with("rien n'est changé"), "{dit}");
         assert!(dit.contains(attendu), "{fautive:?} : {dit}");
         assert_eq!(maison.view(), avant, "{fautive:?}");
         assert_eq!(maison.kept(), gardees, "{fautive:?}");
@@ -349,7 +353,7 @@ fn a_refusal_says_why_and_writes_nothing() {
         declare(Espece::Env, "A", json!([])),
         declare(Espece::Env, "B", json!([])),
     ]);
-    assert_eq!(dit.lines().count(), 3, "{dit}");
+    assert_eq!(dit.lines().count(), 2, "{dit}");
     maison.stop();
     maison.start();
     assert_eq!(maison.view(), avant);
@@ -397,6 +401,10 @@ fn the_command_does_the_same_without_a_session() {
         r#"{"action":"hl.dsp.window.close"}"#,
     ]);
     let dit = maison.config_refused(&["set", "bind", "SUPER + T", "{}"]);
+    assert!(
+        dit.starts_with("Error: rien n'est changé :\nbind « SUPER + T »"),
+        "{dit}"
+    );
     assert!(dit.contains("action : elle manque"), "{dit}");
     let dit = maison.config_refused(&["set", "raccourci", "SUPER + T", "{}"]);
     assert!(dit.contains("sorte inconnue : raccourci"), "{dit}");

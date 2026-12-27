@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use kinesis_banc::{Fenetre, Oracle, Taille};
-use kinesis_ipc::{Declaration, Demande, Espece, Reponse};
+use kinesis_ipc::{Configurer, Declaration, Demande, Espece, Reponse};
 use serde_json::json;
 use wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
@@ -270,14 +270,15 @@ fn a_layer_rule_needs_no_lua() {
         sharpness(&settled(banc), BANDES[0])
     };
     let declarer = |banc: &Banc, valeur| {
-        let demande = Demande::Configurer {
+        let demande = Demande::Configurer(Configurer {
             motif: String::new(),
             changements: vec![Declaration {
                 espece: Espece::LayerRule,
                 nom: "vitre".into(),
                 valeur,
             }],
-        };
+            ..Configurer::default()
+        });
         let reponse = banc.request(&demande);
         assert!(matches!(reponse, Reponse::Configure { .. }), "{reponse:?}");
     };

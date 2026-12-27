@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kinesis_core::acceleration::{Acceleration, Profil};
-use kinesis_ipc::{Appareil, Declaration, Demande, Espece, Etat, EtatFenetre, Reponse};
+use kinesis_ipc::{Appareil, Configurer, Declaration, Demande, Espece, Etat, EtatFenetre, Reponse};
 use serde_json::json;
 use xtask::bac::workspace_root;
 use xtask::vm::{Machine, Materiel};
@@ -1034,14 +1034,15 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
     // Declared without Lua, a layout reaches it too, over that of the Lua,
     // which comes back once it is forgotten (QUO-25).
     for (declaree, attendue) in [(Some(json!({ "kb_layout": "de" })), "de"), (None, "fr")] {
-        let demande = Demande::Configurer {
+        let demande = Demande::Configurer(Configurer {
             motif: "essai".into(),
             changements: vec![Declaration {
                 espece: Espece::Device,
                 nom: nom_chaud.clone(),
                 valeur: declaree,
             }],
-        };
+            ..Configurer::default()
+        });
         let reponse = machine.request(&demande).unwrap();
         assert!(matches!(reponse, Reponse::Configure { .. }), "{reponse:?}");
         wait_for(&machine, "la disposition déclarée", || {

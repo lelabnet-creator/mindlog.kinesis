@@ -4,14 +4,15 @@
 //! A single process opens the database: the compositor. The others go through
 //! it. Within that process, each thread takes its own [`Base::access`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use turso_core::{
-    Connection, Database, LimboError, Numeric, OpenOptions, SqliteDialect, Statement, Value,
+    Connection, Database, LimboError, Numeric, OpenFlags, OpenOptions, SqliteDialect, Statement,
+    Value,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +23,9 @@ pub enum Erreur {
     Chemin,
     #[error("la base vient d'un Kinesis plus récent (schéma {base}, connu {connu})")]
     TropRecente { base: usize, connu: usize },
+    /// Undoing the batch would erase what a later one said of these.
+    #[error("changé depuis, à défaire d'abord : {0}")]
+    Depasse(String),
     #[error("{0}")]
     Interne(String),
 }
@@ -78,28 +82,78 @@ const SCHEMA: &[&str] = &[
          SELECT lot, instant, qui, '', 'setting', cle, ancienne, nouvelle \
          FROM historique ORDER BY rang",
     "DROP TABLE historique",
+    "CREATE TABLE domaine (nom TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL)",
+    "CREATE TABLE valeur (\
+         domaine TEXT NOT NULL, \
+         nom TEXT NOT NULL, \
+         valeur TEXT NOT NULL, \
+         PRIMARY KEY (domaine, nom))",
+    "ALTER TABLE changement ADD COLUMN domaine TEXT NOT NULL DEFAULT 'kinesis'",
+    "ALTER TABLE changement ADD COLUMN programme TEXT NOT NULL DEFAULT ''",
+    "CREATE INDEX changement_lot ON changement (lot)",
+    // A number never comes back, even that of an undone batch: whoever
+    // follows the changes compares them.
+    "CREATE TABLE compteur (dernier INTEGER NOT NULL)",
+    "INSERT INTO compteur (dernier) SELECT IFNULL(MAX(lot), 0) FROM changement",
 ];
 
+/// The domain of the compositor itself. The others are those of its clients
+/// (QUO-26): a version of their own, and values it keeps without reading them.
+pub const COMPOSITEUR: &str = "kinesis";
+
+/// The two kinds of what another domain keeps: a value by its name, and the
+/// version of its schema, without a name.
+pub const VALEUR: &str = "value";
+pub const VERSION: &str = "version";
+
 /// The kind of what the `reglage` table keeps: a setting, by its path. The
-/// others are in `declaration`.
+/// other kinds of the compositor are in `declaration`.
 pub const REGLAGE: &str = "setting";
 
-/// How many batches of changes are kept.
-const LOTS: i64 = 1000;
+/// How many times a reading that a writer cuts across starts over.
+const RELECTURES: u64 = 20;
 
-/// One thing the database keeps, or no longer keeps: its kind, its name in
-/// this kind, and its value as JSON.
+/// How many batches of changes are kept for each domain, and every how many
+/// the oldest leave.
+const LOTS: usize = 1000;
+const MENAGE: i64 = 50;
+
+/// One thing the database keeps, or no longer keeps: its domain, its kind,
+/// its name in this kind, and its value as JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declaration {
+    pub domaine: String,
     pub espece: String,
     pub nom: String,
     /// None, the database has nothing to say of it.
     pub valeur: Option<String>,
 }
 
+/// Who changes something: the program, and its number at that moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Auteur {
+    pub pid: i64,
+    pub programme: String,
+}
+
+/// Several things changed at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lot {
+    /// Greater than that of any batch before, undone ones included.
+    pub numero: i64,
+    /// The batch this one takes back, for an undo.
+    pub defait: Option<i64>,
+    /// In seconds since 1970.
+    pub instant: i64,
+    pub auteur: Auteur,
+    pub motif: String,
+    pub lignes: Vec<Ligne>,
+}
+
 /// What a batch changed: from what, to what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ligne {
+    pub domaine: String,
     pub espece: String,
     pub nom: String,
     pub ancienne: Option<String>,
@@ -147,6 +201,44 @@ impl Base {
     /// Opens the database, creates it as needed and brings its schema up to date.
     pub fn open(fichier: &Path) -> Resultat<Self> {
         Self::open_with(fichier, SCHEMA)
+    }
+
+    /// Reads this in an existing database without opening it for good:
+    /// nothing is created nor written, whoever owns it, and whoever holds it.
+    /// None, its schema is not of today: only [`Self::open`] brings it up to
+    /// date.
+    ///
+    /// Nothing holds back who writes in it meanwhile. A reading they cut
+    /// across fails, and never lies (80 000 readings under a writer that
+    /// never stops: 0 false, 1 in 200 cut): it starts over.
+    pub fn look<T>(fichier: &Path, lire: impl Fn(&Self) -> Resultat<T>) -> Resultat<Option<T>> {
+        let mut essais = 0;
+        loop {
+            let lu = Self::open_read_only(fichier)
+                .and_then(|base| base.map(|base| lire(&base)).transpose());
+            essais += 1;
+            match lu {
+                Err(Erreur::Turso(_)) if essais < RELECTURES && fichier.exists() => {
+                    std::thread::sleep(Duration::from_millis(essais));
+                }
+                lu => return lu,
+            }
+        }
+    }
+
+    fn open_read_only(fichier: &Path) -> Resultat<Option<Self>> {
+        let fichier = fichier.to_str().ok_or(Erreur::Chemin)?;
+        let options = OpenOptions::new(Arc::new(SqliteDialect)).flags(OpenFlags::ReadOnly);
+        let base = Database::open(Database::io_for_path(fichier)?, fichier, options)?;
+        let acces = Self::connect(base, Arc::default())?;
+        let version = acces.schema_version()?;
+        if version > SCHEMA.len() {
+            return Err(Erreur::TropRecente {
+                base: version,
+                connu: SCHEMA.len(),
+            });
+        }
+        Ok((version == SCHEMA.len()).then_some(acces))
     }
 
     /// Like [`Self::open`], with a different schema. Reserved for tests.
@@ -254,12 +346,13 @@ impl Base {
         })
     }
 
-    /// Everything the tools declared: the settings, then the rest in the
-    /// order it came.
+    /// Everything the tools declared to the compositor: the settings, then
+    /// the rest in the order it came.
     pub fn declarations(&self) -> Resultat<Vec<Declaration>> {
         let reglages = self.rows()?.into_iter();
         let mut toutes: Vec<_> = reglages
             .map(|(nom, valeur)| Declaration {
+                domaine: COMPOSITEUR.to_owned(),
                 espece: REGLAGE.to_owned(),
                 nom,
                 valeur: Some(valeur),
@@ -272,6 +365,7 @@ impl Base {
         )?;
         toutes.extend(lignes.iter().filter_map(|ligne| {
             Some(Declaration {
+                domaine: COMPOSITEUR.to_owned(),
                 espece: text_at(ligne, 0)?,
                 nom: text_at(ligne, 1)?,
                 valeur: text_at(ligne, 2),
@@ -280,92 +374,289 @@ impl Base {
         Ok(toutes)
     }
 
+    /// The domains of the clients, and the version of each.
+    pub fn domains(&self) -> Resultat<BTreeMap<String, u32>> {
+        let lignes = self.ask("SELECT nom, version FROM domaine", &[])?;
+        Ok(lignes
+            .iter()
+            .filter_map(|ligne| Some((text_at(ligne, 0)?, number_at(ligne, 1)?)))
+            .collect())
+    }
+
+    /// The version this domain has reached; 0, it was never declared.
+    pub fn domain_version(&self, domaine: &str) -> Resultat<u32> {
+        let lignes = self.ask(
+            "SELECT version FROM domaine WHERE nom = ?1",
+            &[text(domaine)],
+        )?;
+        Ok(lignes
+            .first()
+            .and_then(|ligne| number_at(ligne, 0))
+            .unwrap_or(0))
+    }
+
+    /// The version this domain has reached, and everything it keeps.
+    pub fn domain(&self, domaine: &str) -> Resultat<(u32, BTreeMap<String, String>)> {
+        let version = self.domain_version(domaine)?;
+        let lignes = self.ask(
+            "SELECT nom, valeur FROM valeur WHERE domaine = ?1",
+            &[text(domaine)],
+        )?;
+        let valeurs = lignes
+            .iter()
+            .filter_map(|ligne| Some((text_at(ligne, 0)?, text_at(ligne, 1)?)))
+            .collect();
+        Ok((version, valeurs))
+    }
+
     /// Changes several things at once: all of them, or none. The history
-    /// tells who and why. Returns the number of the batch; on return,
-    /// everything is on disk.
-    pub fn amend(&self, qui: i64, motif: &str, voulues: &[Declaration]) -> Resultat<i64> {
-        let mut lot = 0;
+    /// tells who and why. On return, everything is on disk.
+    ///
+    /// What already was so is not a change: when nothing else was asked, the
+    /// batch is empty, and its number is the one of the last.
+    pub fn amend(&self, auteur: &Auteur, motif: &str, voulues: &[Declaration]) -> Resultat<Lot> {
+        let mut lot = Lot {
+            numero: 0,
+            defait: None,
+            instant: now(),
+            auteur: auteur.clone(),
+            motif: motif.to_owned(),
+            lignes: Vec::new(),
+        };
         self.with_transaction(|| {
-            lot = self.batch_number()?.unwrap_or(0) + 1;
-            let instant = now();
+            let dernier = self.last_batch()?;
+            lot.numero = dernier + 1;
             for voulue in voulues {
-                let ancienne = self.current(&voulue.espece, &voulue.nom)?;
+                let ligne = Ligne {
+                    domaine: voulue.domaine.clone(),
+                    espece: voulue.espece.clone(),
+                    nom: voulue.nom.clone(),
+                    ancienne: self.current(&voulue.domaine, &voulue.espece, &voulue.nom)?,
+                    nouvelle: voulue.valeur.clone(),
+                };
+                if ligne.ancienne == ligne.nouvelle {
+                    continue;
+                }
                 self.put(voulue)?;
-                self.play(
-                    "INSERT INTO changement \
-                     (lot, instant, qui, motif, espece, nom, ancienne, nouvelle) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    &[
-                        integer(lot),
-                        integer(instant),
-                        integer(qui),
-                        text(motif),
-                        text(&voulue.espece),
-                        text(&voulue.nom),
-                        text_or_null(ancienne.as_deref()),
-                        text_or_null(voulue.valeur.as_deref()),
-                    ],
-                )?;
+                self.write_line(&lot, &ligne)?;
+                lot.lignes.push(ligne);
             }
-            self.play(
-                "DELETE FROM changement WHERE lot <= ?1",
-                &[integer(lot - LOTS)],
-            )
+            if lot.lignes.is_empty() {
+                lot.numero = dernier;
+                return Ok(());
+            }
+            self.count(lot.numero)?;
+            if lot.numero % MENAGE == 0 {
+                self.trim_history()?;
+            }
+            Ok(())
         })?;
         Ok(lot)
     }
 
-    /// The last batch, if there is one, and what it changed.
-    pub fn latest_batch(&self) -> Resultat<Option<(i64, Vec<Ligne>)>> {
-        let Some(lot) = self.batch_number()? else {
-            return Ok(None);
-        };
-        let lignes = self.ask(
-            "SELECT espece, nom, ancienne, nouvelle FROM changement \
-             WHERE lot = ?1 ORDER BY rang",
-            &[integer(lot)],
-        )?;
-        let lignes = lignes.iter().filter_map(|ligne| {
-            Some(Ligne {
-                espece: text_at(ligne, 0)?,
-                nom: text_at(ligne, 1)?,
-                ancienne: text_at(ligne, 2),
-                nouvelle: text_at(ligne, 3),
-            })
-        });
-        Ok(Some((lot, lignes.collect())))
+    fn write_line(&self, lot: &Lot, ligne: &Ligne) -> Resultat<()> {
+        self.play(
+            "INSERT INTO changement \
+             (lot, instant, qui, programme, motif, domaine, espece, nom, ancienne, nouvelle) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            &[
+                integer(lot.numero),
+                integer(lot.instant),
+                integer(lot.auteur.pid),
+                text(&lot.auteur.programme),
+                text(&lot.motif),
+                text(&ligne.domaine),
+                text(&ligne.espece),
+                text(&ligne.nom),
+                text_or_null(ligne.ancienne.as_deref()),
+                text_or_null(ligne.nouvelle.as_deref()),
+            ],
+        )
     }
 
-    /// Puts back what this batch had changed, and forgets it.
-    pub fn undo_batch(&self, lot: i64, lignes: &[Ligne]) -> Resultat<()> {
-        self.with_transaction(|| {
-            for ligne in lignes.iter().rev() {
-                self.put(&Declaration {
-                    espece: ligne.espece.clone(),
-                    nom: ligne.nom.clone(),
-                    valeur: ligne.ancienne.clone(),
-                })?;
+    /// Each domain has its own share of the history: one that writes all the
+    /// time does not push the others out. A batch leaves whole, once it is
+    /// too old for each domain it touches.
+    fn trim_history(&self) -> Resultat<()> {
+        let lignes = self.ask(
+            "SELECT DISTINCT lot, domaine FROM changement ORDER BY lot DESC",
+            &[],
+        )?;
+        let mut parts: BTreeMap<String, usize> = BTreeMap::new();
+        let (mut gardes, mut vus) = (BTreeSet::new(), BTreeSet::new());
+        for ligne in &lignes {
+            let (Some(lot), Some(domaine)) = (number_at::<i64>(ligne, 0), text_at(ligne, 1)) else {
+                continue;
+            };
+            vus.insert(lot);
+            let part = parts.entry(domaine).or_default();
+            *part += 1;
+            if *part <= LOTS {
+                gardes.insert(lot);
             }
-            self.play("DELETE FROM changement WHERE lot = ?1", &[integer(lot)])
+        }
+        for lot in vus.difference(&gardes) {
+            self.play("DELETE FROM changement WHERE lot = ?1", &[integer(*lot)])?;
+        }
+        Ok(())
+    }
+
+    /// The numbers of the last batches that touch this domain, before this
+    /// one, the most recent first.
+    fn batches_of(&self, domaine: &str, avant: i64, combien: i64) -> Resultat<Vec<i64>> {
+        let lignes = self.ask(
+            "SELECT DISTINCT lot FROM changement WHERE domaine = ?1 AND lot < ?2 \
+             ORDER BY lot DESC LIMIT ?3",
+            &[text(domaine), integer(avant), integer(combien)],
+        )?;
+        Ok(lignes
+            .iter()
+            .filter_map(|ligne| number_at(ligne, 0))
+            .collect())
+    }
+
+    /// The last batches that touch this domain, before this one if there is
+    /// one, the most recent first. Each is whole, other domains included.
+    pub fn history(&self, domaine: &str, avant: Option<i64>, combien: u32) -> Resultat<Vec<Lot>> {
+        self.batches_of(domaine, avant.unwrap_or(i64::MAX), combien.into())?
+            .into_iter()
+            .map(|numero| self.batch(numero))
+            .collect()
+    }
+
+    fn batch(&self, numero: i64) -> Resultat<Lot> {
+        let lignes = self.ask(
+            "SELECT domaine, espece, nom, ancienne, nouvelle, instant, qui, programme, motif \
+             FROM changement WHERE lot = ?1 ORDER BY rang",
+            &[integer(numero)],
+        )?;
+        let premiere = lignes.first();
+        let dit = |rang| premiere.and_then(|ligne| text_at(ligne, rang));
+        let compte = |rang| premiere.and_then(|ligne| number_at(ligne, rang));
+        Ok(Lot {
+            numero,
+            defait: None,
+            instant: compte(5).unwrap_or(0),
+            auteur: Auteur {
+                pid: compte(6).unwrap_or(0),
+                programme: dit(7).unwrap_or_default(),
+            },
+            motif: dit(8).unwrap_or_default(),
+            lignes: lignes
+                .iter()
+                .filter_map(|ligne| {
+                    Some(Ligne {
+                        domaine: text_at(ligne, 0)?,
+                        espece: text_at(ligne, 1)?,
+                        nom: text_at(ligne, 2)?,
+                        ancienne: text_at(ligne, 3),
+                        nouvelle: text_at(ligne, 4),
+                    })
+                })
+                .collect(),
         })
     }
 
-    fn batch_number(&self) -> Resultat<Option<i64>> {
-        let lignes = self.ask("SELECT MAX(lot) FROM changement", &[])?;
-        Ok(lignes
-            .first()
-            .and_then(|ligne| ligne.first())
-            .and_then(|valeur| valeur.to_string().parse().ok()))
+    /// Puts back what the last batch of this domain had changed, all of it,
+    /// other domains included, and takes it out of the history. Returns what
+    /// that changes: the same batch the other way round, under a number of
+    /// its own. None, there is nothing to undo.
+    pub fn undo(&self, domaine: &str, auteur: &Auteur) -> Resultat<Option<Lot>> {
+        let mut fait = None;
+        self.with_transaction(|| {
+            let Some(mut lot) = self.history(domaine, None, 1)?.pop() else {
+                return Ok(());
+            };
+            self.nothing_since(&lot)?;
+            lot.lignes.reverse();
+            for ligne in &mut lot.lignes {
+                std::mem::swap(&mut ligne.ancienne, &mut ligne.nouvelle);
+                self.put(&Declaration {
+                    domaine: ligne.domaine.clone(),
+                    espece: ligne.espece.clone(),
+                    nom: ligne.nom.clone(),
+                    valeur: ligne.nouvelle.clone(),
+                })?;
+            }
+            self.play(
+                "DELETE FROM changement WHERE lot = ?1",
+                &[integer(lot.numero)],
+            )?;
+            lot.auteur = auteur.clone();
+            lot.instant = now();
+            lot.defait = Some(lot.numero);
+            lot.numero = self.last_batch()? + 1;
+            self.count(lot.numero)?;
+            fait = Some(lot);
+            Ok(())
+        })?;
+        Ok(fait)
     }
 
-    fn current(&self, espece: &str, nom: &str) -> Resultat<Option<String>> {
-        if espece == REGLAGE {
-            return self.read(nom);
+    /// Refuses if a later batch, of another domain, touched the same things,
+    /// or if one of the two changed the version of a domain the other touches:
+    /// values of one version would end up in the other.
+    fn nothing_since(&self, lot: &Lot) -> Resultat<()> {
+        let mut depasses = Vec::new();
+        for ligne in &lot.lignes {
+            let depuis = self.ask(
+                "SELECT lot FROM changement \
+                 WHERE lot > ?1 AND domaine = ?2 \
+                 AND ((espece = ?3 AND nom = ?4) OR espece = ?5 OR ?3 = ?5) LIMIT 1",
+                &[
+                    integer(lot.numero),
+                    text(&ligne.domaine),
+                    text(&ligne.espece),
+                    text(&ligne.nom),
+                    text(VERSION),
+                ],
+            )?;
+            if !depuis.is_empty() {
+                let Ligne { domaine, nom, .. } = ligne;
+                depasses.push(if ligne.espece == VERSION {
+                    format!("{domaine}, sa version")
+                } else {
+                    format!("{domaine} « {nom} »")
+                });
+            }
         }
-        let lignes = self.ask(
-            "SELECT valeur FROM declaration WHERE espece = ?1 AND nom = ?2",
-            &[text(espece), text(nom)],
-        )?;
+        if depasses.is_empty() {
+            Ok(())
+        } else {
+            Err(Erreur::Depasse(depasses.join(", ")))
+        }
+    }
+
+    /// The number of the last change, undos included; 0, none yet. What is
+    /// read now holds everything up to it.
+    pub fn last_batch(&self) -> Resultat<i64> {
+        let lignes = self.ask("SELECT dernier FROM compteur", &[])?;
+        Ok(lignes
+            .first()
+            .and_then(|ligne| number_at(ligne, 0))
+            .unwrap_or(0))
+    }
+
+    fn count(&self, numero: i64) -> Resultat<()> {
+        self.play("UPDATE compteur SET dernier = ?1", &[integer(numero)])
+    }
+
+    fn current(&self, domaine: &str, espece: &str, nom: &str) -> Resultat<Option<String>> {
+        let lignes = match (domaine, espece) {
+            (COMPOSITEUR, REGLAGE) => return self.read(nom),
+            (COMPOSITEUR, _) => self.ask(
+                "SELECT valeur FROM declaration WHERE espece = ?1 AND nom = ?2",
+                &[text(espece), text(nom)],
+            )?,
+            (_, VERSION) => {
+                let version = self.domain_version(domaine)?;
+                return Ok((version > 0).then(|| version.to_string()));
+            }
+            _ => self.ask(
+                "SELECT valeur FROM valeur WHERE domaine = ?1 AND nom = ?2",
+                &[text(domaine), text(nom)],
+            )?,
+        };
         Ok(lignes.first().and_then(|ligne| text_at(ligne, 0)))
     }
 
@@ -373,10 +664,14 @@ impl Base {
     /// an undo gives it back its place among the others.
     fn put(&self, voulue: &Declaration) -> Resultat<()> {
         let Declaration {
+            domaine,
             espece,
             nom,
             valeur,
         } = voulue;
+        if domaine != COMPOSITEUR {
+            return self.put_elsewhere(domaine, espece, nom, valeur.as_deref());
+        }
         match valeur {
             None if espece == REGLAGE => {
                 self.play("DELETE FROM reglage WHERE cle = ?1", &[text(nom)])
@@ -394,6 +689,38 @@ impl Base {
                 "INSERT INTO declaration (espece, nom, valeur) VALUES (?1, ?2, ?3) \
                  ON CONFLICT (espece, nom) DO UPDATE SET valeur = excluded.valeur",
                 &[text(espece), text(nom), text(valeur)],
+            ),
+        }
+    }
+
+    /// The same, in the domain of a client.
+    fn put_elsewhere(
+        &self,
+        domaine: &str,
+        espece: &str,
+        nom: &str,
+        valeur: Option<&str>,
+    ) -> Resultat<()> {
+        match (espece, valeur) {
+            (VERSION, None) => self.play("DELETE FROM domaine WHERE nom = ?1", &[text(domaine)]),
+            (VERSION, Some(version)) => {
+                let version = version
+                    .parse()
+                    .map_err(|_| Erreur::Interne(format!("version illisible : {version}")))?;
+                self.play(
+                    "INSERT INTO domaine (nom, version) VALUES (?1, ?2) \
+                     ON CONFLICT (nom) DO UPDATE SET version = excluded.version",
+                    &[text(domaine), integer(version)],
+                )
+            }
+            (_, None) => self.play(
+                "DELETE FROM valeur WHERE domaine = ?1 AND nom = ?2",
+                &[text(domaine), text(nom)],
+            ),
+            (_, Some(valeur)) => self.play(
+                "INSERT INTO valeur (domaine, nom, valeur) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (domaine, nom) DO UPDATE SET valeur = excluded.valeur",
+                &[text(domaine), text(nom), text(valeur)],
             ),
         }
     }
@@ -649,6 +976,10 @@ fn now() -> i64 {
 
 fn text_at(ligne: &[Value], rang: usize) -> Option<String> {
     ligne.get(rang)?.to_text().map(str::to_owned)
+}
+
+fn number_at<T: std::str::FromStr>(ligne: &[Value], rang: usize) -> Option<T> {
+    ligne.get(rang)?.to_string().parse().ok()
 }
 
 fn text_or_null(texte: Option<&str>) -> Value {

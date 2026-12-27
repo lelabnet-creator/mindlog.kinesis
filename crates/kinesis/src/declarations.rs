@@ -11,13 +11,15 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
+use kinesis_base::{Auteur, Base, COMPOSITEUR};
 use kinesis_config::{Appel, Controle, NOMS, Valeur};
-use kinesis_ipc::{Declaration, Demande, Espece, Reponse};
+use kinesis_ipc::{Configurer, Declaration, Demande, Espece, Faute, Reponse};
 use regex::Regex;
 use serde_json::Value as Json;
 use tracing::warn;
 
 use crate::configuration::Configuration;
+use crate::domaines;
 use crate::etat::Kinesis;
 use crate::hl::Refus;
 use crate::programme::{Acces, say};
@@ -33,6 +35,9 @@ KIND: setting, bind, monitor, window_rule, layer_rule, workspace_rule, device, g
 /// The numbers from here on are those of the calls made for the database: the
 /// engine counts its own from 1.
 pub const RESERVE: u64 = 1 << 40;
+
+/// What is said when the session runs without its database.
+pub const SANS_BASE: &str = "cette session n'a pas pu ouvrir kinesis.db";
 
 /// Where these calls say they come from.
 const ORIGINE: &str = "kinesis.db";
@@ -223,27 +228,30 @@ pub fn title(declaration: &Declaration) -> String {
 
 /// Judges a batch without touching anything: what is worth knowing, or
 /// everything that is wrong.
-pub fn judge(declarations: &[Declaration]) -> Result<Vec<String>, String> {
-    if declarations.is_empty() {
-        return Err("rien à déclarer".into());
-    }
+pub fn judge(declarations: &[Declaration]) -> Result<Vec<String>, Vec<Faute>> {
     let mut vues = HashSet::new();
     let (mut fautes, mut remarques) = (Vec::new(), Vec::new());
     for declaration in declarations {
         let titre = title(declaration);
+        let faute = |message| Faute {
+            espece: Some(declaration.espece),
+            domaine: None,
+            nom: declaration.nom.clone(),
+            message,
+        };
         if !vues.insert((declaration.espece.name(), &declaration.nom)) {
-            fautes.push(format!("{titre} : déclaré deux fois"));
+            fautes.push(faute("déclaré deux fois".into()));
             continue;
         }
         match judge_one(declaration) {
             Ok(dits) => remarques.extend(dits.into_iter().map(|dit| format!("{titre} : {dit}"))),
-            Err(dites) => fautes.extend(dites.into_iter().map(|dite| format!("{titre} : {dite}"))),
+            Err(dites) => fautes.extend(dites.into_iter().map(faute)),
         }
     }
     if fautes.is_empty() {
         Ok(remarques)
     } else {
-        Err(fautes.join("\n"))
+        Err(fautes)
     }
 }
 
@@ -333,6 +341,7 @@ pub fn from_base(lignes: Vec<kinesis_base::Declaration>) -> Vec<Declaration> {
 
 pub fn to_base(declarations: &[Declaration]) -> Vec<kinesis_base::Declaration> {
     let ecrire = |declaration: &Declaration| kinesis_base::Declaration {
+        domaine: COMPOSITEUR.to_owned(),
         espece: declaration.espece.name().to_owned(),
         nom: declaration.nom.clone(),
         valeur: declaration.valeur.as_ref().map(Json::to_string),
@@ -340,19 +349,9 @@ pub fn to_base(declarations: &[Declaration]) -> Vec<kinesis_base::Declaration> {
     declarations.iter().map(ecrire).collect()
 }
 
-/// What an undo of this batch declares.
-pub fn undoing(lignes: &[kinesis_base::Ligne]) -> Vec<Declaration> {
-    let avant = lignes.iter().map(|ligne| kinesis_base::Declaration {
-        espece: ligne.espece.clone(),
-        nom: ligne.nom.clone(),
-        valeur: ligne.ancienne.clone(),
-    });
-    from_base(avant.collect())
-}
-
 /// Forgetting what is not there is no fault: a tool resets everything at once.
 fn already_absent(
-    base: &kinesis_base::Base,
+    base: &Base,
     declarations: &[Declaration],
 ) -> kinesis_base::Resultat<Vec<String>> {
     let gardees = base.declarations()?;
@@ -368,53 +367,113 @@ fn already_absent(
         .collect())
 }
 
+/// Why a batch was not taken.
+pub enum Rejet {
+    Fautes(Vec<Faute>),
+    Base(kinesis_base::Erreur),
+}
+
+impl From<kinesis_base::Erreur> for Rejet {
+    fn from(erreur: kinesis_base::Erreur) -> Self {
+        Self::Base(erreur)
+    }
+}
+
+/// Everything that is wrong, one per line.
+pub fn say_faults(fautes: &[Faute]) -> String {
+    let lignes: Vec<_> = fautes.iter().map(Faute::to_string).collect();
+    format!("rien n'est changé :\n{}", lignes.join("\n"))
+}
+
 /// Judges this batch and writes it. Nothing is written if it is refused.
-pub fn keep(
-    base: &kinesis_base::Base,
-    qui: i64,
-    motif: &str,
-    declarations: &[Declaration],
-) -> Result<(i64, Vec<String>), String> {
-    let mut remarques = judge(declarations)?;
-    let dire = |erreur: kinesis_base::Erreur| erreur.to_string();
-    remarques.extend(already_absent(base, declarations).map_err(dire)?);
-    let lot = base
-        .amend(qui, motif, &to_base(declarations))
-        .map_err(dire)?;
-    Ok((lot, remarques))
+fn keep(
+    base: &Base,
+    auteur: &Auteur,
+    voulu: &Configurer,
+) -> Result<(kinesis_base::Lot, Vec<String>), Rejet> {
+    let Configurer {
+        motif,
+        changements,
+        domaines,
+    } = voulu;
+    let (mut fautes, mut remarques) = (Vec::new(), Vec::new());
+    if changements.is_empty() && domaines.is_empty() {
+        fautes.push(Faute {
+            espece: None,
+            domaine: None,
+            nom: String::new(),
+            message: "rien à déclarer".into(),
+        });
+    }
+    match judge(changements) {
+        Ok(dites) => remarques = dites,
+        Err(dites) => fautes.extend(dites),
+    }
+    let mut lignes = to_base(changements);
+    for (domaine, depot) in domaines {
+        let version = base.domain_version(domaine)?;
+        fautes.extend(domaines::judge(domaine, depot, version));
+        lignes.extend(domaines::to_base(domaine, depot));
+    }
+    if !fautes.is_empty() {
+        return Err(Rejet::Fautes(fautes));
+    }
+    remarques.extend(already_absent(base, changements)?);
+    Ok((base.amend(auteur, motif, &lignes)?, remarques))
+}
+
+/// This very process, as an author.
+pub fn myself() -> Auteur {
+    let pid = i64::from(rustix::process::getpid().as_raw_pid());
+    author(pid)
+}
+
+/// The program that has this number now: later, another may take it.
+fn author(pid: i64) -> Auteur {
+    let nom = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    Auteur {
+        pid,
+        programme: nom.trim_end().to_owned(),
+    }
 }
 
 impl Kinesis {
     /// Declares these things: all of them, or none.
-    pub fn configure(&mut self, motif: &str, changements: &[Declaration]) -> Reponse {
+    pub fn configure(&mut self, voulu: &Configurer) -> Reponse {
         let Some(base) = &self.base else {
-            return Reponse::Erreur("cette session n'a pas pu ouvrir kinesis.db".into());
+            return Reponse::Erreur(SANS_BASE.into());
         };
-        let qui = self.writer();
-        match keep(base, qui, motif, changements) {
-            Err(fautes) => Reponse::Erreur(format!("rien n'est changé :\n{fautes}")),
+        match keep(base, &self.writer(), voulu) {
+            Err(Rejet::Fautes(fautes)) => Reponse::Refuse(fautes),
+            Err(Rejet::Base(erreur)) => Reponse::Erreur(erreur.to_string()),
             Ok((lot, remarques)) => {
-                self.take_up(changements);
-                Reponse::Configure { lot, remarques }
+                let lot = domaines::tell(lot);
+                self.take_up(&voulu.changements);
+                self.announce_batch(&lot);
+                Reponse::Configure {
+                    lot: lot.numero,
+                    remarques,
+                }
             }
         }
     }
 
     /// Who is writing: the program that asks, or Kinesis itself.
-    pub fn writer(&self) -> i64 {
-        self.qui_ecrit
-            .unwrap_or_else(|| i64::from(rustix::process::getpid().as_raw_pid()))
+    pub fn writer(&self) -> Auteur {
+        self.qui_ecrit.map_or_else(myself, author)
     }
 
     pub fn read_configuration(&self, espece: Option<Espece>) -> Reponse {
         let Some(base) = &self.base else {
-            return Reponse::Erreur("cette session n'a pas pu ouvrir kinesis.db".into());
+            return Reponse::Erreur(SANS_BASE.into());
         };
-        match base.declarations() {
-            Ok(lignes) => {
-                let mut toutes = from_base(lignes);
-                toutes.retain(|une| espece.is_none_or(|voulue| une.espece == voulue));
-                Reponse::Configuration(toutes)
+        let lire = || Ok((base.last_batch()?, base.declarations()?));
+        let lues: kinesis_base::Resultat<_> = lire();
+        match lues {
+            Ok((lot, lignes)) => {
+                let mut declarations = from_base(lignes);
+                declarations.retain(|une| espece.is_none_or(|voulue| une.espece == voulue));
+                Reponse::Configuration { lot, declarations }
             }
             Err(erreur) => Reponse::Erreur(erreur.to_string()),
         }
@@ -422,28 +481,18 @@ impl Kinesis {
 
     /// Takes the last batch back.
     pub fn undo_change(&mut self) -> Reponse {
-        let Some(base) = &self.base else {
-            return Reponse::Erreur("cette session n'a pas pu ouvrir kinesis.db".into());
-        };
-        let fait = base.latest_batch().and_then(|lot| {
-            let Some((lot, lignes)) = lot else {
-                return Ok(None);
-            };
-            base.undo_batch(lot, &lignes)?;
-            Ok(Some(undoing(&lignes)))
-        });
-        match fait {
-            Ok(Some(rendues)) => {
-                self.take_up(&rendues);
-                Reponse::Annule(rendues)
-            }
-            Ok(None) => Reponse::Erreur("rien à annuler".into()),
-            Err(erreur) => Reponse::Erreur(erreur.to_string()),
+        match self.undo_domain(COMPOSITEUR) {
+            Ok(lot) => Reponse::Annule(domaines::declared(&lot)),
+            Err(erreur) => Reponse::Erreur(erreur),
         }
     }
 
-    /// Puts the session in accord with what the database now keeps.
-    fn take_up(&mut self, changees: &[Declaration]) {
+    /// Puts the session in accord with what the database now keeps. What a
+    /// client keeps of its own redraws nothing.
+    pub fn take_up(&mut self, changees: &[Declaration]) {
+        if changees.is_empty() {
+            return;
+        }
         let configuration = &mut self.configuration;
         let avant = configuration.reglages.clone();
         for changee in changees.iter().filter(|c| c.espece == Espece::Reglage) {
@@ -506,8 +555,8 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
             // `wayland` or `20px`: a text needs no quotes.
             let valeur: Json = serde_json::from_str(valeur).unwrap_or_else(|_| valeur.into());
             ensure!(!valeur.is_null(), "pour l'oublier : kinesis config forget");
-            change(
-                &format!("set {mot} {nom}"),
+            declare(
+                format!("set {mot} {nom}"),
                 vec![Declaration {
                     espece: espece(mot)?,
                     nom: nom.into(),
@@ -515,8 +564,8 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
                 }],
             )
         }
-        ["forget", mot, nom] => change(
-            &format!("forget {mot} {nom}"),
+        ["forget", mot, nom] => declare(
+            format!("forget {mot} {nom}"),
             vec![Declaration {
                 espece: espece(mot)?,
                 nom: nom.into(),
@@ -529,19 +578,17 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
             let voulues = serde_json::from_str(&texte).with_context(|| {
                 format!("{fichier} : une liste de {{\"kind\", \"name\", \"value\"}} est attendue")
             })?;
-            change(&format!("apply {fichier}"), voulues)
+            declare(format!("apply {fichier}"), voulues)
         }
         ["undo"] => {
             let rendues = match Acces::look()? {
-                Acces::Session(socket) => match kinesis_ipc::request(&socket, &Demande::Annuler)? {
+                Acces::Session(socket) => match ask(&socket, &Demande::Annuler)? {
                     Reponse::Annule(rendues) => rendues,
-                    Reponse::Erreur(erreur) => bail!(erreur),
                     autre => bail!("réponse inattendue : {autre:?}"),
                 },
                 Acces::Direct(base) => {
-                    let (lot, lignes) = base.latest_batch()?.context("rien à annuler")?;
-                    base.undo_batch(lot, &lignes)?;
-                    undoing(&lignes)
+                    let lot = base.undo(COMPOSITEUR, &myself())?;
+                    domaines::declared(&domaines::tell(lot.context("rien à annuler")?))
                 }
                 Acces::Absente => bail!("rien à annuler"),
             };
@@ -554,16 +601,22 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
     }
 }
 
+/// Asks the session; what it refuses is an error.
+pub fn ask(socket: &Path, demande: &Demande) -> Result<Reponse> {
+    match kinesis_ipc::request(socket, demande)? {
+        Reponse::Erreur(erreur) => bail!(erreur),
+        Reponse::Refuse(fautes) => bail!(say_faults(&fautes)),
+        reponse => Ok(reponse),
+    }
+}
+
 /// What the database declares, from the session or not.
 pub fn read(acces: &Acces, espece: Option<Espece>) -> Result<Vec<Declaration>> {
     let mut toutes = match acces {
-        Acces::Session(socket) => {
-            match kinesis_ipc::request(socket, &Demande::LireConfiguration { espece })? {
-                Reponse::Configuration(toutes) => toutes,
-                Reponse::Erreur(erreur) => bail!(erreur),
-                autre => bail!("réponse inattendue : {autre:?}"),
-            }
-        }
+        Acces::Session(socket) => match ask(socket, &Demande::LireConfiguration { espece })? {
+            Reponse::Configuration { declarations, .. } => declarations,
+            autre => bail!("réponse inattendue : {autre:?}"),
+        },
         Acces::Direct(base) => from_base(base.declarations()?),
         Acces::Absente => Vec::new(),
     };
@@ -587,25 +640,26 @@ fn list(espece: Option<Espece>) -> Result<()> {
     Ok(())
 }
 
-fn change(motif: &str, changements: Vec<Declaration>) -> Result<()> {
+fn declare(motif: String, changements: Vec<Declaration>) -> Result<()> {
+    change(Configurer {
+        motif,
+        changements,
+        ..Configurer::default()
+    })
+}
+
+/// Changes this, from the session or not, and says what is worth knowing.
+pub fn change(voulu: Configurer) -> Result<()> {
     let remarques = match Acces::open()? {
-        Acces::Session(socket) => {
-            let demande = Demande::Configurer {
-                motif: motif.into(),
-                changements,
-            };
-            match kinesis_ipc::request(&socket, &demande)? {
-                Reponse::Configure { remarques, .. } => remarques,
-                Reponse::Erreur(erreur) => bail!(erreur),
-                autre => bail!("réponse inattendue : {autre:?}"),
-            }
-        }
-        Acces::Direct(base) => {
-            let qui = i64::from(rustix::process::getpid().as_raw_pid());
-            keep(&base, qui, motif, &changements)
-                .map_err(|fautes| anyhow::anyhow!("rien n'est changé :\n{fautes}"))?
-                .1
-        }
+        Acces::Session(socket) => match ask(&socket, &Demande::Configurer(voulu))? {
+            Reponse::Configure { remarques, .. } => remarques,
+            autre => bail!("réponse inattendue : {autre:?}"),
+        },
+        Acces::Direct(base) => match keep(&base, &myself(), &voulu) {
+            Ok((_, remarques)) => remarques,
+            Err(Rejet::Fautes(fautes)) => bail!(say_faults(&fautes)),
+            Err(Rejet::Base(erreur)) => return Err(erreur.into()),
+        },
         Acces::Absente => bail!("kinesis.db n'existe pas"),
     };
     for remarque in remarques {
