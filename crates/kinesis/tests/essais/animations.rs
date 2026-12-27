@@ -1,31 +1,17 @@
-//! The opening of the windows (REN-1): Kinesis fades them in and pops them
-//! in along the curve the leaves of `hl.animation` declare, the way the
-//! pinned sources of Hyprland do. The verdict, side by side:
-//!
-//! - Kinesis, against the declared curve itself, recomputed here
-//!   independently — the percent of the animation runs as the `getPercent`
-//!   of the hyprutils of the pinned tree runs it (elapsed milliseconds
-//!   divided by 100, divided by the speed), the value is the height of the
-//!   bezier at that abscissa, and the start of the animation on the essai's
-//!   clock is fitted (`tau`) before the gap is judged;
-//! - the oracle nested beside it, for the animation itself: it rises,
-//!   grows and settles.
-//!
-//! The exact gap with the oracle, and it is a real one: the installed
-//! Hyprland 0.57.2 animates its opening on its internal default spring,
-//! barely changed by the `windowsIn` leaf we declare — its speed has no
-//! effect on it, and neither has `enabled = false` (both tried, the samples
-//! in the history of this file say so) — while the pinned tree branches the
-//! opening on `windowsIn` (Window.cpp, `m_realPosition->setConfig(..)`) and
-//! resolves the curve as `getPercent` says. The declared curve is therefore
-//! judged on Kinesis alone; the oracle is judged for having an animated,
-//! monotonic, settling opening.
+//! The curves of the animations (REN-1): Kinesis fades a window in and pops
+//! it in along the curve the leaves of `hl.animation` declare, recomputed
+//! here independently — the percent of the animation runs as the `getPercent`
+//! of the hyprutils of Hyprland runs it (elapsed milliseconds divided by 100,
+//! divided by the speed), the value is the height of the bezier at that
+//! abscissa, and the start of the animation on the essai's clock is fitted
+//! (`tau`) before the gap is judged. Each leaf is compared with the real
+//! Hyprland in `feuilles.rs`.
 
 use std::time::{Duration, Instant};
 
-use kinesis_banc::{Fenetre, Oracle, Taille};
+use kinesis_banc::{Fenetre, Taille};
 
-use crate::banc::{Banc, Image, wait_for};
+use crate::banc::{Banc, Image};
 
 /// What the client draws: a blue field, an orange rim.
 const FOND: [u8; 3] = [0x20, 0x60, 0xa0];
@@ -146,16 +132,6 @@ fn outside(valeur: f64, bas: f64, haut: f64) -> f64 {
     (bas - valeur).max(valeur - haut).max(0.0)
 }
 
-fn avec_oracle(nom: &str) -> bool {
-    if Oracle::available() {
-        return true;
-    }
-    eprintln!("Hyprland ou bwrap absent : {nom} non comparé");
-    false
-}
-
-static EN_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// The configuration of Kinesis for an opening: the curve, the leaf, and a
 /// rule that floats the window at a fixed place.
 fn banc_anim(vitesse: u32, points: [(f64, f64); 2]) -> String {
@@ -164,9 +140,10 @@ fn banc_anim(vitesse: u32, points: [(f64, f64); 2]) -> String {
         "hl.curve(\"essai\", {{ type = \"bezier\", points = {{ {{ {}, {} }}, {{ {}, {} }} }} }})\n",
         points[0].0, points[0].1, points[1].0, points[1].1
     );
-    let feuille = format!(
-        "hl.animation({{ leaf = \"windowsIn\", enabled = true, speed = {vitesse}, bezier = \"essai\" }})\n"
-    );
+    let feuille = ["windowsIn", "fadeIn"].map(|feuille| {
+        format!("hl.animation({{ leaf = \"{feuille}\", enabled = true, speed = {vitesse}, bezier = \"essai\" }})\n")
+    });
+    let feuille = feuille.concat();
     let regle = "hl.window_rule({ match = { class = \"essai-anim\" }, float = true, size = { 400, 300 }, move = { 80, 60 } })\n";
     base.replace("bordure = 2,", "bordure = 0,")
         .replace("entre = 5,", "entre = 0,")
@@ -177,25 +154,8 @@ fn banc_anim(vitesse: u32, points: [(f64, f64); 2]) -> String {
         )
 }
 
-/// The configuration of the oracle for the same opening.
-fn hyprland_anim(vitesse: u32, points: [(f64, f64); 2]) -> String {
-    let courbe = format!(
-        "hl.curve(\"essai\", {{ type = \"bezier\", points = {{ {{ {}, {} }}, {{ {}, {} }} }} }})\n",
-        points[0].0, points[0].1, points[1].0, points[1].1
-    );
-    let feuille = format!(
-        "hl.animation({{ leaf = \"windowsIn\", enabled = true, speed = {vitesse}, bezier = \"essai\" }})\n"
-    );
-    let regle = "hl.window_rule({ match = { class = \"essai-anim\" }, float = true, size = { 400, 300 }, move = { 600, 380 } })\n";
-    let socle = "hl.config({ general = { border_size = 0 }, animations = { enabled = true }, decoration = { shadow = { enabled = false } } })\n";
-    format!("{socle}{courbe}{feuille}{regle}")
-}
-
 #[test]
 fn les_courbes_font_l_ouverture() {
-    let _tour = EN_FILE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let vitesse = 20.0f64;
     let points = [(0.1, 0.3), (0.4, 0.9)];
     let banc = Banc::with_animations("1280x800", &banc_anim(20, points));
@@ -301,100 +261,5 @@ fn les_courbes_font_l_ouverture() {
         (posee.taille.0, posee.taille.1),
         TAILLE,
         "posée à sa taille"
-    );
-}
-
-#[test]
-fn l_oracle_anime_son_ouverture() {
-    if !avec_oracle("anim") {
-        return;
-    }
-    let _tour = EN_FILE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let vitesse = 20;
-    let points = [(0.1, 0.3), (0.4, 0.9)];
-    let banc = Banc::with_config("1280x800", &banc_anim(vitesse, points));
-    let dossier = banc.dossier.join("oracle-anim");
-    let oracle = Oracle::launch(
-        &banc.dossier.join("wayland-1"),
-        &dossier,
-        &hyprland_anim(vitesse, points),
-    )
-    .unwrap_or_else(|erreur| panic!("Hyprland ne démarre pas : {erreur:#}"));
-    banc.move_mouse(150.0, 700.0);
-    let avant = banc.capture();
-    let depart = Instant::now();
-    let _fenetre = Fenetre::open(
-        &oracle.socket(),
-        "essai-anim",
-        Taille::Bornee(TAILLE.0, TAILLE.1),
-    )
-    .unwrap_or_else(|erreur| panic!("la fenêtre d'Hyprland ne s'ouvre pas : {erreur:#}"));
-    wait_for("la fenêtre est là", || {
-        oracle
-            .json("clients")
-            .map(|vues| {
-                vues.as_array()
-                    .is_some_and(|vues| vues.iter().any(|vue| vue["class"] == "essai-anim"))
-            })
-            .unwrap_or(false)
-    });
-    let (xh, yh) = banc
-        .state()
-        .fenetres
-        .iter()
-        .find(|f| f.application != "essai-anim")
-        .map(|f| f.position)
-        .unwrap();
-    let vue = oracle.json("clients").unwrap();
-    let at = |i: usize| {
-        vue.as_array()
-            .unwrap()
-            .iter()
-            .find(|vue| vue["class"] == "essai-anim")
-            .unwrap()["at"][i]
-            .as_i64()
-            .unwrap() as i32
-    };
-    let (x, y) = (xh + at(0), yh + at(1));
-    let (xu, yu) = (x.max(6) as u32, y.max(6) as u32);
-    let fond = avant.pixel(xu - 6, yu - 6);
-    let mut montees = 0;
-    let mut alpha_precedent = 0.0;
-    let mut premiere_largeur = None;
-    let mut derniere_largeur = 0.0;
-    let mut dernier_alpha = 0.0;
-    while depart.elapsed() < Duration::from_millis(2500) {
-        let image = banc.capture();
-        let alpha = alpha_lu(&image, xu + 200, yu + 150, fond);
-        if alpha.is_nan() {
-            continue;
-        }
-        let largeur = largeur_lue(&image, yu + 150, xu.saturating_sub(20), xu + 440, fond);
-        premiere_largeur.get_or_insert(largeur);
-        derniere_largeur = largeur;
-        if alpha > alpha_precedent + 0.02 {
-            montees += 1;
-        }
-        alpha_precedent = alpha.max(alpha_precedent);
-        dernier_alpha = alpha;
-    }
-    assert!(
-        montees >= 2,
-        "l'ouverture d'Hyprland ne monte pas ({montees} montées vues)"
-    );
-    assert!(
-        dernier_alpha > 0.95,
-        "l'ouverture d'Hyprland ne finit pas opaque : {dernier_alpha:.3}"
-    );
-    let premiere_largeur = premiere_largeur.unwrap_or(0.0);
-    assert!(
-        premiere_largeur < derniere_largeur - 100.0,
-        "l'ouverture d'Hyprland ne grandit pas : {premiere_largeur:.0} puis {derniere_largeur:.0}"
-    );
-    assert!(
-        derniere_largeur >= 400.0,
-        "l'ouverture d'Hyprland ne finit pas entière : {derniere_largeur:.0}"
     );
 }

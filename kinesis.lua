@@ -175,9 +175,11 @@ kinesis.config({
     -- glisse — une fenêtre qui s'ouvre se pose aussitôt à sa place, et la
     -- caméra se pose sur son écran sans élan.
     mouvement_reduit = false,
-    -- Les courbes de hl.curve, et les feuilles de hl.animation. Les
-    -- fenêtres s'ouvrent avec : fondu d'apparition et popin, sur la courbe
-    -- de `windowsIn` (REN-1).
+    -- Les courbes de hl.curve, et les feuilles de hl.animation, avec les
+    -- noms et les styles d'Hyprland (QUO-10) : windowsIn, windowsOut et
+    -- windowsMove ; fadeIn, fadeOut, fadeSwitch et fadeShadow ; border et
+    -- borderangle ; layersIn, layersOut, fadeLayersIn, fadeLayersOut,
+    -- fadePopupsIn et fadePopupsOut. Styles : popin, slide, gnome.
     courbes = {},
     feuilles = {},
   },

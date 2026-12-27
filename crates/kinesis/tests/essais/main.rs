@@ -22,6 +22,7 @@ mod doctor;
 mod espace;
 mod evenements;
 mod favoris;
+mod feuilles;
 mod gestes;
 mod grappes;
 mod groupes;

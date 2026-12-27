@@ -437,13 +437,27 @@ fn coin_coupe(image: &Image, carres: &Image, place: &Rect, arrondis: u32, qui: &
     }
 }
 
-/// The shadow. Kinesis, against the falloff of Hyprland's own shader
+/// A channel multiplied by its alpha in linear light, the way Hyprland does
+/// it for its shadows, back in sRGB.
+fn premultiplied(canal: u8, alpha: f32) -> f32 {
+    let c = f32::from(canal) / 255.0;
+    let lineaire = if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    };
+    let c = lineaire * alpha;
+    255.0
+        * if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+}
+
+/// The shadow, on both sides, against the falloff of Hyprland's own shader
 /// (`shadow.glsl`), fed with the background the same compositor showed
-/// without it. Hyprland, existence and direction only: nested in Kinesis,
-/// its shadow pass comes out of its own framebuffer composited with a matte,
-/// and the pixels then drift past the ceiling of the blend of its own color
-/// — an artifact of the bench, not of the falloff, which is the code of
-/// reference here.
+/// without it.
 fn ombre_comme_prevue(
     image: &Image,
     carres: &Image,
@@ -458,7 +472,6 @@ fn ombre_comme_prevue(
     let mut faux = 0;
     let mut vus = 0;
     let mut echantillons: Vec<String> = Vec::new();
-    let mut demis = 0;
     let marge = portee as i32 + 1;
     for j in -marge..place.h + marge {
         for i in -marge..place.l + marge {
@@ -497,54 +510,35 @@ fn ombre_comme_prevue(
             };
             let alpha = alpha * alpha_ombre;
             let fond = carres.pixel(x as u32, y as u32);
+            // The color is multiplied by its alpha in linear light.
             let prevu = [
-                ((fond[0] as f32) * (1.0 - alpha) + sr as f32 * alpha).round() as u8,
-                ((fond[1] as f32) * (1.0 - alpha) + sg as f32 * alpha).round() as u8,
-                ((fond[2] as f32) * (1.0 - alpha) + sb as f32 * alpha).round() as u8,
+                ((fond[0] as f32) * (1.0 - alpha) + premultiplied(sr, alpha)).round() as u8,
+                ((fond[1] as f32) * (1.0 - alpha) + premultiplied(sg, alpha)).round() as u8,
+                ((fond[2] as f32) * (1.0 - alpha) + premultiplied(sb, alpha)).round() as u8,
             ];
             let vu = image.pixel(x as u32, y as u32);
-            if qui == "Kinesis" {
-                vus += 1;
-                if !proche(vu, prevu, 6) {
-                    faux += 1;
-                    if echantillons.len() < 6 {
-                        echantillons.push(format!(
-                            "{x},{y} vu {vu:?} prévu {prevu:?} (fond {fond:?}, alpha {alpha:.2})"
-                        ));
-                    }
-                }
-            } else {
-                // Existence and direction: the ring moved towards the color
-                // of the shadow, where the falloff says it should. (On this
-                // background the shadow color is lighter than the one of the
-                // desktop: the ring gets brighter, not darker.)
-                if alpha > 0.3 {
-                    vus += 1;
-                    let vers = (0..3)
-                        .all(|c| (vu[c].abs_diff(sr) as i32) <= (fond[c].abs_diff(sr) as i32) + 1);
-                    let bouge = (0..3).any(|c| {
-                        i32::from(fond[c]) - i32::from(vu[c]) <= -2
-                            || i32::from(fond[c]) - i32::from(vu[c]) >= 2
-                    });
-                    if !(vers && bouge) {
-                        demis += 1;
-                    }
+            // The oracle only repaints two pixels of it around the window when
+            // its settings change: the rest is not there to be judged.
+            if qui == "Hyprland" && vu == fond {
+                continue;
+            }
+            vus += 1;
+            if !proche(vu, prevu, 6) {
+                faux += 1;
+                if echantillons.len() < 6 {
+                    echantillons.push(format!(
+                        "{x},{y} vu {vu:?} prévu {prevu:?} (fond {fond:?}, alpha {alpha:.2})"
+                    ));
                 }
             }
         }
     }
-    if qui == "Kinesis" {
-        assert!(
-            faux <= vus / 200,
-            "{qui} : {faux} pixels d'ombre sur {vus} ne suivent pas le fondu de Hyprland : {}",
-            echantillons.join(" ; ")
-        );
-    } else {
-        assert!(
-            vus > 1000 && demis <= vus / 4,
-            "{qui} : l'ombre ne s'assombrit pas comme elle doit ({demis} sur {vus})"
-        );
-    }
+    assert!(vus > 1000, "{qui} : pas d'ombre");
+    assert!(
+        faux <= vus / 200,
+        "{qui} : {faux} pixels d'ombre sur {vus} ne suivent pas le fondu de Hyprland : {}",
+        echantillons.join(" ; ")
+    );
 }
 
 /// The opacity, against the blend: the window at 0.5 shows the client
@@ -1173,8 +1167,9 @@ fn l_ombre_suit_l_arc_des_coins() {
                 let alpha = part.powi(3) * f64::from(0xee) / 255.0;
                 let (x, y) = ((cx + sx * i) as u32, (cy + sy * j) as u32);
                 let fond = sans.pixel(x, y);
-                let prevu =
-                    fond.map(|c| (f64::from(c) * (1.0 - alpha) + 26.0 * alpha).round() as u8);
+                // Multiplied by its alpha in linear light, like Hyprland.
+                let ombre = f64::from(premultiplied(26, alpha as f32));
+                let prevu = fond.map(|c| (f64::from(c) * (1.0 - alpha) + ombre).round() as u8);
                 let vu = avec.pixel(x, y);
                 if !proche(vu, prevu, 12) {
                     faux.push(format!("{x},{y} vu {vu:?} prévu {prevu:?}"));

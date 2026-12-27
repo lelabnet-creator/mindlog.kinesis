@@ -4,6 +4,7 @@
 //! tell it to the clients and to the screen.
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use kinesis_core::tuiles::{Rangement, Regles as Reglage};
@@ -26,9 +27,10 @@ use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLaye
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
 use crate::etat::Kinesis;
-use crate::hl::Action;
-use crate::reglages::{BandeGroupe, Couleur};
+use crate::hl::{Action, Prise};
+use crate::reglages::{Animations, BandeGroupe, CouleurAlpha};
 use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
+use crate::vie::{Entree, Teinte, Vie, Voyage};
 
 /// The place of a window on the plane, without its border.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,13 +109,25 @@ pub struct Suivie {
     /// The thickness of its border.
     pub bord: i32,
     pub opacite: f32,
+    /// The colors of its border and of its shadow, at this instant.
+    pub teinte: Teinte,
+    pub teinte_ombre: CouleurAlpha,
+    /// What of it is on its way (QUO-10), from its first placing.
+    vie: Option<Vie>,
+    /// Where it is seen, when it is not at its place.
+    boite_vue: Option<Rectangle<i32, Logical>>,
+    /// The opacity its state gives it, its fade left out.
+    presence: f32,
+    /// Something of it still moves or fades.
+    pub en_route: bool,
+    /// Its last image is on its way out already.
+    pub partie: bool,
     /// True while it carries the keyboard: the decor renders it active
     /// (REN-1).
     pub actif: bool,
     pub ouverte: Option<Instant>,
-    /// The first time it was placed: the opening animation runs from there
-    /// (REN-1).
-    pub apparue: Option<Instant>,
+    /// It just opened: its next placing is its entrance.
+    entre: bool,
     /// When the title band was last pressed (REN-2): a second press within
     /// the double click is the maximize gesture.
     pub barre_clic: Option<Instant>,
@@ -157,8 +171,8 @@ impl Default for Cadre {
 }
 
 impl Cadre {
-    pub fn paint(&mut self, Couleur([r, g, b]): Couleur, opacite: f32) {
-        let couleur = Color32F::new(r, g, b, 1.0) * opacite;
+    pub fn paint(&mut self, CouleurAlpha([r, g, b, a]): CouleurAlpha, opacite: f32) {
+        let couleur = Color32F::new(r * a, g * a, b * a, a) * opacite;
         if couleur != self.couleur {
             self.couleur = couleur;
             self.version.increment();
@@ -186,16 +200,6 @@ impl Cadre {
             let genre = Kind::Unspecified;
             SolidColorRenderElement::new(id.clone(), place, self.version, self.couleur, genre)
         })
-    }
-
-    /// The color it paints, without its alpha: what the ring of the decor
-    /// takes over when the corners are rounded.
-    pub fn teinte(&self) -> Option<[f32; 3]> {
-        let teinte = self.couleur;
-        if teinte.a() <= 0.0 {
-            return None;
-        }
-        Some([teinte.r(), teinte.g(), teinte.b()])
     }
 }
 
@@ -242,7 +246,85 @@ fn boite_sous_barre(boite: Rect, barre: u32) -> Option<Rect> {
     (boite.h > barre + 1.0).then(|| Rect::new(boite.x, boite.y + barre, boite.l, boite.h - barre))
 }
 
+/// Told of a window no rule lets move.
+static IMMOBILES: LazyLock<Animations> = LazyLock::new(|| Animations {
+    actives: false,
+    ..Animations::default()
+});
+
 impl Suivie {
+    /// Its place, where it is seen at this instant.
+    pub fn place_now(&self, place: Place) -> Place {
+        Place {
+            boite: self.boite_vue.unwrap_or(place.boite),
+            ..place
+        }
+    }
+
+    /// True when its opacity lets what is behind it show, once it is there.
+    pub fn is_translucent(&self) -> bool {
+        self.presence < 1.0
+    }
+
+    /// The size its image now has, to stretch over the box of the moment.
+    /// Until the client draws at the size it goes to, its last one; and of a
+    /// client that keeps to a size of its own, the box itself: such an image
+    /// is not stretched.
+    pub fn drawn_size(&self, vue: Size<i32, Logical>) -> Size<i32, Logical> {
+        let Some(but) = self.place.map(|place| place.boite.size) else {
+            return vue;
+        };
+        let dessinee = match self.fenetre.toplevel() {
+            Some(_) => self.fenetre.geometry().size,
+            None => self.fenetre.bbox().size,
+        };
+        let attend = self.fenetre.toplevel().is_none_or(|toplevel| {
+            let prise = toplevel.with_committed_state(|etat| etat.and_then(|etat| etat.size));
+            prise != Some(but)
+        });
+        if dessinee == but {
+            but
+        } else if attend && dessinee.w > 0 && dessinee.h > 0 {
+            dessinee
+        } else {
+            vue
+        }
+    }
+
+    /// How far it has faded in.
+    pub fn veil(&self) -> f32 {
+        if self.presence > 0.0 {
+            self.opacite / self.presence
+        } else {
+            1.0
+        }
+    }
+
+    /// Brings it to this instant. True, some way remains.
+    pub fn live(&mut self, animations: &Animations, maintenant: Instant) -> bool {
+        let animations = match self.jugement.sans_animation {
+            true => &*IMMOBILES,
+            false => animations,
+        };
+        let Some(vie) = &mut self.vie else {
+            return false;
+        };
+        let moment = vie.advance(animations, maintenant);
+        self.boite_vue = moment.boite;
+        self.presence = moment.presence;
+        self.opacite = moment.presence * moment.voile;
+        self.teinte = moment.bordure;
+        if let Some(couleur) = self.teinte.plain() {
+            self.cadre.paint(couleur, self.opacite);
+        }
+        if let Some(couleur) = moment.ombre.plain() {
+            self.teinte_ombre = couleur;
+        }
+        let seen = self.place.is_some_and(|p| !p.cachee && !p.masquee);
+        self.en_route = seen && moment.en_route;
+        self.en_route
+    }
+
     /// Its class and its title of the moment.
     pub fn names(&self) -> (String, String) {
         // The X11 windows carry their names on the window itself.
@@ -498,7 +580,14 @@ impl Kinesis {
             opacite: 1.0,
             actif: false,
             ouverte: None,
-            apparue: None,
+            teinte: Teinte::new(CouleurAlpha([0.0; 4]).into()),
+            teinte_ombre: CouleurAlpha([0.0; 4]),
+            vie: None,
+            boite_vue: None,
+            presence: 1.0,
+            en_route: false,
+            partie: false,
+            entre: false,
             barre_clic: None,
             barre_tenue: None,
             onglet_au_milieu: None,
@@ -888,7 +977,8 @@ impl Kinesis {
         suivie.jugement = jugement;
         suivie.imposee = true;
         suivie.ouverte = Some(Instant::now());
-        suivie.apparue = suivie.ouverte;
+        suivie.entre = true;
+        suivie.partie = false;
         let (classe, titre) = suivie.names();
         suivie.annonces = (classe.clone(), titre.clone());
         let adresse = suivie.identity();
@@ -1034,10 +1124,10 @@ impl Kinesis {
             suivie.pseudo = jugement.pseudo.then(|| taille.unwrap_or_default());
             let premiere = suivie.ouverte.is_none();
             suivie.ouverte = Some(Instant::now());
+            suivie.entre = true;
+            suivie.partie = false;
             suivie.jugement = jugement;
             if premiere {
-                // The opening animation runs from this very placement (REN-1).
-                suivie.apparue = Some(suivie.ouverte.unwrap_or_else(Instant::now));
                 let (classe, titre) = suivie.names();
                 suivie.annonces = (classe.clone(), titre.clone());
                 Some((suivie.identity(), classe, titre))
@@ -1123,6 +1213,7 @@ impl Kinesis {
 
     /// Forgets a destroyed window.
     pub fn forget_window(&mut self, surface: &WlSurface) {
+        self.keep_last_image(surface);
         let Some(rang) = self
             .fenetres
             .iter()
@@ -1281,6 +1372,10 @@ impl Kinesis {
         let active = self.monde.active();
         let teintes = self.configuration.reglages.fenetres.clone();
         let groupes = self.configuration.reglages.groupes.clone();
+        let maintenant = Instant::now();
+        // What the hand holds, or changes the size of, follows it.
+        let en_main = self.prise.as_ref().filter(|prise| prise.partie);
+        let en_main = en_main.map(|prise| (prise.numero, prise.sorte));
         for suivie in &mut self.fenetres {
             if suivie.place.is_some() && poses.iter().all(|p| p.pose.fenetre != suivie.numero) {
                 suivie.place = None;
@@ -1292,6 +1387,7 @@ impl Kinesis {
         }
         let echelle = self.sorties[0].echelle();
         let vue = self.view_size().to_f64();
+        let sans_case = Rectangle::new(self.view(), vue);
         // From the lowest to the highest: the order in which we place them is
         // the one of the pile.
         for (hauteur, posee) in poses.iter().enumerate() {
@@ -1317,11 +1413,11 @@ impl Kinesis {
                         epinglee: self.monde.anchor_of(pose.fenetre) == Some(Ancre::Vue),
                     });
                     let teinte = if active == Some(veilleuse.numero) {
-                        teintes.active
+                        &teintes.active
                     } else {
-                        teintes.inactive
+                        &teintes.inactive
                     };
-                    veilleuse.cadre.paint(teinte, 1.0);
+                    veilleuse.cadre.paint(teinte.couleurs[0], 1.0);
                     veilleuse.render_label(echelle);
                 }
                 continue;
@@ -1390,25 +1486,22 @@ impl Kinesis {
             let (jugement, est_active) = (&suivie.jugement, Some(suivie.numero) == active);
             let verrou = groupee && self.monde.group_lock_anywhere(pose.fenetre);
             let du_groupe = match (est_active, verrou) {
-                (true, false) => groupes.active,
-                (false, false) => groupes.inactive,
-                (true, true) => groupes.active_verrouillee,
-                (false, true) => groupes.inactive_verrouillee,
+                (true, false) => &groupes.active,
+                (false, false) => &groupes.inactive,
+                (true, true) => &groupes.active_verrouillee,
+                (false, true) => &groupes.inactive_verrouillee,
             };
-            let (teinte, alpha) = match (est_active, &jugement.teintes[..]) {
-                (true, [active, ..]) => (*active, 1.0),
-                (false, [_, inactive]) => (*inactive, 1.0),
-                _ if groupee => {
-                    let [r, v, b, alpha] = du_groupe.0;
-                    (Couleur([r, v, b]), alpha)
-                }
-                (true, _) => (teintes.active, 1.0),
-                (false, _) => (teintes.inactive, 1.0),
+            let bordure = match (est_active, &jugement.teintes[..]) {
+                (true, [active, ..]) => (*active).into(),
+                (false, [_, inactive]) => (*inactive).into(),
+                _ if groupee => du_groupe.clone(),
+                (true, _) => teintes.active.clone(),
+                (false, _) => teintes.inactive.clone(),
             };
             // The opacity of a rule wins; else the decor of the settings
             // says so (REN-1), like Hyprland's active_opacity.
             let decor = &self.configuration.reglages.decor;
-            suivie.opacite = match (place.etat, jugement.opacite) {
+            let presence = match (place.etat, jugement.opacite) {
                 (Etat::Pleine(_), Some([_, _, pleine])) => pleine,
                 (_, Some([active, inactive, _])) => {
                     if est_active {
@@ -1421,8 +1514,58 @@ impl Kinesis {
                 _ if est_active => decor.opacite_active,
                 _ => decor.opacite_inactive,
             };
+            let ombre = match decor.ombre.couleur_inactive {
+                Some(inactive) if !est_active => inactive,
+                _ => decor.ombre.couleur,
+            };
+            // Where its screen stands on the plane: it travels within it.
+            let case = posee.ecran.and_then(|n| self.monde.cell_of(n));
+            let ecran = case.map_or(sans_case, |case| {
+                let coin = self.monde.plan().frame_of(case, vue.into());
+                Rectangle::new((coin.x, coin.y).into(), vue)
+            });
+            // Without a screen, that corner is the one of the view, which moves
+            // on its own.
+            let coin = case.map_or_else(Point::default, |_| ecran.loc);
+            let animations = &self.configuration.reglages.animations;
+            let boite = place.boite.to_f64();
+            let seen = !place.cachee && !place.masquee;
+            let avant = avant.filter(|avant| !avant.cachee && !avant.masquee);
+            match &mut suivie.vie {
+                Some(vie) if !std::mem::take(&mut suivie.entre) => {
+                    let tenue = en_main.is_some_and(|(numero, sorte)| {
+                        numero == suivie.numero || sorte == Prise::Coin
+                    });
+                    let voyage = if tenue || place.epinglee || !seen || avant.is_none() {
+                        Voyage::Aucun
+                    } else if libre && avant.is_some_and(|a| a.boite.size != place.boite.size) {
+                        Voyage::Taille
+                    } else {
+                        Voyage::Anime
+                    };
+                    vie.move_to(boite, coin, voyage, animations, maintenant);
+                    vie.dress(presence, bordure, ombre.into(), animations, maintenant);
+                    if est_active && !suivie.actif {
+                        vie.focus(maintenant);
+                    }
+                }
+                vie => {
+                    suivie.entre = false;
+                    let entree = Entree {
+                        boite,
+                        ecran,
+                        coin,
+                        presence,
+                        bordure,
+                        ombre: ombre.into(),
+                        style: suivie.jugement.animation.as_deref(),
+                        animee: seen && !suivie.jugement.sans_animation,
+                    };
+                    *vie = Some(Vie::open(entree, animations, maintenant));
+                }
+            }
             suivie.actif = est_active;
-            suivie.cadre.paint(teinte, suivie.opacite * alpha);
+            suivie.live(animations, maintenant);
             if place.cachee || place.masquee {
                 self.espace.unmap_elem(&suivie.fenetre);
             } else {

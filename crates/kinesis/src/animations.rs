@@ -1,32 +1,34 @@
-//! The window animations (REN-1): the opening of Hyprland, told by the
-//! declared curves.
+//! The animations of Hyprland (REN-1, QUO-10), told by the declared curves.
 //!
-//! Hyprland opens its windows twice at once: they fade in — an alpha from 0
-//! to 1 — and pop in — a size from 5×5 pixels to their own, held about the
-//! center of the goal box — both along the curve of the `windowsIn` leaf,
-//! whose settings inherit from `windows`, then `global`. The whole runs at
-//! the speed of the leaf, along its curve, and the percent of the animation
-//! runs the way the hyprutils of Hyprland runs it: the elapsed
-//! milliseconds, divided by 100, divided by the speed, held in [0, 1] — so
-//! an animation at speed 8, the default, lasts 800 ms. The value of the
-//! curve at that percent is the height of the bezier at the abscissa,
-//! read the way `CBezierCurve::getYForPoint` reads it: over 255 points
-//! baked along the parameter.
+//! Everything that moves or fades follows a leaf of one tree: a window that
+//! opens travels along `windowsIn` while it fades along `fadeIn`, one that
+//! closes along `windowsOut` and `fadeOut`, and so on. A leaf nobody spoke of
+//! follows its parent, up to `global`; a leaf one spoke of stands whole, and
+//! takes nothing from its parent any more — its style neither.
 //!
-//! Closing windows, the moves of `slide` and `gnome`, the leaves of the
-//! layers and of the fade of the borders: not drawn yet (REN-1). An unknown
-//! style falls back to the popin, the way the unknown styles of Hyprland
-//! do.
+//! The percent of an animation runs the way the hyprutils of Hyprland runs
+//! it: the elapsed milliseconds, divided by 100, divided by the speed, held
+//! in [0, 1] — so an animation at speed 8, the default, lasts 800 ms. The
+//! value of the curve at that percent is the height of the bezier at the
+//! abscissa, read the way `CBezierCurve::getYForPoint` reads it: over 255
+//! points baked along the parameter.
+//!
+//! The styles say where a window comes from and goes to: `popin`, from the
+//! middle of its box, `slide`, from an edge of its screen, `gnome`, from a
+//! line across its middle.
 
 use std::time::{Duration, Instant};
 
-use crate::fenetres::Suivie;
+use smithay::utils::{Logical, Point, Rectangle, Size};
+
 use crate::reglages::{Animations, Courbe};
 
-/// The opening of Hyprland, as the leaves say it: the settings of
-/// `windowsIn`, resolved down the tree.
+/// A box on its way: between two pixels most of the time.
+pub type Boite = Rectangle<f64, Logical>;
+
+/// What a leaf says of an animation, once the tree is walked.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Ouverture {
+pub struct Recit {
     /// The speed of the leaf: the animation lasts `100 * speed`
     /// milliseconds, the way the hyprutils of Hyprland computes it.
     pub vitesse: f32,
@@ -38,7 +40,7 @@ pub struct Ouverture {
 }
 
 /// The defaults of Hyprland: the `global` node of its tree of animations.
-impl Default for Ouverture {
+impl Default for Recit {
     fn default() -> Self {
         Self {
             vitesse: 8.0,
@@ -48,52 +50,67 @@ impl Default for Ouverture {
     }
 }
 
-/// Where one window stands in its opening, at one instant.
+/// Where one animation stands, at one instant.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pas {
-    /// The height of the curve: 0 at the first image, 1 at the last. The
-    /// fade of the window and the growth of its box follow it.
+    /// The height of the curve: 0 at the first image, 1 at the last.
     pub pointe: f32,
     /// True once the percent of the animation has reached 1.
     pub finie: bool,
 }
 
-/// The opening of the windows, as the declared leaves say it. None when the
-/// animations are off, when the reduced motion of the accessibility holds
-/// (A11Y-1), or the leaf chain disables the opening.
-pub fn ouverture(animations: &Animations) -> Option<Ouverture> {
+/// The parent of a leaf in the tree of Hyprland.
+fn parent_leaf(feuille: &str) -> Option<&'static str> {
+    Some(match feuille {
+        "global" => return None,
+        "windowsIn" | "windowsOut" | "windowsMove" => "windows",
+        "layersIn" | "layersOut" => "layers",
+        "fadeLayersIn" | "fadeLayersOut" => "fadeLayers",
+        "fadePopupsIn" | "fadePopupsOut" => "fadePopups",
+        "workspacesIn" | "workspacesOut" | "specialWorkspace" => "workspaces",
+        "specialWorkspaceIn" | "specialWorkspaceOut" => "specialWorkspace",
+        _ if feuille.starts_with("fade") && feuille != "fade" => "fade",
+        _ => "global",
+    })
+}
+
+/// What the tree says of this leaf. None when nothing moves: the animations
+/// are off, the reduced motion of the accessibility holds (A11Y-1), or the
+/// leaf is.
+pub fn leaf(animations: &Animations, nom: &str) -> Option<Recit> {
     if !animations.actives || animations.mouvement_reduit {
         return None;
     }
-    // Each field takes the first value said along the chain: a leaf that
-    // says nothing inherits from its parent, the way the tree of Hyprland
-    // propagates its settings down.
-    let (mut active, mut vitesse, mut courbe, mut style) = (None, None, None, None);
-    for feuille in ["windowsIn", "windows", "global"] {
-        let Some(dite) = animations.feuilles.get(feuille) else {
-            continue;
+    let mut lieu = Some(nom);
+    let dite = loop {
+        let Some(feuille) = lieu else {
+            return Some(Recit::default());
         };
-        active = active.or(dite.actif);
-        vitesse = vitesse.or(dite.vitesse);
-        courbe = courbe.or_else(|| dite.courbe.clone().filter(|nom| !nom.is_empty()));
-        style = style.or_else(|| dite.style.clone().filter(|nom| !nom.is_empty()));
-    }
-    if active == Some(false) {
+        if let Some(dite) = animations.feuilles.get(feuille) {
+            break dite;
+        }
+        // The turning gradients wait to be asked for.
+        if matches!(feuille, "borderangle" | "shadowangle" | "glowangle") {
+            return None;
+        }
+        lieu = parent_leaf(feuille);
+    };
+    if dite.actif == Some(false) {
         return None;
     }
-    let defaut = Ouverture::default();
-    let nom_courbe = courbe.unwrap_or_else(|| "default".to_owned());
+    let defaut = Recit::default();
     // A curve of no such name falls back to the default one, the way a
     // missing bezier does in Hyprland.
-    let courbe = animations
-        .courbes
-        .get(&nom_courbe)
+    let courbe = dite
+        .courbe
+        .as_ref()
+        .and_then(|nom| animations.courbes.get(nom))
         .copied()
         .unwrap_or(defaut.courbe);
-    Some(Ouverture {
-        vitesse: vitesse.unwrap_or(defaut.vitesse).max(0.05),
+    Some(Recit {
+        vitesse: dite.vitesse.unwrap_or(defaut.vitesse).max(0.05),
         courbe,
-        style: style.unwrap_or_default(),
+        style: dite.style.clone().unwrap_or_default(),
     })
 }
 
@@ -110,16 +127,196 @@ pub fn part_du_style(style: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Where the opening stands: the percent of the time spent, held in [0, 1],
+/// The box a popin starts from: a part of the goal, about its center.
+fn popin_box(but: Boite, style: &str) -> Boite {
+    let part = part_du_style(style);
+    let cote = |entier: f64| (entier * part).clamp(5.0f64.min(entier), entier.max(0.0));
+    let taille = Size::from((cote(but.size.w), cote(but.size.h)));
+    let recul = Point::from(((but.size.w - taille.w) / 2.0, (but.size.h - taille.h) / 2.0));
+    Rectangle::new(but.loc + recul, taille)
+}
+
+/// Where a window comes from when it opens, and goes to when it closes, on
+/// this screen.
+pub fn away_box(but: Boite, style: &str, ecran: Boite) -> Boite {
+    let style = style.to_lowercase();
+    let mut mots = style.split_whitespace();
+    match mots.next() {
+        Some("gnome" | "gnomed") => Rectangle::new(
+            but.loc + Point::from((0.0, but.size.h / 2.0)),
+            Size::from((but.size.w, 0.0)),
+        ),
+        Some("slide") => {
+            let milieu = but.loc + but.size.downscale(2.0).to_point();
+            let fin = ecran.loc + ecran.size.to_point();
+            // The closest edge, in the order Hyprland asks them.
+            let bords = [
+                ("bottom", fin.y - milieu.y),
+                ("left", milieu.x - ecran.loc.x),
+                ("right", fin.x - milieu.x),
+                ("top", milieu.y - ecran.loc.y),
+            ];
+            let proche = bords
+                .iter()
+                .fold(bords[0], |a, b| if b.1 < a.1 { *b } else { a });
+            let coin = match mots.next().unwrap_or(proche.0) {
+                "bottom" => (but.loc.x, fin.y),
+                "left" => (but.loc.x - but.size.w, but.loc.y),
+                "right" => (but.loc.x + but.size.w, but.loc.y),
+                _ => (but.loc.x, ecran.loc.y - but.size.h),
+            };
+            Rectangle::new(coin.into(), but.size)
+        }
+        _ => popin_box(but, &style),
+    }
+}
+
+/// The same for a layer: by default it only fades, and it slides from
+/// outside of the screen.
+pub fn away_layer(but: Boite, style: &str, ecran: Boite) -> Boite {
+    let mut mots = style.split_whitespace();
+    let premier = mots.next().unwrap_or_default();
+    if premier.starts_with("popin") {
+        return popin_box(but, style);
+    }
+    if !premier.starts_with("slide") {
+        return but;
+    }
+    let (l, h) = (ecran.size.w, ecran.size.h);
+    let milieu = but.loc + but.size.downscale(2.0).to_point() - ecran.loc;
+    // The points Hyprland measures from: the one of the left edge is the
+    // bottom corner, there as here.
+    let points = [
+        ("top", (l / 2.0, 0.0)),
+        ("bottom", (l / 2.0, h)),
+        ("left", (0.0, h)),
+        ("right", (l, h / 2.0)),
+    ];
+    let distance = |(x, y): (f64, f64)| (milieu.x - x).hypot(milieu.y - y);
+    let proche = points.iter().fold(points[0], |a, b| {
+        if distance(b.1) < distance(a.1) { *b } else { a }
+    });
+    let bord = mots
+        .next()
+        .filter(|mot| points.iter().any(|(nom, _)| nom == mot))
+        .unwrap_or(proche.0);
+    let coin = match bord {
+        "top" => (but.loc.x, ecran.loc.y - but.size.h),
+        "bottom" => (but.loc.x, ecran.loc.y + h),
+        "left" => (ecran.loc.x - but.size.w, but.loc.y),
+        _ => (ecran.loc.x + l, but.loc.y),
+    };
+    Rectangle::new(coin.into(), but.size)
+}
+
+/// What can stand part of the way between two values.
+pub trait Melange: Copy + PartialEq {
+    fn blend(self, vers: Self, part: f64) -> Self;
+}
+
+impl Melange for f32 {
+    fn blend(self, vers: Self, part: f64) -> Self {
+        self + (vers - self) * part as f32
+    }
+}
+
+impl Melange for Boite {
+    fn blend(self, vers: Self, part: f64) -> Self {
+        let entre = |a: f64, b: f64| a + (b - a) * part;
+        Rectangle::new(
+            Point::from((entre(self.loc.x, vers.loc.x), entre(self.loc.y, vers.loc.y))),
+            // A curve that overshoots never turns a window inside out.
+            Size::from((
+                entre(self.size.w, vers.size.w).max(0.0),
+                entre(self.size.h, vers.size.h).max(0.0),
+            )),
+        )
+    }
+}
+
+/// A value on its way along a leaf.
+#[derive(Debug, Clone, Copy)]
+pub struct Trajet<T> {
+    de: T,
+    vers: T,
+    /// Since when, and along which leaf. None, it has arrived.
+    depuis: Option<(Instant, &'static str)>,
+}
+
+impl<T: Melange> Trajet<T> {
+    /// At rest.
+    pub fn at(valeur: T) -> Self {
+        Self {
+            de: valeur,
+            vers: valeur,
+            depuis: None,
+        }
+    }
+
+    /// On its way.
+    pub fn between(de: T, vers: T, feuille: &'static str, maintenant: Instant) -> Self {
+        Self {
+            de,
+            vers,
+            depuis: (de != vers).then_some((maintenant, feuille)),
+        }
+    }
+
+    /// Leaves for another value, from where it is.
+    pub fn aim(
+        &mut self,
+        vers: T,
+        feuille: &'static str,
+        animations: &Animations,
+        maintenant: Instant,
+    ) {
+        if vers != self.vers {
+            let de = self.value(animations, maintenant);
+            *self = Self::between(de, vers, feuille, maintenant);
+        }
+    }
+
+    /// Changes where it goes without starting over.
+    pub fn redirect(&mut self, vers: T) {
+        self.vers = vers;
+        if self.depuis.is_none() {
+            self.de = vers;
+        }
+    }
+
+    fn step(&self, animations: &Animations, maintenant: Instant) -> Option<Pas> {
+        let (depuis, feuille) = self.depuis?;
+        let recit = leaf(animations, feuille)?;
+        Some(pas(depuis, &recit, maintenant)).filter(|pas| !pas.finie)
+    }
+
+    pub fn value(&self, animations: &Animations, maintenant: Instant) -> T {
+        match self.step(animations, maintenant) {
+            Some(pas) => self.de.blend(self.vers, f64::from(pas.pointe)),
+            None => self.vers,
+        }
+    }
+
+    /// Its value now; and whether some way remains.
+    pub fn advance(&mut self, animations: &Animations, maintenant: Instant) -> (T, bool) {
+        let pas = self.step(animations, maintenant);
+        if pas.is_none() {
+            self.depuis = None;
+        }
+        (self.value(animations, maintenant), pas.is_some())
+    }
+}
+
+/// Where an animation stands: the percent of the time spent, held in [0, 1],
 /// and the height of the curve there.
-pub fn pas(depuis: Instant, ouverture: &Ouverture, maintenant: Instant) -> Pas {
+pub fn pas(depuis: Instant, recit: &Recit, maintenant: Instant) -> Pas {
     let ecoule = maintenant
         .checked_duration_since(depuis)
         .unwrap_or(Duration::ZERO);
-    let (pointe, finie) = match ouverture.courbe {
+    let (pointe, finie) = match recit.courbe {
         Courbe::Bezier(points) => {
-            let pourcent = (ecoule.as_secs_f64() / duree_vitesse(ouverture.vitesse).as_secs_f64())
-                .clamp(0.0, 1.0);
+            let pourcent =
+                (ecoule.as_secs_f64() / duree_vitesse(recit.vitesse).as_secs_f64()).clamp(0.0, 1.0);
             (
                 if pourcent >= 1.0 {
                     1.0
@@ -265,20 +462,6 @@ pub fn hauteur_bezier(controle: [(f64, f64); 2], abscisse: f64) -> f64 {
     bas.1 + (haut.1 - bas.1) * part
 }
 
-/// True while one window of these is still going through its opening: the
-/// redraw keeps going until the last one has landed.
-pub fn quelqu_un_anime(fenetres: &[Suivie], animations: &Animations, maintenant: Instant) -> bool {
-    let Some(ouverture) = ouverture(animations) else {
-        return false;
-    };
-    let duree = duree_courbe(&ouverture.courbe, ouverture.vitesse);
-    fenetres.iter().any(|suivie| {
-        suivie
-            .apparue
-            .is_some_and(|depuis| maintenant.duration_since(depuis) < duree)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,80 +530,114 @@ mod tests {
         assert_eq!(part_du_style("n'importe quoi"), 0.0);
     }
 
-    #[test]
-    fn les_feuilles_se_resolvent_jusqu_a_global() {
-        // Rien n'est dit: les défauts de Hyprland.
-        let recit = ouverture(&animations(&[])).unwrap();
-        assert_eq!(recit.vitesse, 8.0);
-        assert_eq!(recit.courbe, Courbe::Bezier([(0.25, 0.1), (0.25, 1.0)]));
-        // windowsIn dit la vitesse et la courbe, le style reste vide.
-        let feuille = Feuille {
-            actif: None,
-            vitesse: Some(20.0),
-            courbe: Some("linéaire".to_owned()),
-            style: None,
-        };
-        let recit = ouverture(&animations(&[("windowsIn", feuille)])).unwrap();
-        assert_eq!(recit.vitesse, 20.0);
-        assert_eq!(recit.courbe, Courbe::Bezier([(0.0, 0.0), (1.0, 1.0)]));
-        assert_eq!(recit.style, "");
-        // Une feuille qui se taît sur un champ laisse le parent parler.
-        let fille = Feuille {
-            actif: None,
-            vitesse: None,
-            courbe: None,
-            style: Some("popin 40%".to_owned()),
-        };
-        let mere = Feuille {
-            actif: None,
-            vitesse: Some(5.0),
-            courbe: None,
-            style: None,
-        };
-        let recit = ouverture(&animations(&[("windowsIn", fille), ("windows", mere)])).unwrap();
-        assert_eq!(recit.vitesse, 5.0);
-        assert_eq!(recit.style, "popin 40%");
-        // Une feuille désactivée coupe l'ouverture.
-        let eteinte = Feuille {
-            actif: Some(false),
-            vitesse: None,
-            courbe: None,
-            style: None,
-        };
-        assert_eq!(ouverture(&animations(&[("windowsIn", eteinte)])), None);
-        // Les animations coupées, tout est coupé.
-        let mut toutes = animations(&[]);
-        toutes.actives = false;
-        assert_eq!(ouverture(&toutes), None);
-        // Le mouvement réduit de l'accessibilité coupe l'ouverture, même
-        // quand les animations sont laissées allumées (A11Y-1).
-        let mut reduites = animations(&[]);
-        reduites.mouvement_reduit = true;
-        assert_eq!(ouverture(&reduites), None);
-        // Et une feuille qui dit l'ouverture ne la rend pas pour autant.
-        let feuille = Feuille {
+    fn said(vitesse: f32, courbe: &str, style: &str) -> Feuille {
+        Feuille {
             actif: Some(true),
-            vitesse: Some(10.0),
-            courbe: None,
-            style: None,
-        };
-        let mut reduite_dite = animations(&[("windowsIn", feuille)]);
-        reduite_dite.mouvement_reduit = true;
-        assert_eq!(ouverture(&reduite_dite), None);
-        // Une courbe de aucun nom tombe sur celle par défaut.
-        let etrange = Feuille {
-            actif: None,
-            vitesse: None,
-            courbe: Some("inconnue".to_owned()),
-            style: None,
-        };
-        let recit = ouverture(&animations(&[("windowsIn", etrange)])).unwrap();
-        assert_eq!(recit.courbe, Courbe::Bezier([(0.25, 0.1), (0.25, 1.0)]));
+            vitesse: Some(vitesse),
+            courbe: Some(courbe.to_owned()),
+            style: Some(style.to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_leaf_follows_its_parent_until_it_speaks() {
+        // Nobody spoke: the defaults of Hyprland.
+        let recit = leaf(&animations(&[]), "windowsIn").unwrap();
+        assert_eq!(recit, Recit::default());
+        let tout = animations(&[
+            ("global", said(3.0, "linéaire", "")),
+            ("windows", said(5.0, "linéaire", "slide")),
+            ("windowsOut", said(7.0, "inconnue", "")),
+        ]);
+        let vitesse = |nom| leaf(&tout, nom).unwrap().vitesse;
+        assert_eq!(vitesse("windowsIn"), 5.0);
+        assert_eq!(leaf(&tout, "windowsIn").unwrap().style, "slide");
+        assert_eq!(vitesse("fadeLayersIn"), 3.0);
+        assert_eq!(vitesse("fadeSwitch"), 3.0);
+        assert_eq!(vitesse("specialWorkspaceIn"), 3.0);
+        // A leaf one spoke of takes nothing from its parent.
+        let sortie = leaf(&tout, "windowsOut").unwrap();
+        assert_eq!((sortie.vitesse, sortie.style.as_str()), (7.0, ""));
+        // A curve of no name is the default one.
+        assert_eq!(sortie.courbe, Recit::default().courbe);
+        // The turning of the borders waits to be asked for, whatever
+        // `global` says.
+        assert_eq!(leaf(&tout, "borderangle"), None);
+        let tourne = animations(&[("borderangle", said(50.0, "linéaire", "loop"))]);
+        assert_eq!(leaf(&tourne, "borderangle").unwrap().style, "loop");
+    }
+
+    #[test]
+    fn nothing_moves_when_told_so() {
+        let mut muette = said(5.0, "linéaire", "");
+        muette.actif = Some(false);
+        let tout = animations(&[("fade", muette)]);
+        assert_eq!(leaf(&tout, "fadeIn"), None);
+        assert!(leaf(&tout, "windowsIn").is_some());
+        let mut coupees = animations(&[]);
+        coupees.actives = false;
+        assert_eq!(leaf(&coupees, "windowsIn"), None);
+        // The reduced motion wins, even over a leaf that asks (A11Y-1).
+        let mut reduites = animations(&[("windowsIn", said(5.0, "linéaire", ""))]);
+        reduites.mouvement_reduit = true;
+        assert_eq!(leaf(&reduites, "windowsIn"), None);
+    }
+
+    fn boite(x: f64, y: f64, l: f64, h: f64) -> Boite {
+        Rectangle::new((x, y).into(), (l, h).into())
+    }
+
+    #[test]
+    fn the_styles_say_where_a_window_comes_from() {
+        let ecran = boite(1000.0, 0.0, 1280.0, 800.0);
+        let but = boite(1100.0, 300.0, 400.0, 200.0);
+        let de = |style| away_box(but, style, ecran);
+        assert_eq!(de(""), boite(1297.5, 397.5, 5.0, 5.0));
+        assert_eq!(de("popin 50%"), boite(1200.0, 350.0, 200.0, 100.0));
+        assert_eq!(de("gnome"), boite(1100.0, 400.0, 400.0, 0.0));
+        assert_eq!(de("slide bottom"), boite(1100.0, 800.0, 400.0, 200.0));
+        assert_eq!(de("slide top"), boite(1100.0, -200.0, 400.0, 200.0));
+        assert_eq!(de("slide right"), boite(1500.0, 300.0, 400.0, 200.0));
+        // Its middle is closest to the left edge.
+        assert_eq!(de("slide"), de("slide left"));
+        assert_eq!(de("slide").loc.x, 700.0);
+    }
+
+    #[test]
+    fn a_layer_fades_or_comes_from_outside() {
+        let ecran = boite(0.0, 0.0, 1280.0, 800.0);
+        let barre = boite(0.0, 0.0, 1280.0, 30.0);
+        assert_eq!(away_layer(barre, "", ecran), barre);
+        assert_eq!(away_layer(barre, "fade", ecran), barre);
+        assert_eq!(away_layer(barre, "slide", ecran).loc.y, -30.0);
+        assert_eq!(away_layer(barre, "slide right", ecran).loc.x, 1280.0);
+        assert_eq!(away_layer(barre, "popin 50%", ecran).size.w, 640.0);
+    }
+
+    #[test]
+    fn a_value_leaves_from_where_it_is() {
+        let tout = animations(&[("fadeSwitch", said(10.0, "linéaire", ""))]);
+        let depart = Instant::now();
+        let a = |ms| depart + Duration::from_millis(ms);
+        let mut trajet = Trajet::at(0.0f32);
+        trajet.aim(1.0, "fadeSwitch", &tout, depart);
+        let moitie = trajet.value(&tout, a(500));
+        assert!((moitie - 0.5).abs() < 0.02, "{moitie}");
+        // Told to come back halfway, it starts from there.
+        trajet.aim(0.0, "fadeSwitch", &tout, a(500));
+        let retour = trajet.value(&tout, a(1000));
+        assert!((retour - 0.25).abs() < 0.02, "{retour}");
+        assert_eq!(trajet.advance(&tout, a(1600)), (0.0, false));
+        // The leaf off, it arrives at once.
+        let mut coupees = tout.clone();
+        coupees.actives = false;
+        trajet.aim(1.0, "fadeSwitch", &coupees, a(1600));
+        assert_eq!(trajet.advance(&coupees, a(1601)), (1.0, false));
     }
 
     #[test]
     fn le_pas_suit_la_courbe_et_se_termine() {
-        let recit = Ouverture {
+        let recit = Recit {
             vitesse: 10.0,
             courbe: Courbe::Bezier([(0.0, 0.0), (1.0, 1.0)]),
             style: String::new(),

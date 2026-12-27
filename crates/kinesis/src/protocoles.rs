@@ -22,7 +22,7 @@ use smithay::reexports::wayland_server::{Client as ClientWayland, Resource};
 use smithay::utils::{Logical, Rectangle, Serial};
 use std::os::fd::OwnedFd;
 use smithay::wayland::buffer::BufferHandler;
-use smithay::wayland::compositor::{
+use smithay::wayland::compositor::{BufferAssignment, SurfaceAttributes, add_destruction_hook,
     CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface, with_states,
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
@@ -70,15 +70,27 @@ impl CompositorHandler for Kinesis {
         // The commit timestamps: the commits with an hour are held until
         // then (PRO-3).
         surveille_horaire(surface);
+        // Before Smithay lets go of its image, that one is kept (QUO-10).
+        add_destruction_hook::<Self, _>(surface, |kinesis, surface| {
+            kinesis.keep_last_image(surface);
+        });
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        let retiree = with_states(surface, |etats| {
+            let mut attributs = etats.cached_state.get::<SurfaceAttributes>();
+            matches!(attributs.current().buffer, Some(BufferAssignment::Removed))
+        });
+        if retiree {
+            self.keep_last_image(surface);
+        }
         on_commit_buffer_handler::<Self>(surface);
         if !is_sync_subsurface(surface) {
             let mut racine = surface.clone();
             while let Some(parent) = get_parent(&racine) {
                 racine = parent;
             }
+            crate::departs::remember_tree(&racine);
             self.window_committed(&racine);
             // A menu changes the image of its window.
             let menu = self.menus.find_popup(&racine);
@@ -178,16 +190,22 @@ impl Kinesis {
         let Ok(racine) = find_popup_root_surface(&sorte) else {
             return;
         };
-        let Some(suivie) = self.by_surface(&racine) else {
-            return;
+        let (mut cible, coin) = if let Some(suivie) = self.by_surface(&racine) {
+            let Some(place) = suivie.place else {
+                return;
+            };
+            (self.view_frame(suivie), place.boite.loc)
+        } else {
+            // The menu of a bar stays on the screen with it.
+            let couches = self.layers();
+            let Some(montree) = couches.iter().find(|c| *c.couche.wl_surface() == racine) else {
+                return;
+            };
+            (Rectangle::from_size(self.view_size()), montree.place.loc)
         };
-        let Some(place) = suivie.place else {
-            return;
-        };
-        let mut cible = self.view_frame(suivie);
         // The computation is done with respect to the parent of the menu.
         cible.loc -= get_popup_toplevel_coords(&sorte);
-        cible.loc -= place.boite.loc;
+        cible.loc -= coin;
         menu.with_pending_state(|etat| {
             etat.geometry = etat.positioner.get_unconstrained_geometry(cible)
         });
@@ -245,6 +263,10 @@ impl XdgShellHandler for Kinesis {
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
         self.constrain_popup(&surface);
         let _ = self.menus.track_popup(PopupKind::Xdg(surface));
+    }
+
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        self.keep_last_image(surface.wl_surface());
     }
 
     fn reposition_request(

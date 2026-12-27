@@ -737,7 +737,8 @@ enum Passage {
     Tel,
     /// `0` and `1` are worth false and true.
     Logique,
-    Couleur,
+    /// One color, or several that melt into one another.
+    Degrade,
     /// A color of a shadow, with its alpha: `aarrggbb`.
     CouleurAlpha,
     /// The same, or `-1`: the color of another setting.
@@ -758,12 +759,12 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     (
         "general.col.active_border",
         "fenetres.active",
-        Passage::Couleur,
+        Passage::Degrade,
     ),
     (
         "general.col.inactive_border",
         "fenetres.inactive",
-        Passage::Couleur,
+        Passage::Degrade,
     ),
     (
         "dwindle.preserve_split",
@@ -915,22 +916,22 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     (
         "group.col.border_active",
         "groupes.active",
-        Passage::CouleurAlpha,
+        Passage::Degrade,
     ),
     (
         "group.col.border_inactive",
         "groupes.inactive",
-        Passage::CouleurAlpha,
+        Passage::Degrade,
     ),
     (
         "group.col.border_locked_active",
         "groupes.active_verrouillee",
-        Passage::CouleurAlpha,
+        Passage::Degrade,
     ),
     (
         "group.col.border_locked_inactive",
         "groupes.inactive_verrouillee",
-        Passage::CouleurAlpha,
+        Passage::Degrade,
     ),
     (
         "group.groupbar.enabled",
@@ -1418,7 +1419,7 @@ pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)
         (Passage::Suivi, Valeur::Entier(1) | Valeur::Logique(true)) => json!(true),
         (Passage::Suivi, Valeur::Entier(_)) => return Err(Refus::PlusTard("ENT-1")),
         (Passage::Ecart, _) => gap(cle, valeur)?,
-        (Passage::Couleur, _) => color(cle, valeur)?,
+        (Passage::Degrade, _) => gradient(cle, valeur)?,
         (Passage::CouleurOuRien, Valeur::Entier(-1)) => Json::Null,
         (Passage::CouleurAlpha | Passage::CouleurOuRien, _) => color_alpha(cle, valeur)?,
         (Passage::Decalage, _) => offset(cle, valeur)?,
@@ -1822,6 +1823,26 @@ fn color_alpha(cle: &str, valeur: &Valeur) -> Lu<Json> {
         "#{rvb}{}",
         std::str::from_utf8(&alpha).unwrap_or("ff")
     )))
+}
+
+/// The colors of a border, and their angle.
+fn gradient(cle: &str, valeur: &Valeur) -> Lu<Json> {
+    let Some(Valeur::Table(couleurs)) = valeur.field("colors") else {
+        return color_alpha(cle, valeur);
+    };
+    let couleurs = couleurs
+        .iter()
+        .map(|(_, couleur)| color_alpha(cle, couleur))
+        .collect::<Lu<Vec<_>>>()?;
+    let ecrit = json!({
+        "couleurs": couleurs,
+        "angle": number(valeur.field("angle")).unwrap_or_default(),
+    });
+    // Written the way the settings write it, to be recognized there.
+    match serde_json::from_value::<crate::reglages::Degrade>(ecrit) {
+        Ok(degrade) => Ok(json!(degrade)),
+        Err(cause) => fault(format!("{cle} : {cause}")),
+    }
 }
 
 /// The digits of a color of Hyprland, in the order `rrggbb`, and its alpha

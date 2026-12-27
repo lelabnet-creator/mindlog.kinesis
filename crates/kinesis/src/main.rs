@@ -16,6 +16,7 @@ mod configuration;
 mod couches;
 mod curseur;
 mod decor;
+mod departs;
 mod direct;
 mod doctor;
 mod ecran;
@@ -57,6 +58,7 @@ mod synchronisation;
 mod tablette;
 mod tearing;
 mod veille;
+mod vie;
 mod x11;
 mod zoom;
 

@@ -59,6 +59,10 @@ pub enum Effet {
     SansVrr(bool),
     /// What a `group` rule asks: open grouped, locked, barred…
     Groupe(Vec<GroupeRegle>),
+    /// The style it enters and leaves in, whatever the leaves say.
+    Animer(String),
+    /// Nothing of it moves nor fades.
+    SansAnimation(bool),
 }
 
 /// What a `group` windowrule asks of a window.
@@ -111,12 +115,17 @@ pub struct Jugement {
     /// The `no_vrr` rule (AFF-5): true, this window never arms the variable
     /// refresh rate of its screen.
     pub sans_vrr: bool,
+    /// See [`Effet::Animer`] and [`Effet::SansAnimation`].
+    pub animation: Option<String>,
+    pub sans_animation: bool,
 }
 
 impl Jugement {
     pub fn apply(&mut self, effet: &Effet) {
         match effet.clone() {
             Effet::Flotter(oui) => self.flotte = Some(oui),
+            Effet::Animer(style) => self.animation = Some(style),
+            Effet::SansAnimation(oui) => self.sans_animation = oui,
             Effet::Couvrir(oui) => self.couvre = oui,
             Effet::Maximiser(oui) => self.maximise = oui,
             Effet::EtatPlein(montre, dit) => self.etat_plein = Some((montre, dit)),
@@ -499,6 +508,9 @@ enum EffetCouche {
     Seuil(f32),
     /// The blur shows the background alone, not the windows.
     Percer(bool),
+    /// The style it enters and leaves in.
+    Animer(String),
+    SansAnimation(bool),
 }
 
 /// A rule of layers.
@@ -511,6 +523,14 @@ struct RegleCouche {
     /// nothing.
     espaces: Option<Vec<Motif>>,
     effets: Vec<(String, EffetCouche)>,
+}
+
+/// What the rules say of the animations of a layer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnimationCouche {
+    pub style: Option<String>,
+    /// It comes and goes at once.
+    pub muette: bool,
 }
 
 /// What the rules say of the blur of a layer.
@@ -768,21 +788,38 @@ impl Regles {
     /// last one to speak wins.
     pub fn layer_blur(&self, espace: &str) -> FlouCouche {
         let mut flou = FlouCouche::default();
-        let portent = self.couches.iter().filter(|regle| {
-            regle.actif
-                && regle
-                    .espaces
-                    .as_ref()
-                    .is_some_and(|motifs| motifs.iter().all(|motif| motif.matches(espace)))
-        });
-        for (_, effet) in portent.flat_map(|regle| &regle.effets) {
+        for effet in self.layer_effects(espace) {
             match effet {
                 EffetCouche::Flou(actif) => flou.actif = *actif,
                 EffetCouche::Seuil(seuil) => flou.seuil = Some(*seuil),
                 EffetCouche::Percer(percer) => flou.percer = Some(*percer),
+                EffetCouche::Animer(_) | EffetCouche::SansAnimation(_) => {}
             }
         }
         flou
+    }
+
+    /// The animations of the layers of this namespace.
+    pub fn layer_animation(&self, espace: &str) -> AnimationCouche {
+        let mut animation = AnimationCouche::default();
+        for effet in self.layer_effects(espace) {
+            match effet {
+                EffetCouche::Animer(style) => animation.style = Some(style.clone()),
+                EffetCouche::SansAnimation(oui) => animation.muette = *oui,
+                _ => {}
+            }
+        }
+        animation
+    }
+
+    /// What the rules that bear on this namespace say, in their order.
+    fn layer_effects(&self, espace: &str) -> impl Iterator<Item = &EffetCouche> {
+        let portent = move |regle: &&RegleCouche| {
+            let motifs = regle.espaces.as_ref();
+            regle.actif && motifs.is_some_and(|m| m.iter().all(|motif| motif.matches(espace)))
+        };
+        let portent = self.couches.iter().filter(portent);
+        portent.flat_map(|regle| regle.effets.iter().map(|(_, effet)| effet))
     }
 
     /// `hl.workspace_rule`.
@@ -1005,7 +1042,6 @@ const LOGIQUES: &[(&str, &str)] = &[
     ("focus_on_activate", "PRO-1"),
     ("keep_aspect_ratio", "ENT-1"),
     ("nearest_neighbor", "REN-1"),
-    ("no_anim", ""),
     ("no_blur", ""),
     ("no_dim", ""),
     ("no_max_size", "PAR-1"),
@@ -1034,7 +1070,6 @@ const A_VENIR: &[(&str, &str)] = &[
     ("scroll_touchpad", "ENT-1"),
     ("monitor", "AFF-2"),
     ("content", "AFF-5"),
-    ("animation", "REN-1"),
     ("idle_inhibit", "PRO-1"),
 ];
 
@@ -1064,6 +1099,8 @@ fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
             _ => return fault("`plan` ou `screen` est attendu"),
         },
         "center" => Effet::Centrer(oui()?),
+        "no_anim" => Effet::SansAnimation(oui()?),
+        "animation" => Effet::Animer(texte()?.to_owned()),
         "pseudo" => Effet::Pseudo(oui()?),
         "no_initial_focus" => Effet::SansActivation(oui()?),
         "no_focus" => Effet::SansClavier(oui()?),
@@ -1225,9 +1262,11 @@ fn parse_layer_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetCouche>> {
             Some(seuil) => Some(EffetCouche::Seuil(seuil.clamp(0.0, 1.0) as f32)),
             None => return fault("un nombre de 0 à 1 est attendu"),
         },
-        "no_anim" => None,
-        "animation" if valeur.as_text() == Some("none") => None,
-        "animation" => return Err(Refus::PlusTard("QUO-10")),
+        "no_anim" => Some(EffetCouche::SansAnimation(oui()?)),
+        "animation" => match valeur.as_text() {
+            Some(style) => Some(EffetCouche::Animer(style.to_owned())),
+            None => return fault("un style est attendu"),
+        },
         "above_lock" | "blur_popups" | "dim_around" | "no_screen_share" | "order" => {
             return Err(Refus::PlusTard("PAR-1"));
         }

@@ -336,9 +336,11 @@ sous le pointeur ne bouge pas, avis annoncé), mouvement réduit
    écrit** — shaders, offsets et passes identiques ; la source du
    lissage supplémentaire n'est pas cernée, le critère « flou qui se
    voit et ne coûte pas » est tenu.
-5. **Les fermetures et feuilles `fade*`/`borderangle` non animées** ;
-   styles `slide`/`gnome` en popin. **Décision : lot 5** (les ouvertures
-   d'abord, jugées ; les fermetures suivent le même chemin).
+5. **Les fermetures, les fondus, `border` et `borderangle`** s'animent et
+   se comparent à Hyprland, styles compris (QUO-10). `fadeDim`,
+   `fadeDpms`, `fadeGlow`, `shadowangle`, `glowangle`, `zoomFactor` et
+   `monitorAdded` restent sans effet ; `workspaces*` est le ressort de la
+   caméra. **Décision : écart ouvert.**
 6. **La souris à travers les coins courbés** vise la fenêtre carrée.
    **Décision : lot 5** (`isInCurvedCorner` de Hyprland, une fonction).
 7. **`cursor.zoom_factor`** est mappé et sert de loupe : **servi**.

@@ -238,8 +238,8 @@ pub struct Fenetres {
     /// they snap together, and how far a glued one must be pulled before it
     /// tears off. Zero, no magnetism; the tiled layouts never look at it.
     pub aimant: u8,
-    pub active: Couleur,
-    pub inactive: Couleur,
+    pub active: Degrade,
+    pub inactive: Degrade,
 }
 
 /// The name of a layout, like in the configuration of Hyprland. `libre` is
@@ -311,10 +311,10 @@ pub struct Groupes {
     /// A floating window dropped on the strip of a tiled group enters it.
     pub flottante_sur_la_bande: bool,
     /// The border of a grouped window, and of one of a locked group.
-    pub active: CouleurAlpha,
-    pub inactive: CouleurAlpha,
-    pub active_verrouillee: CouleurAlpha,
-    pub inactive_verrouillee: CouleurAlpha,
+    pub active: Degrade,
+    pub inactive: Degrade,
+    pub active_verrouillee: Degrade,
+    pub inactive_verrouillee: Degrade,
     pub bande: BandeGroupe,
 }
 
@@ -376,10 +376,10 @@ impl Default for Groupes {
             fondre: true,
             fondre_sur_la_bande: true,
             flottante_sur_la_bande: false,
-            active: CouleurAlpha::argb(0x66, 0xff, 0xff, 0x00),
-            inactive: CouleurAlpha::argb(0x66, 0x77, 0x77, 0x00),
-            active_verrouillee: CouleurAlpha::argb(0x66, 0x77, 0x55, 0x00),
-            inactive_verrouillee: CouleurAlpha::argb(0x66, 0xff, 0x55, 0x00),
+            active: CouleurAlpha::argb(0x66, 0xff, 0xff, 0x00).into(),
+            inactive: CouleurAlpha::argb(0x66, 0x77, 0x77, 0x00).into(),
+            active_verrouillee: CouleurAlpha::argb(0x66, 0x77, 0x55, 0x00).into(),
+            inactive_verrouillee: CouleurAlpha::argb(0x66, 0xff, 0x55, 0x00).into(),
             bande: BandeGroupe::default(),
         }
     }
@@ -672,6 +672,126 @@ pub struct Couleur(pub [f32; 3]);
 #[serde(try_from = "String", into = "String")]
 pub struct CouleurAlpha(pub [f32; 4]);
 
+/// The color of a border: one, or several that melt into one another at this
+/// angle, in degrees. One is written as a text, `#rrggbb` or `#rrggbbaa`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "DegradeEcrit", into = "DegradeEcrit")]
+pub struct Degrade {
+    pub couleurs: Vec<CouleurAlpha>,
+    pub angle: f32,
+}
+
+/// As many colors as Hyprland takes.
+pub const COULEURS_AU_PLUS: usize = 10;
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum DegradeEcrit {
+    Unie(String),
+    Plusieurs {
+        couleurs: Vec<String>,
+        #[serde(default)]
+        angle: f32,
+    },
+}
+
+impl From<CouleurAlpha> for Degrade {
+    fn from(couleur: CouleurAlpha) -> Self {
+        Self {
+            couleurs: vec![couleur],
+            angle: 0.0,
+        }
+    }
+}
+
+impl From<Couleur> for Degrade {
+    fn from(Couleur([r, g, b]): Couleur) -> Self {
+        CouleurAlpha([r, g, b, 1.0]).into()
+    }
+}
+
+impl TryFrom<DegradeEcrit> for Degrade {
+    type Error = String;
+
+    fn try_from(ecrit: DegradeEcrit) -> Result<Self, String> {
+        let lire = |texte: String| match texte.len() {
+            7 => CouleurAlpha::try_from(format!("{texte}ff")),
+            _ => texte.try_into(),
+        };
+        let (couleurs, angle) = match ecrit {
+            DegradeEcrit::Unie(texte) => (vec![texte], 0.0),
+            DegradeEcrit::Plusieurs { couleurs, angle } => (couleurs, angle),
+        };
+        if couleurs.is_empty() || couleurs.len() > COULEURS_AU_PLUS {
+            return Err(format!("de 1 à {COULEURS_AU_PLUS} couleurs sont attendues"));
+        }
+        let couleurs = couleurs.into_iter().map(lire).collect::<Result<_, _>>()?;
+        Ok(Self { couleurs, angle })
+    }
+}
+
+impl From<Degrade> for DegradeEcrit {
+    fn from(degrade: Degrade) -> Self {
+        let ecrire = |couleur: &CouleurAlpha| {
+            let mut texte = String::from(*couleur);
+            if texte.ends_with("ff") {
+                texte.truncate(7);
+            }
+            texte
+        };
+        match &degrade.couleurs[..] {
+            [seule] => Self::Unie(ecrire(seule)),
+            toutes => Self::Plusieurs {
+                couleurs: toutes.iter().map(ecrire).collect(),
+                angle: degrade.angle,
+            },
+        }
+    }
+}
+
+impl CouleurAlpha {
+    /// In OkLab, where Hyprland melts its colors; the alpha last.
+    pub fn oklab(self) -> [f32; 4] {
+        let [r, g, b, a] = self.0;
+        let lineaire = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let [r, g, b] = [r, g, b].map(lineaire);
+        let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+        [
+            0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+            1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+            0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+            a,
+        ]
+    }
+
+    pub fn from_oklab([l, a, b, alpha]: [f32; 4]) -> Self {
+        let cube = |c: f32| c * c * c;
+        let l_ = cube(l + 0.396_337_78 * a + 0.215_803_76 * b);
+        let m_ = cube(l - 0.105_561_346 * a - 0.063_854_17 * b);
+        let s_ = cube(l - 0.089_484_18 * a - 1.291_485_5 * b);
+        let ecrit = |c: f32| {
+            let c = c.clamp(0.0, 1.0);
+            if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        let r = ecrit(4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_);
+        let g = ecrit(-1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_38 * s_);
+        let b = ecrit(-0.004_196_086_3 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_);
+        Self([r, g, b, alpha])
+    }
+}
+
 impl From<Couleur> for String {
     fn from(Couleur(composantes): Couleur) -> Self {
         let [r, g, b] = composantes.map(|c| (c * 255.0).round() as u8);
@@ -934,8 +1054,8 @@ impl Default for Fenetres {
             entre: 5,
             autour: 20,
             aimant: 8,
-            active: Couleur::rgb(0x73, 0xed, 0xc2),
-            inactive: Couleur::rgb(0x2a, 0x31, 0x34),
+            active: CouleurAlpha::argb(0xff, 0x73, 0xed, 0xc2).into(),
+            inactive: CouleurAlpha::argb(0xff, 0x2a, 0x31, 0x34).into(),
         }
     }
 }
@@ -1138,7 +1258,9 @@ fn leaves(
     prefixe: &str,
     trouvees: &mut Vec<(String, Json)>,
 ) -> Result<(), String> {
-    let Json::Object(connus) = connu else {
+    // The colors of a border are one setting, however they are written.
+    let entier = |json: &Json| json.get("couleurs").is_some();
+    let Some(connus) = connu.as_object().filter(|_| !entier(connu)) else {
         trouvees.push((prefixe.to_owned(), voulu.clone()));
         return Ok(());
     };
@@ -1169,10 +1291,43 @@ fn leaves(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn to_valeur(json: Json) -> Valeur {
         json.into()
+    }
+
+    #[test]
+    fn a_color_goes_to_oklab_and_back() {
+        for octets in [
+            0x00_00_00,
+            0xff_ff_ff,
+            0x33_cc_ff,
+            0x12_80_f0,
+            0xff_00_00u32,
+        ] {
+            let [_, r, g, b] = octets.to_be_bytes();
+            let couleur = CouleurAlpha::argb(0xee, r, g, b);
+            let retour = CouleurAlpha::from_oklab(couleur.oklab());
+            assert_eq!(String::from(retour), String::from(couleur));
+        }
+    }
+
+    #[test]
+    fn a_border_takes_one_color_or_several() {
+        let mut reglages = Reglages::default();
+        let deux = json!({ "couleurs": ["#ff0000", "#00ff0080"], "angle": 45.0 });
+        for voulu in [json!("#123456"), deux.clone(), json!("#12345678"), deux] {
+            let table = json!({ "fenetres": { "active": voulu } });
+            reglages.apply(&to_valeur(table.clone())).unwrap();
+            let lu = serde_json::to_value(&reglages.fenetres.active).unwrap();
+            assert_eq!(lu, table["fenetres"]["active"]);
+        }
+        assert_eq!(reglages.fenetres.active.couleurs.len(), 2);
+        let vide = json!({ "fenetres": { "active": { "couleurs": [] } } });
+        assert!(reglages.apply(&to_valeur(vide)).is_err());
     }
 
     /// The strip as measured at Hyprland's: 21 pixels, and its cells.

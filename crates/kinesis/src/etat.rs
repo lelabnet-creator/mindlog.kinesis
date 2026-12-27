@@ -265,6 +265,8 @@ pub struct Kinesis {
     pub favoris: BTreeMap<String, crate::favoris::Favori>,
     /// The sleeping windows (DRI-5): their image holds their place.
     pub veilleuses: Vec<crate::veille::Veilleuse>,
+    /// What is gone, and still fades out (QUO-10).
+    pub departs: Vec<crate::departs::Depart>,
     /// The session, written as it goes (DRI-6).
     pub memoire: crate::reprise::Memoire,
     /// The layout chosen at run time, until the configuration is read again.
@@ -586,6 +588,7 @@ impl Kinesis {
             sortie_active: 1,
             favoris: BTreeMap::new(),
             veilleuses: Vec::new(),
+            departs: Vec::new(),
             memoire: crate::reprise::Memoire::default(),
             rangement_choisi: None,
             recentes: Vec::new(),
@@ -990,10 +993,11 @@ impl Kinesis {
 
     /// Advances the animation of the view. True if some way remains.
     pub fn advance(&mut self) -> bool {
-        if self.glisse.is_some() {
-            return false;
-        }
         let maintenant = Instant::now();
+        let anime = self.animate(maintenant);
+        if self.glisse.is_some() {
+            return anime;
+        }
         let dt = self
             .derniere_image
             .map_or(1.0 / 120.0, |avant| (maintenant - avant).as_secs_f64());
@@ -1002,15 +1006,10 @@ impl Kinesis {
             ressort.avancer(dt);
             en_route |= !ressort.conclure();
         }
-        // The opening of a window keeps the images coming until it lands
-        // (REN-1).
-        en_route |= crate::animations::quelqu_un_anime(
-            &self.fenetres,
-            &self.configuration.reglages.animations,
-            maintenant,
-        );
         self.derniere_image = en_route.then_some(maintenant);
-        en_route
+        // What moves or fades keeps the images coming until it lands
+        // (REN-1, QUO-10).
+        en_route || anime
     }
 
     /// True as long as the view has not joined its screen.

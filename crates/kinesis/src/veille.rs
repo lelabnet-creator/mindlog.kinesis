@@ -259,15 +259,7 @@ fn thumbnail(
         ..place
     };
     let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
-    let pieces = crate::direct::fenetre_elements_sous(
-        moteur,
-        suivie,
-        place,
-        Point::default(),
-        echelle,
-        coin,
-        true,
-    );
+    let pieces = crate::direct::fenetre_elements_sous(moteur, suivie, place, coin, echelle, true);
     let mut texture: GlesTexture =
         moteur.create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())?;
     let mut cible = moteur.bind(&mut texture)?;

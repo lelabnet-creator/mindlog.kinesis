@@ -22,7 +22,7 @@ use smithay::backend::renderer::gles::element::{PixelShaderElement, TextureShade
 use smithay::backend::renderer::gles::{
     GlesRenderer, GlesTarget, GlesTexture, Uniform, UniformName, UniformType,
 };
-use smithay::backend::renderer::utils::CommitCounter;
+use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
 use smithay::backend::renderer::{
     Bind, Color32F, ExportMem, Offscreen, Renderer as _, TextureFilter,
 };
@@ -38,6 +38,7 @@ use smithay::wayland::seat::WaylandFocus as _;
 
 use crate::annonce::{self, Annonce};
 use crate::couches::CoucheMontree;
+use crate::departs::{Depart, Plan as PlanDepart, paint, surface_veil};
 use crate::etat::Kinesis;
 use crate::fenetres::{Place, Suivie, visible_windows};
 use crate::regles::Cm;
@@ -339,6 +340,11 @@ impl Kinesis {
                 espace: &self.espace,
                 fenetres: &self.fenetres,
                 veilleuses: &self.veilleuses,
+                departs: self
+                    .departs
+                    .iter()
+                    .filter(|d| principale || !d.is_fixed())
+                    .collect(),
                 fond: &self.fond[rang],
                 habillage: self.habillage.as_ref(),
                 decor: &self.configuration.reglages.decor,
@@ -802,7 +808,9 @@ impl Kinesis {
             &self.espace,
             &self.fenetres,
             &self.veilleuses,
+            &self.departs,
             &self.fond[rang],
+            rang == 0,
             self.habillage.as_ref(),
             &self.configuration.reglages.decor,
             &self.configuration.reglages.animations,
@@ -932,12 +940,14 @@ pub(crate) struct Scene<'a> {
     fenetres: &'a [Suivie],
     /// The sleeping windows, drawn among the others (DRI-5).
     veilleuses: &'a [Veilleuse],
+    /// What is on its way out (QUO-10).
+    departs: Vec<&'a Depart>,
     fond: &'a Fond,
     /// The programs of the decor, and its settings (REN-1). None, the
     /// programs refused to compile: the plain path for every window.
     habillage: Option<&'a crate::decor::Habillage>,
     decor: &'a reglages::Decor,
-    /// The declared animations (REN-1): the opening of the windows.
+    /// The declared animations (REN-1): what the menus fade in along.
     animations: &'a reglages::Animations,
     annonce: Option<&'a annonce::Dessin>,
     /// The desktop layers, fixed in front of the view.
@@ -964,7 +974,9 @@ impl<'a> Scene<'a> {
         espace: &'a Space<Window>,
         fenetres: &'a [Suivie],
         veilleuses: &'a [Veilleuse],
+        departs: &'a [Depart],
         fond: &'a Fond,
+        principale: bool,
         habillage: Option<&'a crate::decor::Habillage>,
         decor: &'a reglages::Decor,
         animations: &'a reglages::Animations,
@@ -981,6 +993,10 @@ impl<'a> Scene<'a> {
             espace,
             fenetres,
             veilleuses,
+            departs: departs
+                .iter()
+                .filter(|depart| principale || !depart.is_fixed())
+                .collect(),
             fond,
             habillage,
             decor,
@@ -1060,12 +1076,8 @@ impl Scene<'_> {
         // ones (background, screensaver) below, the way Hyprland does. The
         // list goes from the foreground to the background: a layer is fixed on
         // the screen, without the offset of the view.
-        for (rang, montree) in self.couches.iter().enumerate() {
-            if montree.niveau >= 2 {
-                self.layer_elements(moteur, montree, &mut elements);
-                elements.extend(self.blur_under_layer(moteur, rang));
-            }
-        }
+        self.departed_menus(moteur, &mut elements);
+        self.layers_in_order(moteur, &mut elements, true);
         self.x11_menu_elements(moteur, &mut elements);
         self.windows_in_order(moteur, &mut elements, |scene, moteur, rang, visibles| {
             // Each window is told what stands under it, for the blur that
@@ -1075,14 +1087,44 @@ impl Scene<'_> {
             scene.window_elements(moteur, suivie, place, &visibles[rang + 1..], &mut pieces);
             pieces
         });
+        self.layers_in_order(moteur, &mut elements, false);
+        elements.push(Element::from(self.fond.element.clone()));
+        elements
+    }
+
+    /// The menus that fade out.
+    fn departed_menus(&self, moteur: &GlesRenderer, elements: &mut Vec<Element>) {
+        for depart in self.departs.iter().rev() {
+            if matches!(depart.plan, PlanDepart::Menu { .. }) {
+                elements.push(depart.element(moteur, self.vue, self.echelle, depart.alpha));
+            }
+        }
+    }
+
+    /// The layers in front of the windows, or behind them, each with the
+    /// blur under it; the ones that leave stand over those of their level.
+    fn layers_in_order(&self, moteur: &mut GlesRenderer, elements: &mut Vec<Element>, haute: bool) {
+        for depart in self.departs.iter().rev() {
+            let PlanDepart::Couche(niveau) = depart.plan else {
+                continue;
+            };
+            if (niveau >= 2) != haute {
+                continue;
+            }
+            elements.push(depart.element(moteur, self.vue, self.echelle, depart.alpha));
+            if let Some(flou) = depart.flou {
+                let masque = vec![depart.element(moteur, self.vue, self.echelle, 1.0)];
+                let boite = depart.frame(self.echelle);
+                let alpha = depart.alpha;
+                elements.extend(self.blur_behind(moteur, 0, haute, flou, boite, masque, alpha));
+            }
+        }
         for (rang, montree) in self.couches.iter().enumerate() {
-            if montree.niveau < 2 {
-                self.layer_elements(moteur, montree, &mut elements);
+            if (montree.niveau >= 2) == haute {
+                self.layer_elements(moteur, montree, elements);
                 elements.extend(self.blur_under_layer(moteur, rang));
             }
         }
-        elements.push(Element::from(self.fond.element.clone()));
-        elements
     }
 
     /// The menus of the X11 programs, over all the windows (QUO-21).
@@ -1096,11 +1138,16 @@ impl Scene<'_> {
                     &surface,
                     coin - self.vue,
                     fois,
-                    1.0,
+                    self.veil(&surface),
                     Kind::Unspecified,
                 ));
             }
         }
+    }
+
+    /// How far a menu has faded in.
+    fn veil(&self, surface: &WlSurface) -> f32 {
+        surface_veil(surface, self.animations, std::time::Instant::now())
     }
 
     /// The windows, from the highest to the lowest, with the sleeping ones
@@ -1111,7 +1158,22 @@ impl Scene<'_> {
         elements: &mut Vec<Element>,
         pieces: impl Fn(&Self, &mut GlesRenderer, usize, &[(&'b Suivie, Place)]) -> Vec<Element>,
     ) {
-        let visibles: Vec<_> = visible_windows(self.espace, self.fenetres).collect();
+        // Each where it is seen now, and not where it goes (QUO-10).
+        let visibles: Vec<_> = visible_windows(self.espace, self.fenetres)
+            .map(|(suivie, place)| (suivie, suivie.place_now(place)))
+            .collect();
+        let hauteur = |depart: &&Depart| match depart.plan {
+            PlanDepart::Fenetre { hauteur, .. } => Some(hauteur),
+            _ => None,
+        };
+        let mut partis: Vec<_> = self
+            .departs
+            .iter()
+            .copied()
+            .filter(|d| hauteur(d).is_some())
+            .collect();
+        partis.sort_by_key(|depart| std::cmp::Reverse(hauteur(depart)));
+        let mut partis = partis.into_iter().peekable();
         let mut veilleuses: Vec<_> = self.veilleuses.iter().collect();
         veilleuses.sort_by_key(|v| std::cmp::Reverse(v.hauteur));
         let mut veilleuses = veilleuses.into_iter().peekable();
@@ -1119,10 +1181,34 @@ impl Scene<'_> {
             while let Some(veilleuse) = veilleuses.next_if(|v| v.hauteur > suivie.hauteur) {
                 elements.extend(veilleuse.elements(moteur, self.vue, self.echelle));
             }
+            while let Some(depart) = partis.next_if(|d| hauteur(d) >= Some(suivie.hauteur)) {
+                self.departed_window(moteur, depart, &visibles[rang..], elements);
+            }
             elements.extend(pieces(self, moteur, rang, &visibles));
+        }
+        for depart in partis {
+            self.departed_window(moteur, depart, &[], elements);
         }
         for veilleuse in veilleuses {
             elements.extend(veilleuse.elements(moteur, self.vue, self.echelle));
+        }
+    }
+
+    /// A window that is gone, with the blur it let through.
+    fn departed_window(
+        &self,
+        moteur: &mut GlesRenderer,
+        depart: &Depart,
+        dessous: &[(&Suivie, Place)],
+        elements: &mut Vec<Element>,
+    ) {
+        elements.push(depart.element(moteur, self.vue, self.echelle, depart.alpha));
+        if let (Some(_), PlanDepart::Fenetre { etat, .. }) = (depart.flou, depart.plan) {
+            let mut boite = depart.frame(self.echelle);
+            boite.loc -= self.vue;
+            // The blur lingers a little, the way Hyprland holds it.
+            let alpha = depart.alpha.sqrt();
+            elements.extend(self.flou_sous(moteur, etat, boite, dessous, alpha));
         }
     }
 
@@ -1134,35 +1220,90 @@ impl Scene<'_> {
         montree: &CoucheMontree,
         elements: &mut Vec<Element>,
     ) {
-        elements.extend(render_elements_from_surface_tree::<_, Element>(
-            moteur,
-            montree.couche.wl_surface(),
-            montree
-                .place
-                .loc
-                .to_physical_precise_round(Scale::from(self.echelle)),
-            Scale::from(self.echelle),
-            1.0,
-            Kind::Unspecified,
-        ));
+        let fois = Scale::from(self.echelle);
+        let surface = montree.couche.wl_surface();
+        let boite: Rectangle<i32, Physical> = montree.boite.to_physical_precise_round(fois);
+        let menus =
+            crate::direct::menus_elements(moteur, surface, boite.loc, self.echelle, |menu| {
+                self.veil(menu)
+            });
+        elements.extend(menus);
+        let arbre = |moteur: &mut GlesRenderer, coin: Point<i32, Physical>, alpha| {
+            render_elements_from_surface_tree::<_, Element>(
+                moteur,
+                surface,
+                coin,
+                fois,
+                alpha,
+                Kind::Unspecified,
+            )
+        };
+        if montree.boite.size == montree.place.size {
+            elements.extend(arbre(moteur, boite.loc, montree.voile));
+            return;
+        }
+        // It grows or shrinks: its whole image is stretched.
+        let pieces = arbre(moteur, Point::default(), 1.0);
+        let source: Size<i32, Physical> = montree.place.size.to_physical_precise_round(fois);
+        if let Some(texture) = paint(moteur, &pieces, source, self.echelle) {
+            elements.push(Element::Flou(
+                TextureRenderElement::from_texture_with_damage(
+                    Id::new(),
+                    moteur.context_id(),
+                    boite.loc.to_f64(),
+                    texture,
+                    1,
+                    Transform::Normal,
+                    Some(montree.voile),
+                    Some(Rectangle::from_size((source.w, source.h).into()).to_f64()),
+                    Some((montree.boite.size.w.max(1), montree.boite.size.h.max(1)).into()),
+                    None,
+                    DamageSnapshot::empty(),
+                    Kind::Unspecified,
+                ),
+            ));
+        }
     }
 
     /// The blurred view for under a layer its rule blurs (QUO-20): what
     /// stands behind it, drawn again and blurred, where the layer is opaque
     /// enough for its `ignore_alpha`.
     fn blur_under_layer(&self, moteur: &mut GlesRenderer, rang: usize) -> Option<Element> {
-        let habillage = self.habillage?;
-        let flou = &self.decor.flou;
         let montree = &self.couches[rang];
-        if !flou.actif || !montree.flou.actif {
-            return None;
+        let fois = Scale::from(self.echelle);
+        let boite: Rectangle<i32, Physical> = montree.boite.to_physical_precise_round(fois);
+        let mut masque = Vec::new();
+        if self.decor.flou.actif && montree.flou.actif && montree.flou.seuil.is_some() {
+            self.layer_elements(moteur, montree, &mut masque);
         }
         let haute = montree.niveau >= 2;
+        let voile = montree.voile;
+        self.blur_behind(moteur, rang + 1, haute, montree.flou, boite, masque, voile)
+    }
+
+    /// What stands behind a layer, blurred, at this box: the layers from the
+    /// rank `apres` on, and the windows when the layer is over them.
+    #[allow(clippy::too_many_arguments)]
+    fn blur_behind(
+        &self,
+        moteur: &mut GlesRenderer,
+        apres: usize,
+        haute: bool,
+        sienne: crate::regles::FlouCouche,
+        boite: Rectangle<i32, Physical>,
+        masque: Vec<Element>,
+        alpha: f32,
+    ) -> Option<Element> {
+        let habillage = self.habillage?;
+        let flou = &self.decor.flou;
+        if !flou.actif || !sienne.actif {
+            return None;
+        }
         let mut derriere = Vec::new();
         // `xray` sees the background alone, the way Hyprland takes its blur
         // computed ahead; the rule of the layer wins over the setting.
-        if haute && !montree.flou.percer.unwrap_or(flou.xray) {
-            let suivantes = self.couches[rang + 1..].iter();
+        if haute && !sienne.percer.unwrap_or(flou.xray) {
+            let suivantes = self.couches[apres..].iter();
             for dessous in suivantes.filter(|dessous| dessous.niveau >= 2) {
                 self.layer_elements(moteur, dessous, &mut derriere);
             }
@@ -1172,31 +1313,25 @@ impl Scene<'_> {
                 scene.pieces_simples(moteur, suivie, place)
             });
         }
-        let apres = if haute { 0 } else { rang + 1 };
+        let apres = if haute { 0 } else { apres };
         let basses = self.couches[apres..].iter();
         for dessous in basses.filter(|dessous| dessous.niveau < 2) {
             self.layer_elements(moteur, dessous, &mut derriere);
         }
         derriere.push(Element::from(self.fond.element.clone()));
-        let fois = Scale::from(self.echelle);
-        let mut boite: Rectangle<i32, Physical> = montree.place.to_physical_precise_round(fois);
-        boite = boite.intersection(self.plein)?;
-        let masque = montree.flou.seuil.map(|seuil| {
-            let mut couche = Vec::new();
-            self.layer_elements(moteur, montree, &mut couche);
-            (couche, seuil)
-        });
+        let boite = boite.intersection(self.plein)?;
+        let masque = sienne.seuil.map(|seuil| (&masque[..], seuil));
         crate::flou::piece(
             moteur,
             &habillage.flou,
             flou,
             (&habillage.decoupe, 0.0, 2.0),
             &derriere,
-            masque.as_ref().map(|(couche, seuil)| (&couche[..], *seuil)),
+            masque,
             boite,
             self.plein.size,
             self.echelle,
-            1.0,
+            alpha,
         )
     }
 
@@ -1219,83 +1354,25 @@ impl Scene<'_> {
         dessous: &[(&Suivie, Place)],
         elements: &mut Vec<Element>,
     ) {
-        // A window whose opening still runs is drawn apart: the whole of it
-        // at its goal, again at the box of the instant (REN-1).
-        let maintenant = std::time::Instant::now();
-        let recit = crate::animations::ouverture(self.animations);
-        let animee = recit
-            .as_ref()
-            .zip(suivie.apparue)
-            .and_then(|(recit, depuis)| {
-                crate::decor::en_ouverture(
-                    &place,
-                    crate::animations::pas(depuis, recit, maintenant),
-                    recit,
-                    self.vue,
-                    self.echelle,
-                )
-            });
-        let membres = self.membres_du_groupe(suivie);
-        let mut pieces = match animee {
-            Some(animee) => crate::decor::fenetre_en_ouverture(
-                moteur,
-                self.habillage,
-                self.decor,
-                suivie,
-                place,
-                self.vue,
-                self.echelle,
-                animee,
-            ),
-            None => crate::decor::fenetre_decoree(
-                moteur,
-                self.habillage,
-                self.decor,
-                suivie,
-                place,
-                &membres,
-                self.vue,
-                self.echelle,
-            ),
-        }
-        .unwrap_or_else(|| {
-            // A dressed window brings its own shadow, its corners and its
-            // ring (REN-1); the others stay on the plain path — with the
-            // band on top when they carry one (REN-2, REN-2 bis): its
-            // pieces need no program of the decor but the title band's own,
-            // and they degrade to a plain color without it.
-            let mut plain =
-                crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle);
-            let barre = crate::decor::pieces_bande(
-                moteur,
-                self.habillage,
-                self.decor,
-                suivie,
-                place,
-                &membres,
-                self.vue,
-                self.echelle,
-            );
-            // The band over the contents: the painter follows the list
-            // backwards, so it comes first.
-            plain.splice(0..0, barre);
-            plain
-        });
+        elements.extend(self.menus_over(moteur, suivie, place));
+        let mut pieces = self.pieces_sans_menus(moteur, suivie, place);
         // The blurred view for under the window, when the blur is on and the
         // window lets it show through: over its shadow, under its contents.
-        let pointe = animee.map_or(1.0, |animee| animee.pointe);
-        if self.decor.flou.actif && suivie.opacite < 1.0 {
-            let boite = animee.map_or_else(
-                || {
-                    // The box the window is drawn over, band included
-                    // (REN-2): the translucent band lets the blurred view
-                    // show through it as well.
-                    let dessinee = crate::decor::boite_dessinee(&place, self.echelle);
-                    Rectangle::new(dessinee.loc - self.vue, dessinee.size)
-                },
-                |animee| animee.boite,
-            );
-            if let Some(couvert) = self.flou_sous(moteur, suivie, place, boite, dessous, pointe)
+        if self.decor.flou.actif && suivie.is_translucent() {
+            // The box the window is drawn over, band included (REN-2): the
+            // translucent band lets the blurred view show through it as well.
+            let mut boite = crate::decor::boite_dessinee(&place, self.echelle);
+            boite.loc -= self.vue;
+            let voile = suivie.veil();
+            // The strength of the blurred view: the fade of the opening when
+            // the blur ignores the opacity of the window, the fade times the
+            // opacity when it does not — the `blurA` of Hyprland.
+            let alpha = if self.decor.flou.ignore_opacite {
+                voile
+            } else {
+                suivie.opacite
+            };
+            if let Some(couvert) = self.flou_sous(moteur, place.etat, boite, dessous, alpha)
                 && !pieces.is_empty()
             {
                 // The shadow, drawn last in the list, stands first in the
@@ -1311,42 +1388,47 @@ impl Scene<'_> {
         elements.extend(pieces);
     }
 
-    /// The pieces of a window, as the scene draws it when nothing of the
-    /// blur concerns it: its own decor, or the plain path — with its band on
-    /// top when it carries one (REN-2, REN-2 bis).
+    /// A window as the scene draws it when nothing of the blur concerns it,
+    /// its menus with it.
     fn pieces_simples(
         &self,
         moteur: &mut GlesRenderer,
         suivie: &Suivie,
         place: Place,
     ) -> Vec<Element> {
-        let membres = self.membres_du_groupe(suivie);
-        crate::decor::fenetre_decoree(
+        let mut pieces = self.menus_over(moteur, suivie, place);
+        pieces.extend(self.pieces_sans_menus(moteur, suivie, place));
+        pieces
+    }
+
+    /// The menus of a window, over it.
+    fn menus_over(&self, moteur: &mut GlesRenderer, suivie: &Suivie, place: Place) -> Vec<Element> {
+        let Some(surface) = suivie.surface() else {
+            return Vec::new();
+        };
+        let fois = Scale::from(self.echelle);
+        let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
+        crate::direct::menus_elements(moteur, &surface, coin - self.vue, self.echelle, |menu| {
+            suivie.opacite * self.veil(menu)
+        })
+    }
+
+    fn pieces_sans_menus(
+        &self,
+        moteur: &mut GlesRenderer,
+        suivie: &Suivie,
+        place: Place,
+    ) -> Vec<Element> {
+        crate::decor::window_pieces(
             moteur,
             self.habillage,
             self.decor,
             suivie,
             place,
-            &membres,
+            &self.membres_du_groupe(suivie),
             self.vue,
             self.echelle,
         )
-        .unwrap_or_else(|| {
-            let mut plain =
-                crate::direct::fenetre_elements(moteur, suivie, place, self.vue, self.echelle);
-            let barre = crate::decor::pieces_bande(
-                moteur,
-                self.habillage,
-                self.decor,
-                suivie,
-                place,
-                &membres,
-                self.vue,
-                self.echelle,
-            );
-            plain.splice(0..0, barre);
-            plain
-        })
     }
 
     /// The blurred view for under this window: what stands behind it — the
@@ -1357,22 +1439,13 @@ impl Scene<'_> {
     fn flou_sous(
         &self,
         moteur: &mut GlesRenderer,
-        suivie: &Suivie,
-        place: Place,
+        etat: kinesis_core::Etat,
         boite: Rectangle<i32, Physical>,
         dessous: &[(&Suivie, Place)],
-        pointe: f32,
+        alpha: f32,
     ) -> Option<Element> {
         let habillage = self.habillage?;
         let flou = &self.decor.flou;
-        // The strength of the blurred view: the fade of the opening when the
-        // blur ignores the opacity of the window, the fade times the opacity
-        // when it does not — the `blurA` of Hyprland.
-        let alpha = if flou.ignore_opacite {
-            pointe
-        } else {
-            suivie.opacite * pointe
-        };
         // What stands behind, in the order of the scene — from the closest
         // to the farthest, so the painter that follows the list backwards
         // draws the background first and the windows below over it. The
@@ -1381,7 +1454,7 @@ impl Scene<'_> {
         // the precomputed blur of the background alone, the floating ones
         // the live blur of everything under them.
         let mut derriere = Vec::new();
-        let live = !flou.nouvelles_optimisations || place.etat == kinesis_core::Etat::Flottante;
+        let live = !flou.nouvelles_optimisations || etat == kinesis_core::Etat::Flottante;
         if live {
             for (autre, place_autre) in dessous {
                 derriere.extend(self.pieces_simples(moteur, autre, *place_autre));
@@ -1391,14 +1464,11 @@ impl Scene<'_> {
             self.layer_elements(moteur, montree, &mut derriere);
         }
         derriere.push(Element::from(self.fond.element.clone()));
-        // Cut to the corners of the window, smaller while it opens; a full
-        // screen one has none.
-        let entiere = crate::decor::boite_dessinee(&place, self.echelle);
-        let part = f64::from(boite.size.w) / f64::from(entiere.size.w.max(1));
-        let rayon = if place.etat == kinesis_core::Etat::Pleine(Plein::Entier) {
+        // Cut to the corners of the window; a full screen one has none.
+        let rayon = if etat == kinesis_core::Etat::Pleine(Plein::Entier) {
             0.0
         } else {
-            f64::from(crate::decor::rayon_contenu(self.decor, self.echelle)) * part
+            f64::from(crate::decor::rayon_contenu(self.decor, self.echelle))
         };
         crate::flou::piece(
             moteur,

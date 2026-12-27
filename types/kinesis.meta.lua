@@ -6,6 +6,10 @@
 ---Une couleur, sous la forme "#rrggbb".
 ---@alias kinesis.Couleur string
 
+---Une bordure : une couleur, `#rrggbb` ou `#rrggbbaa`, ou plusieurs, jusqu'à
+---dix, qui se fondent l'une dans l'autre selon un angle en degrés.
+---@alias kinesis.Degrade string|{ couleurs: string[], angle?: number }
+
 ---@class kinesis.Mouvement
 ---Vivacité du glissement d'un écran à l'autre, en rad/s. Plus que zéro.
 ---@field raideur? number
@@ -32,9 +36,9 @@
 ---pixels : 0 l'éteint, les autres plans n'y sont pas soumis.
 ---@field aimant? integer
 ---Bordure de la fenêtre active.
----@field active? kinesis.Couleur
+---@field active? kinesis.Degrade
 ---Bordure des autres.
----@field inactive? kinesis.Couleur
+---@field inactive? kinesis.Degrade
 
 ---@class kinesis.Session
 ---Au redémarrage, les fenêtres reviennent à leur place, leurs programmes
@@ -160,11 +164,11 @@
 ---Une flottante lâchée sur la bande d'un groupe rangé y entre.
 ---@field flottante_sur_la_bande? boolean
 ---La bordure d'une fenêtre groupée ; l'alpha parle (`#rrggbbaa`).
----@field active? string
----@field inactive? string
+---@field active? kinesis.Degrade
+---@field inactive? kinesis.Degrade
 ---Dans un groupe verrouillé.
----@field active_verrouillee? string
----@field inactive_verrouillee? string
+---@field active_verrouillee? kinesis.Degrade
+---@field inactive_verrouillee? kinesis.Degrade
 ---La bande d'onglets, `group:groupbar` chez Hyprland, en pixels logiques.
 ---@field bande? kinesis.BandeGroupe
 

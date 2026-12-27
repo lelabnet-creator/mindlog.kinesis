@@ -938,6 +938,51 @@ pause 1
 
 - [ ] Conforme
 
+### G8 · Fermetures, fondus et bordures animés (QUO-10)
+
+**À voir :** tout est ralenti exprès. Chaque fenêtre entre et repart avec son
+style : elle grandit et rapetisse (popin), glisse depuis un bord (slide), se
+déplie (gnome). Rien ne disparaît d'un coup. Le clavier passe d'une fenêtre à
+l'autre : la bordure change de couleur peu à peu. Enfin, une bordure en
+dégradé tourne sans s'arrêter.
+
+```demo
+regler hl.curve("douce", { type = "bezier", points = { { 0.2, 0.9 }, { 0.3, 1 } } })
+regler hl.animation({ leaf = "windows", enabled = true, speed = 12, bezier = "douce", style = "popin 60%" })
+regler hl.animation({ leaf = "fade", enabled = true, speed = 12, bezier = "douce" })
+regler hl.animation({ leaf = "border", enabled = true, speed = 12, bezier = "douce" })
+regler hl.config({ general = { border_size = 6, col = { active_border = "rgb(ffb454)", inactive_border = "rgb(3a4a6a)" } } })
+dire Elle grandit, puis rapetisse en s'effaçant
+ouvrir alpha #3a2a4a
+pause 1
+ouvrir beta #1b4a3a
+pause 2
+faire hl.dsp.window.close()
+pause 2
+dire Elle glisse depuis le bord, et y retourne
+regler hl.animation({ leaf = "windows", enabled = true, speed = 12, bezier = "douce", style = "slide" })
+ouvrir gamma #4a3a1b
+pause 2
+faire hl.dsp.window.close()
+pause 2
+dire Elle se déplie, et se replie
+regler hl.animation({ leaf = "windows", enabled = true, speed = 12, bezier = "douce", style = "gnome" })
+ouvrir delta #1b3a4a
+pause 2
+dire Le clavier passe : la bordure change peu à peu
+faire hl.dsp.focus({ direction = "left" })
+pause 2
+faire hl.dsp.focus({ direction = "right" })
+pause 2
+dire Une bordure en dégradé, qui tourne
+regler hl.config({ general = { col = { active_border = { colors = { "rgb(ffb454)", "rgb(4ad0ff)" }, angle = 45 } } } })
+regler hl.animation({ leaf = "borderangle", enabled = true, speed = 40, bezier = "douce", style = "loop" })
+faire hl.dsp.focus({ direction = "left" })
+pause 4
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

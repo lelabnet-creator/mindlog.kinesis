@@ -15,8 +15,9 @@ use smithay::wayland::shell::wlr_layer::{
 
 use kinesis_core::Marges;
 
+use crate::departs::{layer_box, surface_veil};
 use crate::etat::Kinesis;
-use crate::regles::FlouCouche;
+use crate::regles::{AnimationCouche, FlouCouche};
 
 /// What `hyprctl layers` tells of a layer.
 pub struct FicheCouche {
@@ -33,6 +34,12 @@ pub struct CoucheMontree {
     /// From 0 (background) to 3 (above everything).
     pub niveau: u8,
     pub place: Rectangle<i32, Logical>,
+    /// Where it is seen, when it still enters (QUO-10), and how far it has
+    /// faded in.
+    pub boite: Rectangle<i32, Logical>,
+    pub voile: f32,
+    /// What the rules say of its animations.
+    pub animation: AnimationCouche,
     /// What the rules say of the blur behind it.
     pub flou: FlouCouche,
 }
@@ -89,13 +96,24 @@ impl Kinesis {
     /// everything) and their place on the screen.
     pub fn layers(&self) -> Vec<CoucheMontree> {
         let carte = layer_map_for_output(self.sortie());
+        let animations = &self.configuration.reglages.animations;
+        let (vue, maintenant) = (self.view_size(), std::time::Instant::now());
         carte
             .layers()
             .filter_map(|couche| {
+                let place = carte.layer_geometry(couche)?;
+                let surface = couche.wl_surface();
+                let animation = self
+                    .configuration
+                    .regles
+                    .layer_animation(couche.namespace());
                 Some(CoucheMontree {
+                    boite: layer_box(surface, place, vue, &animation, animations, maintenant),
+                    voile: surface_veil(surface, animations, maintenant),
+                    animation,
                     couche: couche.clone(),
                     niveau: couche.layer() as u8,
-                    place: carte.layer_geometry(couche)?,
+                    place,
                     flou: self.configuration.regles.layer_blur(couche.namespace()),
                 })
             })
@@ -210,7 +228,8 @@ impl WlrLayerShellHandler for Kinesis {
         self.new_layer(surface, namespace);
     }
 
-    fn layer_destroyed(&mut self, _: Couche) {
+    fn layer_destroyed(&mut self, couche: Couche) {
+        self.keep_last_image(couche.wl_surface());
         self.arrange_layers();
     }
 }

@@ -11,7 +11,8 @@ uniform vec2 fenetre_coin;    // où se trouve la fenêtre dans le carré
 uniform vec2 fenetre_taille;
 uniform vec2 haut_gauche;     // les centres des arcs de l'ombre
 uniform vec2 bas_droite;
-uniform float rayon;          // arrondi de la fenêtre, en pixels
+uniform float rayon;          // arrondi de la fenêtre et de sa bordure, en pixels
+uniform float rayon_creux;    // arrondi de la fenêtre seule
 uniform float puissance_arrondis;
 uniform float portee;
 uniform float puissance;
@@ -42,11 +43,19 @@ float hors_fenetre(vec2 pixel) {
     if (max(ecart.x, ecart.y) > 0.0) {
         return 1.0;
     }
-    ecart += rayon;
+    ecart += rayon_creux;
     if (min(ecart.x, ecart.y) <= 0.0) {
         return 0.0;
     }
-    return clamp(distance_courbee(ecart, puissance_arrondis) - rayon + 1.2, 0.0, 1.0);
+    return clamp(distance_courbee(ecart, puissance_arrondis) - rayon_creux + 1.2, 0.0, 1.0);
+}
+
+vec3 depuis_srgb(vec3 c) {
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+
+vec3 vers_srgb(vec3 c) {
+    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
 
 void main() {
@@ -91,5 +100,7 @@ void main() {
     if (a <= 0.0) {
         discard;
     }
-    gl_FragColor = vec4(couleur * a, a);
+    // Hyprland prémultiplie sa couleur en lumière linéaire : une ombre
+    // colorée porte plus loin que son alpha.
+    gl_FragColor = vec4(vers_srgb(depuis_srgb(couleur) * a), a);
 }

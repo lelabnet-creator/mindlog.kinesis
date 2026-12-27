@@ -125,6 +125,10 @@ impl Kinesis {
         let echelle = une.echelle();
         let vue = self.camera_of(rang);
         let plein = Rectangle::from_size(une.tampon());
+        // So is what is on its way out (QUO-10).
+        if !self.departs.is_empty() {
+            return None;
+        }
         // The image of a sleeping window (DRI-5) is ours to draw.
         if self.veilleuses.iter().any(|v| {
             v.visible_place()
@@ -165,11 +169,7 @@ impl Kinesis {
                 || place.etat != Etat::Pleine(Plein::Entier)
                 || place.epinglee
                 || suivie.opacite != 1.0
-                || crate::animations::quelqu_un_anime(
-                    std::slice::from_ref(suivie),
-                    &self.configuration.reglages.animations,
-                    std::time::Instant::now(),
-                )
+                || suivie.en_route
             {
                 return None;
             }
@@ -274,7 +274,7 @@ fn region_couvre(regions: Option<&[Rectangle<i32, Logical>]>, taille: Size<i32, 
 }
 
 /// The whole of one window as rendering pieces, seen from this view: its
-/// surface tree cropped to its box, its menus above, its border around. The
+/// surface tree cropped to its box, its border around; its menus apart. The
 /// scene draws this among the others; the present path draws it alone.
 pub(crate) fn fenetre_elements(
     moteur: &mut GlesRenderer,
@@ -283,15 +283,7 @@ pub(crate) fn fenetre_elements(
     vue: Point<i32, Physical>,
     echelle: f64,
 ) -> Vec<Element> {
-    fenetre_elements_sous(
-        moteur,
-        suivie,
-        place,
-        vue,
-        echelle,
-        Point::from((0, 0)),
-        true,
-    )
+    fenetre_elements_sous(moteur, suivie, place, vue, echelle, true)
 }
 
 /// The content of a window and its menus, at its own corner, opaque and
@@ -323,16 +315,14 @@ pub(crate) fn contenu_seul(
     elements
 }
 
-/// The same, shifted under `sous` (the corner the decor renders the window
-/// at, from its own corner), and with the flat border left out when the
-/// decor draws the ring instead.
+/// The same, with the flat border left out when the decor draws it
+/// instead.
 pub(crate) fn fenetre_elements_sous(
     moteur: &mut GlesRenderer,
     suivie: &Suivie,
     place: Place,
     vue: Point<i32, Physical>,
     echelle: f64,
-    sous: Point<i32, Physical>,
     bord_plat: bool,
 ) -> Vec<Element> {
     let Some(surface) = suivie.surface().map(|surface| surface.into_owned()) else {
@@ -353,40 +343,43 @@ pub(crate) fn fenetre_elements_sous(
     let marge: Point<i32, Logical> = suivie.fenetre.geometry().loc;
     let origine = boite.loc - marge.to_physical_precise_round(fois);
 
-    let mut elements = Vec::new();
-    for (menu, decalage) in PopupManager::popups_for_surface(&surface) {
-        let decalage = (marge + decalage - menu.geometry().loc).to_physical_precise_round(fois);
-        elements.extend(render_elements_from_surface_tree::<_, Element>(
-            moteur,
-            menu.wl_surface(),
-            origine + decalage - sous,
-            fois,
-            suivie.opacite,
-            Kind::Unspecified,
-        ));
-    }
     // A client bigger than its tile does not overflow onto its neighbors.
-    let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(
-        moteur,
-        &surface,
-        origine - sous,
-        fois,
-        suivie.opacite,
-        Kind::Unspecified,
-    );
-    let decoupe = Rectangle::new(boite.loc - sous, boite.size);
-    elements.extend(
-        arbre
-            .into_iter()
-            .filter_map(|element| CropRenderElement::from_element(element, fois, decoupe))
-            .map(Element::from),
-    );
+    let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        crate::departs::tree_elements(moteur, &surface, origine, fois, suivie.opacite);
+    let mut elements: Vec<Element> = arbre
+        .into_iter()
+        .filter_map(|element| CropRenderElement::from_element(element, fois, boite))
+        .map(Element::from)
+        .collect();
     if !bord_plat || suivie.bord == 0 || place.etat == Etat::Pleine(Plein::Entier) {
         return elements;
     }
     // A border does not disappear under a pixel.
     let bord = (f64::from(suivie.bord) * echelle).round().max(1.0) as i32;
-    let boite_bord = Rectangle::new(boite.loc - sous, boite.size);
-    elements.extend(suivie.cadre.elements(boite_bord, bord).map(Element::from));
+    elements.extend(suivie.cadre.elements(boite, bord).map(Element::from));
+    elements
+}
+
+/// The menus of a window or of a layer whose geometry starts at `coin`, over
+/// everything it shows: a menu overflows, and no corner cuts it.
+pub(crate) fn menus_elements(
+    moteur: &mut GlesRenderer,
+    surface: &WlSurface,
+    coin: Point<i32, Physical>,
+    echelle: f64,
+    opacite: impl Fn(&WlSurface) -> f32,
+) -> Vec<Element> {
+    let fois = Scale::from(echelle);
+    let mut elements = Vec::new();
+    for (menu, decalage) in crate::departs::menus_of(surface) {
+        elements.extend(render_elements_from_surface_tree::<_, Element>(
+            moteur,
+            &menu,
+            coin + decalage.to_physical_precise_round(fois),
+            fois,
+            opacite(&menu),
+            Kind::Unspecified,
+        ));
+    }
     elements
 }

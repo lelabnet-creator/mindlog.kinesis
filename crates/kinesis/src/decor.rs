@@ -74,7 +74,7 @@ use anyhow::{Context, Result};
 use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::Color32F;
-use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::Renderer as _;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
@@ -83,11 +83,10 @@ use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::element::TextureShaderElement;
 use smithay::backend::renderer::gles::{
-    GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-    UniformName, UniformType,
+    GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform, UniformName,
+    UniformType,
 };
 use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
-use smithay::backend::renderer::{Bind, ContextId, Offscreen, Renderer};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
@@ -116,6 +115,21 @@ pub struct Habillage {
 const PUISSANCE_ARRONDIS: std::ops::RangeInclusive<f32> = 1.0..=10.0;
 const PUISSANCE_OMBRE: std::ops::RangeInclusive<f32> = 1.0..=4.0;
 
+/// The names of each color of a border in its program: the one it takes, the
+/// one it comes from.
+const RANGS_COULEURS: [[&str; 2]; reglages::COULEURS_AU_PLUS] = [
+    ["couleurs[0]", "anciennes[0]"],
+    ["couleurs[1]", "anciennes[1]"],
+    ["couleurs[2]", "anciennes[2]"],
+    ["couleurs[3]", "anciennes[3]"],
+    ["couleurs[4]", "anciennes[4]"],
+    ["couleurs[5]", "anciennes[5]"],
+    ["couleurs[6]", "anciennes[6]"],
+    ["couleurs[7]", "anciennes[7]"],
+    ["couleurs[8]", "anciennes[8]"],
+    ["couleurs[9]", "anciennes[9]"],
+];
+
 impl Habillage {
     pub fn new(moteur: &mut GlesRenderer) -> Result<Self> {
         let ombre = moteur
@@ -128,6 +142,7 @@ impl Habillage {
                     UniformName::new("haut_gauche", UniformType::_2f),
                     UniformName::new("bas_droite", UniformType::_2f),
                     UniformName::new("rayon", UniformType::_1f),
+                    UniformName::new("rayon_creux", UniformType::_1f),
                     UniformName::new("puissance_arrondis", UniformType::_1f),
                     UniformName::new("portee", UniformType::_1f),
                     UniformName::new("puissance", UniformType::_1f),
@@ -144,8 +159,17 @@ impl Habillage {
                     UniformName::new("rayon_interieur", UniformType::_1f),
                     UniformName::new("rayon_exterieur", UniformType::_1f),
                     UniformName::new("puissance_arrondis", UniformType::_1f),
-                    UniformName::new("couleur", UniformType::_3f),
-                ],
+                    UniformName::new("nombres", UniformType::_2f),
+                    UniformName::new("angles", UniformType::_2f),
+                    UniformName::new("part", UniformType::_1f),
+                ]
+                .into_iter()
+                .chain(
+                    RANGS_COULEURS
+                        .iter()
+                        .flat_map(|noms| noms.map(|nom| UniformName::new(nom, UniformType::_4f))),
+                )
+                .collect::<Vec<_>>(),
             )
             .context("shader de la bordure")?;
         let decoupe = moteur
@@ -299,7 +323,40 @@ fn habillee(suivie: &Suivie, place: &Place, decor: &reglages::Decor) -> bool {
         return false;
     }
     let muree = suivie.jugement.border().is_none_or(|b| b > 0.0);
-    decor.arrondis > 0 || place.barre > 0 || (decor.ombre.actif && muree)
+    decor.arrondis > 0
+        || place.barre > 0
+        || (decor.ombre.actif && muree)
+        || (suivie.teinte.plain().is_none() && suivie.bord > 0)
+}
+
+/// What draws one window seen at this place, its menus apart: dressed, or on
+/// the plain path — with its band on top when it carries one (REN-2, REN-2
+/// bis), which degrades to a plain color without the programs of the decor.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn window_pieces(
+    moteur: &mut GlesRenderer,
+    habillage: Option<&Habillage>,
+    decor: &reglages::Decor,
+    suivie: &Suivie,
+    place: Place,
+    membres: &[&Suivie],
+    vue: Point<i32, Physical>,
+    echelle: f64,
+) -> Vec<Piece> {
+    let habillees = fenetre_decoree(
+        moteur, habillage, decor, suivie, place, membres, vue, echelle,
+    );
+    habillees.unwrap_or_else(|| {
+        // The band over the contents: the painter follows the list
+        // backwards, so it comes first.
+        let mut pieces = pieces_bande(
+            moteur, habillage, decor, suivie, place, membres, vue, echelle,
+        );
+        pieces.extend(direct::fenetre_elements(
+            moteur, suivie, place, vue, echelle,
+        ));
+        pieces
+    })
 }
 
 /// The box a window is drawn over, in pixels of the plane: the client box,
@@ -977,18 +1034,34 @@ pub(crate) fn fenetre_decoree(
     echelle: f64,
 ) -> Option<Vec<Piece>> {
     let habillage = habillage?;
-    if !habillee(suivie, &place, decor) {
+    // On its way to another size, the image it has at its goal is stretched.
+    let but = suivie.place.map_or(place, |but| Place {
+        boite: Rectangle::new(place.boite.loc, but.boite.size),
+        ..place
+    });
+    let etiree = but.boite.size != place.boite.size;
+    if !etiree && !habillee(suivie, &place, decor) {
         return None;
     }
+    let pleine = place.etat == Etat::Pleine(Plein::Entier);
     let puissance = decor
         .puissance_arrondis
         .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
     // The radius of the contents, the way Hyprland computes it: it grows
     // with the power, to keep the roundness one sees.
-    let arrondis = rayon_contenu(decor, echelle);
+    let arrondis = if pleine {
+        0
+    } else {
+        rayon_contenu(decor, echelle)
+    };
     // No border here when the window has none: a phantom ring of one pixel
     // would paint over the corners.
-    let bord = (f64::from(suivie.bord) * echelle).round() as i32;
+    let bord = match suivie.bord {
+        _ if pleine => 0,
+        0 => 0,
+        // A border does not disappear under a pixel.
+        bord => ((f64::from(bord) * echelle).round() as i32).max(1),
+    };
     let fois = Scale::from(echelle);
     let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
     let boite = Rectangle::new(coin - vue, place.boite.size.to_physical_precise_round(fois));
@@ -1005,11 +1078,7 @@ pub(crate) fn fenetre_decoree(
     // the way Hyprland lets its shadows fall.
     let ombre_portee = (decor.ombre.actif && muree && place.etat != Etat::Pleine(Plein::Entier))
         .then(|| {
-            let teinte = if suivie.actif {
-                decor.ombre.couleur
-            } else {
-                decor.ombre.couleur_inactive.unwrap_or(decor.ombre.couleur)
-            };
+            let teinte = suivie.teinte_ombre;
             (teinte.0[3] > 0.001).then(|| {
                 ombre(
                     &habillage.ombre,
@@ -1039,45 +1108,37 @@ pub(crate) fn fenetre_decoree(
         echelle,
     );
 
-    if arrondis > 0 {
+    if arrondis > 0 || etiree {
         // The contents, rendered apart at their own corner: they come back
-        // with the corners cut, and the border follows the arcs instead of
-        // the flat sides.
-        let pieces =
-            direct::fenetre_elements_sous(moteur, suivie, place, vue, echelle, coin, false);
+        // with the corners cut, and stretched when they must be.
+        let coin_but: Point<i32, Physical> = but.boite.loc.to_physical_precise_round(fois);
+        let source = suivie.drawn_size(place.boite.size);
+        let source: Size<i32, Physical> = source.to_physical_precise_round(fois);
+        let pieces = direct::fenetre_elements_sous(moteur, suivie, but, coin_but, echelle, false);
         elements.push(contenu_coupe(
-            moteur, habillage, &pieces, &boite, arrondis, puissance, echelle,
+            moteur, habillage, &pieces, source, &boite, arrondis, puissance, echelle,
         )?);
-        if bord > 0
-            && muree
-            && let Some(anneau) = anneau(
+    } else {
+        // Corners square: the plain pieces, at their place on the view. The
+        // flat border wraps the drawn box — with a title band, the band and
+        // the client together — so it is drawn below.
+        elements.extend(direct::fenetre_elements_sous(
+            moteur, suivie, place, vue, echelle, false,
+        ));
+    }
+    if bord > 0 && muree {
+        // One color around square corners needs no program.
+        if arrondis == 0 && suivie.teinte.plain().is_some() {
+            elements.extend(suivie.cadre.elements(dessinee, bord).map(Piece::from));
+        } else {
+            elements.push(anneau(
                 &habillage.bord,
                 suivie,
                 &dessinee,
                 bord,
                 arrondis,
                 puissance,
-            )
-        {
-            elements.push(anneau);
-        }
-    } else {
-        // Corners square, shadow only: the plain pieces, at their place on
-        // the view. The flat border wraps the drawn box — with a title
-        // band, the band and the client together — so it is drawn here when
-        // the plain path would have drawn it around the client alone.
-        let pieces = direct::fenetre_elements_sous(
-            moteur,
-            suivie,
-            place,
-            vue,
-            echelle,
-            Point::from((0, 0)),
-            place.barre == 0,
-        );
-        elements.extend(pieces);
-        if place.barre > 0 && bord > 0 && muree {
-            elements.extend(suivie.cadre.elements(dessinee, bord).map(Piece::from));
+            ));
         }
     }
     if let Some(ombre) = ombre_portee {
@@ -1136,26 +1197,28 @@ fn ombre(
     let retrait = portee as f32 + rayon;
     let haut_gauche = [retrait, retrait];
     let bas_droite = [taille.w as f32 - retrait, taille.h as f32 - retrait];
-    let coin = muree.loc - place.loc;
+    // The border lets it show through: only the window itself holds it back.
+    let coin = boite.loc - place.loc;
     let uniforms = vec![
         Uniform::new("taille", [taille.w as f32, taille.h as f32]),
         Uniform::new("fenetre_coin", [coin.x as f32, coin.y as f32]),
-        Uniform::new("fenetre_taille", [muree.size.w as f32, muree.size.h as f32]),
+        Uniform::new("fenetre_taille", [boite.size.w as f32, boite.size.h as f32]),
         Uniform::new("haut_gauche", haut_gauche),
         Uniform::new("bas_droite", bas_droite),
         Uniform::new("rayon", rayon),
+        Uniform::new("rayon_creux", arrondis.max(0) as f32),
         Uniform::new("puissance_arrondis", puissance_arrondis),
         Uniform::new("portee", portee as f32),
         Uniform::new("puissance", puissance),
         Uniform::new("couleur", [r, g, b]),
     ];
     // Everything but the inside of the window, held back from its corners.
-    let creux = rayon.ceil() as i32;
+    let creux = arrondis.max(0);
     let dedans = Rectangle::new(
-        muree.loc + Point::from((creux, creux)),
+        boite.loc + Point::from((creux, creux)),
         Size::from((
-            (muree.size.w - 2 * creux).max(0),
-            (muree.size.h - 2 * creux).max(0),
+            (boite.size.w - 2 * creux).max(0),
+            (boite.size.h - 2 * creux).max(0),
         )),
     );
     let morceaux = place.subtract_rect(dedans);
@@ -1165,40 +1228,32 @@ fn ombre(
 }
 
 /// The contents of a window, rendered apart into a texture and handed back
-/// with the corners cut: the piece that draws them. The pieces were built
-/// under `coin` (their screen corner): they fill the texture from its own
-/// corner.
+/// with the corners cut: the piece that draws them. `source` is the size they
+/// were built at, from the corner of the texture; `boite`, where they go.
 #[allow(clippy::too_many_arguments)]
 fn contenu_coupe(
     moteur: &mut GlesRenderer,
     habillage: &Habillage,
     pieces: &[Piece],
+    source: Size<i32, Physical>,
     boite: &Rectangle<i32, Physical>,
     arrondis: i32,
     puissance: f32,
     echelle: f64,
 ) -> Option<Piece> {
-    let taille = Size::from((boite.size.w.max(1), boite.size.h.max(1)));
-    let mut texture: GlesTexture = moteur
-        .create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())
-        .ok()?;
-    {
-        let mut cible = moteur.bind(&mut texture).ok()?;
-        let mut suivi = OutputDamageTracker::new(taille, echelle, Transform::Normal);
-        suivi
-            .render_output(moteur, &mut cible, 0, pieces, [0.0, 0.0, 0.0, 0.0])
-            .ok()?;
-    }
+    let taille: Size<i32, Physical> = Size::from((boite.size.w.max(1), boite.size.h.max(1)));
+    let source: Size<i32, Physical> = Size::from((source.w.max(1), source.h.max(1)));
+    let texture = crate::departs::paint(moteur, pieces, source, echelle)?;
     let rendu = TextureRenderElement::from_texture_with_damage(
         Id::new(),
-        ContextId::new(),
+        moteur.context_id(),
         boite.loc.to_f64(),
         texture,
         1,
         Transform::Normal,
         None,
         Some(Rectangle::<f64, Logical>::from_size(
-            Size::<f64, Logical>::from((taille.w as f64, taille.h as f64)),
+            Size::<f64, Logical>::from((source.w as f64, source.h as f64)),
         )),
         Some(Size::from((
             (f64::from(taille.w) / echelle).round() as i32,
@@ -1208,6 +1263,9 @@ fn contenu_coupe(
         DamageSnapshot::empty(),
         Kind::Unspecified,
     );
+    if arrondis <= 0 {
+        return Some(Piece::Flou(rendu));
+    }
     let element = TextureShaderElement::new(
         rendu,
         habillage.decoupe.clone(),
@@ -1232,8 +1290,7 @@ fn anneau(
     bord: i32,
     arrondis: i32,
     puissance: f32,
-) -> Option<Piece> {
-    let teinte = suivie.cadre.teinte()?;
+) -> Piece {
     let place = Rectangle::new(
         boite.loc - Point::from((bord, bord)),
         boite.size + Size::from((2 * bord, 2 * bord)),
@@ -1243,7 +1300,7 @@ fn anneau(
     let correction =
         f64::from(bord) * (std::f64::consts::SQRT_2 - 1.0) * (2.0 - f64::from(puissance)).max(0.0);
     let rayon_exterieur = (f64::from(arrondis) + f64::from(bord) - correction).max(0.0);
-    let uniforms = vec![
+    let mut uniforms = vec![
         Uniform::new("taille", [place.size.w as f32, place.size.h as f32]),
         Uniform::new("epaisseur", bord as f32),
         // Told with the border, as Hyprland does: the program takes the
@@ -1251,183 +1308,35 @@ fn anneau(
         Uniform::new("rayon_interieur", (arrondis + bord).max(0) as f32),
         Uniform::new("rayon_exterieur", rayon_exterieur as f32),
         Uniform::new("puissance_arrondis", puissance),
-        Uniform::new("couleur", [teinte[0], teinte[1], teinte[2]]),
     ];
-    Some(Piece::Ombre(Quad::new(
+    let teinte = &suivie.teinte;
+    let (avant, part) = teinte
+        .avant
+        .as_ref()
+        .map_or((&teinte.couleurs, 1.0), |(avant, part)| (avant, *part));
+    let nombre = |degrade: &reglages::Degrade| degrade.couleurs.len() as f32;
+    let angle = |degrade: &reglages::Degrade| degrade.angle.rem_euclid(360.0).to_radians();
+    uniforms.push(Uniform::new(
+        "nombres",
+        [nombre(&teinte.couleurs), nombre(avant)],
+    ));
+    uniforms.push(Uniform::new(
+        "angles",
+        [angle(&teinte.couleurs), angle(avant)],
+    ));
+    uniforms.push(Uniform::new("part", part));
+    for (rang, noms) in RANGS_COULEURS.iter().enumerate() {
+        for (nom, degrade) in noms.iter().zip([&teinte.couleurs, avant]) {
+            if let Some(couleur) = degrade.couleurs.get(rang) {
+                uniforms.push(Uniform::new(*nom, couleur.oklab()));
+            }
+        }
+    }
+    Piece::Ombre(Quad::new(
         programme.clone(),
         place,
         vec![place],
         suivie.opacite,
         uniforms,
-    )))
-}
-
-/// A window while its opening still runs (REN-1): what it is drawn as, and
-/// where.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Animee {
-    /// The box it is drawn at, in pixels of the view: smaller than its own
-    /// while it pops in, held about the center of the goal box.
-    pub boite: Rectangle<i32, Physical>,
-    /// Where the curve stands: the fade of the whole window, from 0 to 1.
-    pub pointe: f32,
-}
-
-/// The opening of this window at this instant. None when it is done: the
-/// window then goes through the plain paths.
-#[allow(clippy::needless_pass_by_value)]
-pub(crate) fn en_ouverture(
-    place: &Place,
-    pas: crate::animations::Pas,
-    recit: &crate::animations::Ouverture,
-    vue: Point<i32, Physical>,
-    echelle: f64,
-) -> Option<Animee> {
-    if pas.finie {
-        return None;
-    }
-    let fois = Scale::from(echelle);
-    // The goal box, in pixels of the view.
-    let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
-    let but = Rectangle::new(coin - vue, place.boite.size.to_physical_precise_round(fois));
-    if but.size.w < 1 || but.size.h < 1 {
-        return None;
-    }
-    // The size the popin starts from: the part of the style of the goal
-    // size, held to at least five logical pixels and to the goal size — the
-    // clamp of Hyprland — about the center of the goal box.
-    let part = crate::animations::part_du_style(&recit.style);
-    let debut = Size::<i32, Logical>::from((
-        ((f64::from(place.boite.size.w) * part).round() as i32).clamp(5, place.boite.size.w.max(1)),
-        ((f64::from(place.boite.size.h) * part).round() as i32).clamp(5, place.boite.size.h.max(1)),
-    ));
-    let pointe = f64::from(pas.pointe.clamp(0.0, 1.0));
-    let taille = Size::from((
-        (f64::from(debut.w) + (f64::from(but.size.w) - f64::from(debut.w)) * pointe).round() as i32,
-        (f64::from(debut.h) + (f64::from(but.size.h) - f64::from(debut.h)) * pointe).round() as i32,
-    ));
-    let taille = taille.clamp(Size::from((1, 1)), but.size);
-    let centre = but.loc + but.size.downscale(2);
-    Some(Animee {
-        boite: Rectangle::new(centre - taille.downscale(2), taille),
-        pointe: pas.pointe,
-    })
-}
-
-/// The whole of one window while it opens (REN-1): everything it shows at
-/// its goal — contents, menus, flat border — rendered apart into a texture
-/// and drawn again at the box of the instant, scaled about the center, with
-/// the corners cut there and the shadow behind. None, and the plain path
-/// draws it.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn fenetre_en_ouverture(
-    moteur: &mut GlesRenderer,
-    habillage: Option<&Habillage>,
-    decor: &reglages::Decor,
-    suivie: &Suivie,
-    place: Place,
-    vue: Point<i32, Physical>,
-    echelle: f64,
-    animee: Animee,
-) -> Option<Vec<Piece>> {
-    let fois = Scale::from(echelle);
-    let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
-    let but = Rectangle::new(coin - vue, place.boite.size.to_physical_precise_round(fois));
-    if but.size.w < 1 || but.size.h < 1 {
-        return None;
-    }
-    // The window at its goal, into a texture: the plain pieces, built under
-    // `coin` so they fill it from its own corner.
-    let pieces = direct::fenetre_elements_sous(moteur, suivie, place, vue, echelle, coin, true);
-    let mut texture: GlesTexture = moteur
-        .create_buffer(Fourcc::Abgr8888, (but.size.w, but.size.h).into())
-        .ok()?;
-    {
-        let mut cible = moteur.bind(&mut texture).ok()?;
-        let mut suivi = OutputDamageTracker::new(but.size, echelle, Transform::Normal);
-        suivi
-            .render_output(moteur, &mut cible, 0, &pieces, [0.0, 0.0, 0.0, 0.0])
-            .ok()?;
-    }
-    // The draw of the instant: the texture read whole, drawn at the box of
-    // the instant — `src` carries pixels, like the cut of the corners does,
-    // and `size` the true logical size of the box.
-    let rendu = TextureRenderElement::from_texture_with_damage(
-        Id::new(),
-        moteur.context_id(),
-        animee.boite.loc.to_f64(),
-        texture,
-        1,
-        Transform::Normal,
-        Some(animee.pointe),
-        Some(Rectangle::<f64, Logical>::from_size(
-            Size::<f64, Logical>::from((but.size.w as f64, but.size.h as f64)),
-        )),
-        Some(Size::from((
-            (f64::from(animee.boite.size.w) / echelle).round() as i32,
-            (f64::from(animee.boite.size.h) / echelle).round() as i32,
-        ))),
-        None,
-        DamageSnapshot::empty(),
-        Kind::Unspecified,
-    );
-    // The radius of the corners, at the size of the instant: it grows with
-    // the window, the way the rounding of Hyprland does on its transformed
-    // windows.
-    let puissance = decor
-        .puissance_arrondis
-        .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
-    let arrondis =
-        (f64::from(decor.arrondis) * (f64::from(puissance) / 2.0) * echelle).round() as i32;
-    let partie = f64::from(animee.boite.size.w) / f64::from(but.size.w);
-    let rayon_anime = (f64::from(arrondis) * partie).round().max(0.0) as f32;
-    let element = if arrondis > 0 {
-        let habillage = habillage?;
-        Piece::Decore(TextureShaderElement::new(
-            rendu,
-            habillage.decoupe.clone(),
-            vec![
-                Uniform::new(
-                    "taille",
-                    [animee.boite.size.w as f32, animee.boite.size.h as f32],
-                ),
-                Uniform::new(
-                    "texture_taille",
-                    [animee.boite.size.w as f32, animee.boite.size.h as f32],
-                ),
-                Uniform::new("origine", [0.0, 0.0]),
-                Uniform::new("rayon", rayon_anime),
-                Uniform::new("puissance", puissance),
-            ],
-        ))
-    } else {
-        Piece::Flou(rendu)
-    };
-    let mut elements = vec![element];
-    // The shadow follows the box of the instant, and fades with it.
-    let muree = suivie.jugement.border().is_none_or(|b| b > 0.0);
-    if let Some(habillage) = habillage
-        && decor.ombre.actif
-        && muree
-    {
-        let teinte = if suivie.actif {
-            decor.ombre.couleur
-        } else {
-            decor.ombre.couleur_inactive.unwrap_or(decor.ombre.couleur)
-        };
-        if teinte.0[3] > 0.001 {
-            let arrondis_anime = (f64::from(arrondis) * partie).round().max(0.0) as i32;
-            elements.push(Piece::Ombre(ombre(
-                &habillage.ombre,
-                decor,
-                teinte,
-                &animee.boite,
-                arrondis_anime,
-                suivie.bord,
-                echelle,
-                suivie.opacite * animee.pointe,
-            )));
-        }
-    }
-    Some(elements)
+    ))
 }

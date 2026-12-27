@@ -91,6 +91,9 @@ impl Kinesis {
         let Some(fenetre) = self.menu_of(x11) else {
             return false;
         };
+        if let Some(surface) = x11.wl_surface() {
+            self.keep_last_image(&surface);
+        }
         self.espace.unmap_elem(&fenetre);
         // The keyboard it held goes back to the active window.
         self.grant_keyboard();
