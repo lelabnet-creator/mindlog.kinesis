@@ -571,7 +571,7 @@ pub fn devices_text(
 
 pub fn shortcuts_text(raccourcis: &[Raccourci], json: bool) -> String {
     let un = |r: &Raccourci| {
-        let (toutes, code) = match r.declencheur {
+        let (toutes, code) = match r.trigger_key() {
             Declencheur::Toutes => (true, 0),
             Declencheur::Code(code) => (false, code),
             _ => (false, 0),

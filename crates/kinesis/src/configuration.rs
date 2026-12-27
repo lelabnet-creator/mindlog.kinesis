@@ -18,6 +18,7 @@ use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction, Registr
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
+use crate::gestes::Geste;
 use crate::hl::{self, Action, Refus, RegleAppareil};
 use crate::raccourcis::{self, Declencheur, Modificateurs, Options, Raccourci};
 use crate::reglages::{Courbe, Feuille, Reglages};
@@ -59,6 +60,8 @@ pub struct Configuration {
     pub sous_modes: HashMap<String, Option<String>>,
     /// The variables of the launched programs.
     pub environnement: BTreeMap<String, String>,
+    /// What the fingers do on the touchpad (QUO-4).
+    pub gestes: Vec<Geste>,
     pub ecoutes: Vec<Ecoute>,
     pub minuteries: Vec<Minuterie>,
     /// What was understood but has no effect yet: the ticket, what, where.
@@ -362,6 +365,13 @@ impl Configuration {
                 self.moniteurs.retain(|ancienne| ancienne.nom != regle.nom);
                 self.moniteurs.push(regle);
             }
+            "hl.gesture" => {
+                let (geste, retirer) = Geste::parse(argument(0))?;
+                self.gestes.retain(|autre| !autre.is_twin(&geste));
+                if !retirer {
+                    self.gestes.push(geste);
+                }
+            }
             "hl.workspace_rule" => {
                 let attentes = self.regles.add_screen(appel.numero, argument(0))?;
                 self.defer_all(appel, attentes);
@@ -508,17 +518,11 @@ impl Configuration {
         options: &Valeur,
     ) -> hl::Lu<()> {
         let (modificateurs, declencheurs) = self.parse_keys(appel).map_err(Refus::Faute)?;
-        let declencheur = match declencheurs[..] {
-            [Declencheur::Jamais] => {
-                self.defer("ENT-1", appel, "hl.bind : interrupteur".into());
-                Declencheur::Jamais
-            }
-            [seul] => seul,
-            _ => {
-                self.defer("ENT-1", appel, "hl.bind : plusieurs touches".into());
-                Declencheur::Jamais
-            }
-        };
+        if declencheurs.contains(&Declencheur::Jamais) {
+            self.defer("ENT-1", appel, "hl.bind : interrupteur".into());
+        }
+        let declencheur = declencheurs.last().copied();
+        let declencheur = declencheur.unwrap_or(Declencheur::Jamais);
         let geste = match action {
             Valeur::Appel(appel) => {
                 let nom = appel.nom.rsplit('.').next().unwrap_or_default();
@@ -543,7 +547,7 @@ impl Configuration {
             numero: appel.numero,
             ecrit: ecrit.to_owned(),
             modificateurs,
-            declencheur,
+            touches: declencheurs,
             action,
             options,
             sous_mode: self.en_cours.clone(),

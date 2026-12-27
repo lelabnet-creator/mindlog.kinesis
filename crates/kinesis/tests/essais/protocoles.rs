@@ -48,6 +48,9 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::{
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 };
+use wayland_protocols::wp::pointer_gestures::zv1::client::{
+    zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
+};
 use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1;
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
 use wayland_protocols::wp::relative_pointer::zv1::client::{
@@ -168,6 +171,12 @@ enum Dit {
         serie: u64,
     },
     /// A relative move of the mouse (PRO-3): the delta it carried.
+    /// A pinch on the pad: how many steps it had, the last spread, and
+    /// whether it is over.
+    Pincement {
+        echelle: f64,
+        fini: bool,
+    },
     Relatif {
         dx: f64,
         dy: f64,
@@ -1050,6 +1059,17 @@ impl Sujet {
     }
 
     /// Hangs a relative pointer on the seat's pointer: the deltas arrive.
+    /// Listens to the pinches of the touchpad.
+    fn pinches(&mut self) -> zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1 {
+        let Self { file, etat } = self;
+        let manager: zwp_pointer_gestures_v1::ZwpPointerGesturesV1 = etat.bind_global(1..=1);
+        let pointeur = etat.pointeur_client.as_ref();
+        let pointeur = pointeur.expect("pas de pointeur du siège");
+        let pincement = manager.get_pinch_gesture(pointeur, &etat.poignee, ());
+        file.roundtrip(etat).unwrap();
+        pincement
+    }
+
     fn relative_pointer(&mut self) {
         let Self { file, etat } = self;
         let manager: zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1 =
@@ -2292,6 +2312,25 @@ impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for Etat {
     }
 }
 
+impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
+        evenement: zwp_pointer_gesture_pinch_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use zwp_pointer_gesture_pinch_v1::Event;
+        let (echelle, fini) = match evenement {
+            Event::Update { scale, .. } => (scale, false),
+            Event::End { .. } => (0.0, true),
+            _ => return,
+        };
+        etat.dits.push(Dit::Pincement { echelle, fini });
+    }
+}
+
 impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Etat {
     fn event(
         etat: &mut Self,
@@ -2579,6 +2618,7 @@ delegate_noop!(Etat: ignore wp_alpha_modifier_v1::WpAlphaModifierV1);
 delegate_noop!(Etat: ignore wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1);
 delegate_noop!(Etat: ignore wp_pointer_warp_v1::WpPointerWarpV1);
 delegate_noop!(Etat: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
+delegate_noop!(Etat: ignore zwp_pointer_gestures_v1::ZwpPointerGesturesV1);
 delegate_noop!(Etat: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
 delegate_noop!(Etat: ignore wp_security_context_manager_v1::WpSecurityContextManagerV1);
 delegate_noop!(Etat: ignore wp_security_context_v1::WpSecurityContextV1);
@@ -3751,4 +3791,33 @@ fn the_tablet_serves_its_clients() {
         )
         .is_ok()
     );
+}
+
+/// The window under the pointer hears a pinch, the way a browser zooms its
+/// page — even one the configuration plays, as in Hyprland.
+#[test]
+fn the_client_hears_the_pinches() {
+    let banc = Banc::with_config(
+        "1280x800",
+        "hl.gesture({ direction = 'pinch', fingers = 4, action = function() end })",
+    );
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    banc.move_mouse(600.0, 400.0);
+    banc.move_mouse(640.0, 400.0);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    let _pincement = sujet.pinches();
+    for doigts in [2, 4] {
+        sujet.etat.dits.clear();
+        crate::gestes::play(&banc, doigts, (0.0, 0.0), Some(2.0));
+        wait_for("le pincement", || {
+            sujet.roundtrip();
+            let double = |echelle: f64| (echelle - 2.0).abs() < 0.01;
+            sujet.said(&|dit| matches!(dit, Dit::Pincement { echelle, .. } if double(*echelle)))
+                && sujet.said(&|dit| matches!(dit, Dit::Pincement { fini: true, .. }))
+        });
+    }
 }

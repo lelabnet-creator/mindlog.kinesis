@@ -60,6 +60,8 @@ pub enum Demande {
     Importer(std::path::PathBuf),
     /// Turns the wheel by that many notches; downward when positive.
     Molette(i32),
+    /// What several fingers draw on a touchpad: a swipe, or a pinch (QUO-4).
+    Geste(Geste),
     /// Captures the next frame as a PNG, at this absolute path.
     Capture(PathBuf),
     /// Adds a virtual output, bound to a new screen of the plan: plugging a
@@ -101,6 +103,25 @@ pub enum Demande {
     Appareils,
     /// Stops the compositor.
     Quitter,
+}
+
+/// The fingers of a touchpad: they start, they move, they leave.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Geste {
+    Debut {
+        doigts: u32,
+        pincement: bool,
+    },
+    /// By so much since the last time; the spread is 1 at the start.
+    Suite {
+        x: f64,
+        y: f64,
+        echelle: f64,
+    },
+    Fin {
+        annule: bool,
+    },
 }
 
 /// The response to a request.

@@ -18,6 +18,7 @@ mod doctor;
 mod espace;
 mod evenements;
 mod favoris;
+mod gestes;
 mod grappes;
 mod groupes;
 mod hyprctl;

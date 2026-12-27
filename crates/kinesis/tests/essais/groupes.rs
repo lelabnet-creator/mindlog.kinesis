@@ -27,10 +27,10 @@ pub(crate) fn tuilee(banc: &Banc, nom: &str) -> Fenetre {
 }
 
 /// Kinesis's request socket, as `hyprctl` uses it.
-struct Instance(PathBuf);
+pub(crate) struct Instance(PathBuf);
 
 impl Instance {
-    fn from_kinesis(dossier: &Path) -> Self {
+    pub(crate) fn from_kinesis(dossier: &Path) -> Self {
         let mut instances = fs::read_dir(dossier.join("hypr")).unwrap().flatten();
         let instance = instances
             .find(|instance| {
@@ -43,7 +43,7 @@ impl Instance {
         Self(instance.path())
     }
 
-    fn request(&self, demande: &str) -> String {
+    pub(crate) fn request(&self, demande: &str) -> String {
         let mut flux = UnixStream::connect(self.0.join(".socket.sock")).unwrap();
         flux.write_all(demande.as_bytes()).unwrap();
         flux.set_read_timeout(Some(Duration::from_secs(10)))

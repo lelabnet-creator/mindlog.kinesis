@@ -26,6 +26,7 @@ pub struct Reglages {
     pub clavier: Clavier,
     pub souris: Souris,
     pub pave: Pave,
+    pub gestes: Gestes,
     pub xwayland: Xwayland,
     pub affichage: Affichage,
     pub permissions: Permissions,
@@ -137,6 +138,9 @@ pub struct Souris {
     pub facteur_molette: f64,
     /// The two main buttons of the mouse are swapped.
     pub main_gauche: bool,
+    /// How far the mouse goes, a button held, before it is a drag and no
+    /// longer a click, in pixels.
+    pub seuil_de_glisse: u16,
     /// "flat" (what Kinesis does) or "adaptive"; empty, the choice of XKB,
     /// which is flat as well.
     pub acceleration: String,
@@ -154,6 +158,49 @@ pub struct Pave {
     pub tap: bool,
     pub axe_x_inverse: bool,
     pub axe_y_inverse: bool,
+}
+
+/// How the fingers lead the view, with a `hl.gesture` of action `workspace`
+/// (QUO-4). The defaults are those of Hyprland.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gestes {
+    /// The course of the fingers from one screen to the next, in pixels.
+    pub distance: u16,
+    /// The view goes against the fingers, as if they held it.
+    pub inverser: bool,
+    /// The share of the distance beyond which the screen changes.
+    pub part_pour_changer: f64,
+    /// The speed that changes the screen before that; zero, none does.
+    pub vitesse_pour_changer: u16,
+    /// Beyond the last screen, a new one opens.
+    pub creer: bool,
+    /// Once gone one way, the fingers do not go the other.
+    pub garder_le_sens: bool,
+    pub seuil_du_sens: u16,
+    /// The fingers cross several screens without leaving the pad.
+    pub sans_fin: bool,
+    /// Also the numbers that have no window.
+    pub tous_les_numeros: bool,
+    /// The tape of columns rests on a column when the fingers leave it.
+    pub caler_la_bande: bool,
+}
+
+impl Default for Gestes {
+    fn default() -> Self {
+        Self {
+            distance: 300,
+            inverser: true,
+            part_pour_changer: 0.5,
+            vitesse_pour_changer: 30,
+            creer: true,
+            garder_le_sens: true,
+            seuil_du_sens: 10,
+            sans_fin: false,
+            tous_les_numeros: false,
+            caler_la_bande: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -477,6 +524,7 @@ impl Default for Reglages {
             clavier: Clavier::default(),
             souris: Souris::default(),
             pave: Pave::default(),
+            gestes: Gestes::default(),
             xwayland: Xwayland::default(),
             affichage: Affichage::default(),
             permissions: Permissions::default(),
@@ -506,6 +554,7 @@ impl Default for Souris {
             sensibilite: 0.0,
             facteur_molette: 1.0,
             main_gauche: false,
+            seuil_de_glisse: 0,
             acceleration: String::new(),
         }
     }

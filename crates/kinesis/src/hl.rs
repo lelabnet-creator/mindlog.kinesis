@@ -696,7 +696,6 @@ pub fn call_ticket(nom: &str) -> &'static str {
         nom,
         &[
             ("hl.get_layers", "PRO-1"),
-            ("hl.gesture", "ENT-1"),
             ("hl.device", "ENT-1"),
             ("hl.is_key_down", "ENT-1"),
             ("hl.animation", "REN-1"),
@@ -1013,6 +1012,11 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     ("input.left_handed", "souris.main_gauche", Passage::Logique),
     ("input.accel_profile", "souris.acceleration", Passage::Tel),
     (
+        "binds.drag_threshold",
+        "souris.seuil_de_glisse",
+        Passage::Tel,
+    ),
+    (
         "input.touchpad.natural_scroll",
         "pave.molette_naturelle",
         Passage::Logique,
@@ -1023,6 +1027,56 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
         Passage::Tel,
     ),
     ("input.touchpad.tap_to_click", "pave.tap", Passage::Logique),
+    (
+        "gestures.workspace_swipe_distance",
+        "gestes.distance",
+        Passage::Tel,
+    ),
+    (
+        "gestures.workspace_swipe_invert",
+        "gestes.inverser",
+        Passage::Logique,
+    ),
+    (
+        "gestures.workspace_swipe_cancel_ratio",
+        "gestes.part_pour_changer",
+        Passage::Tel,
+    ),
+    (
+        "gestures.workspace_swipe_min_speed_to_force",
+        "gestes.vitesse_pour_changer",
+        Passage::Tel,
+    ),
+    (
+        "gestures.workspace_swipe_create_new",
+        "gestes.creer",
+        Passage::Logique,
+    ),
+    (
+        "gestures.workspace_swipe_direction_lock",
+        "gestes.garder_le_sens",
+        Passage::Logique,
+    ),
+    (
+        "gestures.workspace_swipe_direction_lock_threshold",
+        "gestes.seuil_du_sens",
+        Passage::Tel,
+    ),
+    (
+        "gestures.workspace_swipe_forever",
+        "gestes.sans_fin",
+        Passage::Logique,
+    ),
+    (
+        "gestures.workspace_swipe_use_r",
+        "gestes.tous_les_numeros",
+        Passage::Logique,
+    ),
+    (
+        "gestures.scrolling.move_snap_to_grid",
+        "gestes.caler_la_bande",
+        Passage::Logique,
+    ),
     (
         "input.touchpad.flip_x",
         "pave.axe_x_inverse",

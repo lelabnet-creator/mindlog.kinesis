@@ -452,12 +452,20 @@ impl Monde {
     /// Creates this screen if it does not exist, without going there.
     pub fn prepare(&mut self, numero: Numero) {
         if !self.lieux.contains_key(&numero) {
+            self.place_screen(numero, self.cell_for(numero));
+        }
+    }
+
+    /// The cell of this screen, or the one it would take if it opened now.
+    #[must_use]
+    pub fn cell_for(&self, numero: Numero) -> Case {
+        self.cell_of(numero).unwrap_or_else(|| {
             let mut case = self.cell_of(self.actif).unwrap_or_default();
             while self.screen_at(case).is_some() {
                 case = case.offset(1, 0);
             }
-            self.place_screen(numero, case);
-        }
+            case
+        })
     }
 
     /// The active screen, to be found again as it is.

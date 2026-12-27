@@ -1,6 +1,7 @@
 //! The keyboards, the mice and the touchpads, read straight from the kernel
 //! (evdev).
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, OsStr};
 use std::fs;
 use std::io;
@@ -23,10 +24,11 @@ use smithay::input::pointer::AxisFrame;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Size};
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
+use crate::gestes::{Main, Voie};
 use crate::hl::RegleAppareil;
 use crate::reglages::{Clavier, Reglages};
 use crate::session::Acces;
@@ -517,7 +519,12 @@ impl Peripherique {
                 (Lecture::Doigts(doigts), _) => doigts.absolu(axe, valeur),
                 _ => {}
             },
-            EventSummary::Synchronization(..) => self.flush(kinesis, reglages),
+            EventSummary::Synchronization(..) => {
+                self.flush(kinesis, reglages);
+                if let Lecture::Doigts(doigts) = &mut self.lecture {
+                    doigts.neufs.clear();
+                }
+            }
             _ => {}
         }
     }
@@ -600,6 +607,8 @@ struct Doigts {
     slot: usize,
     /// The slots whose finger touches the pad.
     poses: std::collections::BTreeSet<usize>,
+    /// The slots whose finger landed in the current batch.
+    neufs: std::collections::BTreeSet<usize>,
     /// What the fingers moved since the last batch, in kernel units.
     course: (f64, f64),
     /// The tap that is going on, if the contact is still a candidate.
@@ -610,6 +619,8 @@ struct Doigts {
     tenu: Option<u32>,
     /// The bounds of the axes, to tell a share of the pad.
     etendues: [Option<(i32, i32)>; 2],
+    /// What the fingers play together: a scroll, a swipe, a pinch.
+    main: Main,
     /// The pad has slots at all: without them, one finger speaks through
     /// the plain axes.
     a_slots: bool,
@@ -621,11 +632,13 @@ impl Doigts {
             places: Vec::new(),
             slot: 0,
             poses: std::collections::BTreeSet::new(),
+            neufs: std::collections::BTreeSet::new(),
             course: (0.0, 0.0),
             tap: None,
             traine: None,
             tenu: None,
             etendues: *bornes,
+            main: Main::default(),
             a_slots,
         }
     }
@@ -642,9 +655,11 @@ impl Doigts {
                     if self.places.len() <= self.slot {
                         self.places.resize(self.slot + 1, Slot::default());
                     }
-                    // The place of a finger that lands is its own: the one
-                    // of the finger before it must not speak.
-                    self.places[self.slot] = Slot::default();
+                    // The kernel keeps silent on what does not change: a
+                    // finger that lands as high as the one before it only
+                    // says its other axis. The old place stays, but what
+                    // leads from it to the new one is no move.
+                    self.neufs.insert(self.slot);
                     if self.poses.insert(self.slot)
                         && let Some(tap) = &mut self.tap
                     {
@@ -673,6 +688,7 @@ impl Doigts {
         let place = &mut self.places[slot];
         if let Some(ancienne) = place.place[rang]
             && self.poses.contains(&slot)
+            && !self.neufs.contains(&slot)
         {
             let delta = f64::from(valeur - ancienne);
             if rang == 0 {
@@ -711,6 +727,7 @@ impl Doigts {
             // the contact is.
             if !self.a_slots {
                 self.poses.insert(0);
+                self.neufs.insert(0);
             }
             // A contact right after a tap is a drag: the button stays held.
             if dans_la_traine && reglages.tap && self.tenu.is_none() {
@@ -759,6 +776,25 @@ impl Doigts {
         part(tap.course.0, 0).hypot(part(tap.course.1, 1)) < TAP_COURSE
     }
 
+    /// Where the fingers are, the pad stretched to the view.
+    fn points(&self, taille: Size<f64, Logical>) -> BTreeMap<usize, (f64, f64)> {
+        let place = |rang: usize, valeur: i32| {
+            let vue = if rang == 0 { taille.w } else { taille.h };
+            match self.etendues[rang] {
+                Some((debut, fin)) => {
+                    let etendue = f64::from(fin.saturating_sub(debut).max(1));
+                    f64::from(valeur.saturating_sub(debut)) / etendue * vue
+                }
+                None => f64::from(valeur),
+            }
+        };
+        let poses = self.poses.iter().filter_map(|slot| {
+            let [x, y] = self.places.get(*slot)?.place;
+            Some((*slot, (place(0, x?), place(1, y?))))
+        });
+        poses.collect()
+    }
+
     /// What the fingers moved since the last batch: the cursor with one,
     /// the view with two.
     fn flush(
@@ -768,11 +804,29 @@ impl Doigts {
         deplacement: &mut (f64, f64),
         defilement: &mut (f64, f64),
     ) {
+        let taille = kinesis.view_size().to_f64();
+        if self.tenu.is_none() {
+            let (gestes, voie) = self.main.follow(&self.points(taille), taille.w);
+            if self.main.is_playing() {
+                // Fingers that play together do not click.
+                self.tap = None;
+            }
+            for geste in gestes {
+                kinesis.finger_gesture(geste);
+            }
+            match voie {
+                Voie::Libre => {}
+                Voie::Retenue => return,
+                Voie::Prise => {
+                    self.course = (0.0, 0.0);
+                    return;
+                }
+            }
+        }
         let (dx, dy) = std::mem::take(&mut self.course);
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let taille = kinesis.view_size().to_f64();
         // A swipe across the pad crosses the view: kernel units go to
         // logical pixels by the bounds of the axes.
         let pixels = |delta: f64, rang: usize| {
@@ -1002,5 +1056,26 @@ mod tests {
             ..tap
         };
         assert!(doigts.sur_place(&tap));
+    }
+
+    /// A finger that lands at the height of the one before it says only its
+    /// other axis: it is there all the same, and its landing moves nothing.
+    #[test]
+    fn a_finger_lands_where_another_was() {
+        use AbsoluteAxisCode as Axe;
+        let mut doigts = Doigts::new(&[Some((0, 1000)), Some((0, 1000))], true);
+        doigts.absolu(Axe::ABS_MT_TRACKING_ID, 1);
+        doigts.absolu(Axe::ABS_MT_POSITION_X, 100);
+        doigts.absolu(Axe::ABS_MT_POSITION_Y, 500);
+        doigts.neufs.clear();
+        doigts.absolu(Axe::ABS_MT_TRACKING_ID, -1);
+        doigts.absolu(Axe::ABS_MT_TRACKING_ID, 2);
+        doigts.absolu(Axe::ABS_MT_POSITION_X, 800);
+        assert_eq!(doigts.course, (0.0, 0.0));
+        let points = doigts.points((1000.0, 1000.0).into());
+        assert_eq!(points.get(&0), Some(&(800.0, 500.0)));
+        doigts.neufs.clear();
+        doigts.absolu(Axe::ABS_MT_POSITION_X, 820);
+        assert_eq!(doigts.course, (20.0, 0.0));
     }
 }

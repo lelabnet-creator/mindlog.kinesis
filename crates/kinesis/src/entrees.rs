@@ -15,9 +15,9 @@ use smithay::wayland::input_method::InputMethodSeat;
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::text_input::TextInputSeat;
 
-use crate::etat::{FenetrePrise, Glisse, Kinesis, Tenue};
+use crate::etat::{FenetrePrise, Glisse, Kinesis};
 use crate::hl::{Action, Bascule, Cible, Prise};
-use crate::raccourcis::{self, Cran, Frappe, Modificateurs, Touche};
+use crate::raccourcis::{Cran, Frappe, Modificateurs, Touche};
 use crate::reglages::Clavier;
 use crate::saisie::Ecrit;
 
@@ -41,6 +41,15 @@ enum Garde {
 /// end stays inside the box, from this start and over this width.
 fn axe_libre(debut: f64, largeur: f64, vise: f64, tenu: f64) -> bool {
     vise == tenu || (vise >= debut && vise < debut + largeur)
+}
+
+/// The corner of a window closest to this point: the one a resize moves.
+pub(crate) fn nearest_corner(boite: Rectangle<i32, Logical>, point: Point<f64, Logical>) -> Coin {
+    let milieu = boite.to_f64().loc + boite.size.to_f64().downscale(2.0).to_point();
+    Coin {
+        gauche: point.x < milieu.x,
+        haut: point.y < milieu.y,
+    }
 }
 
 /// Below this delay, the wheel does not replay a shortcut: Hyprland's rule.
@@ -199,55 +208,112 @@ impl Kinesis {
         enfoncee: bool,
         modificateurs: Modificateurs,
     ) -> bool {
-        let avant = self.tenues.remove(&cle);
-        // A release is looked up the way the press was.
-        let (modificateurs, sous_mode) = match &avant {
-            Some(tenue) if !enfoncee => (tenue.modificateurs, tenue.sous_mode.clone()),
-            _ => (modificateurs, self.sous_mode.clone()),
-        };
-        let frappe = Frappe {
-            touche,
-            enfoncee,
-            modificateurs,
-            sous_mode: &sous_mode,
-            masquees: &self.masquees,
-            accompagnee: self.tenues.values().any(|t| t.touche.is_ordinary()),
-        };
-        let raccourcis = &self.configuration.raccourcis;
-        let (numeros, retenue) = raccourcis::respond(raccourcis, &frappe);
-        // A key often silences the shortcuts of those already held: releasing
-        // Enter after Super + Enter + A plays nothing more.
-        let mut tenues: Vec<_> = self.tenues.values().map(|tenue| tenue.touche).collect();
-        tenues.push(touche);
-        let muettes =
-            !enfoncee || retenue || raccourcis::mutes_held_keys(raccourcis, &frappe, &tenues);
+        // A key that moves ends the repeat and the long press under way.
+        self.stop_repeat();
+        let position = self.souris.unwrap_or_default();
+        let position = (position.x, position.y);
         if enfoncee {
-            let tenue = Tenue {
+            if let Some(avalee) = self.frappes.swallowed(cle) {
+                return avalee;
+            }
+            let sous_mode = self.sous_mode.clone();
+            let frappe = Frappe {
                 touche,
+                enfoncee,
                 modificateurs,
-                sous_mode: sous_mode.clone(),
-                avalee: retenue,
+                sous_mode: &sous_mode,
             };
-            self.tenues.insert(cle, tenue);
+            self.frappes.press(cle, &frappe, position);
+            let raccourcis = &self.configuration.raccourcis;
+            let reponse = self.frappes.respond(raccourcis, &frappe, Some(cle), false);
+            let (retenue, repetees) = self.run_shortcuts(&reponse.joues, touche, enfoncee);
+            let avalee = reponse.retenue || retenue;
+            self.start_repeat(repetees);
+            if !reponse.longs.is_empty() {
+                self.wait_long_press(cle, touche, reponse.longs);
+            }
+            let raccourcis = &self.configuration.raccourcis;
+            self.frappes.settle(cle, avalee, raccourcis, modificateurs);
+            return avalee;
         }
-        self.run_shortcuts(&numeros, touche, enfoncee);
+        let Some(avalee) = self.frappes.swallowed(cle) else {
+            // Its press was not ours: the release may still play.
+            let sous_mode = self.sous_mode.clone();
+            let frappe = Frappe {
+                touche,
+                enfoncee,
+                modificateurs,
+                sous_mode: &sous_mode,
+            };
+            let raccourcis = &self.configuration.raccourcis;
+            let reponse = self.frappes.respond(raccourcis, &frappe, None, false);
+            let (retenue, _) = self.run_shortcuts(&reponse.joues, touche, enfoncee);
+            return reponse.retenue || retenue;
+        };
+        // The shortcuts a longer one could have replaced, first.
+        let long = Duration::from_millis(self.configuration.reglages.clavier.delai.into());
+        let raccourcis = &self.configuration.raccourcis;
+        let differes = self.frappes.take_deferred(cle, raccourcis, long);
+        self.run_shortcuts(&differes, touche, true);
+        // A release is looked up the way the press was.
+        if let Some((du_debut, sous_mode)) = self.frappes.pressed_with(cle) {
+            let frappe = Frappe {
+                touche,
+                enfoncee,
+                modificateurs: du_debut,
+                sous_mode: &sous_mode,
+            };
+            let loin = self.went_away(cle, position);
+            let raccourcis = &self.configuration.raccourcis;
+            let reponse = self.frappes.respond(raccourcis, &frappe, Some(cle), loin);
+            self.run_shortcuts(&reponse.joues, touche, enfoncee);
+        }
+        let raccourcis = &self.configuration.raccourcis;
+        self.frappes.release(cle, raccourcis, modificateurs);
         // A release follows the fate of the press: the client sees both, or
         // none.
-        let avalee = match avant {
-            Some(tenue) if !enfoncee => tenue.avalee,
-            _ => retenue,
-        };
-        if muettes {
-            let tenues = self.tenues.values().map(|tenue| tenue.touche);
-            self.masquees = tenues
-                .filter(|tenue| !enfoncee || *tenue != touche)
-                .collect();
-        }
         avalee
     }
 
-    fn run_shortcuts(&mut self, numeros: &[u64], touche: Touche, enfoncee: bool) {
+    /// The pointer left the place where this button went down: it is a drag,
+    /// not a click. A window or the view in hand says so too.
+    fn went_away(&self, cle: u32, position: (f64, f64)) -> bool {
+        let seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse);
+        let en_main = self.glisse.as_ref().is_some_and(|glisse| glisse.partie)
+            || self.prise.as_ref().is_some_and(|prise| prise.partie);
+        en_main || self.frappes.distance(cle, position) > seuil
+    }
+
+    /// Plays these shortcuts once the key was held as long as a repeat
+    /// waits. Any other key gives it up.
+    fn wait_long_press(&mut self, cle: u32, touche: Touche, numeros: Vec<u64>) {
+        let attente = Duration::from_millis(self.configuration.reglages.clavier.delai.into());
+        let source = Timer::from_duration(attente);
+        let jeton = self.boucle.insert_source(source, move |_, (), kinesis| {
+            kinesis.appui_long = None;
+            if kinesis.frappes.swallowed(cle).is_some() {
+                let raccourcis = kinesis.configuration.raccourcis.iter();
+                let permis: Vec<_> = raccourcis
+                    .filter(|r| numeros.contains(&r.numero) && kinesis.frappes.may_play(r))
+                    .map(|r| r.numero)
+                    .collect();
+                kinesis.run_shortcuts(&permis, touche, true);
+            }
+            TimeoutAction::Drop
+        });
+        self.appui_long = jeton.ok();
+    }
+
+    /// Plays these shortcuts. True if one of them keeps the key from the
+    /// client; and the actions to repeat.
+    fn run_shortcuts(
+        &mut self,
+        numeros: &[u64],
+        touche: Touche,
+        enfoncee: bool,
+    ) -> (bool, Vec<Action>) {
         let mut repetees = Vec::new();
+        let mut retenue = false;
         for numero in numeros {
             // The previous one may have removed this one, or re-read the
             // configuration.
@@ -256,7 +322,8 @@ impl Kinesis {
                 continue;
             };
             let action = raccourci.action.clone();
-            if raccourci.options.repete && enfoncee {
+            let options = raccourci.options;
+            if options.repete && enfoncee {
                 repetees.push(action.clone());
             }
             // Some sub-modes serve only once. A shortcut that holds everywhere
@@ -265,18 +332,20 @@ impl Kinesis {
             let retour = Some(&raccourci.sous_mode).filter(|nom| **nom == self.sous_mode);
             let retour = retour.and_then(|nom| sous_modes.get(nom)).cloned();
             let retour = retour.flatten();
-            match (&action, touche) {
+            let reussie = match (&action, touche) {
                 (Action::Prendre(prise), Touche::Bouton(bouton)) if enfoncee => {
                     self.grab(*prise, bouton);
+                    true
                 }
                 _ => self.perform(&action),
-            }
+            };
+            retenue |= !options.transmet && (reussie || !options.avale_si_reussi);
             if let Some(retour) = retour {
                 // Defined at the same time as the one being left.
                 let _ = self.switch_submode(&retour);
             }
         }
-        self.start_repeat(repetees);
+        (retenue, repetees)
     }
 
     /// Repeats these actions as long as no key moves.
@@ -294,12 +363,13 @@ impl Kinesis {
             }
             TimeoutAction::ToDuration(periode)
         });
-        self.stop_repeat();
         self.repetition = jeton.ok();
     }
 
+    /// Gives up the repeat and the long press under way.
     pub fn stop_repeat(&mut self) {
-        if let Some(jeton) = self.repetition.take() {
+        let jetons = [self.repetition.take(), self.appui_long.take()];
+        for jeton in jetons.into_iter().flatten() {
             self.boucle.remove(jeton);
         }
     }
@@ -361,7 +431,7 @@ impl Kinesis {
         self.clavier_en_place = voulu.clone();
     }
 
-    fn read_modifiers(&self) -> Modificateurs {
+    pub(crate) fn read_modifiers(&self) -> Modificateurs {
         let clavier = self.siege.get_keyboard();
         clavier.map_or_else(Modificateurs::default, |clavier| {
             Modificateurs::from(&clavier.modifier_state())
@@ -374,11 +444,10 @@ impl Kinesis {
             return;
         };
         self.stop_repeat();
-        self.masquees.clear();
-        let tenues = std::mem::take(&mut self.tenues);
+        let tenues = std::mem::take(&mut self.frappes);
         // Nobody released these keys: no shortcut leaves.
         for touche in clavier.pressed_keys() {
-            let avalee = tenues.get(&touche.raw()).is_some_and(|tenue| tenue.avalee);
+            let avalee = tenues.swallowed(touche.raw()).unwrap_or(false);
             self.forward_key(touche, KeyState::Released, InputTime::now(), avalee);
         }
     }
@@ -457,6 +526,23 @@ impl Kinesis {
         temps: InputTime,
     ) {
         let bougee = ancien != Some(sur_vue);
+        // A drag starts beyond the threshold the settings give it.
+        let seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse);
+        let parti = |depuis: Point<f64, Logical>| {
+            (depuis.x - sur_vue.x).hypot(depuis.y - sur_vue.y) > seuil
+        };
+        if let Some(glisse) = self.glisse.as_mut().filter(|g| !g.partie) {
+            glisse.partie = parti(glisse.souris);
+            if !glisse.partie {
+                return;
+            }
+        }
+        if let Some(prise) = self.prise.as_mut().filter(|p| !p.partie) {
+            prise.partie = parti(prise.souris);
+            if !prise.partie {
+                return;
+            }
+        }
         if let Some(glisse) = &mut self.glisse {
             let maintenant = Instant::now();
             let dt = (maintenant - glisse.instant).as_secs_f64().max(0.001);
@@ -899,19 +985,25 @@ impl Kinesis {
         if let Some(cran) = cran {
             let modificateurs = self.read_modifiers();
             let touche = Touche::Molette(cran);
+            let sous_mode = self.sous_mode.clone();
             let frappe = Frappe {
                 touche,
                 enfoncee: true,
                 modificateurs,
-                sous_mode: &self.sous_mode,
-                masquees: &[],
-                accompagnee: false,
+                sous_mode: &sous_mode,
             };
-            let (numeros, avalee) = raccourcis::respond(&self.configuration.raccourcis, &frappe);
+            let raccourcis = &self.configuration.raccourcis;
+            let reponse = self.frappes.respond(raccourcis, &frappe, None, false);
+            let garde = |numero: &u64| {
+                let raccourci = raccourcis.iter().find(|r| r.numero == *numero);
+                raccourci.is_some_and(|r| !r.options.transmet)
+            };
+            let avalee = reponse.retenue || reponse.joues.iter().any(garde);
             let recente = self.molette.is_some_and(|m| m.elapsed() < ENTRE_DEUX_CRANS);
-            if !numeros.is_empty() && !recente {
+            if !reponse.joues.is_empty() && !recente {
                 self.molette = Some(Instant::now());
-                self.run_shortcuts(&numeros, touche, false);
+                self.stop_repeat();
+                self.run_shortcuts(&reponse.joues, touche, false);
             }
             if avalee {
                 return;
@@ -932,12 +1024,14 @@ impl Kinesis {
             return;
         }
         let souris = self.mouse_or_center();
+        let seuil = self.configuration.reglages.souris.seuil_de_glisse;
         if sorte == Prise::Vue {
             self.glisse = Some(Glisse {
                 bouton,
                 souris,
                 instant: Instant::now(),
                 vitesse: (0.0, 0.0),
+                partie: seuil == 0,
             });
             return;
         }
@@ -953,19 +1047,16 @@ impl Kinesis {
         if matches!(place.etat, Etat::Pleine(_)) {
             return;
         }
-        let milieu = place.boite.to_f64().loc + place.boite.size.to_f64().downscale(2.0).to_point();
         self.impose_size();
         self.prise = Some(FenetrePrise {
             numero: dessous.numero,
             bouton,
             sorte,
             souris,
-            coin: Coin {
-                gauche: point.x < milieu.x,
-                haut: point.y < milieu.y,
-            },
+            coin: nearest_corner(place.boite, point),
             rangee: place.etat == Etat::Rangee,
             retenue: (0.0, 0.0),
+            partie: seuil == 0,
         });
     }
 

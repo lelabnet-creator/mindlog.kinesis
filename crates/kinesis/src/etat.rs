@@ -1,6 +1,6 @@
 //! The state of the compositor, and what keeps it alive.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -40,6 +40,7 @@ use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::input_method::InputMethodManagerState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::pointer_constraints::PointerConstraintsState;
+use smithay::wayland::pointer_gestures::PointerGesturesState;
 use smithay::wayland::pointer_warp::PointerWarpManager;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
@@ -70,7 +71,6 @@ use crate::fenetres::Suivie;
 use crate::hl::Prise;
 use crate::hyprctl::{Echange, Maison};
 use crate::peripheriques::Branche;
-use crate::raccourcis::{Modificateurs, Touche};
 use crate::reglages::{Clavier, Reglages};
 use crate::regles::Effet;
 use crate::rendu::Fond;
@@ -86,16 +86,8 @@ pub struct Glisse {
     pub instant: Instant,
     /// Smoothed speed of the view, in pixels per second.
     pub vitesse: (f64, f64),
-}
-
-/// A key or a button not released yet.
-pub struct Tenue {
-    pub touche: Touche,
-    /// The modifiers when it was pressed.
-    pub modificateurs: Modificateurs,
-    pub sous_mode: String,
-    /// The client knows nothing of it.
-    pub avalee: bool,
+    /// The mouse went beyond the threshold of a drag.
+    pub partie: bool,
 }
 
 /// A window being moved, or one of its corners being dragged.
@@ -110,6 +102,8 @@ pub struct FenetrePrise {
     pub rangee: bool,
     /// What the magnet of the free plan added to the last move (DRI-3).
     pub retenue: (f64, f64),
+    /// The mouse went beyond the threshold of a drag.
+    pub partie: bool,
 }
 
 /// The frames of one output: those the card composed, and those the
@@ -243,12 +237,14 @@ pub struct Kinesis {
     // The shortcuts.
     /// The current sub-mode; empty, none.
     pub sous_mode: String,
-    /// The held keys and buttons.
-    pub tenues: HashMap<u32, Tenue>,
-    /// Those whose shortcuts keep silent until the next release.
-    pub masquees: Vec<Touche>,
+    /// The held keys and buttons, and what they silence.
+    pub frappes: crate::raccourcis::Clavier,
     /// The shortcut that repeats.
     pub repetition: Option<RegistrationToken>,
+    /// The shortcut that waits for its key to stay held.
+    pub appui_long: Option<RegistrationToken>,
+    /// What the fingers play on the touchpad (QUO-4).
+    pub doigte: Option<crate::gestes::Doigte>,
     /// The edge the mouse rests at (DRI-8).
     pub repos_au_bord: Option<crate::bords::Repos>,
     /// When the wheel last played a shortcut.
@@ -396,6 +392,7 @@ pub struct Kinesis {
     // down (PRO-3): the relative moves, the fifo of the updates, the commit
     // timestamps, the alpha multiplier.
     _relatifs: RelativePointerManagerState,
+    _gestes: PointerGesturesState,
     _fifos: FifoManagerState,
     _temps_commis: CommitTimingManagerState,
     _modificateurs_alpha: AlphaModifierState,
@@ -542,6 +539,7 @@ impl Kinesis {
         // commit handler, so the wake-up at the asked hour is laid down by
         // our own commit hook (see `holds_until_deadline`).
         let relatifs = RelativePointerManagerState::new::<Self>(&poignee);
+        let gestes = PointerGesturesState::new::<Self>(&poignee);
         let fifos = FifoManagerState::new::<Self>(&poignee);
         let temps_commis = CommitTimingManagerState::unmanaged::<Self>(&poignee);
         let modificateurs_alpha = AlphaModifierState::new::<Self>(&poignee);
@@ -608,8 +606,9 @@ impl Kinesis {
             souris: None,
             curseur: None,
             sous_mode: String::new(),
-            tenues: HashMap::new(),
-            masquees: Vec::new(),
+            frappes: crate::raccourcis::Clavier::default(),
+            appui_long: None,
+            doigte: None,
             repetition: None,
             repos_au_bord: None,
             molette: None,
@@ -679,6 +678,7 @@ impl Kinesis {
             _entree_texte: entree_texte,
             _methodes_saisie: methodes_saisie,
             _relatifs: relatifs,
+            _gestes: gestes,
             _fifos: fifos,
             _temps_commis: temps_commis,
             _modificateurs_alpha: modificateurs_alpha,

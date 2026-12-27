@@ -25,6 +25,7 @@ mod favoris;
 mod fenetres;
 mod fiches;
 mod flou;
+mod gestes;
 mod hl;
 mod hote;
 mod hyprctl;

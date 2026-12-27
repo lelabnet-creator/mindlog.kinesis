@@ -23,10 +23,23 @@ const TOUCHES: [u32; 11] = [
     2, 3, 16, 30, 28, 105, // &, é, a, q, Entrée, gauche en azerty
 ];
 
+/// The buttons of the duels.
+const BOUTONS: [u32; 2] = [GAUCHE, DROITE];
+
+/// What a duel does to both sides.
+#[derive(Debug, Clone, Copy)]
+enum Coup {
+    Touche(u32, bool),
+    Bouton(u32, bool),
+    Souris(f64, f64),
+    /// Longer than the delay of a long press.
+    Attente,
+}
+
 /// Shortcuts drawn at random: each one writes its number into `trace`.
 fn configuration(hasard: &mut Hasard) -> String {
     let mut lua = String::from(
-        "hl.config({ input = { kb_layout = 'fr' } })
+        "hl.config({ input = { kb_layout = 'fr', repeat_delay = 150 } })
         local function noter(n, mode) return function()
             local f = io.open(TRACE, 'a') f:write(n, ' ') f:close()
             if mode then hl.dispatch(hl.dsp.submap(mode)) end
@@ -55,6 +68,15 @@ fn configuration(hasard: &mut Hasard) -> String {
             "SUPER_L",
             "Shift_L",
         ]));
+        // One out of three is a chord. A key cannot be there twice.
+        if hasard.under(3) == 0 {
+            for _ in 0..=hasard.under(2) {
+                let touche = hasard.among(&["a", "q", "Return", "left", "eacute", "code:10"]);
+                if !touches.iter().any(|t| t.eq_ignore_ascii_case(touche)) {
+                    touches.push(touche);
+                }
+            }
+        }
         let mode = hasard.among(&["nil", "nil", "nil", "'m'", "'reset'"]);
         let mut options = String::new();
         for option in [
@@ -62,6 +84,8 @@ fn configuration(hasard: &mut Hasard) -> String {
             "non_consuming",
             "ignore_mods",
             "submap_universal",
+            "long_press",
+            "transparent",
         ] {
             if hasard.under(5) == 0 {
                 write!(options, "{option} = true, ").unwrap();
@@ -98,20 +122,23 @@ fn random_reset(lua: &str) -> &'static str {
 }
 
 /// Keys that sink and release out of order.
-fn keystrokes(hasard: &mut Hasard, nombre: usize) -> Vec<(u32, bool)> {
+fn keystrokes(hasard: &mut Hasard, nombre: usize) -> Vec<Coup> {
     let mut tenues: Vec<u32> = Vec::new();
     let mut frappes = Vec::new();
     for _ in 0..nombre {
         let touche = hasard.among(&TOUCHES);
         if let Some(rang) = tenues.iter().position(|t| *t == touche) {
             tenues.remove(rang);
-            frappes.push((touche, false));
+            frappes.push(Coup::Touche(touche, false));
         } else if tenues.len() < 4 {
             tenues.push(touche);
-            frappes.push((touche, true));
+            frappes.push(Coup::Touche(touche, true));
+        }
+        if hasard.under(12) == 0 {
+            frappes.push(Coup::Attente);
         }
     }
-    frappes.extend(tenues.into_iter().map(|touche| (touche, false)));
+    frappes.extend(tenues.into_iter().map(|touche| Coup::Touche(touche, false)));
     frappes
 }
 
@@ -119,7 +146,69 @@ fn duel(graine: u64) {
     let mut hasard = Hasard::new(graine);
     let lua = configuration(&mut hasard);
     let frappes = keystrokes(&mut hasard, 120);
+    fight(graine, &lua, &frappes);
+}
 
+/// The buttons: click, drag, release, and the threshold between them.
+fn mouse_duel(graine: u64) {
+    let mut hasard = Hasard::new(graine);
+    let seuil = hasard.among(&[0, 0, 10, 40]);
+    let mut lua = format!(
+        "hl.config({{ binds = {{ drag_threshold = {seuil} }}, input = {{ repeat_delay = 150 }} }})
+        local function noter(n) return function()
+            local f = io.open(TRACE, 'a') f:write(n, ' ') f:close()
+        end end\n"
+    );
+    for numero in 0..8 {
+        let avant = hasard.among(&["", "", "SUPER + "]);
+        let bouton = hasard.among(&BOUTONS);
+        let mut options = String::new();
+        // A click and a drag exclude each other.
+        let juge = hasard.among(&["click", "drag"]);
+        for option in [juge, "release", "long_press", "non_consuming"] {
+            if hasard.under(3) == 0 {
+                write!(options, "{option} = true, ").unwrap();
+            }
+        }
+        writeln!(
+            lua,
+            "hl.bind('{avant}mouse:{bouton}', noter({numero}), {{ {options} }})"
+        )
+        .unwrap();
+    }
+    let mut tenus: Vec<u32> = Vec::new();
+    let mut place = (640.0, 400.0);
+    let mut coups = vec![Coup::Souris(place.0, place.1)];
+    for _ in 0..80 {
+        match hasard.under(6) {
+            0 | 1 => {
+                place.0 += f64::from(hasard.among(&[-30, -6, 6, 30]));
+                coups.push(Coup::Souris(place.0, place.1));
+            }
+            2 => coups.push(Coup::Attente),
+            n => {
+                let code = if n == 3 {
+                    SUPER
+                } else {
+                    hasard.among(&BOUTONS)
+                };
+                let rang = tenus.iter().position(|t| *t == code);
+                match rang {
+                    Some(rang) => drop(tenus.remove(rang)),
+                    None => tenus.push(code),
+                }
+                coups.push(match code {
+                    SUPER => Coup::Touche(code, rang.is_none()),
+                    _ => Coup::Bouton(code, rang.is_none()),
+                });
+            }
+        }
+    }
+    fight(graine, &lua, &coups);
+}
+
+/// Plays the same thing here and in Hyprland, and compares what it triggers.
+fn fight(graine: u64, lua: &str, frappes: &[Coup]) {
     let hote = Banc::with_config("1280x800", "");
     let dossier = hote.dossier.join("oracle");
     let chez_lui = format!("TRACE = '{SESSION}/trace'\n{lua}");
@@ -134,9 +223,17 @@ fn duel(graine: u64) {
     let mut lui = String::new();
     let mut journal = String::new();
     let mut dit = 0;
-    for (touche, enfoncee) in &frappes {
+    for coup in frappes {
         for cible in [&hote, &banc] {
-            cible.key(*touche, *enfoncee);
+            match *coup {
+                Coup::Touche(touche, enfoncee) => cible.key(touche, enfoncee),
+                Coup::Bouton(bouton, enfonce) => cible.button(bouton, enfonce),
+                Coup::Souris(x, y) => cible.move_mouse(x, y),
+                Coup::Attente => {}
+            }
+        }
+        if matches!(coup, Coup::Attente) {
+            std::thread::sleep(Duration::from_millis(300));
         }
         // Hyprland answers when it can.
         let nous = lire(&fichier);
@@ -147,8 +244,7 @@ fn duel(graine: u64) {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let signe = if *enfoncee { '+' } else { '-' };
-        write!(journal, "{signe}{touche} ").unwrap();
+        write!(journal, "{coup:?} ").unwrap();
         assert_eq!(nous, lui, "graine {graine}\n{lua}\n{journal}");
         journal.push_str(nous[dit..].trim_end());
         journal.push(' ');
@@ -163,6 +259,68 @@ fn duel(graine: u64) {
 #[test]
 fn shortcuts_against_hyprland() {
     draws(8, duel);
+}
+
+#[test]
+fn the_buttons_against_hyprland() {
+    draws(6, mouse_duel);
+}
+
+/// Several keys at once, a key held long, a button that clicks or carries:
+/// what the shortcuts of QUO-4 say, on their own.
+#[test]
+fn chords_long_presses_clicks_and_drags() {
+    let banc = Banc::with_config(
+        "1280x800",
+        "kinesis.config({ clavier = { delai = 200 }, souris = { seuil_de_glisse = 20 } })
+        TRACE = os.getenv('KINESIS_CONFIG') .. '.trace'
+        local function noter(n) return function()
+            local f = io.open(TRACE, 'a') f:write(n, ' ') f:close()
+        end end
+        hl.bind('SUPER + a', noter('court'))
+        hl.bind('SUPER + a + e', noter('accord'))
+        hl.bind('SUPER + q', noter('long'), { long_press = true })
+        hl.bind('SUPER + mouse:272', noter('clic'), { click = true })
+        hl.bind('SUPER + mouse:272', noter('glisse'), { drag = true })",
+    );
+    let etat = banc.state();
+    assert_eq!(etat.erreur, None);
+    let fichier = banc.dossier.join("kinesis.lua.trace");
+    let dit = || {
+        let texte = fs::read_to_string(&fichier).unwrap_or_default();
+        let _ = fs::remove_file(&fichier);
+        texte
+    };
+    let (a, e, q) = (30, 18, 16);
+    banc.key(SUPER, true);
+    // The chord, whole: the short one keeps silent.
+    banc.key(a, true);
+    assert_eq!(dit(), "");
+    banc.key(e, true);
+    assert_eq!(dit(), "accord ");
+    banc.key(e, false);
+    banc.key(a, false);
+    assert_eq!(dit(), "");
+    // The short one alone plays when its key goes up.
+    banc.press_keys(&[a]);
+    assert_eq!(dit(), "court ");
+    // Too brief, then long enough.
+    banc.press_keys(&[q]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(dit(), "");
+    banc.key(q, true);
+    wait_for("l'appui long", || dit() == "long ");
+    banc.key(q, false);
+    banc.move_mouse(600.0, 400.0);
+    banc.button(GAUCHE, true);
+    banc.move_mouse(610.0, 400.0);
+    banc.button(GAUCHE, false);
+    assert_eq!(dit(), "clic ");
+    banc.button(GAUCHE, true);
+    banc.move_mouse(660.0, 400.0);
+    banc.button(GAUCHE, false);
+    assert_eq!(dit(), "glisse ");
+    banc.key(SUPER, false);
 }
 
 #[test]

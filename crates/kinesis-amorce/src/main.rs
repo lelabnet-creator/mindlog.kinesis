@@ -5,6 +5,8 @@
 //! Sur demande, il laisse la place à systemd, et Kinesis tourne alors en
 //! simple utilisateur, sous logind, comme sur une vraie machine.
 
+mod pave;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -32,6 +34,13 @@ fn main() {
         if std::env::args().nth(1).as_deref() == Some("relais") {
             if let Err(erreur) = relayer(SESSION_LOGIND) {
                 eprintln!("amorce : relais du pilotage : {erreur:#}");
+            }
+            return;
+        }
+        // Launched by the session: the fingers of a touchpad.
+        if std::env::args().nth(1).as_deref() == Some("pave") {
+            if let Err(erreur) = pave::play(std::env::args().skip(2)) {
+                eprintln!("amorce : pavé tactile : {erreur:#}");
             }
             return;
         }
@@ -95,7 +104,7 @@ fn demarrer() -> Result<()> {
         symlink("usr/bin", format!("/{nom}"))?;
     }
     Command::new("/usr/bin/modprobe")
-        .args(["-a", "virtio-gpu", "virtio_input"])
+        .args(["-a", "virtio-gpu", "virtio_input", "uinput"])
         .status()
         .context("modprobe")?;
     attendre(Path::new("/dev/dri/card0"))?;

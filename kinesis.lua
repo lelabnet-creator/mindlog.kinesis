@@ -164,6 +164,7 @@ kinesis.config({
     sensibilite = 0.0, -- vitesse du pointeur, de -1 à 1
     facteur_molette = 1.0, -- ce que fait défiler un cran de molette
     main_gauche = false, -- les deux boutons principaux échangés
+    seuil_de_glisse = 0, -- pixels parcourus avant de déplacer plutôt que cliquer
     acceleration = "", -- ou "flat", "adaptive"
   },
   pave = {
@@ -172,6 +173,19 @@ kinesis.config({
     tap = true, -- une brève pose d'un à trois doigts clique
     axe_x_inverse = false,
     axe_y_inverse = false,
+  },
+  gestes = {
+    -- Les doigts qui mènent la vue, par `hl.gesture` et l'action "workspace".
+    distance = 300, -- pixels d'un écran au suivant
+    inverser = true, -- la vue va contre les doigts, comme s'ils la tenaient
+    part_pour_changer = 0.5, -- au-delà de cette part, l'écran change
+    vitesse_pour_changer = 30, -- assez vite, il change avant ; 0 : jamais
+    creer = true, -- au-delà du dernier, un écran neuf
+    garder_le_sens = true, -- parti d'un côté, on ne va pas de l'autre
+    seuil_du_sens = 10,
+    sans_fin = false, -- plusieurs écrans sans lever les doigts
+    tous_les_numeros = false, -- aussi les numéros sans fenêtre
+    caler_la_bande = true, -- "scroll_move" s'arrête sur une colonne
   },
   xwayland = {
     -- Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, nets.

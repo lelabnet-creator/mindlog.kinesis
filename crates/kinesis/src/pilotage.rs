@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use kinesis_core::{Case, Plein};
-use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Fenetre, Rendus, Reponse};
+use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Fenetre, Geste, Rendus, Reponse};
 use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::desktop::PopupManager;
 use smithay::input::keyboard::Keycode;
@@ -19,6 +19,7 @@ use tracing::warn;
 
 use crate::entrees::BOUTON_GAUCHE;
 use crate::etat::Kinesis;
+use crate::gestes::Mouvement;
 
 /// Beyond this, the line is not a request: we cut.
 const LIGNE_MAX: usize = 64 * 1024;
@@ -211,6 +212,18 @@ impl Kinesis {
                 let trame = AxisFrame::new(InputTime::now()).source(AxisSource::Wheel);
                 let trame = trame.value(Axis::Vertical, f64::from(crans) * 15.0);
                 self.wheel(trame.v120(Axis::Vertical, crans * 120));
+                Reponse::Fait
+            }
+            Demande::Geste(geste) => {
+                self.finger_gesture(match geste {
+                    Geste::Debut { doigts, pincement } => Mouvement::Debut { pincement, doigts },
+                    Geste::Suite { x, y, echelle } => Mouvement::Suite {
+                        delta: (x, y),
+                        echelle,
+                        rotation: 0.0,
+                    },
+                    Geste::Fin { annule } => Mouvement::Fin { annule },
+                });
                 Reponse::Fait
             }
             Demande::Touches(touches) => {

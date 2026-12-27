@@ -1081,3 +1081,46 @@ fn the_measures_of_the_six_figures_come_out_of_the_machine() {
     }
     assert!(rapport.contains("L'écart de la machine"), "{rapport}");
 }
+
+/// QUO-4: the five gestures of the configuration of the user, on a touchpad
+/// of the kernel. Its fingers go through evdev, like those of a real one.
+#[test]
+fn a_touchpad_plays_the_gestures_of_the_user() {
+    let Some(machine) = session(true, false) else {
+        return;
+    };
+    let gestes = [
+        ("up", 3, "vue", "3:0:-800:100"),
+        ("pinchin", 4, "applis", "4:0:0:200"),
+        ("pinchout", 4, "bureau", "4:0:0:40"),
+        ("left", 4, "avis", "4:-900:0:100"),
+        ("up", 4, "expose", "4:0:-800:100"),
+    ];
+    let configuration = machine.exchange().join("kinesis.lua");
+    let mut lua = fs::read_to_string(&configuration).unwrap();
+    for (direction, doigts, nom, _) in gestes {
+        lua += &format!(
+            "hl.gesture({{ direction = '{direction}', fingers = {doigts}, action = function()
+                hl.dispatch(hl.dsp.exec_cmd('echo {nom} >> /echange/gestes'))
+            end }})\n"
+        );
+    }
+    fs::write(&configuration, lua).unwrap();
+    machine.request(&Demande::Recharger).unwrap();
+    assert_eq!(state(&machine).erreur, None);
+    let mut commande = vec!["/kinesis/kinesis-amorce".to_owned(), "pave".to_owned()];
+    commande.extend(gestes.map(|(.., doigts)| doigts.to_owned()));
+    // Two fingers scroll, the other way does nothing: neither may play.
+    commande.extend(["2:0:-800:100", "3:0:800:100"].map(str::to_owned));
+    machine.request(&Demande::Lancer(commande)).unwrap();
+    let joues = || fs::read_to_string(machine.exchange().join("gestes")).unwrap_or_default();
+    wait_for(&machine, "le pavé est lu", || {
+        appareils(&machine)
+            .iter()
+            .any(|a| a.espece == "pavé" || a.nom.contains("essai"))
+    });
+    wait_for(&machine, "les gestes finis", || {
+        !appareils(&machine).iter().any(|a| a.nom.contains("essai"))
+    });
+    assert_eq!(joues(), "vue\napplis\nbureau\navis\nexpose\n");
+}

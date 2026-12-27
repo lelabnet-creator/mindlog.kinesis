@@ -678,15 +678,15 @@ impl Controle {
         let ecrit = table.field("direction").and_then(text).unwrap_or_default();
         let sens = match ecrit.to_lowercase().as_str() {
             "swipe" => "swipe",
-            "horizontal" => "horizontal",
-            "vertical" => "vertical",
+            "horizontal" | "horiz" => "horizontal",
+            "vertical" | "vert" => "vertical",
             "left" | "l" => "left",
             "right" | "r" => "right",
-            "up" | "u" | "t" => "up",
-            "down" | "d" | "b" => "down",
+            "up" | "u" | "top" | "t" => "up",
+            "down" | "d" | "bottom" | "b" => "down",
             "pinch" => "pinch",
-            "pinchin" => "pinchin",
-            "pinchout" => "pinchout",
+            "pinchin" | "zoomin" => "pinchin",
+            "pinchout" | "zoomout" => "pinchout",
             _ => return fault(format!("direction : « {ecrit} » n'est pas compris")),
         };
         for (champ, forme) in [

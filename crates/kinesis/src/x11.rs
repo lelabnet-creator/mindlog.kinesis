@@ -258,6 +258,8 @@ impl Kinesis {
             },
             rangee: place.etat == kinesis_core::Etat::Rangee,
             retenue: (0.0, 0.0),
+            // The client asked for it: it is a drag already.
+            partie: true,
         });
     }
 

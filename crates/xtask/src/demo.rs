@@ -15,7 +15,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use kinesis_ipc::{Demande, Etat, Reponse};
+use kinesis_ipc::{Demande, Etat, Geste, Reponse};
 
 use crate::bac::{Bac, Options, workspace_root};
 
@@ -428,6 +428,25 @@ impl<'a> Scene<'a> {
             "souris" => {
                 let (l, h) = self.view_size()?;
                 self.move_mouse(nombre(0)? * l, nombre(1)? * h)?;
+            }
+            // So many fingers go so far, in pixels, and spread by so much.
+            "doigts" => {
+                let ecart = nombre(3).ok();
+                let etapes = 40.0;
+                self.request(&Demande::Geste(Geste::Debut {
+                    doigts: nombre(0)? as u32,
+                    pincement: ecart.is_some(),
+                }))?;
+                for etape in 1..=40 {
+                    self.request(&Demande::Geste(Geste::Suite {
+                        x: nombre(1)? / etapes,
+                        y: nombre(2)? / etapes,
+                        echelle: 1.0 + (ecart.unwrap_or(1.0) - 1.0) * f64::from(etape) / etapes,
+                    }))?;
+                    self.rest(0.02);
+                }
+                self.request(&Demande::Geste(Geste::Fin { annule: false }))?;
+                self.rest(1.0);
             }
             "clic" => {
                 let [x, y] = self.middle(mots.first().context("il manque un nom")?)?;

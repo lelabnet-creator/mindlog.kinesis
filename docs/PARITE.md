@@ -184,13 +184,21 @@ FEN-3 du duel est refermé.
 
 **Servi** : classification evdev (clavier/souris/pavé tactile MT),
 `hl.device` par appareil, dispositions par clavier qui parle, hot-plug
-inotify, pavé deux doigts + taps.
+inotify, pavé deux doigts + taps, gestes à deux doigts et plus
+(`hl.gesture`, QUO-4), transmis aussi au client par `pointer-gestures`.
+Raccourcis : accords, `long_press`, `click`, `drag`, `transparent`.
 
 ### Écarts restants, avec décision
 
-1. **Le pincement et les gestes ≥ 3 doigts** (`hl.gesture`) ne sont pas
-   lus. **Décision : reste ouvert** — DRI-8 a livré les coins et les bords,
-   pas les gestes ; les slots MT sont déjà lus.
+1. **Gestes** (`hl.gesture`, QUO-4). Seul l'écran suit les doigts pas à
+   pas ; l'espace spécial, le plein écran, le flottant et la fermeture
+   agissent au seuil, avec leur animation ordinaire, et se défont si les
+   doigts s'arrêtent court. Reconnaître un geste est de nous (libinput n'est
+   pas là) : seuils réglés sur un pavé fabriqué par le noyau, pas encore sur
+   un vrai. `workspace_swipe_touch*` (écran tactile) et `close_max_timeout`
+   sont sans effet. **Décision : acceptés**, à revoir à l'usage.
+   **Raccourcis :** `switch:`, `dont_inhibit`, `allow_input_capture` et
+   `device` restent sans effet.
 2. **`accel_profile` accepté sans courbe** (tout est flat), `sensitivity`
    linéaire. **Décision : la courbe libinput n'est pas portée en Rust pur
    disponible ; le facteur reste** — à reprendre si un utilisateur le
@@ -283,7 +291,7 @@ pointer-constraints (verrou + confinement), security-context, drm-lease
    sous le focus + position dedans, documenté.
 4. **L'échappatoire des contraintes** (la touche qui déconfine) est une
    politique de composition : **décision : raccourci configurable au
-   lot 5**, avec `hl.gesture`.
+   lot 5**, pas encore fait.
 5. **Les protocoles hyprland-*** : hyprdesk n'en lie aucun (grep sources
    et binaires). **Décision : rien à implémenter** — la voie portails
    wlr/gtk actée couvre (DEPENDANCES-HYPRLAND §2).

@@ -19,10 +19,13 @@ use crate::regles::{self, Motif, NOMMES};
 impl Kinesis {
     /// Does this gesture. An impossible gesture is told to the journal, and
     /// that is all: a key pressed for nothing is not a breakdown.
-    pub fn perform(&mut self, action: &Action) {
-        if let Err(erreur) = self.try_perform(action) {
+    /// Says whether it was done.
+    pub fn perform(&mut self, action: &Action) -> bool {
+        let rendu = self.try_perform(action);
+        if let Err(erreur) = &rendu {
             warn!("{erreur:#}");
         }
+        rendu.is_ok()
     }
 
     /// Does this gesture, or says why it is impossible.

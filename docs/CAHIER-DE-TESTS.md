@@ -1,7 +1,7 @@
 # Cahier de tests de Kinesis
 
 Une démonstration de ce qui est codé, fonction par fonction, à la date du
-2026-12-26 (lots 1 à 5, jusqu'à DRI-8). Chaque test dit le geste, ce qu'on
+2026-12-27 (lots 1 à 5, et le lot 6 en cours). Chaque test dit le geste, ce qu'on
 doit voir, et porte une case à cocher.
 
 Ce fichier se lit **et** se joue : les blocs `demo` sont les gestes exécutés.
@@ -730,6 +730,8 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Moniteurs, échelle, rotation, miroir | AFF-2 | `moniteurs` |
 | Synchronisation, VRR, affichage direct | AFF-3 à 5 | `synco`, `tearing`, `affichage` |
 | Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
+| Raccourcis : accords, appui long, clic, glisse | QUO-4 | `raccourcis` |
+| Gestes, sur un pavé fabriqué par le noyau | QUO-4 | `gestes`, `cargo test -p xtask --test vm a_touchpad` |
 | Veille, consoles, plantage, périphériques | AFF-1, ENT-1, SÛR-1 | `cargo test -p xtask --test vm` |
 
 ## G. Nos améliorations (lot 6)
@@ -747,6 +749,43 @@ pause 2
 dire Et revient
 touches alt+1
 verifier ecran 1
+```
+
+- [ ] Conforme
+
+### G2 · Gestes du pavé tactile (QUO-4)
+
+**À voir :** trois doigts tirent la vue vers l'écran 2, qui suit la main ; un
+geste trop court la laisse revenir. Trois doigts vers le haut mettent la
+fenêtre en plein écran, et l'en sortent. Le pincement grossit la vue, puis la
+rend. Sur un vrai pavé, les mêmes gestes se font à la main.
+
+```demo
+configurer hl.gesture({ direction = "horizontal", fingers = 3, action = "workspace" }) hl.gesture({ direction = "up", fingers = 3, action = "fullscreen" }) hl.gesture({ direction = "pinch", fingers = 2, action = "cursorZoom", mode = "live" }) hl.config({ gestures = { workspace_swipe_min_speed_to_force = 0 } })
+ouvrir a #12343b
+touches alt+2
+ouvrir b #3b1f2b
+touches alt+1
+verifier ecran 1
+dire Trois doigts vers la gauche, trop court : la vue revient
+doigts 3 -80 0
+verifier ecran 1
+dire Plus loin : l'écran 2
+doigts 3 -260 0
+verifier ecran 2
+dire Et retour
+doigts 3 260 0
+verifier ecran 1
+dire Trois doigts vers le haut : plein écran, puis non
+doigts 3 0 -200
+verifier etat a plein-ecran
+doigts 3 0 -200
+verifier etat a rangee
+dire Deux doigts s'écartent : la loupe
+doigts 2 0 0 2
+verifier zoom 2
+doigts 2 0 0 0.5
+verifier zoom 1
 ```
 
 - [ ] Conforme

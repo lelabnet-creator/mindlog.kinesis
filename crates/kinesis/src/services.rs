@@ -220,8 +220,8 @@ impl SessionLockHandler for Kinesis {
         self.verrouille = true;
         // The interrupted gestures have no meaning under the lock.
         self.stop_repeat();
-        self.tenues.clear();
-        self.masquees.clear();
+        self.frappes.clear();
+        self.doigte = None;
         self.glisse = None;
         self.prise = None;
         // An open menu or a drag held the inputs: the lock takes them back,

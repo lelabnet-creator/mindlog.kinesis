@@ -167,8 +167,32 @@
 ---@field facteur_molette? number
 ---Les deux boutons principaux sont échangés.
 ---@field main_gauche? boolean
+---Pixels parcourus, un bouton tenu, avant de déplacer plutôt que cliquer.
+---@field seuil_de_glisse? integer
 ---"flat" (ce que fait Kinesis) ou "adaptive" ; vide, sans accélération.
 ---@field acceleration? string
+
+---Les doigts qui mènent la vue, par `hl.gesture` et l'action "workspace".
+---@class kinesis.Gestes
+---Pixels parcourus d'un écran au suivant.
+---@field distance? integer
+---La vue va contre les doigts, comme s'ils la tenaient.
+---@field inverser? boolean
+---La part de la distance au-delà de laquelle l'écran change.
+---@field part_pour_changer? number
+---La vitesse qui le change avant ; 0, aucune.
+---@field vitesse_pour_changer? integer
+---Au-delà du dernier écran, un neuf s'ouvre.
+---@field creer? boolean
+---Partis d'un côté, les doigts ne vont pas de l'autre.
+---@field garder_le_sens? boolean
+---@field seuil_du_sens? integer
+---Plusieurs écrans sans lever les doigts.
+---@field sans_fin? boolean
+---Aussi les numéros sans fenêtre.
+---@field tous_les_numeros? boolean
+---La bande de colonnes s'arrête sur une colonne.
+---@field caler_la_bande? boolean
 
 ---Les pavés tactiles, avant qu'une règle `hl.device` n'en dispose autrement.
 ---@class kinesis.Pave
@@ -350,6 +374,7 @@
 ---@field clavier? kinesis.Clavier
 ---@field souris? kinesis.Souris
 ---@field pave? kinesis.Pave
+---@field gestes? kinesis.Gestes
 ---@field xwayland? kinesis.Xwayland
 ---@field affichage? kinesis.Affichage
 ---@field permissions? kinesis.Permissions
