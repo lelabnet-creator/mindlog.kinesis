@@ -257,6 +257,12 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
                 Ok(public) => kinesis.public = Some(public),
                 Err(erreur) => tracing::warn!("les événements ne partiront pas : {erreur:#}"),
             }
+            let carte = kinesis.surface.render_node();
+            if let Some(chemin) = carte.and_then(|carte| carte.dev_path())
+                && let Err(erreur) = maison.name_card(&chemin)
+            {
+                tracing::warn!("la carte de rendu ne sera pas dite : {erreur}");
+            }
             kinesis.maison = Some(maison);
         }
         Err(erreur) => tracing::warn!("hyprctl ne répondra pas : {erreur:#}"),

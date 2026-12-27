@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use smithay::backend::allocator::Fourcc;
+use smithay::backend::drm::DrmNode;
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
 use smithay::backend::renderer::sync::SyncPoint;
@@ -149,6 +150,13 @@ impl Surface {
             Cible::Fenetre(hote) => Some(hote),
             _ => None,
         }
+    }
+
+    /// The card the images are made on; none when no card makes them.
+    pub fn render_node(&mut self) -> Option<DrmNode> {
+        let contexte = self.renderer().egl_context();
+        let carte = EGLDevice::device_for_display(contexte.display()).ok()?;
+        carte.try_get_render_node().ok().flatten()
     }
 
     /// The card of the machine, if Kinesis is the session.

@@ -2,7 +2,7 @@
 //! and its list of tests passes whole.
 //!
 //! The binary comes from the build of the neighboring hyprdesk project
-//! (`HYPDESK_BINAIRE` names it; failing that, the test gives up).
+//! (`HYPRDESK_BINAIRE` names another one; failing that, the test gives up).
 //!
 //! hyprdesk expects a session environment: the bench lends it its Wayland
 //! socket, its request socket, isolated folders (QUA-4) and a session bus of
@@ -20,6 +20,9 @@ use crate::banc::{Banc, Image, hyprctl_binaire, wait_for};
 
 /// The hyprdesk binary built by the neighboring project.
 fn binary() -> Option<PathBuf> {
+    if let Some(autre) = std::env::var_os("HYPRDESK_BINAIRE") {
+        return Some(autre.into());
+    }
     let voisin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../mindlog.hyprland_desktop");
     let cible = voisin.join("target/debug/hyprdesk");
     cible.exists().then_some(cible)
@@ -113,6 +116,11 @@ impl Seance {
     /// A program of the session: the home of the user hidden, the system bus
     /// absent, the bench alone writable by name.
     fn program(&self, programme: &Path) -> Command {
+        self.program_over(programme, &[])
+    }
+
+    /// The same, with folders of the machine replaced by ours.
+    fn program_over(&self, programme: &Path, remplaces: &[(&str, &Path)]) -> Command {
         let dossier = &self.banc.dossier;
         let depots = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
@@ -125,6 +133,9 @@ impl Seance {
         }
         commande.arg("--ro-bind").arg(&depots).arg(&depots);
         commande.arg("--bind").arg(dossier).arg(dossier);
+        for (vrai, notre) in remplaces {
+            commande.arg("--ro-bind").arg(notre).arg(vrai);
+        }
         commande
             .arg("--")
             .arg(programme)
@@ -290,6 +301,94 @@ impl Drop for Seance {
             let _ = enfant.wait();
         }
     }
+}
+
+/// QUO-17: the diagnosis of hyprdesk on a machine without Hyprland asks for
+/// nothing of it. The folders where Hyprland would show are replaced by those
+/// of a machine that has Kinesis alone.
+#[test]
+fn its_diagnosis_asks_nothing_of_hyprland() {
+    if !playable() {
+        return;
+    }
+    let seance = Seance::open();
+    let dossier = &seance.banc.dossier;
+    let portails = dossier.join("portails-systeme");
+    let sessions = dossier.join("sessions");
+    std::fs::create_dir_all(portails.join("portals")).unwrap();
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(
+        portails.join("kinesis-portals.conf"),
+        include_str!("../../../../session/kinesis-portals.conf"),
+    )
+    .unwrap();
+    std::fs::write(
+        portails.join("portals/wlr.portal"),
+        "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.wlr\nInterfaces=org.freedesktop.impl.portal.Screenshot;org.freedesktop.impl.portal.ScreenCast;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sessions.join("kinesis-hyprdesk.desktop"),
+        include_str!("../../../../session/kinesis-hyprdesk.desktop"),
+    )
+    .unwrap();
+    let remplaces: &[(&str, &Path)] = &[
+        ("/usr/share/xdg-desktop-portal", &portails),
+        ("/usr/share/wayland-sessions", &sessions),
+    ];
+    let jouer = |arguments: &[&str]| {
+        let sortie = seance
+            .program_over(&binary().unwrap(), remplaces)
+            .env("XDG_CURRENT_DESKTOP", "kinesis:hyprdesk")
+            .args(arguments)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&sortie.stdout).into_owned()
+            + &String::from_utf8_lossy(&sortie.stderr)
+    };
+    let diagnostic = jouer(&["doctor"]);
+    println!("{diagnostic}");
+    if !diagnostic.contains("Kinesis : fenêtres") {
+        eprintln!("hyprdesk d'avant QUO-17 : non joué");
+        return;
+    }
+    let ligne = |quoi: &str| {
+        diagnostic
+            .lines()
+            .find(|ligne| ligne.contains(quoi))
+            .unwrap_or_else(|| panic!("« {quoi} » absent :\n{diagnostic}"))
+    };
+    assert!(ligne("Kinesis : fenêtres").contains('✓'));
+    assert!(ligne("sur Kinesis").contains('✓'));
+    let restes: Vec<&str> = diagnostic
+        .lines()
+        // The index of the session the bench runs in, and the name of the
+        // option of its installer, ask for nothing.
+        .filter(|ligne| !ligne.contains("index d'une autre session"))
+        .map(|ligne| (ligne, ligne.replace("full|hyprland", "")))
+        .filter(|(_, reste)| reste.to_lowercase().contains("hyprland") || reste.contains("hyprpm"))
+        .map(|(ligne, _)| ligne)
+        .collect();
+    assert!(restes.is_empty(), "Hyprland encore demandé : {restes:#?}");
+}
+
+/// The desktop learns from Kinesis which card draws (QUO-17).
+#[test]
+fn the_card_that_draws_is_said() {
+    let banc = Banc::new();
+    if !Path::new("/dev/dri/renderD128").exists() {
+        eprintln!("aucune carte : non joué");
+        return;
+    }
+    let instances = std::fs::read_dir(banc.dossier.join("hypr")).unwrap();
+    let carte = instances
+        .filter_map(Result::ok)
+        .map(|instance| instance.path().join("carte"))
+        .find(|carte| carte.exists())
+        .expect("la carte n'est pas dite");
+    let noeud = std::fs::read_to_string(carte).unwrap();
+    assert!(noeud.starts_with("/dev/dri/renderD"), "{noeud}");
+    assert!(Path::new(noeud.trim()).exists(), "{noeud}");
 }
 
 const ECHAP: u32 = 1;

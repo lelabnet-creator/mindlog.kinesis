@@ -38,7 +38,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use kinesis_core::Fenetre as Numero;
 use smithay::backend::allocator::Buffer as _;
 use smithay::backend::allocator::{Fourcc, Modifier};
-use smithay::backend::egl::EGLDevice;
 use smithay::backend::renderer::buffer_type;
 use smithay::backend::renderer::{Bind, BufferType, ImportDma};
 use smithay::output::Output;
@@ -462,10 +461,8 @@ impl Kinesis {
         if let Some(carte) = &self.captures.carte {
             return carte.clone();
         }
+        let noeud = self.surface.render_node();
         let contexte = self.surface.renderer().egl_context();
-        let noeud = EGLDevice::device_for_display(contexte.display())
-            .ok()
-            .and_then(|carte| carte.try_get_render_node().ok().flatten());
         let carte = noeud.and_then(|node| {
             let mut formats: Vec<(Fourcc, Vec<Modifier>)> = Vec::new();
             for format in contexte.dmabuf_render_formats().iter() {

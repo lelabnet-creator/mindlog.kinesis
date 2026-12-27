@@ -39,6 +39,13 @@ impl Maison {
         self.dossier.file_name().unwrap_or_default()
     }
 
+    /// Says which card makes the images (QUO-17): one line, its node. The
+    /// desktop draws on the same one, and has no other way to know it than
+    /// the journal of Hyprland, which we do not write.
+    pub fn name_card(&self, noeud: &Path) -> std::io::Result<()> {
+        fs::write(self.dossier.join("carte"), format!("{}\n", noeud.display()))
+    }
+
     /// The directory of the instance, where the event socket lives too.
     pub fn directory(&self) -> &Path {
         &self.dossier
