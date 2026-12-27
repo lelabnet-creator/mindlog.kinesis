@@ -20,6 +20,8 @@ kinesis check                  # ce qu'Hyprland refuserait dans ta configuration
 scripts/verifier.sh            # format, analyse, tests, pureté
 ```
 
+Pour partir d'une configuration Hyprland existante, copier [exemples/kinesis-hyprdesk.lua](exemples/kinesis-hyprdesk.lua) en `~/.config/kinesis/kinesis.lua` : elle est lue telle quelle, et les réglages propres à Kinesis restent à part.
+
 Dans le bac : `Alt` + flèches change d'écran, `Alt` + glisser déplace la vue, `Alt` + `Origine` revient au départ, `Alt` + `Entrée` ouvre un terminal, `Alt` + `Q` ferme la fenêtre. Le bac a ses propres dossiers temporaires, effacés à la fermeture, et ne parle ni à Hyprland ni au bus D-Bus de la session.
 
 ## L'idée

@@ -222,3 +222,69 @@ fn an_endless_shortcut_is_cut_and_tells_where() {
     banc.press_keys(&[60]);
     wait_for("les autres raccourcis vivent", || banc.place("a") != avant);
 }
+
+/// Kinesis's own file reads the configuration of Hyprland, then says what is
+/// ours alone (QUO-19): the first one never carries a word of the second.
+#[test]
+fn it_includes_the_configuration_of_hyprland() {
+    let banc = Banc::new();
+    let hypr = banc.dossier.join("hypr-utilisateur");
+    fs::create_dir_all(hypr.join("morceaux")).unwrap();
+    let principal = "require('morceaux.decor')\nhl.config({ general = { gaps_in = 3 } })\n";
+    fs::write(hypr.join("hyprland.lua"), principal).unwrap();
+    let decor = hypr.join("morceaux/decor.lua");
+    let bordure = |taille: u8| format!("hl.config({{ general = {{ border_size = {taille} }} }})\n");
+    fs::write(&decor, bordure(7)).unwrap();
+    // A module of the same name as nothing over there, beside our own file.
+    fs::write(banc.dossier.join("notre.lua"), ROUGE).unwrap();
+    let ecrire = |fichier: &str| {
+        let texte = format!(
+            "kinesis.include('{}/{fichier}')\nrequire('notre')\n",
+            hypr.display()
+        );
+        fs::write(banc.dossier.join("kinesis.lua"), texte).unwrap();
+    };
+    let lire = |cle: &str| request(&banc, &format!("getoption general:{cle}"));
+    ecrire("hyprland.lua");
+    wait_for("les deux fichiers sont lus", || {
+        is_red(&banc) && lire("border_size").starts_with("int: 7")
+    });
+    assert_eq!(banc.state().erreur, None);
+    assert!(lire("gaps_in").contains('3'), "{}", lire("gaps_in"));
+
+    // hyprdesk rewrites a piece of it: it is reread.
+    fs::write(&decor, bordure(4)).unwrap();
+    wait_for("le morceau est relu", || {
+        lire("border_size").starts_with("int: 4")
+    });
+    assert!(is_red(&banc));
+
+    // A setting a tool changes goes to our base, not into its files.
+    let reponse = request(&banc, "eval hl.config({ general = { border_size = 9 } })");
+    assert_eq!(reponse, "ok");
+    assert_eq!(fs::read_to_string(&decor).unwrap(), bordure(4));
+    assert_eq!(
+        fs::read_to_string(hypr.join("hyprland.lua")).unwrap(),
+        principal
+    );
+
+    // Absent, it is said, and nothing changes.
+    ecrire("ailleurs.lua");
+    wait_for("la faute est dite", || {
+        let erreur = banc.state().erreur;
+        erreur.is_some_and(|erreur| erreur.contains("ailleurs.lua"))
+    });
+    assert!(is_red(&banc));
+}
+
+fn request(banc: &Banc, demande: &str) -> String {
+    use std::io::{Read, Write};
+    let mut instances = fs::read_dir(banc.dossier.join("hypr")).unwrap().flatten();
+    let mut flux = instances
+        .find_map(|i| std::os::unix::net::UnixStream::connect(i.path().join(".socket.sock")).ok())
+        .unwrap();
+    flux.write_all(demande.as_bytes()).unwrap();
+    let mut reponse = String::new();
+    flux.read_to_string(&mut reponse).unwrap();
+    reponse
+}

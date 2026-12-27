@@ -420,6 +420,13 @@ function kinesis.dsp.window.wake(cible) end
 ---@return HL.Dispatcher
 function kinesis.dsp.window.anchor(ancre) end
 
+---Lit une autre configuration, celle d'Hyprland par exemple, comme si elle
+---était écrite ici (QUO-19). Ses modules se cherchent à côté d'elle ; `~` est
+---le dossier de l'utilisateur. Un enregistrement de l'un de ses fichiers
+---recharge la configuration.
+---@param fichier string
+function kinesis.include(fichier) end
+
 ---Change des réglages. Ceux qu'on ne nomme pas gardent leur valeur.
 ---@param reglages kinesis.Reglages
 function kinesis.config(reglages) end

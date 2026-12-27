@@ -266,6 +266,22 @@ for _, cle in ipairs({ "dofile", "loadfile" }) do
   end
 end
 
+-- Une autre configuration, celle d'Hyprland d'ordinaire : ses modules se
+-- cherchent d'abord à côté d'elle, puis, une fois lue, après les nôtres. Ses
+-- fonctions rejouées plus tard les trouvent encore.
+function kinesis.include(fichier)
+  if type(fichier) ~= "string" then error("kinesis.include : un fichier est attendu", 2) end
+  local maison = os.getenv("HOME")
+  if maison and fichier:sub(1, 2) == "~/" then fichier = maison .. fichier:sub(2) end
+  local dossier = fichier:match("^(.*)/[^/]*$") or "."
+  local siens = dossier .. "/?.lua;" .. dossier .. "/?/init.lua"
+  local notres = package.path
+  package.path = siens .. ";" .. notres
+  local bien, erreur = pcall(dofile, fichier)
+  package.path = notres .. ";" .. siens
+  if not bien then error(erreur, 0) end
+end
+
 -- Une fois l'heure passée, chaque instruction échoue, où qu'elle soit : un
 -- `pcall` ne suffit pas à continuer.
 local sethook, getinfo = debug.sethook, debug.getinfo
