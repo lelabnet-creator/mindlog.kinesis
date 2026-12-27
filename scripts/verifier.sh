@@ -31,7 +31,7 @@ for paquet in crates/*/; do
     paquet=$(basename "$paquet")
     # Les machines virtuelles de xtask se jouent à la fin, une seule fois.
     cibles=()
-    [ "$paquet" != xtask ] || cibles=(--lib --bins)
+    [ "$paquet" != xtask ] || cibles=(--lib --bins --test entree)
     cargo test --locked -p "$paquet" "${cibles[@]}" -- "${apart[@]/#/--skip=}" --skip=feuilles:: >"$journaux/$paquet" 2>&1 &
     suites[$paquet]=$!
 done

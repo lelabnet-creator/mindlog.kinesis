@@ -101,6 +101,8 @@ pub fn start(kinesis: &mut Kinesis) {
     }
     // `Xwayland` usually stands in `/usr/sbin`, often missing from the
     // `PATH` of a user session: the spawn looks it up there too.
+    // Last: where it is `/usr/bin` itself, ahead it would hide what the
+    // session put before, its own `hyprctl` first (QUO-2).
     let dossier = where_xwayland()
         .parent()
         .map(|dossier| dossier.display().to_string())
@@ -114,7 +116,7 @@ pub fn start(kinesis: &mut Kinesis) {
         // spawned, and while no other thread of this process runs.
         #[allow(unsafe_code)]
         unsafe {
-            std::env::set_var("PATH", format!("{dossier}:{chemin}"));
+            std::env::set_var("PATH", format!("{chemin}:{dossier}"));
         }
     }
 

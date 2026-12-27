@@ -1,0 +1,22 @@
+#!/bin/sh
+# Ouvre hyprdesk sur Kinesis (QUO-2). C'est ce que lance l'entrée « hyprdesk
+# sur Kinesis » de l'écran de connexion ; celle d'Hyprland n'en sait rien.
+#
+# KINESIS_DOSSIER : où sont kinesis et son hyprctl. KINESIS_BUREAU : ce qui
+# s'ouvre avec la session.
+dossier=${KINESIS_DOSSIER:-/usr/lib/kinesis}
+bureau=${KINESIS_BUREAU:-hyprdesk start}
+
+# Notre hyprctl passe devant celui d'Hyprland, dans cette session seulement ;
+# hyprdesk s'installe chez l'utilisateur, que l'écran de connexion ignore.
+PATH=$dossier:$PATH:$HOME/.local/bin
+export PATH
+
+# Le journal de cette session, et celui d'avant.
+journaux=${XDG_STATE_HOME:-$HOME/.local/state}/kinesis
+if mkdir -p "$journaux"; then
+	[ ! -f "$journaux/session.log" ] ||
+		mv -f "$journaux/session.log" "$journaux/session-avant.log"
+	exec >"$journaux/session.log" 2>&1
+fi
+exec "$dossier/kinesis" --session --lancer "$bureau"

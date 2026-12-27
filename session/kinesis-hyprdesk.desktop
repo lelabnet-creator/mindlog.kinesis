@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=hyprdesk sur Kinesis
+Name[en]=hyprdesk on Kinesis
+Comment=Le bureau hyprdesk, au-dessus de Kinesis
+Comment[en]=The hyprdesk desktop, on top of Kinesis
+Exec=/usr/lib/kinesis/kinesis-hyprdesk
+TryExec=/usr/lib/kinesis/kinesis
+DesktopNames=kinesis
+Keywords=hyprdesk;Kinesis;Wayland;

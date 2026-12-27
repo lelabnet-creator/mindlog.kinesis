@@ -278,6 +278,44 @@ fn kinesis_is_the_session() {
     machine.press_key("alt", false).unwrap();
 }
 
+/// QUO-2: what the login screen runs opens Kinesis, the desktop with it, our
+/// hyprctl before the one of Hyprland, and keeps a journal. The desktop is
+/// a terminal here: hyprdesk lives in the home of the user, which the
+/// machine does not see.
+#[test]
+fn the_login_entry_opens_the_desktop() {
+    if !Machine::available() {
+        eprintln!("QEMU ou KVM absent : machine virtuelle non essayée");
+        return;
+    }
+    let materiel = Materiel {
+        fenetre: false,
+        partage: true,
+        logind: false,
+        ecrans: 1,
+    };
+    let entree = [
+        "/usr/bin/env",
+        "KINESIS_DOSSIER=/kinesis",
+        "KINESIS_BUREAU=kitty --config NONE",
+        "XDG_STATE_HOME=/echange/etat",
+        "/echange/kinesis-hyprdesk",
+    ];
+    let machine = Machine::start(&workspace_root(), &entree, materiel).unwrap();
+    wait_for(&machine, "le bureau s'ouvre", || {
+        state(&machine).fenetres.iter().any(|f| f.active)
+    });
+    wait_for(&machine, "notre hyprctl passe devant", || {
+        type_text(&machine, "command -v hyprctl > /echange/lequel\n");
+        std::thread::sleep(Duration::from_millis(200));
+        let lequel = std::fs::read_to_string(machine.exchange().join("lequel"));
+        lequel.is_ok_and(|chemin| chemin.trim() == "/kinesis/hyprctl")
+    });
+    let journal = machine.exchange().join("etat/kinesis/session.log");
+    let journal = std::fs::read_to_string(journal).unwrap();
+    assert!(journal.contains("configuration appliquée"), "{journal}");
+}
+
 /// AFF-4: a fullscreen window is shown from its own buffer. The terminal
 /// covers the screen; what QEMU shows stays the pixels of the terminal, and
 /// the decision of the direct path sees the window as the whole image.

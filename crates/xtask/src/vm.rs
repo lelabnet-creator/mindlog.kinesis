@@ -133,6 +133,10 @@ impl Machine {
         // function when two machines boot together.
         let _ = fs::copy("/etc/ld.so.cache", echange.join("ld.so.cache"));
         fs::copy(racine.join("kinesis.lua"), echange.join("kinesis.lua"))?;
+        fs::copy(
+            racine.join("session/kinesis-hyprdesk"),
+            echange.join("kinesis-hyprdesk"),
+        )?;
         fs::write(echange.join("arguments"), arguments.join("\n"))?;
         let noyau = kernel_dir()?;
         write_initrd(&noyau, &programmes.join("kinesis-amorce"), &dossier)?;

@@ -1238,6 +1238,27 @@ verifier ecran 2
 
 - [ ] Conforme
 
+### G16 · L'entrée de l'écran de connexion (QUO-2)
+
+Se joue au poste, par toi : l'installateur demande `sudo`. Il pose cinq
+fichiers et ne touche à aucune entrée existante.
+
+    cargo build --release -p kinesis -p hyprctl
+    sudo session/installer.sh
+
+Se déconnecter, choisir « hyprdesk sur Kinesis ». Pour y retrouver tes écrans,
+copier d'abord les règles `hl.monitor` de `~/.config/hypr/monitors.lua` dans
+`~/.config/kinesis/kinesis.lua` (sans ce fichier, la configuration livrée sert).
+
+**À voir :** hyprdesk démarre, barre comprise ; se déconnecter ramène à l'écran
+de connexion ; l'entrée « hyprdesk » d'avant ouvre toujours Hyprland, sans rien
+réparer. En cas d'ennui, `Ctrl + Alt + F3` donne une console, et le journal est
+dans `~/.local/state/kinesis/session.log`.
+
+Pour tout retirer : `sudo session/installer.sh --retirer`.
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,
