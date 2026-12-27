@@ -170,3 +170,66 @@ fn closer_the_view_follows_the_mouse_and_the_bars_stay() {
     let (large, mince) = (bord(&image), bord(&avant));
     assert!(large > mince, "bord de {large} pixels contre {mince}");
 }
+
+/// The atlas (ZOO-2): every screen at once, alive, and a window carried by
+/// hand to another one, or to a free place.
+#[test]
+fn the_atlas_moves_a_window_to_another_screen() {
+    let banc = Banc::with_config("1280x800", CONFIGURATION);
+    let un = banc.tile("premier");
+    assert_eq!(ask(&banc, "dispatch hl.dsp.focus({ workspace = 2 })"), "ok");
+    let _deux = banc.tile("second");
+    wait_for("la vue est posée", || !banc.state().en_mouvement);
+    let atlas = || {
+        assert_eq!(ask(&banc, "dispatch kinesis.dsp.atlas()"), "ok");
+        wait_for("le plan est posé", || !banc.state().en_mouvement);
+    };
+    let ou = |texte: &str| {
+        let (x, y) = find(&banc.capture(), texte).unwrap_or_else(|| panic!("« {texte} »"));
+        (f64::from(x), f64::from(y))
+    };
+    atlas();
+    assert!(percent(&banc) <= 50);
+    let (premier, second) = (ou("premier"), ou("second"));
+    ou("1");
+    ou("2");
+
+    // Alive: a client of the other screen draws at its rhythm.
+    un.animer();
+    let images = un.images_vues(Duration::from_millis(500)).len();
+    assert!(images > 5, "{images} images");
+    // Carried, it follows the hand; released, it lives there.
+    banc.move_mouse(premier.0, premier.1);
+    banc.button(272, true);
+    banc.move_mouse(premier.0 + 60.0, premier.1 + 40.0);
+    let en_main = ou("premier");
+    assert!((en_main.0 - premier.0 - 60.0).abs() <= 2.0, "{en_main:?}");
+    assert!((en_main.1 - premier.1 - 40.0).abs() <= 2.0, "{en_main:?}");
+    banc.move_mouse(second.0, second.1);
+    banc.button(272, false);
+    wait_for("le plan est posé", || !banc.state().en_mouvement);
+    let [x, ..] = banc.place("premier");
+    assert!((1400..2680).contains(&x), "{x}");
+    assert!(percent(&banc) <= 50, "l'atlas s'est fermé");
+
+    // Below, nothing: a screen is born there.
+    let (depuis, pas) = (ou("premier"), 920.0 * f64::from(banc.state().recul as f32));
+    banc.move_mouse(depuis.0, depuis.1);
+    banc.button(272, true);
+    banc.move_mouse(depuis.0, depuis.1 + pas / 2.0);
+    banc.move_mouse(depuis.0, depuis.1 + pas);
+    banc.button(272, false);
+    wait_for("le plan est posé", || !banc.state().en_mouvement);
+    let [x, y, ..] = banc.place("premier");
+    assert!((1400..2680).contains(&x) && y > 800, "{x} {y}");
+
+    // A plain click goes there, and closes the atlas.
+    let (x, y) = ou("premier");
+    banc.move_mouse(x, y);
+    banc.button(272, true);
+    banc.button(272, false);
+    wait_for("la vue est posée", || !banc.state().en_mouvement);
+    assert_eq!(percent(&banc), 100);
+    assert_eq!(banc.active().as_deref(), Some("premier"));
+    assert_eq!(banc.state().camera, (1400.0, 920.0));
+}

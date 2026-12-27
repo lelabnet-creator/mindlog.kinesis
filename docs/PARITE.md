@@ -311,6 +311,11 @@ Un ajout à nous, sans équivalent dans Hyprland. Écarts connus :
    **Décision : accepté.**
 3. **Un seul moniteur recule à la fois**, celui de la souris.
    **Décision : accepté.**
+4. **Dans l'atlas (ZOO-2)**, une fenêtre épinglée, en veille ou en
+   superposition (`special`) ne se porte pas d'un écran à l'autre comme les
+   autres : épinglée ou en veille, un clic y mène ; d'un espace `special`,
+   elle rejoint l'écran où on la pose. Une flottante posée sur un autre écran
+   s'y centre. **Décision : à revoir à l'usage** (QUO-15).
 
 ## Protocoles restants (PRO-3)
 

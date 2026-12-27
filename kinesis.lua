@@ -343,6 +343,9 @@ kinesis.bind(mod .. " + SHIFT + Z", dsp.zoom_out())
 kinesis.bind(mod .. " + code:20", dsp.scale("out"))
 kinesis.bind(mod .. " + code:21", dsp.scale("in"))
 kinesis.bind(mod .. " + code:19", dsp.scale(100))
+-- L'atlas (ZOO-2) : tous les écrans d'un coup. On y porte une fenêtre à la
+-- souris vers un autre écran, ou vers une place libre.
+kinesis.bind(mod .. " + A", dsp.atlas())
 
 -- Un programme retient la souris (un jeu, une machine virtuelle) : la
 -- libérer. Un clic dans sa fenêtre la lui rend (QUO-11).

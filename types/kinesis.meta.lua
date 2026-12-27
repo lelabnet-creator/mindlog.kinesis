@@ -506,6 +506,11 @@ function kinesis.dsp.zoom_out() end
 ---@return HL.Dispatcher
 function kinesis.dsp.scale(niveau) end
 
+---Ouvre l'atlas (ZOO-2), tous les écrans d'un coup, ou le ferme sur l'écran
+---actif. Une fenêtre s'y porte à la souris vers un autre écran.
+---@return HL.Dispatcher
+function kinesis.dsp.atlas() end
+
 ---Libère la souris du programme qui la retient, un jeu ou une machine
 ---virtuelle (QUO-11). Un clic dans sa fenêtre la lui rend.
 ---@return HL.Dispatcher

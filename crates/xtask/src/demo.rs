@@ -486,6 +486,13 @@ impl<'a> Scene<'a> {
             "molette" => {
                 self.request(&Demande::Molette(nombre(0)? as i32))?;
             }
+            // The left button alone, from one share of the view to another.
+            "tirer" => {
+                let (l, h) = self.view_size()?;
+                let depart = [nombre(0)? * l, nombre(1)? * h];
+                let chemin = [nombre(2)? * l - depart[0], nombre(3)? * h - depart[1]];
+                self.drag(&[], depart, chemin)?;
+            }
             "promener" => {
                 let (l, h) = self.view_size()?;
                 self.drag(&["alt"], [l / 2.0, h / 2.0], [nombre(0)?, nombre(1)?])?;

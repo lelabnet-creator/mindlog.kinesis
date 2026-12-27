@@ -559,6 +559,9 @@ impl Kinesis {
         ancien: Option<Point<f64, Logical>>,
         temps: InputTime,
     ) {
+        if self.carry_on_plane(sur_vue + self.mouse_view()) {
+            return;
+        }
         let bougee = ancien != Some(sur_vue);
         // A drag starts beyond the threshold the settings give it.
         let seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse);
@@ -816,6 +819,7 @@ impl Kinesis {
             // While locked, a click goes to the lock under the mouse, or
             // nowhere: no shortcut, no activation.
             self.refresh_locked_pointer();
+            self.recul.forget_press();
             if let Some(pointeur) = self.siege.get_pointer() {
                 let clic = ButtonEvent {
                     button: bouton,
@@ -847,7 +851,7 @@ impl Kinesis {
             // The gestures of the session end whatever the capture holds:
             // a grab kept past the capture would hold the pointer forever.
             self.release_grab(bouton);
-            if self.recul.bouton.take_if(|tenu| *tenu == bouton).is_some() {
+            if self.release_on_plane(bouton) {
                 return;
             }
             // The release of a press the title band took (REN-2): ours,

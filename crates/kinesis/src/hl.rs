@@ -155,6 +155,8 @@ pub enum Action {
     Zoom(bool),
     /// One step of the semantic zoom of the plane, or this level (ZOO-1).
     Reculer(crate::recul::Pas),
+    /// All the screens at once, or back to the active one (ZOO-2).
+    Atlas,
     /// The mouse goes free of the program that holds it (QUO-11).
     LibererSouris,
     Recharger,
@@ -480,6 +482,7 @@ impl Action {
             // screen magnifier, walked through by a shortcut (A11Y-1).
             "zoom_in" => Self::Zoom(true),
             "zoom_out" => Self::Zoom(false),
+            "atlas" => Self::Atlas,
             "scale" => Self::Reculer(match premier {
                 Valeur::Texte(sens) if sens == "in" => crate::recul::Pas::Plus,
                 Valeur::Texte(sens) if sens == "out" => crate::recul::Pas::Moins,

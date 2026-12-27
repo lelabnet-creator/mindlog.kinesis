@@ -73,6 +73,12 @@ const GESTES: &[Geste] = &[
     ("se rapprocher", |scene| {
         dispatch(scene, "kinesis.dsp.scale(100)");
     }),
+    ("ouvrir l'atlas", |scene| {
+        dispatch(scene, "kinesis.dsp.atlas()");
+    }),
+    ("fermer l'atlas", |scene| {
+        dispatch(scene, "kinesis.dsp.atlas()");
+    }),
     ("changer d'écran", |scene| {
         dispatch(scene, "hl.dsp.focus({ workspace = 2 })");
     }),

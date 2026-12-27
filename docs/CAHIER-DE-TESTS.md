@@ -1209,6 +1209,35 @@ verifier recul 100
 
 - [ ] Conforme
 
+### G15 · L'atlas (ZOO-2)
+
+**À voir :** tous les écrans d'un coup, chacun à sa place, en miniatures
+vivantes : l'horloge de l'écran 1 avance. La souris prend l'horloge et la porte
+sur l'écran 2 ; la carte visée s'éclaire, les fenêtres se rangent, l'atlas reste
+ouvert. Il se ferme ensuite sur l'écran actif.
+
+À la main : `Alt + A` ouvre et ferme. Poser une fenêtre sur une place libre y
+crée un écran ; un simple clic mène à ce qu'il touche.
+
+```demo
+lancer kitty --class horloge -o background=#12343b sh -c 'while :; do date +%T; sleep 1; done'
+verifier fenetres 1
+touches alt+2
+ouvrir b #3b1f2b
+faire kinesis.dsp.atlas()
+pause 4
+verifier reponse eval error(tostring(hl.get_window("class:horloge").workspace.id)) => 1
+dire L'horloge passe sur l'écran 2
+tirer 0.33 0.5 0.6 0.55
+verifier reponse eval error(tostring(hl.get_window("class:horloge").workspace.id)) => 2
+pause 3
+faire kinesis.dsp.atlas()
+verifier recul 100
+verifier ecran 2
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

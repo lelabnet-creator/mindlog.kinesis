@@ -6,10 +6,13 @@
 //! name; when the text of the windows can no longer be read, their titles
 //! stand over them, always at the size of a text.
 //!
+//! The atlas (ZOO-2) is the level where every screen fits. From that far, a
+//! window is carried to another screen by hand.
+//!
 //! At one hundred, nothing of this is on the way: the image is drawn as if
 //! the zoom did not exist.
 
-use kinesis_core::Case;
+use kinesis_core::{Case, Fenetre as Numero, Point as PointDuPlan};
 use kinesis_motion::Ressort;
 use smithay::backend::renderer::Renderer as _;
 use smithay::backend::renderer::element::memory::{
@@ -34,6 +37,9 @@ const CENT: f64 = 100.0;
 /// them instead of into them.
 pub const TITRES: f64 = 0.6;
 
+/// The weight of the atlas once it is open.
+const PLEIN: f64 = 10_000.0;
+
 /// The size of the texts, in logical pixels, and the room around them.
 const TEXTE: u32 = 16;
 const MARGE: i32 = 6;
@@ -52,6 +58,13 @@ pub struct Recul {
     niveau: Ressort,
     /// The `rang` of the output that steps back.
     sortie: u32,
+    /// The point of the plane the atlas is centered on, while it is open.
+    atlas: Option<Point<f64, Logical>>,
+    /// The last one, and how much of it the view follows, on its way.
+    centre: Point<f64, Logical>,
+    poids: Ressort,
+    /// The window the mouse carries.
+    porte: Option<Porte>,
     /// The button whose press was taken: its release is too.
     pub bouton: Option<u32>,
 }
@@ -61,9 +74,31 @@ impl Default for Recul {
         Self {
             niveau: Ressort::immobile(CENT, 1.0),
             sortie: 0,
+            atlas: None,
+            centre: Point::default(),
+            poids: Ressort::immobile(0.0, 1.0),
+            porte: None,
             bouton: None,
         }
     }
+}
+
+impl Recul {
+    /// The session was locked under the hand: what it held stays in place.
+    pub fn forget_press(&mut self) {
+        self.bouton = None;
+        self.porte = None;
+    }
+}
+
+/// A window carried over the plane, from one of its points to another.
+#[derive(Clone, Copy)]
+struct Porte {
+    numero: Numero,
+    depart: Point<f64, Logical>,
+    ici: Point<f64, Logical>,
+    /// The mouse went far enough: it is no longer a click.
+    partie: bool,
 }
 
 /// What a shortcut asks of the zoom.
@@ -120,6 +155,8 @@ pub struct VueReculee {
     pub echelle: f64,
     /// The decor without the blur, which only knows the plain view.
     pub decor: Decor,
+    /// The window in the hand, and how far from its place.
+    pub portee: Option<(Numero, Point<i32, Logical>)>,
     /// The screens, and whether each is the active one.
     cartes: Vec<(Rectangle<i32, Physical>, bool)>,
     etiquettes: Vec<Etiquette>,
@@ -134,6 +171,14 @@ impl Kinesis {
         self.recul.niveau.position / CENT
     }
 
+    /// How far the middle of what shows is from the one of the view: the
+    /// atlas looks at all the screens.
+    fn atlas_shift(&self, rang: usize) -> Point<f64, Logical> {
+        let vue = self.sorties[rang].vue().to_f64();
+        let milieu = self.view_of(rang) + vue.downscale(2.0).to_point();
+        (self.recul.centre - milieu).upscale(self.recul.poids.position / PLEIN)
+    }
+
     /// The point of the view, at one hundred, that shows at this place of
     /// the screen.
     pub fn through_plane(&self, ecran: Point<f64, Logical>) -> Point<f64, Logical> {
@@ -143,7 +188,12 @@ impl Kinesis {
             return ecran;
         }
         let vue = self.sorties[rang].vue().to_f64();
-        offset(facteur, vue, ecran) + ecran.downscale(facteur)
+        let decalage = if facteur < 1.0 {
+            self.atlas_shift(rang)
+        } else {
+            Point::default()
+        };
+        offset(facteur, vue, ecran) + decalage + ecran.downscale(facteur)
     }
 
     /// The other way: where a point of the view shows on the screen.
@@ -155,42 +205,77 @@ impl Kinesis {
             return sur_vue;
         }
         let vue = self.sorties[rang].vue().to_f64();
-        (sur_vue - offset(facteur, vue, sur_vue)).upscale(facteur)
+        (sur_vue - offset(facteur, vue, sur_vue) - self.atlas_shift(rang)).upscale(facteur)
     }
 
     /// Changes the level with the mouse held in place on the screen.
-    fn move_level(&mut self, change: impl FnOnce(&mut Ressort)) {
+    fn move_level(&mut self, change: impl FnOnce(&mut Recul)) {
         let sur_ecran = self.souris.map(|souris| self.on_glass(souris));
-        change(&mut self.recul.niveau);
+        change(&mut self.recul);
         self.souris = sur_ecran.map(|point| self.through_plane(point));
     }
 
     /// Steps back from the plane, or comes closer.
     pub fn plane_zoom(&mut self, pas: Pas) {
         let reglages = &self.configuration.reglages;
-        let (repos, depuis) = (!self.plane_moves(), self.recul.niveau.cible);
+        let depuis = self.recul.niveau.cible;
         let voulu = match pas {
             Pas::Plus => next_step(&reglages.zoom.plan, depuis, true),
             Pas::Moins => next_step(&reglages.zoom.plan, depuis, false),
             Pas::A(niveau) => niveau.clamp(5.0, 400.0),
         };
-        if voulu == depuis {
-            return;
+        if voulu != depuis || self.recul.atlas.is_some() {
+            self.aim_level(voulu, None);
         }
+    }
+
+    /// Opens the atlas, every screen at once, or closes it on the active
+    /// one (ZOO-2).
+    pub fn toggle_atlas(&mut self) {
+        if self.recul.atlas.is_some() {
+            self.aim_level(CENT, None);
+        } else {
+            self.open_atlas(self.mouse_output());
+        }
+    }
+
+    /// Fits all the screens in this output, with half a cell around: the
+    /// free places are places to drop a window on.
+    fn open_atlas(&mut self, rang: usize) {
+        let boites = self.screen_boxes().into_iter().map(|(.., boite)| boite);
+        let Some(tout) = boites.reduce(Rectangle::merge) else {
+            return;
+        };
+        let (plan, vue) = (self.monde.plan(), self.sorties[rang].vue().to_f64());
+        let largeur = tout.size.w + plan.largeur + plan.ecart;
+        let hauteur = tout.size.h + plan.hauteur + plan.ecart;
+        let niveau = (vue.w / largeur).min(vue.h / hauteur) * CENT;
+        let centre = tout.loc + tout.size.downscale(2.0).to_point();
+        self.aim_level(niveau.clamp(5.0, 50.0), Some(centre));
+    }
+
+    fn aim_level(&mut self, voulu: f64, atlas: Option<Point<f64, Logical>>) {
+        let reglages = &self.configuration.reglages;
+        let repos = !self.plane_moves() && self.recul.niveau.cible == CENT;
         let (immobile, raideur) = (reglages.animations.still(), reglages.camera_stiffness());
         // One zoom at a time: the lens closes.
         self.set_zoom(1.0);
-        if repos && depuis == CENT {
+        if repos {
             self.recul.sortie = self.sorties[self.mouse_output()].rang;
         }
         if !self.is_moving() {
             self.derniere_image = None;
         }
-        self.move_level(|niveau| {
-            niveau.raideur = raideur;
-            niveau.cible = voulu;
-            if immobile {
-                niveau.poser(voulu, 0.0);
+        self.move_level(|recul| {
+            recul.atlas = atlas;
+            recul.centre = atlas.unwrap_or(recul.centre);
+            let poids = if atlas.is_some() { PLEIN } else { 0.0 };
+            for (ressort, but) in [(&mut recul.niveau, voulu), (&mut recul.poids, poids)] {
+                ressort.raideur = raideur;
+                ressort.cible = but;
+                if immobile {
+                    ressort.poser(but, 0.0);
+                }
             }
         });
         self.redraw();
@@ -201,19 +286,27 @@ impl Kinesis {
         if !self.plane_moves() {
             return false;
         }
-        self.move_level(|niveau| {
-            niveau.avancer(dt);
-            niveau.conclure();
+        self.move_level(|recul| {
+            recul.niveau.avancer(dt);
+            recul.poids.avancer(dt);
+            // Together: one landed before the other would make a jump.
+            if recul.niveau.arrive() && recul.poids.arrive() {
+                recul.niveau.conclure();
+                recul.poids.conclure();
+            }
         });
         self.plane_moves()
     }
 
     pub fn plane_moves(&self) -> bool {
-        self.recul.niveau.position != self.recul.niveau.cible
+        [&self.recul.niveau, &self.recul.poids]
+            .iter()
+            .any(|ressort| ressort.position != ressort.cible)
     }
 
     /// A press while the windows are told by their titles: it goes to the
-    /// window, or to the screen, and back to one hundred. True when taken.
+    /// window, or to the screen, and back to one hundred — for a window, once
+    /// released, unless it was carried away. True when taken.
     pub fn press_on_plane(&mut self, bouton: u32, point: Point<f64, Logical>) -> bool {
         if self.plane_factor(self.mouse_output()) >= TITRES {
             return false;
@@ -223,6 +316,17 @@ impl Kinesis {
             return false;
         }
         self.recul.bouton = Some(bouton);
+        self.recul.porte = visee
+            .filter(|numero| bouton == crate::entrees::BOUTON_GAUCHE && self.can_carry(*numero))
+            .map(|numero| Porte {
+                numero,
+                depart: point,
+                ici: point,
+                partie: false,
+            });
+        if self.recul.porte.is_some() {
+            return true;
+        }
         match (visee, self.screen_at(point)) {
             (Some(numero), _) => {
                 self.monde.focus(numero);
@@ -233,6 +337,82 @@ impl Kinesis {
         }
         self.plane_zoom(Pas::A(CENT));
         true
+    }
+
+    /// True for a window that lives on a screen, awake.
+    fn can_carry(&self, numero: Numero) -> bool {
+        !self.monde.is_pinned(numero) && self.fenetres.iter().any(|f| f.numero == numero)
+    }
+
+    /// The mouse moves with a window in hand: it follows. True when there is
+    /// one.
+    pub fn carry_on_plane(&mut self, point: Point<f64, Logical>) -> bool {
+        let facteur = self.plane_factor(self.mouse_output());
+        let seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse).max(4.0);
+        let Some(porte) = &mut self.recul.porte else {
+            return false;
+        };
+        porte.ici = point;
+        let chemin = (point - porte.depart).upscale(facteur);
+        porte.partie |= chemin.x.hypot(chemin.y) > seuil;
+        self.redraw();
+        true
+    }
+
+    /// The button that pressed on the plane is released. True when it was
+    /// taken.
+    pub fn release_on_plane(&mut self, bouton: u32) -> bool {
+        let Some(tenu) = self.recul.bouton.take_if(|tenu| *tenu == bouton) else {
+            return false;
+        };
+        let Some(porte) = self.recul.porte.take().filter(|_| tenu == bouton) else {
+            return true;
+        };
+        // Closed in the meantime.
+        if !self.can_carry(porte.numero) {
+            return true;
+        }
+        if porte.partie {
+            self.drop_on_plane(porte);
+        } else {
+            self.monde.focus(porte.numero);
+            self.arrange();
+            self.plane_zoom(Pas::A(CENT));
+        }
+        true
+    }
+
+    /// The cell of the plane this point is the closest to.
+    fn cell_under(&self, point: Point<f64, Logical>) -> Case {
+        let plan = self.monde.plan();
+        plan.closest(PointDuPlan {
+            x: point.x - plan.largeur / 2.0,
+            y: point.y - plan.hauteur / 2.0,
+        })
+    }
+
+    /// Leaves the window on the screen under it, new if the place was free.
+    fn drop_on_plane(&mut self, porte: Porte) {
+        let case = self.cell_under(porte.ici);
+        let vers = self.monde.screen_at(case);
+        let Some(vers) = vers.or_else(|| self.monde.create(case)) else {
+            return;
+        };
+        if self.monde.screen_of(porte.numero) != Some(vers) {
+            self.monde.send_to(porte.numero, vers);
+        } else if self.is_floating(porte.numero)
+            && let Some(jeton) = self.monde.aim_at(porte.numero)
+        {
+            let chemin = porte.ici - porte.depart;
+            self.monde.push((chemin.x, chemin.y));
+            self.monde.restore(jeton);
+        }
+        self.arrange();
+        if self.recul.atlas.is_some() {
+            let sienne = |une: &crate::sortie::Sortie| une.rang == self.recul.sortie;
+            let rang = self.sorties.iter().position(sienne);
+            self.open_atlas(rang.unwrap_or(0));
+        }
     }
 
     /// The screens of the plane, and the box each one shows.
@@ -270,7 +450,15 @@ impl Kinesis {
         } else {
             une.vue().to_f64().downscale(2.0).to_point()
         };
-        let coin = self.view_of(rang) + offset(facteur, une.vue().to_f64(), souris);
+        let mut coin = self.view_of(rang) + offset(facteur, une.vue().to_f64(), souris);
+        if facteur < 1.0 {
+            coin += self.atlas_shift(rang);
+        }
+        let porte = self.recul.porte.filter(|porte| porte.partie);
+        let portee = porte.map(|porte| {
+            let chemin = porte.ici - porte.depart;
+            (porte.numero, chemin.to_i32_round())
+        });
         let vue: Point<i32, Physical> = coin.to_physical(echelle).to_i32_round();
         let a_l_ecran = |boite: Rectangle<f64, Logical>| {
             let mut boite: Rectangle<i32, Physical> = boite.to_physical_precise_round(echelle);
@@ -283,8 +471,16 @@ impl Kinesis {
         let mut etiquettes = Vec::new();
         if facteur < 1.0 {
             let ligne = (f64::from(TEXTE) * une.echelle()) as i32 + 2 * MARGE;
+            // The lit card says where the window in the hand would land.
+            let vise = porte.map(|porte| self.cell_under(porte.ici));
             let actif = self.monde.active_screen();
-            for (numero, _, boite) in self.screen_boxes() {
+            if let Some(case) = vise.filter(|case| self.monde.screen_at(*case).is_none()) {
+                let vue = une.vue().to_f64();
+                let coin = self.monde.plan().frame_of(case, vue.into());
+                let libre = Rectangle::new((coin.x, coin.y).into(), vue);
+                cartes.push((a_l_ecran(libre), true));
+            }
+            for (numero, case, boite) in self.screen_boxes() {
                 let carte = a_l_ecran(boite);
                 let nom = self.screen_name(numero);
                 etiquettes.push(Etiquette {
@@ -294,13 +490,21 @@ impl Kinesis {
                     milieu: (carte.loc.x + carte.size.w / 2, carte.loc.y + ligne / 2).into(),
                     largeur: carte.size.w,
                 });
-                cartes.push((carte, numero == actif));
+                let allumee = vise.map_or(numero == actif, |vise| vise == case);
+                cartes.push((carte, allumee));
             }
         }
         if facteur < TITRES {
             let mut dessus: Vec<Rectangle<i32, Physical>> = Vec::new();
-            for (suivie, place) in self.visible_windows() {
-                let boite = a_l_ecran(suivie.place_now(place).boite.to_f64());
+            // The one in the hand is over the others.
+            let mut fenetres: Vec<_> = self.visible_windows().collect();
+            fenetres.sort_by_key(|(suivie, _)| portee.is_none_or(|(n, _)| n != suivie.numero));
+            for (suivie, place) in fenetres {
+                let mut boite = suivie.place_now(place).boite;
+                if let Some((_, chemin)) = portee.filter(|(n, _)| *n == suivie.numero) {
+                    boite.loc += chemin;
+                }
+                let boite = a_l_ecran(boite.to_f64());
                 let milieu = boite.loc + boite.size.downscale(2).to_point();
                 // Under another window, its title would be read as the one
                 // of the other.
@@ -326,6 +530,7 @@ impl Kinesis {
             vue,
             echelle,
             decor,
+            portee,
             cartes,
             etiquettes,
         })

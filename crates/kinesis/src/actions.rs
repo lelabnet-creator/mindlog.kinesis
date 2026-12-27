@@ -65,6 +65,10 @@ impl Kinesis {
                 self.plane_zoom(*pas);
                 return Ok(());
             }
+            Action::Atlas => {
+                self.toggle_atlas();
+                return Ok(());
+            }
             Action::LibererSouris => {
                 self.release_pointer();
                 return Ok(());

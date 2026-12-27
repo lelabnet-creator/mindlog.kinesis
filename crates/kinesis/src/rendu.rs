@@ -1180,10 +1180,22 @@ impl Scene<'_> {
                 ..*self
             };
             let mut pieces = Vec::new();
+            // The window in the hand, over the others, where the hand is.
+            if let Some((numero, chemin)) = recul.portee
+                && let Some((suivie, place)) = visible_windows(self.espace, self.fenetres)
+                    .find(|(suivie, _)| suivie.numero == numero)
+            {
+                let mut place = suivie.place_now(place);
+                place.boite.loc += chemin;
+                scene.window_elements(moteur, suivie, place, &[], &mut pieces);
+            }
             scene.x11_menu_elements(moteur, &mut pieces);
             scene.windows_in_order(moteur, &mut pieces, |scene, moteur, rang, visibles| {
                 let (suivie, place) = visibles[rang];
                 let mut pieces = Vec::new();
+                if recul.portee.is_some_and(|(n, _)| n == suivie.numero) {
+                    return pieces;
+                }
                 scene.window_elements(moteur, suivie, place, &[], &mut pieces);
                 pieces
             });
