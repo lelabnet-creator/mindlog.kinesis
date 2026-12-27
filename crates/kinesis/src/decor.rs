@@ -108,6 +108,8 @@ pub struct Habillage {
     pub flou: crate::flou::Passe,
     /// The title band of a window, and its buttons (REN-2).
     pub bande: GlesPixelProgram,
+    /// The marks around a window (VIV-2).
+    pub repere: GlesPixelProgram,
 }
 
 /// Hyprland clamps its powers like this, and its rounding grows with the
@@ -197,12 +199,28 @@ impl Habillage {
                 ],
             )
             .context("shader de la bande de titre")?;
+        let repere = moteur
+            .compile_custom_pixel_shader(
+                include_str!("../shaders/repere.frag"),
+                &[
+                    UniformName::new("taille", UniformType::_2f),
+                    UniformName::new("demi", UniformType::_2f),
+                    UniformName::new("rayon", UniformType::_1f),
+                    UniformName::new("ecart", UniformType::_1f),
+                    UniformName::new("epaisseur", UniformType::_1f),
+                    UniformName::new("longueur", UniformType::_1f),
+                    UniformName::new("portee", UniformType::_1f),
+                    UniformName::new("couleur", UniformType::_3f),
+                ],
+            )
+            .context("shader des repères")?;
         Ok(Self {
             ombre,
             bord,
             decoupe,
             flou,
             bande,
+            repere,
         })
     }
 }

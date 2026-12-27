@@ -290,6 +290,17 @@ chaque espace garde son écran ; focus, déplacement et échange d'espaces d'un
 4. **Une action qui change de moniteur pose la souris au milieu** du nouveau ;
    Hyprland la pose sur la fenêtre visée. **Décision : accepté.**
 
+## Fenêtres urgentes (VIV-2)
+
+**Servi et essayé** contre Hyprland : `misc.focus_on_activate`, la règle du
+même nom, `suppress_event`, le jeton sans geste, `urgent_or_last`.
+
+1. **Un jeton vaut s'il cite la dernière entrée du clavier ou de la souris, ou
+   plus tard** ; Hyprland accepte aussi un geste plus ancien du même client.
+   **Décision : accepté.**
+2. **`ext-workspace` ne dit pas l'état urgent** d'un espace ; `has_urgent` et
+   l'évènement `urgent` le disent. **Décision : à revoir à l'usage** (QUO-15).
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,

@@ -1075,6 +1075,46 @@ espaces, le rebrancher les ramène.
 
 - [ ] Conforme
 
+### G12 · Repères : crochets, onde, lueur (VIV-2)
+
+**À voir :** une onde part de chaque fenêtre qui s'ouvre. Quand le clavier
+change de fenêtre, quatre crochets se referment sur les coins de celle qui le
+prend, puis s'effacent. « appel » sonne : une lueur orange bat trois fois
+autour d'elle, puis reste, immobile, jusqu'à ce qu'on y aille.
+
+À la main : chacun s'éteint dans `decor.reperes` (`crochets`, `onde`,
+`lueur`). Comme dans Hyprland, une fenêtre qui demande le clavier ne le prend
+pas, sauf avec `misc.focus_on_activate`.
+
+```demo
+dire Une onde part de chaque fenêtre qui s'ouvre
+ouvrir a #12343b
+pause 1
+lancer kitty --class appel --title appel -o window_alert_on_bell=yes -o background=#3b1f2b sh -c 'until [ -e $XDG_RUNTIME_DIR/sonne ]; do sleep 0.2; done; printf "\a"; exec sleep 600'
+ouvrir c #2b2f12
+verifier fenetres 3
+pause 1
+dire Des crochets se referment sur la fenêtre qui prend le clavier
+faire hl.dsp.focus({ window = "class:a" })
+pause 1.5
+faire hl.dsp.focus({ window = "class:appel" })
+pause 1.5
+faire hl.dsp.focus({ window = "class:c" })
+pause 1
+faire hl.dsp.focus({ window = "class:a" })
+dire « appel » sonne : une lueur l'entoure, a garde le clavier
+lancer touch $XDG_RUNTIME_DIR/sonne
+verifier reponse eval error(tostring(hl.get_active_workspace().has_urgent)) => true
+verifier active a
+pause 4
+pause 2
+dire On y va : la lueur s'éteint
+faire hl.dsp.focus({ urgent_or_last = true })
+verifier active appel
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

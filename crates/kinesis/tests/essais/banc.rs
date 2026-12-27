@@ -139,8 +139,10 @@ impl Banc {
         // to stay on.
         // Sans saut de ligne final: des essais ajoutent une ligne à la fin
         // et comptent sur un fichier qui ne finit pas par une ligne vide.
+        // The marks around the windows (VIV-2) have their own essais, which
+        // light them again.
         let fin = if animations {
-            ""
+            "\nkinesis.config({ decor = { reperes = { crochets = false, onde = false } } })"
         } else {
             "\nhl.config({ animations = { enabled = false } })"
         };

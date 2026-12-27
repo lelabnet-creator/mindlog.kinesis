@@ -22,6 +22,9 @@ kinesis.config({
     -- voisine — et au-delà de laquelle une fenêtre collée s'arrache. 0
     -- l'éteint ; les autres plans n'y sont pas soumis.
     aimant = 8,
+    -- Une fenêtre qui demande le clavier le reçoit ; faux, elle devient
+    -- seulement urgente, comme avec `misc.focus_on_activate` d'Hyprland.
+    clavier_sur_demande = false,
     active = "#73edc2",
     inactive = "#2a3134",
   },
@@ -168,6 +171,15 @@ kinesis.config({
       taille_bouton = 10, -- côté d'un bouton, en pixels logiques
       marge = 7, -- aux deux bouts de la bande
       marge_boutons = 5, -- entre deux boutons
+    },
+    -- Ce qui attire l'œil sur une fenêtre (VIV-2). Les crochets et l'onde
+    -- vont avec les animations ; la lueur reste, immobile, sans elles.
+    reperes = {
+      crochets = true, -- se referment sur la fenêtre qui prend le clavier
+      onde = true, -- part d'une fenêtre qui s'ouvre
+      lueur = true, -- autour d'une fenêtre urgente, jusqu'à ce qu'on y aille
+      couleur = "#73edc2",
+      couleur_lueur = "#ffb020",
     },
   },
   animations = {

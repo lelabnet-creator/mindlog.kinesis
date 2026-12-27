@@ -446,6 +446,7 @@ impl Kinesis {
         let ici = premier == &Valeur::Rien || self.is_our_monitor(premier);
         Some(match appel.nom.as_str() {
             "hl.get_active_window" => decrire(self.active_window()),
+            "hl.get_urgent_window" => decrire(self.urgent_window()),
             "hl.get_window" => {
                 let cible = Cible::designated(premier).ok();
                 decrire(cible.and_then(|cible| self.find_window(&cible)))
@@ -503,10 +504,7 @@ impl Kinesis {
                 }
             }
             // Another monitor than ours: nothing of it is seen from here.
-            "hl.get_active_workspace"
-            // No urgent window yet (PRO-1).
-            | "hl.get_urgent_window"
-            | "hl.get_last_workspace" => Valeur::Rien,
+            "hl.get_active_workspace" | "hl.get_last_workspace" => Valeur::Rien,
             "hl.get_loaded_plugins" => Valeur::list([]),
             "hl.get_devices" => self.devices_value(),
             "hl.get_cursor_pos" => {
@@ -652,6 +650,10 @@ impl Kinesis {
         let moniteur = fiche.numero.map_or(Valeur::Rien, |n| {
             self.monitor_value(self.monitor_rank_of(n))
         });
+        let urgent = self.fenetres.iter().any(|suivie| {
+            let ecran = self.monde.screen_of(suivie.numero);
+            suivie.reperes.urgente.is_some() && fiche.numero.is_some_and(|n| ecran == Some(n))
+        });
         let mut description = Valeur::from_fields([
             ("id", numero),
             ("name", fiche.nom.clone().into()),
@@ -662,7 +664,7 @@ impl Kinesis {
             ("windows", nombre.into()),
             ("is_empty", (nombre == 0).into()),
             ("is_persistent", fiche.permanent.into()),
-            ("has_urgent", false.into()),
+            ("has_urgent", urgent.into()),
             ("has_fullscreen", (fiche.plein != 0).into()),
             ("fullscreen_mode", i64::from(fiche.plein).into()),
             ("tiled_layout", fiche.rangement.into()),

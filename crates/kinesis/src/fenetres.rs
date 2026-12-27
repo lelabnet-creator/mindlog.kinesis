@@ -28,8 +28,9 @@ use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
 use crate::etat::Kinesis;
 use crate::hl::{Action, Prise};
-use crate::reglages::{Animations, BandeGroupe, CouleurAlpha};
+use crate::reglages::{Animations, BandeGroupe, CouleurAlpha, Reglages};
 use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
+use crate::reperes::Reperes;
 use crate::vie::{Entree, Teinte, Vie, Voyage};
 
 /// The place of a window on the plane, without its border.
@@ -120,6 +121,9 @@ pub struct Suivie {
     boite_vue: Option<Rectangle<i32, Logical>>,
     /// The opacity its state gives it, its fade left out.
     presence: f32,
+    /// What calls the eye to it (VIV-2), and what of it shows now.
+    pub reperes: Reperes,
+    pub reperes_vus: crate::reperes::Vus,
     /// Something of it still moves or fades.
     pub en_route: bool,
     /// Its last image is on its way out already.
@@ -303,7 +307,8 @@ impl Suivie {
     }
 
     /// Brings it to this instant. True, some way remains.
-    pub fn live(&mut self, animations: &Animations, maintenant: Instant) -> bool {
+    pub fn live(&mut self, reglages: &Reglages, maintenant: Instant) -> bool {
+        let animations = &reglages.animations;
         let animations = match self.jugement.sans_animation {
             true => &*IMMOBILES,
             false => animations,
@@ -322,8 +327,16 @@ impl Suivie {
         if let Some(couleur) = moment.ombre.plain() {
             self.teinte_ombre = couleur;
         }
+        let anime = animations.actives && !animations.mouvement_reduit;
+        let reperes = &reglages.decor.reperes;
+        let (vus, marquee) = self.reperes.advance(reperes, anime, maintenant);
+        self.reperes_vus = vus;
         let seen = self.place.is_some_and(|p| !p.cachee && !p.masquee);
-        self.en_route = seen && moment.en_route;
+        let marquee = marquee
+            && self
+                .place
+                .is_some_and(|p| p.etat != Etat::Pleine(Plein::Entier));
+        self.en_route = seen && (moment.en_route || marquee);
         self.en_route
     }
 
@@ -347,6 +360,12 @@ impl Suivie {
     /// What designates it its whole life, in hexadecimal.
     pub fn identity(&self) -> String {
         format!("{:x}", 0x1800_0000 + self.numero.0 - 1)
+    }
+
+    /// Its address as the events tell it: the one of `clients`, bare.
+    pub fn event_address(&self) -> String {
+        let adresse = crate::hl::Cible::address(self.numero.0);
+        adresse.trim_start_matches("0x").to_owned()
     }
 
     /// The state we tell the client: 1 maximized, 2 full screen, 3 both.
@@ -558,6 +577,12 @@ impl Kinesis {
         self.fenetres.iter().find(|f| f.numero == active)
     }
 
+    /// The first window that asks to be seen.
+    pub fn urgent_window(&self) -> Option<&Suivie> {
+        let urgente = |f: &&Suivie| f.reperes.urgente.is_some();
+        self.fenetres.iter().find(urgente)
+    }
+
     /// Starts tracking a window that has said nothing of itself yet.
     pub fn track(&mut self, fenetre: Window) {
         self.prochain += 1;
@@ -591,6 +616,8 @@ impl Kinesis {
             vie: None,
             boite_vue: None,
             presence: 1.0,
+            reperes: Reperes::default(),
+            reperes_vus: crate::reperes::Vus::default(),
             en_route: false,
             partie: false,
             entre: false,
@@ -748,7 +775,7 @@ impl Kinesis {
                 return;
             };
             let noms = suivie.names();
-            (noms != suivie.annonces).then_some((suivie.numero, suivie.identity(), noms))
+            (noms != suivie.annonces).then_some((suivie.numero, suivie.event_address(), noms))
         };
         self.announce_rename(dite);
     }
@@ -766,7 +793,7 @@ impl Kinesis {
                 return;
             };
             let noms = suivie.names();
-            (noms != suivie.annonces).then_some((suivie.numero, suivie.identity(), noms))
+            (noms != suivie.annonces).then_some((suivie.numero, suivie.event_address(), noms))
         };
         self.announce_rename(dite);
     }
@@ -989,7 +1016,7 @@ impl Kinesis {
         suivie.partie = false;
         let (classe, titre) = suivie.names();
         suivie.annonces = (classe.clone(), titre.clone());
-        let adresse = suivie.identity();
+        let adresse = suivie.event_address();
         self.recentes.push(numero);
         let ici = self.monde.active_screen();
         let nom = match self.monde.workspace_of(numero) {
@@ -1138,7 +1165,7 @@ impl Kinesis {
             if premiere {
                 let (classe, titre) = suivie.names();
                 suivie.annonces = (classe.clone(), titre.clone());
-                Some((suivie.identity(), classe, titre))
+                Some((suivie.event_address(), classe, titre))
             } else {
                 // Shown again: it had already announced itself.
                 None
@@ -1232,7 +1259,7 @@ impl Kinesis {
         self.leave_image(self.fenetres[rang].numero);
         let suivie = self.fenetres.remove(rang);
         if suivie.ouverte.is_some() {
-            self.emit_event("closewindow", &suivie.identity());
+            self.emit_event("closewindow", &suivie.event_address());
         }
         self.forget_foreign_window(suivie.numero);
         self.espace.unmap_elem(&suivie.fenetre);
@@ -1553,6 +1580,7 @@ impl Kinesis {
                     vie.dress(presence, bordure, ombre.into(), animations, maintenant);
                     if est_active && !suivie.actif {
                         vie.focus(maintenant);
+                        suivie.reperes.crochets = Some(maintenant);
                     }
                 }
                 vie => {
@@ -1567,11 +1595,15 @@ impl Kinesis {
                         style: suivie.jugement.animation.as_deref(),
                         animee: seen && !suivie.jugement.sans_animation,
                     };
+                    suivie.reperes.onde = entree.animee.then_some(maintenant);
                     *vie = Some(Vie::open(entree, animations, maintenant));
                 }
             }
             suivie.actif = est_active;
-            suivie.live(animations, maintenant);
+            if est_active {
+                suivie.reperes.urgente = None;
+            }
+            suivie.live(&self.configuration.reglages, maintenant);
             if place.cachee || place.masquee {
                 self.espace.unmap_elem(&suivie.fenetre);
             } else {

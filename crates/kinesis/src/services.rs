@@ -371,22 +371,42 @@ impl VirtualPointerHandler for Kinesis {
     }
 }
 
+/// On a token: the user had just acted in the client that asked for it.
+struct Merite;
+
 impl XdgActivationHandler for Kinesis {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.activation
     }
 
+    fn token_created(&mut self, _: XdgActivationToken, jeton: XdgActivationTokenData) -> bool {
+        // Only what the user just did in the client gives the right to the
+        // keyboard; without it, the token can still call for attention.
+        let recent = jeton.serial.is_some_and(|(serie, _)| {
+            let clavier = self.siege.get_keyboard().and_then(|k| k.last_enter());
+            let souris = self.siege.get_pointer().and_then(|p| p.last_enter());
+            let entrees = [clavier, souris];
+            entrees
+                .iter()
+                .flatten()
+                .any(|entree| serie.is_no_older_than(entree))
+        });
+        if recent {
+            jeton.user_data.insert_if_missing_threadsafe(|| Merite);
+        }
+        true
+    }
+
     fn request_activation(
         &mut self,
         _: XdgActivationToken,
-        _: XdgActivationTokenData,
+        jeton: XdgActivationTokenData,
         surface: WlSurface,
     ) {
         // While locked, no activation: the keyboard goes to the lock alone.
         if self.verrouille {
             return;
         }
-        // We follow: the aimed window takes the keyboard, like an opening.
         let mut racine = surface.clone();
         while let Some(parent) = get_parent(&racine) {
             racine = parent;
@@ -394,8 +414,34 @@ impl XdgActivationHandler for Kinesis {
         let Some(suivie) = self.by_surface(&racine) else {
             return;
         };
-        let numero = suivie.numero;
-        self.monde.focus(numero);
+        self.ask_keyboard(suivie.numero, jeton.user_data.get::<Merite>().is_some());
+    }
+}
+
+impl Kinesis {
+    /// A window asks for the keyboard. It becomes urgent, and gets it only
+    /// if the rules or the settings let it (`focus_on_activate`), the way
+    /// Hyprland answers; `merite`, false, never.
+    pub(crate) fn ask_keyboard(&mut self, numero: Numero, merite: bool) {
+        if self.monde.active() == Some(numero) {
+            return;
+        }
+        let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == numero) else {
+            return;
+        };
+        suivie.reperes.urgente = Some(std::time::Instant::now());
+        let accorde = merite
+            && suivie
+                .jugement
+                .sur_demande
+                .unwrap_or(self.configuration.reglages.fenetres.clavier_sur_demande)
+            && !suivie.jugement.ignores("activate")
+            && !suivie.jugement.ignores("activatefocus");
+        let adresse = self.adresse_de(numero);
+        self.emit_event("urgent", &adresse);
+        if accorde {
+            self.monde.focus(numero);
+        }
         self.arrange();
     }
 }

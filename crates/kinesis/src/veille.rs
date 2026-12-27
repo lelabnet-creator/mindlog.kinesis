@@ -359,7 +359,7 @@ impl Kinesis {
         if coucher.demande.elapsed() > PATIENCE || suivie.ouverte.take().is_none() {
             return;
         }
-        let adresse = suivie.identity();
+        let adresse = suivie.event_address();
         suivie.numero = neuf;
         suivie.place = None;
         let fenetre = suivie.fenetre.clone();

@@ -241,6 +241,9 @@ pub struct Fenetres {
     /// they snap together, and how far a glued one must be pulled before it
     /// tears off. Zero, no magnetism; the tiled layouts never look at it.
     pub aimant: u8,
+    /// A window that asks for the keyboard gets it. Off, it only becomes
+    /// urgent: Hyprland's `misc.focus_on_activate`.
+    pub clavier_sur_demande: bool,
     pub active: Degrade,
     pub inactive: Degrade,
 }
@@ -528,6 +531,8 @@ pub struct Decor {
     /// The title bars drawn over the windows (REN-2), the way `hyprbars`
     /// draws them.
     pub barre: Barre,
+    /// What calls the eye to a window (VIV-2).
+    pub reperes: Reperes,
 }
 
 /// A title bar (REN-2): a band over each window, carrying its title and two
@@ -1058,6 +1063,7 @@ impl Default for Fenetres {
             entre: 5,
             autour: 20,
             aimant: 8,
+            clavier_sur_demande: false,
             active: CouleurAlpha::argb(0xff, 0x73, 0xed, 0xc2).into(),
             inactive: CouleurAlpha::argb(0xff, 0x2a, 0x31, 0x34).into(),
         }
@@ -1090,6 +1096,34 @@ impl Default for Decor {
             ombre: Ombre::default(),
             flou: Flou::default(),
             barre: Barre::default(),
+            reperes: Reperes::default(),
+        }
+    }
+}
+
+/// What calls the eye to a window (VIV-2).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reperes {
+    /// Brackets close on the corners of the window that takes the keyboard.
+    pub crochets: bool,
+    /// A wave leaves the window that opens.
+    pub onde: bool,
+    /// A glow stays around the window that asks to be seen.
+    pub lueur: bool,
+    /// The color of the brackets and of the wave.
+    pub couleur: Couleur,
+    pub couleur_lueur: Couleur,
+}
+
+impl Default for Reperes {
+    fn default() -> Self {
+        Self {
+            crochets: true,
+            onde: true,
+            lueur: true,
+            couleur: Couleur::rgb(0x73, 0xed, 0xc2),
+            couleur_lueur: Couleur::rgb(0xff, 0xb0, 0x20),
         }
     }
 }

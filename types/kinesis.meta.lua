@@ -35,6 +35,8 @@
 ---Distance de capture de l'aimantation du plan libre (DRI-3), de 0 à 255
 ---pixels : 0 l'éteint, les autres plans n'y sont pas soumis.
 ---@field aimant? integer
+---Une fenêtre qui demande le clavier le reçoit ; faux, elle devient urgente.
+---@field clavier_sur_demande? boolean
 ---Bordure de la fenêtre active.
 ---@field active? kinesis.Degrade
 ---Bordure des autres.
@@ -350,6 +352,19 @@
 ---@field flou? kinesis.Flou
 ---La barre de titre au-dessus des fenêtres (REN-2).
 ---@field barre? kinesis.Barre
+---Ce qui attire l'œil sur une fenêtre (VIV-2).
+---@field reperes? kinesis.Reperes
+
+---@class kinesis.Reperes
+---Des crochets se referment sur la fenêtre qui prend le clavier.
+---@field crochets? boolean
+---Une onde part de la fenêtre qui s'ouvre.
+---@field onde? boolean
+---Une lueur reste autour d'une fenêtre urgente.
+---@field lueur? boolean
+---Celle des crochets et de l'onde.
+---@field couleur? kinesis.Couleur
+---@field couleur_lueur? kinesis.Couleur
 
 ---La barre de titre d'une fenêtre, comme le module hyprbars de Hyprland la
 ---dessine ; éteinte, les fenêtres gardent leur allure d'avant.

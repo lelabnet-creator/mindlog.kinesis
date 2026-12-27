@@ -83,7 +83,12 @@ impl Kinesis {
                 self.arrange();
                 return fait;
             }
-            Action::Revenir => {
+            Action::AllerUrgente if self.urgent_window().is_some() => {
+                if let Some(numero) = self.urgent_window().map(|suivie| suivie.numero) {
+                    self.monde.focus(numero);
+                }
+            }
+            Action::Revenir | Action::AllerUrgente => {
                 let active = self.monde.active();
                 let avant = self.recentes.iter().find(|n| Some(**n) != active);
                 let avant = *avant.context("aucune fenêtre avant celle-ci")?;

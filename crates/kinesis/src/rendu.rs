@@ -1392,6 +1392,12 @@ impl Scene<'_> {
         elements: &mut Vec<Element>,
     ) {
         elements.extend(self.menus_over(moteur, suivie, place));
+        if let Some(habillage) = self.habillage {
+            let (decor, vue, echelle) = (self.decor, self.vue, self.echelle);
+            let marques =
+                crate::reperes::marks(&habillage.repere, decor, suivie, place, vue, echelle);
+            elements.extend(marques.into_iter().map(Element::Ombre));
+        }
         let mut pieces = self.pieces_sans_menus(moteur, suivie, place);
         // The blurred view for under the window, when the blur is on and the
         // window lets it show through: over its shadow, under its contents.

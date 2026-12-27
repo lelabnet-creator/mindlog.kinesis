@@ -50,6 +50,7 @@ mod raccourcis;
 mod reglages;
 mod regles;
 mod rendu;
+mod reperes;
 mod reponses;
 mod reprise;
 mod saisie;

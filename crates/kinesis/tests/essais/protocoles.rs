@@ -100,6 +100,7 @@ mod couches;
 pub(crate) mod glisser;
 mod hyprlock;
 mod moniteurs;
+mod reperes;
 
 /// The capture of the inputs of Hyprland, generated from the XML of the
 /// sources: the very description the server serves (ENT-3), and the one
@@ -325,6 +326,8 @@ struct Etat {
     relatif: Option<zwp_relative_pointer_v1::ZwpRelativePointerV1>,
     /// The enter serial of the pointer, for the warps.
     serie_pointeur: Option<u32>,
+    /// The serial of the last time the keyboard came to this client.
+    serie_clavier: Option<u32>,
     /// The pointer constraint we asked: a lock or a confinement.
     contrainte: Option<zwp_locked_pointer_v1::ZwpLockedPointerV1>,
     confinement: Option<zwp_confined_pointer_v1::ZwpConfinedPointerV1>,
@@ -414,6 +417,7 @@ impl Sujet {
             hauteur_couche: 0,
             relatif: None,
             serie_pointeur: None,
+            serie_clavier: None,
             contrainte: None,
             confinement: None,
             presentation: None,
@@ -818,6 +822,9 @@ impl Sujet {
             let jeton: xdg_activation_token_v1::XdgActivationTokenV1 =
                 activation.get_activation_token(&etat.poignee, ());
             jeton.set_surface(&etat.surface);
+            if let Some(serie) = etat.serie_clavier {
+                jeton.set_serial(serie, &etat.siege);
+            }
             jeton.commit();
             file.roundtrip(etat).unwrap();
         }
@@ -1761,29 +1768,6 @@ fn virtual_pointer_clicks() {
     drop((a, b));
 }
 
-/// An activation token gives the keyboard to the window that presents it.
-#[test]
-fn activation_takes_the_keyboard() {
-    let banc = Banc::with_config("1280x800", CONFIG);
-    let a = banc.window("a", (400, 300));
-    let c = banc.window("c", (400, 300));
-    // An opening takes the keyboard by itself: we give it back to a, then c
-    // presents itself with its token.
-    banc.alt(&[106]); // Alt + droite.
-    assert_eq!(
-        banc.active().as_deref(),
-        Some("a"),
-        "le clavier ne va pas à a"
-    );
-    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
-    let jeton = sujet.activation_token();
-    c.activate(&jeton);
-    wait_for("c réactive par son jeton", || {
-        banc.active().as_deref() == Some("c")
-    });
-    drop((a, c));
-}
-
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Etat {
     fn event(
         _: &mut Self,
@@ -2469,7 +2453,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Etat {
         _: &QueueHandle<Self>,
     ) {
         match evenement {
-            wl_keyboard::Event::Enter { .. } => etat.dits.push(Dit::ClavierEntree),
+            wl_keyboard::Event::Enter { serial, .. } => {
+                etat.serie_clavier = Some(serial);
+                etat.dits.push(Dit::ClavierEntree);
+            }
             wl_keyboard::Event::Leave { .. } => etat.dits.push(Dit::ClavierSorti),
             wl_keyboard::Event::Key { .. } => etat.dits.push(Dit::ToucheRecue),
             _ => {}

@@ -83,6 +83,8 @@ pub enum Action {
     Sur(Cible, Box<Action>),
     /// Goes back to the active window of before.
     Revenir,
+    /// To the window that asks to be seen, else to the previous one.
+    AllerUrgente,
     /// Gives this name to a screen, or this number.
     Nommer(Lieu, String),
     Renumeroter(Lieu, u32),
@@ -502,11 +504,9 @@ impl Action {
                     Self::Activer(Cible::parse(premier)?)
                 } else if let Some(moniteur) = premier.field("monitor") {
                     Self::AllerMoniteur(Moniteur::parse(moniteur)?)
-                } else if ["last", "urgent_or_last"]
-                    .iter()
-                    .any(|n| premier.field(n).is_some())
-                {
-                    // No window is urgent yet (PRO-1).
+                } else if premier.field("urgent_or_last") == Some(&Valeur::Logique(true)) {
+                    Self::AllerUrgente
+                } else if premier.field("last") == Some(&Valeur::Logique(true)) {
                     Self::Revenir
                 } else {
                     return fault(
@@ -1325,6 +1325,11 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     // The variable refresh rate of the screens (AFF-5): 0 off, 1 always, 2
     // on a fullscreen window, 3 the same for game or video content.
     ("misc.vrr", "affichage.vrr", Passage::Tel),
+    (
+        "misc.focus_on_activate",
+        "fenetres.clavier_sur_demande",
+        Passage::Logique,
+    ),
     // The asynchronous page flips of the games (AFF-5).
     (
         "general.allow_tearing",

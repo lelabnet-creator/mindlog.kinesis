@@ -347,7 +347,7 @@ impl Kinesis {
         let animations = &self.configuration.reglages.animations;
         let mut en_route = false;
         for suivie in &mut self.fenetres {
-            en_route |= suivie.live(animations, maintenant);
+            en_route |= suivie.live(&self.configuration.reglages, maintenant);
         }
         self.departs
             .retain_mut(|depart| depart.advance(animations, maintenant));

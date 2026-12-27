@@ -448,7 +448,7 @@ impl Kinesis {
         self.fenetres
             .iter()
             .find(|suivie| suivie.numero == numero)
-            .map_or_default(crate::fenetres::Suivie::identity)
+            .map_or_default(crate::fenetres::Suivie::event_address)
     }
 
     /// The class and the title of this window.

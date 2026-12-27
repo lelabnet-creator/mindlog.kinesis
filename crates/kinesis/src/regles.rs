@@ -41,6 +41,8 @@ pub enum Effet {
     /// The screen to open on, and whether to stay where we are. Nothing: here.
     Ecran(Option<(Lieu, bool)>),
     SansActivation(bool),
+    /// `focus_on_activate`: it gets the keyboard when it asks for it.
+    SurDemande(bool),
     SansClavier(bool),
     SansSurvol(bool),
     Bordure(f64),
@@ -97,6 +99,8 @@ pub struct Jugement {
     pub maxi: Option<Paire>,
     pub ecran: Option<(Lieu, bool)>,
     pub sans_activation: bool,
+    /// See [`Effet::SurDemande`]. None, the settings say.
+    pub sur_demande: Option<bool>,
     pub sans_clavier: bool,
     pub sans_survol: bool,
     bordure: Option<f64>,
@@ -139,6 +143,7 @@ impl Jugement {
             Effet::Maxi(paire) => self.maxi = Some(paire),
             Effet::Ecran(ecran) => self.ecran = ecran,
             Effet::SansActivation(oui) => self.sans_activation = oui,
+            Effet::SurDemande(oui) => self.sur_demande = Some(oui),
             Effet::SansClavier(oui) => self.sans_clavier = oui,
             Effet::SansSurvol(oui) => self.sans_survol = oui,
             Effet::Bordure(epaisseur) => self.bordure = Some(epaisseur),
@@ -178,6 +183,11 @@ impl Jugement {
             Plein::Entier => "fullscreen",
             Plein::Maximise => "maximize",
         };
+        self.ignores(demande)
+    }
+
+    /// True when `suppress_event` names this demand of the client.
+    pub fn ignores(&self, demande: &str) -> bool {
         self.tus.iter().any(|tu| tu == demande)
     }
 
@@ -1039,7 +1049,6 @@ const LOGIQUES: &[(&str, &str)] = &[
     ("persistent_size", "STO-1"),
     ("allows_input", "X11-1"),
     ("dim_around", "REN-1"),
-    ("focus_on_activate", "PRO-1"),
     ("keep_aspect_ratio", "ENT-1"),
     ("nearest_neighbor", "REN-1"),
     ("no_blur", ""),
@@ -1103,6 +1112,7 @@ fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
         "animation" => Effet::Animer(texte()?.to_owned()),
         "pseudo" => Effet::Pseudo(oui()?),
         "no_initial_focus" => Effet::SansActivation(oui()?),
+        "focus_on_activate" => Effet::SurDemande(oui()?),
         "no_focus" => Effet::SansClavier(oui()?),
         "no_follow_mouse" => Effet::SansSurvol(oui()?),
         "decorate" => Effet::Decorer(oui()?),

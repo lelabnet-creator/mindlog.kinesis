@@ -283,13 +283,15 @@ impl Kinesis {
         self.arrange();
     }
 
-    /// A window asks for the keyboard: the plan focuses it, like a click.
+    /// A window asks for the keyboard.
     fn x11_activate(&mut self, surface: &X11Surface) {
         let Some(numero) = self.numero_of(surface) else {
             return;
         };
-        self.monde.focus(numero);
-        self.arrange();
+        let suivie = self.by_x11(surface);
+        if suivie.is_some_and(|suivie| !suivie.jugement.ignores("activate")) {
+            self.ask_keyboard(numero, true);
+        }
     }
 
     /// The client drags its window by its own decorations: the same take as
@@ -473,7 +475,7 @@ impl XwmHandler for Kinesis {
         self.leave_image(self.fenetres[rang].numero);
         let suivie = self.fenetres.remove(rang);
         if suivie.ouverte.is_some() {
-            self.emit_event("closewindow", &suivie.identity());
+            self.emit_event("closewindow", &suivie.event_address());
         }
         self.forget_foreign_window(suivie.numero);
         self.espace.unmap_elem(&suivie.fenetre);
