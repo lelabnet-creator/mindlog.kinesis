@@ -221,8 +221,8 @@ impl Kinesis {
             Annonce::Reprise(_, _, attendu) => {
                 if est_ecran {
                     info!("écran repris : une autre console est affichée");
-                    if let Some(ecran) = self.surface.screen() {
-                        ecran.sleep();
+                    if let Some(carte) = self.surface.card() {
+                        carte.sleep();
                     }
                 }
                 // Held keys will not tell us they are being released.
@@ -239,8 +239,8 @@ impl Kinesis {
             Annonce::Rendu(_, _, acces) => {
                 let resultat = if est_ecran {
                     info!("écran rendu");
-                    let ecran = self.surface.screen();
-                    ecran.map_or(Ok(()), crate::ecran::Ecran::wake)
+                    self.wake_card();
+                    Ok(())
                 } else {
                     // The kernel cut the old access: this one replaces it.
                     let resultat = crate::peripheriques::attach_device(
@@ -283,14 +283,14 @@ impl Kinesis {
         if dort {
             // A console switch already has the screen: it keeps it, and the
             // waking up will not take it back from it either.
-            let deja_endormi = self.surface.screen().is_some_and(|ecran| ecran.is_asleep());
+            let deja_endormi = self.surface.card().is_some_and(|carte| carte.is_asleep());
             logind.suspendu = !deja_endormi;
             if deja_endormi {
                 return;
             }
             info!("veille : l'écran s'éteint");
-            if let Some(ecran) = self.surface.screen() {
-                ecran.sleep();
+            if let Some(carte) = self.surface.card() {
+                carte.sleep();
             }
             // Held keys will not tell us they are being released.
             self.release_all();
@@ -301,13 +301,7 @@ impl Kinesis {
         }
         logind.suspendu = false;
         info!("réveil : l'écran revient");
-        let resultat = self
-            .surface
-            .screen()
-            .map_or(Ok(()), crate::ecran::Ecran::wake);
-        if let Err(erreur) = resultat {
-            warn!("réveil : {erreur:#}");
-        }
+        self.wake_card();
         self.restart_image();
     }
 }

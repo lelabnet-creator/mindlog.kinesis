@@ -20,7 +20,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Physical, Size};
 use tracing::error;
 
-use crate::ecran::Ecran;
+use crate::ecran::{Carte, Ecran, Panneau};
 use crate::etat::Kinesis;
 use crate::hote::Hote;
 use crate::session::Acces;
@@ -59,12 +59,14 @@ pub struct Surface {
     moteur: GlesRenderer,
     cible: Cible,
     reveil: Ping,
-    /// True when an image is asked for and not drawn yet.
-    voulue: Cell<bool>,
+    /// The outputs whose image is asked for and not drawn yet, one bit each,
+    /// by rank.
+    voulues: Cell<u32>,
 }
 
 enum Cible {
-    Ecran(Box<Ecran>),
+    /// One screen per output, in the order of the outputs.
+    Carte(Box<Carte>),
     Fenetre(Box<Hote>),
     /// One texture per output, in the order of the outputs.
     Memoire {
@@ -75,13 +77,13 @@ enum Cible {
 }
 
 impl Surface {
-    /// The screen of the machine: Kinesis is the session.
+    /// The screens of the machine: Kinesis is the session.
     pub fn as_session(boucle: &EventLoop<'static, Kinesis>, session: &mut Acces) -> Result<Self> {
-        let (ecran, carte) = Ecran::open(boucle, session)?;
+        let (carte, chemin) = Carte::open(boucle, session)?;
         Self::with_target(
             boucle,
-            create_renderer(Some(&carte))?,
-            Cible::Ecran(Box::new(ecran)),
+            create_renderer(Some(&chemin))?,
+            Cible::Carte(Box::new(carte)),
         )
     }
 
@@ -133,7 +135,7 @@ impl Surface {
             moteur,
             cible,
             reveil,
-            voulue: Cell::new(false),
+            voulues: Cell::new(0),
         })
     }
 
@@ -149,33 +151,58 @@ impl Surface {
         }
     }
 
-    pub fn screen(&mut self) -> Option<&mut Ecran> {
+    /// The card of the machine, if Kinesis is the session.
+    pub fn card(&mut self) -> Option<&mut Carte> {
         match &mut self.cible {
-            Cible::Ecran(ecran) => Some(ecran),
+            Cible::Carte(carte) => Some(carte),
             _ => None,
         }
     }
 
-    /// True if an image can leave now.
-    fn ready(&self) -> bool {
+    /// The real screen of this output.
+    pub fn screen(&mut self, rang: usize) -> Option<&mut Ecran> {
+        self.card()?.screens_mut().get_mut(rang)
+    }
+
+    fn lit(&self, rang: usize) -> Option<&Ecran> {
         match &self.cible {
-            Cible::Ecran(ecran) => ecran.ready(),
+            Cible::Carte(carte) => carte.screens().get(rang),
+            _ => None,
+        }
+    }
+
+    /// What the real screen of this output says of itself.
+    pub fn panel(&self, rang: usize) -> Option<&Panneau> {
+        self.lit(rang).map(Ecran::panel)
+    }
+
+    /// How many outputs the target holds by itself.
+    pub fn screen_count(&self) -> usize {
+        match &self.cible {
+            Cible::Carte(carte) => carte.screens().len(),
+            _ => 1,
+        }
+    }
+
+    /// True if an image can leave now for this output.
+    fn ready(&self, rang: usize) -> bool {
+        match &self.cible {
+            Cible::Carte(_) => self.lit(rang).is_some_and(Ecran::ready),
             Cible::Fenetre(hote) => hote.ready(),
             Cible::Memoire { .. } => true,
         }
     }
 
     /// True while Kinesis draws into memory: the only mode where outputs come
-    /// and go.
+    /// and go on request.
     pub fn en_memoire(&self) -> bool {
         matches!(self.cible, Cible::Memoire { .. })
     }
 
     /// True while this output's screen reads a client's buffer as is, and
-    /// Kinesis composes nothing (AFF-4). The screen exists only at the
-    /// first rank.
-    pub fn en_direct(&self, rang: u32) -> bool {
-        rang == 0 && matches!(&self.cible, Cible::Ecran(ecran) if ecran.en_direct())
+    /// Kinesis composes nothing (AFF-4).
+    pub fn en_direct(&self, rang: usize) -> bool {
+        self.lit(rang).is_some_and(Ecran::en_direct)
     }
 
     /// One more empty image, for one more output.
@@ -187,37 +214,24 @@ impl Surface {
         Ok(())
     }
 
-    /// One image less: its output was unplugged.
-    pub fn remove_memory_texture(&mut self, rang: usize) {
-        if let Cible::Memoire { textures, .. } = &mut self.cible {
-            textures.remove(rang);
+    /// One image less: its output was unplugged, and its screen goes off.
+    pub fn remove_image(&mut self, rang: usize) {
+        match &mut self.cible {
+            Cible::Memoire { textures, .. } => drop(textures.remove(rang)),
+            Cible::Carte(carte) => carte.remove(rang),
+            Cible::Fenetre(_) => {}
         }
     }
 
-    /// Replaces the image of this output: its sides were swapped by a
-    /// rotation.
-    pub fn replace_memory_texture(
-        &mut self,
-        rang: usize,
-        taille: Size<i32, Physical>,
-    ) -> Result<()> {
-        if let Cible::Memoire { textures, .. } = &mut self.cible {
-            textures[rang] = texture(&mut self.moteur, FORMAT, taille)?;
-        }
-        Ok(())
+    /// The refresh rate of this output, in millihertz.
+    pub fn refresh_rate(&self, rang: usize) -> i32 {
+        self.lit(rang).map_or(60_000, Ecran::refresh_rate)
     }
 
-    /// The refresh rate of the screen, in millihertz.
-    pub fn refresh_rate(&self) -> i32 {
+    /// The size of the panel of this output.
+    pub fn size(&self, rang: usize) -> Size<i32, Physical> {
         match &self.cible {
-            Cible::Ecran(ecran) => ecran.refresh_rate(),
-            _ => 60_000,
-        }
-    }
-
-    pub fn size(&self) -> Size<i32, Physical> {
-        match &self.cible {
-            Cible::Ecran(ecran) => ecran.size(),
+            Cible::Carte(_) => self.lit(rang).map(Ecran::size).unwrap_or_default(),
             Cible::Fenetre(hote) => hote.size(),
             Cible::Memoire { taille, .. } => *taille,
         }
@@ -227,22 +241,22 @@ impl Surface {
         match &self.cible {
             Cible::Fenetre(hote) => hote.scale(),
             Cible::Memoire { echelle, .. } => *echelle,
-            Cible::Ecran(_) => 1.0,
+            Cible::Carte(_) => 1.0,
         }
     }
 
     /// Where Kinesis draws, in the words of Hyprland.
     pub fn backend_name(&self) -> &'static str {
         match &self.cible {
-            Cible::Ecran(_) => "drm",
+            Cible::Carte(_) => "drm",
             Cible::Fenetre(_) => "wayland",
             Cible::Memoire { .. } => "headless",
         }
     }
 
-    /// Asks for an image.
+    /// Asks for an image of every output.
     pub fn request_redraw(&self) {
-        if !self.voulue.replace(true) {
+        if self.voulues.replace(u32::MAX) != u32::MAX {
             self.reveil.ping();
         }
     }
@@ -263,7 +277,10 @@ impl Surface {
         dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         match &mut self.cible {
-            Cible::Ecran(ecran) => ecran.draw(&mut self.moteur, dessin),
+            Cible::Carte(carte) => match carte.screens_mut().get_mut(rang) {
+                Some(ecran) => ecran.draw(&mut self.moteur, dessin),
+                None => Ok(false),
+            },
             Cible::Fenetre(hote) => hote.draw(&mut self.moteur, dessin),
             Cible::Memoire { textures, .. } => {
                 let texture = textures
@@ -277,12 +294,19 @@ impl Surface {
 }
 
 impl Kinesis {
-    /// Draws the asked-for image, as soon as the target can take it.
+    /// Draws the asked-for images, as soon as each output can take its own:
+    /// the screens do not scan together.
     pub fn render_if_ready(&mut self) {
-        if !self.surface.ready() || !self.surface.voulue.replace(false) {
+        let voulues = self.surface.voulues.get();
+        let rangs: Vec<usize> = (0..self.sorties.len().min(32))
+            .filter(|&rang| voulues & (1 << rang) != 0 && self.surface.ready(rang))
+            .collect();
+        if rangs.is_empty() {
             return;
         }
-        if let Err(erreur) = self.render_frame() {
+        let servies = rangs.iter().fold(0, |bits, rang| bits | 1 << rang);
+        self.surface.voulues.set(voulues & !servies);
+        if let Err(erreur) = self.render_frame(&rangs) {
             error!("image perdue : {erreur:#}");
         }
     }

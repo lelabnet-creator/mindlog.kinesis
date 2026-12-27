@@ -36,6 +36,7 @@ use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 use tracing::{debug, error, info, warn};
 
 use crate::etat::Kinesis;
+use crate::hl::ModeEcran;
 use crate::partage::export;
 use crate::session::Acces;
 use crate::surface::{DIX_BITS, FLOTTANT, FORMAT, texture};
@@ -45,7 +46,8 @@ const TAMPONS: usize = 3;
 
 pub struct Ecran {
     surface: DrmSurface,
-    peripherique: DrmDevice,
+    acces: DrmDeviceFd,
+    fiche: Panneau,
     mode: Mode,
     /// The connector the screen shows through (AFF-6): the HDR properties
     /// the kernel names live on it, beside the ones of the plane the
@@ -71,6 +73,8 @@ pub struct Ecran {
     /// The `output-power` protocol put the screen at rest: no image is
     /// scanned out until the first input event.
     veille: bool,
+    /// Its cable was pulled, and no other screen is there.
+    absent: bool,
     /// The kernel takes the asynchronous page flips (AFF-5): the atomic
     /// commit may be told not to wait for the scan. A screen on the legacy
     /// API, whose flips we leave to smithay, never says yes.
@@ -153,8 +157,29 @@ struct Directe {
     garder: TamponClient,
 }
 
-impl Ecran {
-    /// Takes the first plugged screen.
+/// The card of the session, and the screens it lights, in the order of the
+/// outputs.
+pub struct Carte {
+    peripherique: DrmDevice,
+    ecrans: Vec<Ecran>,
+    /// Another console has the card.
+    endormie: bool,
+}
+
+/// What a real screen says of itself.
+#[derive(Debug, Clone, Default)]
+pub struct Panneau {
+    /// The name of its connector, `DP-4`: the one the monitor rules use.
+    pub nom: String,
+    pub fabricant: String,
+    pub modele: String,
+    pub serie: String,
+    pub millimetres: (i32, i32),
+    pub modes: Vec<smithay::output::Mode>,
+}
+
+impl Carte {
+    /// Takes the first card with a plugged screen, and lights them all.
     pub fn open(
         boucle: &EventLoop<'static, Kinesis>,
         session: &mut Acces,
@@ -169,36 +194,168 @@ impl Ecran {
             })
             .collect();
         cartes.sort();
-        for carte in cartes {
-            match Self::open_device(session, &carte) {
-                Ok((ecran, evenements)) => {
-                    ecran.watch(boucle, evenements)?;
-                    return Ok((ecran, carte));
+        for chemin in cartes {
+            match Self::open_device(session, &chemin) {
+                Ok((carte, evenements)) => {
+                    watch(boucle, evenements)?;
+                    return Ok((carte, chemin));
                 }
-                Err(erreur) => warn!("{} : {erreur:#}", carte.display()),
+                Err(erreur) => warn!("{} : {erreur:#}", chemin.display()),
             }
         }
         bail!("aucun écran utilisable")
     }
 
-    fn open_device(session: &mut Acces, carte: &Path) -> Result<(Self, DrmDeviceNotifier)> {
-        let acces = DrmDeviceFd::new(DeviceFd::from(session.open(carte)?));
-        let (mut peripherique, evenements) = DrmDevice::new(acces, true)?;
-        let (connecteur, mode, crtc) = pick_connector(&peripherique)?;
+    fn open_device(session: &mut Acces, chemin: &Path) -> Result<(Self, DrmDeviceNotifier)> {
+        let acces = DrmDeviceFd::new(DeviceFd::from(session.open(chemin)?));
+        let (peripherique, evenements) = DrmDevice::new(acces, true)?;
+        let mut carte = Self {
+            peripherique,
+            ecrans: Vec::new(),
+            endormie: false,
+        };
+        for branche in carte.plugged(true)? {
+            if let Err(erreur) = carte.light(&branche, None) {
+                warn!("{branche} : {erreur:#}");
+            }
+        }
+        ensure!(!carte.ecrans.is_empty(), "aucun écran branché");
+        info!(carte = %chemin.display(), ecrans = carte.ecrans.len(), "carte prise");
+        Ok((carte, evenements))
+    }
+
+    /// The connectors a screen is plugged in. `sonder` asks the cables, which
+    /// takes a while; otherwise the kernel says what it knows.
+    pub fn plugged(&self, sonder: bool) -> Result<Vec<connector::Info>> {
+        let ressources = self.peripherique.resource_handles()?;
+        let mut branches = Vec::new();
+        for &poignee in ressources.connectors() {
+            let connecteur = self.peripherique.get_connector(poignee, sonder)?;
+            if connecteur.state() == State::Connected && !connecteur.modes().is_empty() {
+                branches.push(connecteur);
+            }
+        }
+        Ok(branches)
+    }
+
+    /// Lights the screen of this connector, after the others.
+    pub fn light(&mut self, branche: &connector::Info, voulu: Option<&ModeEcran>) -> Result<()> {
+        let mode = pick_mode(branche, voulu).context("aucun mode")?;
+        let ressources = self.peripherique.resource_handles()?;
+        let mut erreur = anyhow::anyhow!("plus de circuit libre");
+        for &encodeur in branche.encoders() {
+            let possibles = self.peripherique.get_encoder(encodeur)?.possible_crtcs();
+            for crtc in ressources.filter_crtcs(possibles) {
+                if self.ecrans.iter().any(|ecran| ecran.surface.crtc() == crtc) {
+                    continue;
+                }
+                match Ecran::open(&mut self.peripherique, branche, mode, crtc) {
+                    Ok(ecran) => {
+                        self.ecrans.push(ecran);
+                        return Ok(());
+                    }
+                    Err(refus) => erreur = refus,
+                }
+            }
+        }
+        Err(erreur)
+    }
+
+    pub fn screens(&self) -> &[Ecran] {
+        &self.ecrans
+    }
+
+    pub fn screens_mut(&mut self) -> &mut [Ecran] {
+        &mut self.ecrans
+    }
+
+    /// The rank of the screen lit on this connector.
+    pub fn rank_of(&self, connecteur: connector::Handle) -> Option<usize> {
+        self.ecrans
+            .iter()
+            .position(|ecran| ecran.connecteur == connecteur)
+    }
+
+    /// Turns this screen off for good: its output leaves.
+    pub fn remove(&mut self, rang: usize) {
+        self.ecrans.remove(rang);
+    }
+
+    /// The DRM device: the ioctls beside the display go through it, the
+    /// timeline imports of the explicit sync among them.
+    pub fn device_fd(&self) -> &DrmDeviceFd {
+        self.peripherique.device_fd()
+    }
+
+    /// True if the card is asleep, for a console switch or a suspension.
+    pub fn is_asleep(&self) -> bool {
+        self.endormie
+    }
+
+    /// Hands the screens over to another console.
+    pub fn sleep(&mut self) {
+        self.endormie = true;
+        for ecran in &mut self.ecrans {
+            ecran.endormi = true;
+        }
+        self.peripherique.pause();
+    }
+
+    /// Takes the screens back, whatever the other console did to them.
+    pub fn wake(&mut self) -> Result<()> {
+        self.peripherique.activate(false)?;
+        self.endormie = false;
+        for ecran in &mut self.ecrans {
+            ecran.wake()?;
+        }
+        Ok(())
+    }
+}
+
+/// Each screen tells its own scans.
+fn watch(boucle: &EventLoop<'static, Kinesis>, evenements: DrmDeviceNotifier) -> Result<()> {
+    boucle
+        .handle()
+        .insert_source(evenements, |evenement, _, kinesis| match evenement {
+            DrmEvent::VBlank(crtc) => {
+                let ecrans = kinesis.surface.card().map(Carte::screens_mut);
+                let ecrans = ecrans.unwrap_or_default().iter_mut();
+                for ecran in ecrans.filter(|ecran| ecran.surface.crtc() == crtc) {
+                    ecran.montree = ecran.en_vol.take();
+                }
+                kinesis.render_if_ready();
+            }
+            DrmEvent::Error(erreur) => error!("écran : {erreur}"),
+        })
+        .map_err(|erreur| erreur.error)
+        .context("événements de l'écran")?;
+    Ok(())
+}
+
+impl Ecran {
+    fn open(
+        peripherique: &mut DrmDevice,
+        branche: &connector::Info,
+        mode: Mode,
+        crtc: crtc::Handle,
+    ) -> Result<Self> {
+        let connecteur = branche.handle();
         let surface = peripherique.create_surface(crtc, mode, &[connecteur])?;
+        let acces = peripherique.device_fd().clone();
         let (largeur, hauteur) = mode.size();
         // The asynchronous page flips (AFF-5): the atomic commit the screen
         // runs may carry the ASYNC flag only if the kernel says it takes
         // one. A vrr the connector does not even name stays refused where
         // the decision asks for it.
-        let dechirure_possible = peripherique
-            .device_fd()
+        let dechirure_possible = acces
             .get_driver_capability(DriverCapability::AtomicASyncPageFlip)
             .is_ok_and(|prise| prise > 0);
         let vrr = surface.vrr_supported(connecteur);
-        let hdr = CapaciteHdr::probe(peripherique.device_fd(), connecteur, crtc);
+        let hdr = CapaciteHdr::probe(&acces, connecteur, crtc);
+        let fiche = describe(&acces, branche);
         info!(
-            carte = %carte.display(),
+            nom = fiche.nom,
+            modele = fiche.modele,
             largeur, hauteur,
             frequence = mode.vrefresh(),
             atomique = peripherique.is_atomic(),
@@ -212,9 +369,10 @@ impl Ecran {
         if let Err(erreur) = vrr {
             debug!("vrr inconnu : {erreur:#}");
         }
-        let ecran = Self {
+        Ok(Self {
             surface,
-            peripherique,
+            acces,
+            fiche,
             mode,
             connecteur,
             tampons: Vec::new(),
@@ -225,6 +383,7 @@ impl Ecran {
             refusees: HashSet::new(),
             endormi: false,
             veille: false,
+            absent: false,
             dechirure_possible,
             vrr_demande: None,
             profondeur_demandee: 8,
@@ -234,29 +393,59 @@ impl Ecran {
             hdr,
             hdr_demande: None,
             hdr_armed: false,
-        };
-        Ok((ecran, evenements))
+        })
     }
 
-    fn watch(
-        &self,
-        boucle: &EventLoop<'static, Kinesis>,
-        evenements: DrmDeviceNotifier,
-    ) -> Result<()> {
-        boucle
-            .handle()
-            .insert_source(evenements, |evenement, _, kinesis| match evenement {
-                DrmEvent::VBlank(_) => {
-                    if let Some(ecran) = kinesis.surface.screen() {
-                        ecran.montree = ecran.en_vol.take();
-                    }
-                    kinesis.render_if_ready();
-                }
-                DrmEvent::Error(erreur) => error!("écran : {erreur}"),
-            })
-            .map_err(|erreur| erreur.error)
-            .context("événements de l'écran")?;
+    /// Follows its connector, plugged: back after an absence, or asked for
+    /// another mode by its rule. A screen that no longer has its mode takes
+    /// its preferred one.
+    pub fn follow(&mut self, branche: &connector::Info, voulu: Option<&ModeEcran>) -> Result<()> {
+        if self.absent {
+            self.absent = false;
+            self.fiche = describe(&self.acces, branche);
+        }
+        let mode = pick_mode(branche, voulu).context("aucun mode")?;
+        if mode == self.mode {
+            return Ok(());
+        }
+        self.surface.use_mode(mode)?;
+        self.mode = mode;
+        // The images are the size of the mode of before.
+        self.tampons.clear();
+        self.lues.clear();
+        self.refusees.clear();
+        info!(nom = self.fiche.nom, mode = ?mode.size(), "mode de l'écran changé");
         Ok(())
+    }
+
+    /// The last screen was unplugged: its output stays, dark, and lights up
+    /// again with the first screen that comes.
+    pub fn lose(&mut self) {
+        if std::mem::replace(&mut self.absent, true) {
+            return;
+        }
+        info!(nom = self.fiche.nom, "dernier écran débranché");
+        self.forget_flights();
+        if let Err(erreur) = self.surface.clear() {
+            warn!("écran débranché : {erreur}");
+        }
+    }
+
+    /// A flip promised to a circuit that went off may never come.
+    fn forget_flights(&mut self) {
+        self.montree = None;
+        self.en_vol = None;
+        self.montre = None;
+    }
+
+    /// True if this connector is its own.
+    pub fn is_on(&self, connecteur: connector::Handle) -> bool {
+        self.connecteur == connecteur
+    }
+
+    /// What the screen says of itself.
+    pub fn panel(&self) -> &Panneau {
+        &self.fiche
     }
 
     pub fn size(&self) -> Size<i32, Physical> {
@@ -264,37 +453,20 @@ impl Ecran {
         (i32::from(largeur), i32::from(hauteur)).into()
     }
 
-    /// The DRM device of the screen: the ioctls beside the display go
-    /// through it, the timeline imports of the explicit sync among them.
-    pub fn device_fd(&self) -> &DrmDeviceFd {
-        self.peripherique.device_fd()
-    }
-
     /// The refresh rate, in millihertz.
     pub fn refresh_rate(&self) -> i32 {
-        i32::try_from(self.mode.vrefresh()).map_or(60_000, |hertz| hertz.saturating_mul(1000))
+        smithay::output::Mode::from(self.mode).refresh
     }
 
     /// True if an image can leave now: the screen takes only one per scan.
     pub fn ready(&self) -> bool {
-        !self.endormi && !self.veille && self.en_vol.is_none()
+        !self.endormi && !self.veille && !self.absent && self.en_vol.is_none()
     }
 
     /// True while the screen is at rest (`output-power` Mode::Off): the
     /// CRTCs are off, nothing is scanned out.
     pub fn in_standby(&self) -> bool {
         self.veille
-    }
-
-    /// True if the screen is asleep, for a console switch or a suspension.
-    pub fn is_asleep(&self) -> bool {
-        self.endormi
-    }
-
-    /// Hands the screen over to another console.
-    pub fn sleep(&mut self) {
-        self.endormi = true;
-        self.peripherique.pause();
     }
 
     /// The `output-power` protocol asked for rest: the CRTCs go off, and no
@@ -305,11 +477,7 @@ impl Ecran {
         if self.veille {
             return Ok(());
         }
-        // A flip promised now may never come: a CRTC that is off announces
-        // no scan anymore.
-        self.montree = None;
-        self.en_vol = None;
-        self.montre = None;
+        self.forget_flights();
         self.veille = true;
         self.surface.clear().map_err(Into::into)
     }
@@ -321,13 +489,9 @@ impl Ecran {
     }
 
     /// Takes the screen back, whatever the other console did to it.
-    pub fn wake(&mut self) -> Result<()> {
-        self.peripherique.activate(false)?;
+    fn wake(&mut self) -> Result<()> {
         self.surface.reset_state()?;
-        // A page flip promised before the pause may never come.
-        self.montree = None;
-        self.en_vol = None;
-        self.montre = None;
+        self.forget_flights();
         self.endormi = false;
         // The card may have been reset behind our back while we slept: the
         // next draw rebuilds the images it scans out, and the framebuffers
@@ -408,7 +572,7 @@ impl Ecran {
         garder: TamponClient,
         dechirure: bool,
     ) -> Result<bool> {
-        let acces = self.peripherique.device_fd();
+        let acces = &self.acces;
         let Some(premier) = partage.handles().next() else {
             bail!("dmabuf sans plan");
         };
@@ -468,7 +632,7 @@ impl Ecran {
     /// ASYNC flag on its `page_flip` at our revision: this commit is
     /// written here by hand, on the very descriptor of the device.
     fn flip_async(&mut self, image: framebuffer::Handle) -> Result<()> {
-        let acces = self.peripherique.device_fd();
+        let acces = &self.acces;
         let plan = self.surface.plane();
         let proprietes = acces.get_properties(plan)?;
         let mut demande = AtomicModeReq::new();
@@ -586,7 +750,7 @@ impl Ecran {
         propriete: property::Handle,
         metadonnees: &MetadataHdr,
     ) -> Result<()> {
-        let acces = self.peripherique.device_fd();
+        let acces = &self.acces;
         let blob = acces.create_property_blob(metadonnees)?;
         let mut demande = AtomicModeReq::new();
         demande.add_property(self.connecteur, propriete, blob);
@@ -704,7 +868,7 @@ impl Ecran {
         let taille = self.size();
         let texture = texture(moteur, format, taille)?;
         let partage = export(moteur, &texture, taille)?;
-        let partagee = Partagee::new(self.peripherique.device_fd(), &partage)?;
+        let partagee = Partagee::new(&self.acces, &partage)?;
         let plan = plane_state(&self.surface, partagee.tampon, taille);
         self.surface.test_state([plan], true)?;
         Ok(Tampon {
@@ -714,7 +878,7 @@ impl Ecran {
     }
 
     fn copied_buffer(&self, taille: Size<i32, Physical>) -> Result<Image> {
-        let acces = self.peripherique.device_fd();
+        let acces = &self.acces;
         let memoire = DumbAllocator::new(acces.clone()).create_buffer(
             u32::try_from(taille.w)?,
             u32::try_from(taille.h)?,
@@ -767,29 +931,68 @@ fn copy_to_memory(
     Ok(())
 }
 
-/// The first plugged screen, its best mode, and what feeds it.
-fn pick_connector(peripherique: &DrmDevice) -> Result<(connector::Handle, Mode, crtc::Handle)> {
-    let ressources = peripherique.resource_handles()?;
-    for &poignee in ressources.connectors() {
-        let connecteur = peripherique.get_connector(poignee, true)?;
-        if connecteur.state() != State::Connected {
-            continue;
+/// The mode this rule asks of this screen, or the one it prefers.
+fn pick_mode(branche: &connector::Info, voulu: Option<&ModeEcran>) -> Option<Mode> {
+    let modes = branche.modes();
+    let cadence = |mode: &Mode| smithay::output::Mode::from(*mode).refresh;
+    let surface = |mode: &Mode| u32::from(mode.size().0) * u32::from(mode.size().1);
+    let trouve = match voulu {
+        None | Some(ModeEcran::Demande("preferred")) => None,
+        Some(ModeEcran::Demande("highres")) => {
+            modes.iter().max_by_key(|m| (surface(m), cadence(m)))
         }
-        let modes = connecteur.modes();
-        let prefere = modes
-            .iter()
-            .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED));
-        let Some(mode) = prefere.or(modes.first()) else {
-            continue;
-        };
-        for &encodeur in connecteur.encoders() {
-            let possibles = peripherique.get_encoder(encodeur)?.possible_crtcs();
-            if let Some(&crtc) = ressources.filter_crtcs(possibles).first() {
-                return Ok((poignee, *mode, crtc));
+        Some(ModeEcran::Demande("highrr")) => modes.iter().max_by_key(|m| (cadence(m), surface(m))),
+        Some(ModeEcran::Demande("maxwidth")) => {
+            modes.iter().max_by_key(|m| (m.size().0, cadence(m)))
+        }
+        Some(ModeEcran::Fixe {
+            taille,
+            cadence: hertz,
+        }) => {
+            let siens = modes.iter().filter(|mode| {
+                let (largeur, hauteur) = mode.size();
+                (i32::from(largeur), i32::from(hauteur)) == *taille
+            });
+            match hertz {
+                Some(hertz) => {
+                    let voulue = (hertz * 1000.0).round() as i32;
+                    siens.min_by_key(|mode| cadence(mode).abs_diff(voulue))
+                }
+                None => siens.max_by_key(|mode| cadence(mode)),
             }
         }
+        Some(ModeEcran::Demande(_) | ModeEcran::Ligne(_)) => None,
+    };
+    if trouve.is_none() && matches!(voulu, Some(ModeEcran::Fixe { .. } | ModeEcran::Ligne(_))) {
+        warn!("{branche} : mode {voulu:?} non servi, mode préféré");
     }
-    bail!("aucun écran branché")
+    let prefere = modes
+        .iter()
+        .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED));
+    trouve.or(prefere).or(modes.first()).copied()
+}
+
+/// What this connector and the EDID of its screen say.
+fn describe(acces: &DrmDeviceFd, branche: &connector::Info) -> Panneau {
+    let edid = acces.get_properties(branche.handle()).ok().and_then(|p| {
+        p.iter().find_map(|(poignee, valeur)| {
+            let info = acces.get_property(*poignee).ok()?;
+            let sien = info.name() == c"EDID" && *valeur != 0;
+            sien.then(|| acces.get_property_blob(*valeur).ok())
+                .flatten()
+        })
+    });
+    let edid = edid.map(|octets| crate::edid::read(&octets));
+    let (fabricant, modele, serie) = edid.unwrap_or_default();
+    let (largeur, hauteur) = branche.size().unwrap_or_default();
+    Panneau {
+        nom: branche.to_string(),
+        fabricant,
+        modele,
+        serie,
+        millimetres: (largeur as i32, hauteur as i32),
+        modes: branche.modes().iter().map(|mode| (*mode).into()).collect(),
+    }
 }
 
 /// A texture known of the screen.

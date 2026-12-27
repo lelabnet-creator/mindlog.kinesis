@@ -128,26 +128,32 @@ impl Dispatch2<zwlr_output_power_v1::ZwlrOutputPowerV1, Kinesis> for Veille {
 
 impl Kinesis {
     /// Serves on the real screen what the `output-power` clients asked for:
-    /// `Mode::Off` turns the CRTCs off, and any other mode brings an image
-    /// back — like any input event does. Without a real screen (the
+    /// `Mode::Off` turns the CRTC of that screen off, and any other mode
+    /// brings an image back — like any input event does. Without a real screen (the
     /// sandbox, the tests in memory), the modes are only remembered.
     pub fn apply_output_power(&mut self) {
-        let off = self
-            .veilles
-            .modes
-            .get(&self.sortie().name())
-            .is_some_and(|mode| *mode == zwlr_output_power_v1::Mode::Off);
-        if !off {
-            self.wake_screen();
-            return;
+        let mut reveil = false;
+        for rang in 0..self.sorties.len() {
+            let nom = self.sorties[rang].nom();
+            let off = self.veilles.modes.get(&nom) == Some(&zwlr_output_power_v1::Mode::Off);
+            let Some(ecran) = self.surface.screen(rang) else {
+                return;
+            };
+            if ecran.in_standby() == off {
+                continue;
+            }
+            if !off {
+                ecran.end_standby();
+                info!(nom, "écran réveillé");
+                reveil = true;
+            } else if let Err(erreur) = ecran.standby() {
+                warn!("veille de l'écran : {erreur:#}");
+            } else {
+                info!(nom, "écran en veille");
+            }
         }
-        let Some(ecran) = self.surface.screen() else {
-            return;
-        };
-        if let Err(erreur) = ecran.standby() {
-            warn!("veille de l'écran : {erreur:#}");
-        } else {
-            info!("écran en veille");
+        if reveil {
+            self.restart_image();
         }
     }
 

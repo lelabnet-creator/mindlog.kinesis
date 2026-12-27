@@ -126,7 +126,7 @@ impl Kinesis {
         }
         let echelle = une.echelle();
         let vue = self.camera_of(rang);
-        let plein = Rectangle::from_size(une.tampon());
+        let plein = Rectangle::from_size(une.vue_pixels());
         // So is what is on its way out (QUO-10).
         if !self.departs.is_empty() {
             return None;

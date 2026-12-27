@@ -354,7 +354,8 @@ impl VirtualPointerHandler for Kinesis {
     fn process_virtual_pointer_event(&mut self, evenement: InputEvent<VirtualPointerBackend>) {
         match evenement {
             InputEvent::PointerMotionAbsolute { event } => {
-                let point = event.position_transformed(self.layout_size());
+                let cadre = self.layout();
+                let point = cadre.loc.to_f64() + event.position_transformed(cadre.size);
                 let temps = event.time();
                 self.note_activity();
                 self.move_on_layout(point, temps);

@@ -262,6 +262,9 @@ pub struct Kinesis {
     /// The output each screen was last on, by its rank: where a hidden one
     /// comes back.
     pub foyers: BTreeMap<u32, u32>,
+    /// The screens of the plan an unplugged output showed, by its name: they
+    /// come back with it.
+    pub partis: BTreeMap<String, Vec<u32>>,
     /// The rank of the output that has the focus.
     pub sortie_active: u32,
     /// The favorites of place, by name (DRI-4).
@@ -456,7 +459,8 @@ impl Kinesis {
         ecrans: u32,
     ) -> Result<Self> {
         let poignee = affichage.handle();
-        let (sortie, global) = crate::sortie::create_output(&poignee, &surface, 1, (0, 0).into());
+        let (sortie, global) =
+            crate::sortie::create_output(&poignee, &surface, 0, 1, (0, 0).into());
         let degats = OutputDamageTracker::from_output(&sortie);
         // One background per output: each one looks elsewhere.
         let ressort = Ressort::immobile(0.0, Reglages::default().mouvement.raideur);
@@ -470,14 +474,11 @@ impl Kinesis {
             degats,
         };
         let compte = if surface.en_memoire() {
-            ecrans.max(1)
+            usize::try_from(ecrans)?.max(1)
         } else {
-            1
+            surface.screen_count()
         };
-        let mut fond = Vec::with_capacity(usize::try_from(compte).unwrap_or(1));
-        for _ in 0..compte {
-            fond.push(Fond::new(surface.renderer())?);
-        }
+        let fond = vec![Fond::new(surface.renderer())?];
         // The decor may refuse to compile: the windows keep their plain
         // path, and the reason is told once.
         let habillage = match crate::decor::Habillage::new(surface.renderer()) {
@@ -491,7 +492,7 @@ impl Kinesis {
         // The explicit sync: its global lives on the card of the screen when
         // we hold it, on the first render node that can watch the points
         // otherwise (AFF-3).
-        let carte = surface.screen().map(|ecran| ecran.device_fd().clone());
+        let carte = surface.card().map(|carte| carte.device_fd().clone());
         let syncobj = crate::synchronisation::Syncobj::open(&poignee, carte.clone());
         // The DRM lease device, on the same card. Without one, there is no
         // global at all (PRO-3).
@@ -592,6 +593,7 @@ impl Kinesis {
             connus: BTreeSet::new(),
             noms: BTreeMap::new(),
             foyers: BTreeMap::new(),
+            partis: BTreeMap::new(),
             sortie_active: 1,
             favoris: BTreeMap::new(),
             veilleuses: Vec::new(),
@@ -728,11 +730,9 @@ impl Kinesis {
             affichage: poignee,
         };
         // The screens asked for at startup, beside the first one.
-        if mut_kinesis.surface.en_memoire() {
-            for _ in 1..compte {
-                if let Err(erreur) = mut_kinesis.connect_output() {
-                    warn!("écran non branché : {erreur:#}");
-                }
+        for _ in 1..compte {
+            if let Err(erreur) = mut_kinesis.add_output() {
+                warn!("écran non branché : {erreur:#}");
             }
         }
         Ok(mut_kinesis)
@@ -746,24 +746,31 @@ impl Kinesis {
     /// the image shown then is gone with the CRTCs that turned off, so the
     /// next one is drawn whole.
     pub(crate) fn restart_image(&mut self) {
-        self.sorties[0].degats = OutputDamageTracker::from_output(self.sortie());
+        for une in &mut self.sorties {
+            une.degats = OutputDamageTracker::from_output(&une.poignee);
+        }
         self.redraw();
         // An image asked during the darkness is still waiting: no scan will
         // come to wake it anymore.
         self.render_if_ready();
     }
 
-    /// Brings the screen back from the `output-power` standby: the first
+    /// Brings the screens back from the `output-power` standby: the first
     /// input event, or a client asking for the light, lands here, and the
     /// next image turns the CRTCs on again.
     pub fn wake_screen(&mut self) {
-        let Some(ecran) = self.surface.screen() else {
-            return;
-        };
-        if !ecran.in_standby() {
+        let ecrans = self.surface.card().map(crate::ecran::Carte::screens_mut);
+        let mut reveil = false;
+        for (ecran, une) in ecrans.unwrap_or_default().iter_mut().zip(&self.sorties) {
+            if ecran.in_standby() {
+                ecran.end_standby();
+                self.veilles.modes.remove(&une.nom());
+                reveil = true;
+            }
+        }
+        if !reveil {
             return;
         }
-        ecran.end_standby();
         info!("écran réveillé");
         self.restart_image();
     }
@@ -781,13 +788,20 @@ impl Kinesis {
         }
         logind.suspendu = false;
         info!("réveil : l'écran revient");
-        let Some(ecran) = self.surface.screen() else {
+        self.wake_card();
+        self.restart_image();
+    }
+
+    /// Takes the screens of the machine back. Some may have come or gone
+    /// meanwhile.
+    pub(crate) fn wake_card(&mut self) {
+        let Some(carte) = self.surface.card() else {
             return;
         };
-        if let Err(erreur) = ecran.wake() {
+        if let Err(erreur) = carte.wake() {
             warn!("réveil : {erreur:#}");
         }
-        self.restart_image();
+        self.recheck_screens(true);
     }
 
     /// Launches a program as a client of Kinesis, and of it alone.

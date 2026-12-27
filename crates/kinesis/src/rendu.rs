@@ -51,7 +51,7 @@ use smithay::wayland::compositor::{CompositorHandler, with_states};
 use smithay::wayland::content_type::ContentTypeSurfaceCachedState;
 use smithay::wayland::fifo::FifoBarrierCachedState;
 use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
-use tracing::info;
+use tracing::{error, info};
 
 /// True when this window commits as game or video content (`AFF-5`): what
 /// its client owns up to by `wp_content_type_v1`, the way Hyprland's
@@ -193,7 +193,7 @@ impl Kinesis {
     fn frame_main(&mut self) {
         let vue = self.view().to_i32_round();
         self.espace.map_output(&self.sorties[0].poignee, vue);
-        let (largeur, echelle) = (self.surface.size().w, self.scale());
+        let (largeur, echelle) = (self.sorties[0].vue_pixels().w, self.scale());
         if let Some(annonce) = self.annonce.as_mut().or(self.avis.as_mut()) {
             annonce.render(largeur, echelle);
         }
@@ -217,7 +217,9 @@ impl Kinesis {
     /// view, into its own buffer. An output with one fullscreen window
     /// covering it whole skips the drawing: the screen reads the window's
     /// own buffer (AFF-4), and the counters of compositions freeze.
-    pub fn render_frame(&mut self) -> Result<()> {
+    ///
+    /// Only these outputs draw: the others wait for their scan.
+    pub fn render_frame(&mut self, rangs: &[usize]) -> Result<()> {
         let en_route = self.advance();
         if self.monde.has_pinned() || (en_route && self.carried().is_some()) {
             self.place();
@@ -229,7 +231,7 @@ impl Kinesis {
         let mut dommages: Vec<Option<Vec<Rectangle<i32, Physical>>>> =
             vec![None; self.sorties.len()];
 
-        for rang in 0..self.sorties.len() {
+        for &rang in rangs {
             self.frame_output(rang);
             let principale = rang == 0;
             let echelle = self.sorties[rang].echelle();
@@ -240,7 +242,7 @@ impl Kinesis {
             // image — no window goes as it is.
             let sous_souris = rang == sous;
             let zoome = sous_souris && self.zoom.actif();
-            let taille_vue = self.sorties[rang].tampon();
+            let taille_vue = self.sorties[rang].vue_pixels();
             let recadrage = zoome.then(|| self.recadrage_zoom(taille_vue));
             if zoome {
                 // A magnified frame is damaged whole: the lens moved, or the
@@ -259,7 +261,7 @@ impl Kinesis {
             // is said.
             let vrr = self.vrr_voulu(self.sorties[rang].rang);
             self.rendus[rang].vrr_voulu = vrr;
-            self.rendus[rang].vrr_arme = match self.surface.screen() {
+            self.rendus[rang].vrr_arme = match self.surface.screen(rang) {
                 Some(ecran) => ecran.regler_vrr(vrr),
                 None => false,
             };
@@ -271,13 +273,13 @@ impl Kinesis {
             // them; at the bench, without a screen, only the wish is said.
             let hdr = self.hdr_voulu(self.sorties[rang].rang);
             self.rendus[rang].hdr_voulu = hdr;
-            self.rendus[rang].hdr_arme = match self.surface.screen() {
+            self.rendus[rang].hdr_arme = match self.surface.screen(rang) {
                 Some(ecran) => ecran.regler_hdr(hdr),
                 None => false,
             };
             let dix_bits = self.dix_bits_voulu(self.sorties[rang].rang);
             self.rendus[rang].dix_bits_voulu = dix_bits;
-            match self.surface.screen() {
+            match self.surface.screen(rang) {
                 Some(ecran) => {
                     ecran.regler_profondeur(dix_bits);
                     self.rendus[rang].profondeur = ecran.profondeur();
@@ -306,7 +308,7 @@ impl Kinesis {
             if !zoome
                 && let Some(candidat) = &candidat
                 && let crate::direct::Lisible::Ecran(partage) = &candidat.lisible
-                && let Some(ecran) = self.surface.screen()
+                && let Some(ecran) = self.surface.screen(rang)
                 && ecran.curseur_montre() == signature
             {
                 match ecran.flip_direct(&partage.dmabuf, partage.garder.clone(), dechirure) {
@@ -320,7 +322,7 @@ impl Kinesis {
                         // The client committed: its whole image is the
                         // damage a capture waiting on this output waits for.
                         dommages[rang] =
-                            Some(vec![Rectangle::from_size(self.sorties[rang].tampon())]);
+                            Some(vec![Rectangle::from_size(self.sorties[rang].vue_pixels())]);
                     }
                     // Said once per buffer: the refusal is remembered, and
                     // the card will refuse it again.
@@ -431,7 +433,15 @@ impl Kinesis {
                 }
                 dommages[rang] = rendu.damage.cloned();
                 Ok(rendu.damage.is_some().then_some(rendu.sync))
-            })?;
+            });
+            // A screen that fails does not take the others with it.
+            let change = match change {
+                Ok(change) => change,
+                Err(erreur) => {
+                    error!(rang, "image perdue : {erreur:#}");
+                    continue;
+                }
+            };
             if change {
                 if present {
                     self.rendus[rang].directs += 1;
@@ -441,7 +451,7 @@ impl Kinesis {
                     // The screen now carries this cursor. A frame composed
                     // only to bring it there is followed by one that puts
                     // the direct path back (AFF-4).
-                    if let Some(ecran) = self.surface.screen() {
+                    if let Some(ecran) = self.surface.screen(rang) {
                         let avant = ecran.curseur_montre();
                         ecran.note_curseur(signature);
                         if candidat.is_some() && signature != avant {
@@ -463,23 +473,27 @@ impl Kinesis {
         // PRO-3: the committing clients learn what their frame became. An
         // update that was held for a fifo barrier or a commit timestamp and
         // just applied counts as new: it redraws.
-        let delivres = self.tell_committing_clients(temps);
+        let delivres = self.tell_committing_clients(rangs);
         let a_delivrer = !delivres.is_empty();
         let affichage = self.affichage.clone();
         for client in delivres {
             let etat = self.client_compositor_state(&client);
             etat.blocker_cleared(self, &affichage);
         }
-        for une in &self.sorties {
-            let poignee = une.poignee.clone();
+        // A client follows the rhythm of its own screen.
+        for &rang in rangs {
+            let poignee = self.sorties[rang].poignee.clone();
             for fenetre in self.espace.elements() {
+                if self.rank_shown(fenetre).is_some_and(|sien| sien != rang) {
+                    continue;
+                }
                 fenetre.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
                     Some(poignee.clone())
                 });
             }
         }
-        for une in &self.sorties {
-            let poignee = une.poignee.clone();
+        for &rang in rangs {
+            let poignee = self.sorties[rang].poignee.clone();
             for couche in smithay::desktop::layer_map_for_output(&poignee).layers() {
                 couche.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
                     Some(poignee.clone())
@@ -635,9 +649,8 @@ impl Kinesis {
     /// clients of the updates that just got applied.
     fn tell_committing_clients(
         &mut self,
-        temps: Duration,
+        rangs: &[usize],
     ) -> Vec<smithay::reexports::wayland_server::Client> {
-        let _ = temps;
         // The hour the presentation clients read: the monotonic clock of the
         // system, the one they measured their requests with — not the
         // origin of Kinesis that the frame callbacks use.
@@ -645,14 +658,19 @@ impl Kinesis {
             let ts = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
             Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
         };
-        let sortie = self.sorties[0].poignee.clone();
-        // The rhythm of the screen, in a duration: millihertz to nanoseconds.
-        let refresh =
-            Duration::from_nanos((1_000_000_000_000.0 / self.surface.refresh_rate() as f64) as u64);
         let serie = self.serie_presentation.wrapping_add(1);
         self.serie_presentation = serie;
         let mut delivres: Vec<smithay::reexports::wayland_server::Client> = Vec::new();
-        for surface in self.presented_surfaces() {
+        for (rang, surface) in self.presented_surfaces() {
+            // The others wait for the scan of their own screen.
+            if !rangs.contains(&rang) {
+                continue;
+            }
+            let sortie = &self.sorties[rang].poignee;
+            // The rhythm of the screen, in a duration: millihertz to
+            // nanoseconds.
+            let cadence = f64::from(self.surface.refresh_rate(rang));
+            let refresh = Duration::from_nanos((1_000_000_000_000.0 / cadence) as u64);
             // Only a signaled barrier or a released timer means a held
             // update just applied: the rest of the frame tells the clients
             // nothing their commit handlers would need.
@@ -689,7 +707,7 @@ impl Kinesis {
             });
             for feedback in avis {
                 feedback.presented(
-                    &sortie,
+                    sortie,
                     monotone,
                     Refresh::fixed(refresh),
                     serie,
@@ -707,27 +725,45 @@ impl Kinesis {
     }
 
     /// The surfaces whose image was just presented: those of the windows,
-    /// of the layers and of the lock — the same ones the frame callbacks go to.
+    /// of the layers and of the lock — the same ones the frame callbacks go to
+    /// — each with the rank of its output.
     pub(crate) fn presented_surfaces(
         &self,
-    ) -> Vec<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> {
+    ) -> Vec<(
+        usize,
+        smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    )> {
         let mut surfaces: Vec<_> = self
             .espace
             .elements()
-            .filter_map(|fenetre| fenetre.wl_surface().map(|surface| surface.into_owned()))
+            .filter_map(|fenetre| {
+                let rang = self.rank_shown(fenetre).unwrap_or(0);
+                Some((rang, fenetre.wl_surface()?.into_owned()))
+            })
             .collect();
         surfaces.extend(
             (0..self.sorties.len())
-                .flat_map(|rang| self.layers_of(rang))
-                .map(|montree| montree.couche.wl_surface().clone()),
+                .flat_map(|rang| self.layers_of(rang).into_iter().map(move |m| (rang, m)))
+                .map(|(rang, montree)| (rang, montree.couche.wl_surface().clone())),
         );
         surfaces.extend(
             self.surfaces_verrou
                 .iter()
                 .filter(|surface| surface.alive())
-                .map(|surface| surface.wl_surface().clone()),
+                .map(|surface| {
+                    let sienne = |une: &crate::sortie::Sortie| une.rang == surface.sortie;
+                    let rang = self.sorties.iter().position(sienne);
+                    (rang.unwrap_or(0), surface.wl_surface().clone())
+                }),
         );
         surfaces
+    }
+
+    /// The rank of the output that shows this window; none for one that
+    /// follows no screen, a menu of X11.
+    fn rank_shown(&self, fenetre: &smithay::desktop::Window) -> Option<usize> {
+        let suivie = self.fenetres.iter().find(|s| s.fenetre == *fenetre)?;
+        Some(self.window_output(suivie.numero))
     }
 
     /// A commit timestamp came due (PRO-3): the updates it held apply, and
@@ -737,7 +773,7 @@ impl Kinesis {
     pub(crate) fn commit_timer_echu(&mut self) {
         let maintenant = Clock::<Monotonic>::new().now();
         let mut delivres: Vec<smithay::reexports::wayland_server::Client> = Vec::new();
-        for surface in self.presented_surfaces() {
+        for (_, surface) in self.presented_surfaces() {
             let tire = with_states(&surface, |etats| {
                 etats
                     .data_map
@@ -802,7 +838,7 @@ impl Kinesis {
             None
         };
         let une = &self.sorties[rang];
-        let (taille, echelle, transform) = (une.tampon(), une.echelle(), une.transform());
+        let (taille, echelle, transform) = (une.vue_pixels(), une.echelle(), une.transform());
         let scene = Scene::de_capture(
             &self.espace,
             &self.fenetres,
@@ -825,9 +861,11 @@ impl Kinesis {
         // The screen shows the magnified view when the lens stands (A11Y-1):
         // a capture of the output under the mouse reads the same image.
         let recadrage = (sous_souris && self.zoom.actif()).then(|| self.recadrage_zoom(taille));
+        // The image of the panel: a client that shows it turns it back.
+        let panneau = une.taille();
         let moteur = self.surface.renderer();
         let mut texture: GlesTexture =
-            moteur.create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())?;
+            moteur.create_buffer(Fourcc::Abgr8888, (panneau.w, panneau.h).into())?;
         let pixels = {
             let mut tampon = moteur.bind(&mut texture)?;
             let dessine = (curseur && sous_souris)
@@ -845,12 +883,13 @@ impl Kinesis {
             )?;
             let copie = moteur.copy_framebuffer(
                 &tampon,
-                Rectangle::from_size((taille.w, taille.h).into()),
+                Rectangle::from_size((panneau.w, panneau.h).into()),
                 Fourcc::Abgr8888,
             )?;
             moteur.map_texture(&copie)?.to_vec()
         };
-        Ok((Size::<i32, Tampon>::from((taille.w, taille.h)), pixels))
+        let taille = Size::<i32, Tampon>::from((panneau.w, panneau.h));
+        Ok((taille, pixels))
     }
 }
 
@@ -1487,8 +1526,8 @@ impl Scene<'_> {
     }
 }
 
-/// Renders a capture scene into a target already bound: the whole image of
-/// the buffer, with the cursor composited on top when asked. A crop given,
+/// Renders a capture scene, a view of this size, into a target already
+/// bound, the size of the panel: the whole image of the buffer, with the cursor composited on top when asked. A crop given,
 /// the image is the magnified view instead — the lens of the accessibility
 /// stands, and the screen shows nothing else (A11Y-1). The target may
 /// be our own texture as well as a buffer handed over by a capture client.
@@ -1518,7 +1557,8 @@ pub(crate) fn rendre_capture(
             elements
         }
     };
-    let mut suivi = OutputDamageTracker::new(taille, echelle, transform);
+    let panneau = transform.transform_size(taille);
+    let mut suivi = OutputDamageTracker::new(panneau, echelle, transform);
     // The lens shows the pixels, not a blend: nearest on both senses of the
     // sampling — the stretch above one, and the shrinking of the dezoom,
     // where a blend would smear two pixels of the view into one and read a

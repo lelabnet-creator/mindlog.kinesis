@@ -186,13 +186,12 @@ fn unplugging_a_monitor_loses_no_window() {
         Reponse::Fait
     );
     wait_for("l'écran est retiré", || lui.monitors().len() == 1);
-    // Every window is still there, on the screen that remains.
+    // Every window is still there: its workspace waits, hidden, on the
+    // monitor that remains, like in Hyprland.
     let apres = banc.state();
     assert_eq!(apres.fenetres.len(), 2, "aucune fenêtre perdue");
-    assert!(
-        apres.fenetres.iter().all(|f| f.ecran == Some(1)),
-        "les fenêtres ont repris leur place : {apres:#?}"
-    );
+    let ecrans: Vec<_> = apres.fenetres.iter().map(|f| f.ecran).collect();
+    assert_eq!(ecrans, [Some(1), Some(2)]);
     // Their sizes are unchanged: nothing was squashed into nothing.
     for (avant, apres) in avant.fenetres.iter().zip(&apres.fenetres) {
         assert_eq!(
@@ -213,11 +212,10 @@ fn unplugging_a_monitor_loses_no_window() {
     let clients = lui.clients();
     assert_eq!(clients.len(), 2);
     assert!(clients.iter().all(|c| c["monitor"] == 0));
-    // The emptied screen is no longer counted (EVR).
     let workspaces = lui.workspaces();
-    assert_eq!(workspaces.len(), 1);
-    assert_eq!(workspaces[0]["id"], 1);
-    // Plugging it back in: the screen of the plan returns, beside the first.
+    assert_eq!(workspaces.len(), 2);
+    assert!(workspaces.iter().all(|w| w["monitor"] == "KINESIS-1"));
+    // Plugging it back in: its workspace returns to it, with its window.
     assert_eq!(banc.request(&Demande::EcranAjouter), Reponse::Fait);
     wait_for("l'écran est revenu", || lui.monitors().len() == 2);
     let moniteurs = lui.monitors();
@@ -229,15 +227,21 @@ fn unplugging_a_monitor_loses_no_window() {
         ]
     );
     assert_eq!(moniteurs[1]["activeWorkspace"]["id"], 2);
-    // The unplugged main one is refused, and so is a stranger.
-    assert!(matches!(
-        banc.request(&Demande::EcranRetirer { ecran: 1 }),
-        Reponse::Erreur(_)
-    ));
-    assert!(matches!(
-        banc.request(&Demande::EcranRetirer { ecran: 9 }),
-        Reponse::Erreur(_)
-    ));
+    assert_eq!(lui.clients()[1]["monitor"], 1);
+    // A stranger is refused. The main one leaves like any other, and the
+    // last one stays.
+    let retirer = |ecran| banc.request(&Demande::EcranRetirer { ecran });
+    assert!(matches!(retirer(9), Reponse::Erreur(_)));
+    assert_eq!(retirer(1), Reponse::Fait);
+    wait_for("le premier écran est retiré", || {
+        lui.monitors().len() == 1
+    });
+    assert_eq!(banc.state().numero, 2);
+    assert_eq!(told(&lui.monitors()), [("KINESIS-2".into(), 0, 1.0, 0)]);
+    let clients = lui.clients();
+    assert!(clients.iter().all(|c| c["monitor"] == 0), "{clients:?}");
+    assert_eq!(clients.len(), 2);
+    assert!(matches!(retirer(2), Reponse::Erreur(_)));
 }
 
 /// The nested Kinesis of the bench: a real client, which knows how to say,
@@ -344,7 +348,25 @@ fn a_fractional_scale_says_and_renders_on_the_second_monitor() {
 
 #[test]
 fn a_rotation_says_and_renders_turned() {
+    const V: u32 = 47;
     let (banc, lui, _a, _b) = two_screens();
+    let en_boite = |nom: &str| {
+        let boite = |c: &Value| (c["at"].clone(), c["size"].clone());
+        let clients = lui.clients();
+        boite(clients.iter().find(|c| c["class"] == nom).unwrap())
+    };
+    let premiere = en_boite("a");
+    banc.request(&Demande::Ecran {
+        colonne: 1,
+        ligne: 0,
+    });
+    wait_for("la vue est sur le second écran", || {
+        !banc.state().en_mouvement && banc.state().numero == 2
+    });
+    banc.alt(&[V]);
+    wait_for("la fenêtre est en tuile", || {
+        banc.state().fenetres[1].taille.0 > 1000
+    });
     // Nothing else may change between the two captures: the same scene, seen
     // turned.
     let straight = capture(&banc, 2);
@@ -360,21 +382,41 @@ fn a_rotation_says_and_renders_turned() {
     wait_for("la rotation est dite", || {
         lui.monitors().iter().any(|m| m["transform"] == 1)
     });
+    // The panel keeps its pixels, and its view stands upright: the tiled
+    // window fills it in height, like on a monitor of Hyprland.
+    wait_for("la fenêtre prend la hauteur", || {
+        let etat = banc.state();
+        let b = etat.fenetres.iter().find(|f| f.application == "b");
+        b.is_some_and(|b| b.taille.1 > 1200 && b.taille.0 < 800)
+    });
+    // The other monitor did not change: its floating window did not move.
+    assert_eq!(en_boite("a"), premiere);
+    let lui_dit = &lui.monitors()[1];
+    assert_eq!(
+        (&lui_dit["width"], &lui_dit["height"]),
+        (&1280.into(), &800.into())
+    );
+    let client = lui
+        .clients()
+        .into_iter()
+        .find(|c| c["class"] == "b")
+        .unwrap();
+    // Where it stands on its view: `at` counts from the corner of the layout.
+    let coin = (
+        client["at"][0].as_i64().unwrap() - 1280,
+        client["at"][1].as_i64().unwrap(),
+    );
     let turned = capture(&banc, 2);
-    // The buffer really holds the turned image: its sides are swapped, and
-    // each pixel stands where a quarter turn puts it.
-    assert_eq!((turned.largeur, turned.hauteur), (800, 1280));
-    // `Transform::_90`: a pixel of the plane at (x, y) shows at (y, l - x).
-    let largeur = i64::from(straight.largeur);
-    for y in (10..780).step_by(97) {
-        for x in (10..1260).step_by(97) {
-            let straight_pixel = straight.pixel(x as u32, y as u32);
-            let there = turned.pixel(y as u32, (largeur - x) as u32);
-            assert_eq!(
-                straight_pixel, there,
-                "le pixel ({x}, {y}) est tourné d'un quart"
-            );
-        }
+    assert_eq!((turned.largeur, turned.hauteur), (1280, 800));
+    // `Transform::_90`: the pixel (x, y) of the view shows at (y, l - 1 - x)
+    // of the panel. The client draws 400 × 300 from the corner of its tile.
+    let vu = |x: i64, y: i64| turned.pixel((coin.1 + y) as u32, (799 - coin.0 - x) as u32);
+    let dedans = vu(200, 150);
+    for (x, y) in [(10, 10), (390, 10), (10, 290), (390, 290)] {
+        assert_eq!(vu(x, y), dedans, "({x}, {y})");
+    }
+    for (x, y) in [(-4, 150), (410, 150), (200, -4), (200, 310)] {
+        assert_ne!(vu(x, y), dedans, "({x}, {y})");
     }
     // Back to normal: the same image as at the beginning.
     assert_eq!(
@@ -524,6 +566,39 @@ fn the_monitors_of_the_configuration_stand_in_the_state() {
     let dits = lui.request("monitors");
     assert!(dits.contains("Monitor DP-5"), "{dits}");
     assert!(dits.contains("disabled: true"), "{dits}");
+}
+
+/// The rules place the monitors (QUO-23): one turned, another above the
+/// origin, and the one without a place at the right of them. The mouse
+/// follows the layout they draw.
+#[test]
+fn the_rules_place_the_monitors() {
+    let banc = Banc::with_config_and_screens(
+        "1280x800",
+        3,
+        r#"
+        hl.monitor({ output = "KINESIS-1", position = "0x0", scale = 1 })
+        hl.monitor({ output = "KINESIS-3", position = "1280x-240", scale = 1, transform = 1 })"#,
+    );
+    let lui = Instance::from_bench(&banc);
+    let places = || -> Vec<_> {
+        let moniteurs = lui.monitors();
+        let place = |m: &Value| (m["x"].as_i64().unwrap(), m["y"].as_i64().unwrap());
+        moniteurs.iter().map(place).collect()
+    };
+    wait_for("chacun à sa place", || {
+        places() == [(0, 0), (2080, 0), (1280, -240)]
+    });
+    // From the middle of the first, to the right: the turned one, and above
+    // the origin; then further, the one that follows.
+    for (dx, dy, la) in [(700.0, -500.0, (1340, -100)), (800.0, 300.0, (2140, 200))] {
+        banc.request(&Demande::Pousser { dx, dy });
+        wait_for("la souris passe", || {
+            let dit = lui.request("j/cursorpos");
+            let dit: Value = serde_json::from_str(&dit).unwrap();
+            dit["x"] == la.0 && dit["y"] == la.1
+        });
+    }
 }
 
 /// `window.move` with a monitor: the window goes to the screen the named

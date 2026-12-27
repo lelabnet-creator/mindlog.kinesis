@@ -598,11 +598,14 @@ impl Peripherique {
             kinesis.push_pointer(pousse, temps);
         }
         // An absolute device covers all the monitors.
-        let taille = kinesis.layout_size().to_f64();
+        let cadre = kinesis.layout().to_f64();
+        let bout = cadre.loc + cadre.size.to_point();
         let ici = depart + kinesis.sorties[kinesis.mouse_output()].place().to_f64();
         let but: Point<f64, Logical> = (
-            x.map_or(ici.x, |x| x * taille.w).clamp(0.0, taille.w - 1.0),
-            y.map_or(ici.y, |y| y * taille.h).clamp(0.0, taille.h - 1.0),
+            x.map_or(ici.x, |x| cadre.loc.x + x * cadre.size.w)
+                .clamp(cadre.loc.x, bout.x - 1.0),
+            y.map_or(ici.y, |y| cadre.loc.y + y * cadre.size.h)
+                .clamp(cadre.loc.y, bout.y - 1.0),
         )
             .into();
         if (x.is_some() || y.is_some()) && but != ici {

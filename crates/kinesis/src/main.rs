@@ -8,6 +8,7 @@ mod animations;
 mod annonce;
 mod base;
 mod bords;
+mod branchement;
 mod bus;
 mod candidats;
 mod capture;
@@ -20,6 +21,7 @@ mod departs;
 mod direct;
 mod doctor;
 mod ecran;
+mod edid;
 mod entrees;
 mod environnement;
 mod etat;
@@ -236,6 +238,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
         // The watch comes first: a device appearing during the enumeration
         // is not lost. Its events wait for the loop anyway.
         peripheriques::watch_inputs(&boucle.handle())?;
+        branchement::watch_screens(&boucle.handle())?;
         kinesis.peripheriques = peripheriques::listen_devices(
             &boucle.handle(),
             &mut acces,

@@ -279,8 +279,16 @@ chaque espace garde son écran ; focus, déplacement et échange d'espaces d'un
 
 ### Écart restant, avec décision
 
-1. **La vraie session n'allume qu'un écran**, au lieu de tous. La souris,
-   les couches et le verrou vivent déjà sur chacun, au banc. **Décision : QUO-23.**
+1. **Une seule carte à la fois** : la session prend la première qui a un écran
+   branché, et allume tous les siens (QUO-23). **Décision : accepté** ; le
+   poste a ses écrans sur une seule carte.
+2. **D'une règle `hl.monitor`, `mirror`, `modeline`, un nom `desc:` et
+   l'échelle `auto`** (1 au lieu d'un choix selon la taille) ne sont pas
+   servis en session. **Décision : à revoir à l'usage** (QUO-15).
+3. **Un miroir ne montre pas les couches** de l'écran qu'il copie, et les avis
+   de Kinesis ne s'affichent que sur le premier écran. **Décision : accepté.**
+4. **Une action qui change de moniteur pose la souris au milieu** du nouveau ;
+   Hyprland la pose sur la fenêtre visée. **Décision : accepté.**
 
 ## Protocoles restants (PRO-3)
 

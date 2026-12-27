@@ -156,6 +156,16 @@ impl Ecran {
     /// every floating window tiles again in the new layout. Whatever lies
     /// between two tiled layouts retiles the old way.
     pub fn relayout(&mut self, ecran: Rect, reserve: Marges, regles: &Regles) {
+        // The view moves in the cell with the size of the monitor: a
+        // floating window keeps its place around the middle of it.
+        let avant = self.zone.ecran;
+        if avant.l > 0.0 {
+            let glisse = |ici: f64, long: f64, la: f64, avant: f64| ici - la + (long - avant) / 2.0;
+            for (_, boite) in &mut self.flottantes {
+                boite.x += glisse(ecran.x, ecran.l, avant.x, avant.l).round();
+                boite.y += glisse(ecran.y, ecran.h, avant.y, avant.h).round();
+            }
+        }
         self.zone = Zone::new(ecran, reserve, regles);
         let ancien = self.tuiles.layout_kind();
         match regles.rangement {

@@ -238,7 +238,7 @@ impl crate::etat::Kinesis {
             return ecran;
         }
         let sortie = &self.sorties[self.mouse_output()];
-        let recadrage = self.recadrage_zoom(sortie.tampon());
+        let recadrage = self.recadrage_zoom(sortie.vue_pixels());
         let echelle = sortie.echelle();
         if recadrage.facteur < 1.0 {
             // The reduced frame: what the screen shows at this place is the

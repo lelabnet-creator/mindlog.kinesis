@@ -1058,6 +1058,23 @@ verifier ecran 1
 
 - [ ] Conforme
 
+### G11 · Plusieurs écrans (QUO-23)
+
+Pas de démonstration jouée : le bac n'est qu'une fenêtre. La machine virtuelle
+a joué toute la scène avec deux écrans ; il reste le poste.
+
+**Avant :** fermer la session Hyprland, puis `cargo xtask session` depuis
+Ctrl+Alt+F3. Les règles `hl.monitor` de `monitors.lua` se recopient dans
+`kinesis.lua` : elles nomment les mêmes connecteurs.
+
+**À voir :** les écrans s'allument à leur place, celui qui est debout est lu
+debout, et celui que sa règle éteint reste noir. La souris passe de l'un à
+l'autre, le focus la suit, une fenêtre tenue aussi. La barre et le fond sont
+sur chacun ; verrouiller les couvre tous. Débrancher un écran cache ses
+espaces, le rebrancher les ramène.
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

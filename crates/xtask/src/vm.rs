@@ -7,7 +7,7 @@
 mod archive;
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -41,7 +41,12 @@ pub struct Materiel {
     pub partage: bool,
     /// The machine boots systemd, and Kinesis is a plain user there.
     pub logind: bool,
+    /// How many screens can be plugged in the card; the first one is.
+    pub ecrans: u32,
 }
+
+/// The name of the graphics card, for QEMU.
+const CARTE: &str = "carte";
 
 /// A running machine, stopped and deleted when it is dropped.
 pub struct Machine {
@@ -105,6 +110,8 @@ impl Machine {
                 "kinesis-amorce",
                 "-p",
                 "hyprctl",
+                "-p",
+                "kinesis-banc",
             ])
             .current_dir(racine)
             .status()?;
@@ -155,8 +162,8 @@ impl Machine {
             ))
             .arg("-device")
             .arg(format!(
-                "virtio-gpu-pci,xres=1280,yres=800,blob={}",
-                materiel.partage
+                "virtio-gpu-pci,id={CARTE},max_outputs={},xres=1280,yres=800,blob={}",
+                materiel.ecrans, materiel.partage
             ))
             // Root ports of PCIe, where the devices plugged in at hot land
             // (`plug_device`): one each, for a keyboard and a pointer. The
@@ -175,6 +182,17 @@ impl Machine {
                     "none"
                 },
             ]);
+        // The cable of each screen: whoever looks at it through this socket
+        // says its size.
+        if materiel.ecrans > 1 {
+            for rang in 0..materiel.ecrans {
+                let cable = dossier.join(format!("cable-{rang}"));
+                qemu.arg("-vnc").arg(format!(
+                    "unix:{},id=cable{rang},display={CARTE},head={rang}",
+                    cable.display()
+                ));
+            }
+        }
         for (nom, chemin, option) in [
             ("usr", Path::new("/usr"), ",readonly=on"),
             ("polices", Path::new("/etc/fonts"), ",readonly=on"),
@@ -317,6 +335,50 @@ impl Machine {
         self.qmp_command("device_del", &json!({ "id": id }))
     }
 
+    /// Takes a picture of one screen of the card.
+    pub fn screenshot_of(&self, rang: u32, fichier: &Path) -> Result<()> {
+        self.qmp_command(
+            "screendump",
+            &json!({ "filename": fichier, "format": "png", "device": CARTE, "head": rang }),
+        )
+    }
+
+    /// Plugs a screen of this size in the card, or changes it; none, its
+    /// cable is pulled. It is the word of a remote screen to QEMU (RFB,
+    /// `SetDesktopSize`), which the card passes on to the machine.
+    pub fn plug_screen(&self, rang: u32, taille: Option<(u16, u16)>) -> Result<()> {
+        let mut flux = UnixStream::connect(self.dossier.join(format!("cable-{rang}")))?;
+        flux.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let lire = |combien: usize, flux: &mut UnixStream| -> Result<Vec<u8>> {
+            let mut octets = vec![0; combien];
+            flux.read_exact(&mut octets)?;
+            Ok(octets)
+        };
+        lire(12, &mut flux)?;
+        flux.write_all(b"RFB 003.008\n")?;
+        let sortes = lire(1, &mut flux)?[0];
+        lire(sortes.into(), &mut flux)?;
+        // No password, on a socket of ours.
+        flux.write_all(&[1])?;
+        ensure!(lire(4, &mut flux)? == [0; 4], "écran distant refusé");
+        flux.write_all(&[1])?;
+        let accueil = lire(24, &mut flux)?;
+        let nom = u32::from_be_bytes(accueil[20..24].try_into()?);
+        lire(nom.try_into()?, &mut flux)?;
+        let (largeur, hauteur) = taille.unwrap_or_default();
+        let cotes = [largeur.to_be_bytes(), hauteur.to_be_bytes()].concat();
+        let mut message = vec![251, 0];
+        message.extend(&cotes);
+        message.extend([1, 0]);
+        message.extend([0; 8]);
+        message.extend(&cotes);
+        message.extend([0; 4]);
+        flux.write_all(&message)?;
+        // Gone too soon, the word would be lost with its author.
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(())
+    }
+
     /// Moves the machine's mouse to this point of its screen, from 0 to 1.
     pub fn move_mouse(&self, x: f64, y: f64) -> Result<()> {
         let axe = |axe: &str, valeur: f64| {
@@ -436,6 +498,7 @@ pub fn open(racine: &Path, programmes: &[String]) -> Result<()> {
         fenetre: true,
         partage: true,
         logind: true,
+        ecrans: 1,
     };
     let depart = Instant::now();
     let mut machine = Machine::start(racine, &arguments, materiel)?;

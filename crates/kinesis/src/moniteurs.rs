@@ -9,11 +9,13 @@ use std::collections::BTreeMap;
 
 use kinesis_core::{Point as PointDuPlan, Rect};
 use smithay::backend::input::InputTime;
+use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::pointer_constraints::with_pointer_constraint;
 use smithay::wayland::session_lock::LockSurface;
+use tracing::warn;
 
 use crate::etat::Kinesis;
 
@@ -154,13 +156,13 @@ impl Kinesis {
         lieu - self.sorties[self.mouse_output()].place().to_f64()
     }
 
-    /// What the outputs cover together.
-    pub fn layout_size(&self) -> Size<i32, Logical> {
-        let coins = self.sorties.iter().filter(|une| !une.miroir);
-        coins.fold(Size::default(), |plus: Size<i32, Logical>, une| {
-            let bout = une.place() + une.vue().to_point();
-            (plus.w.max(bout.x), plus.h.max(bout.y)).into()
-        })
+    /// What the outputs cover together. It may start before the origin.
+    pub fn layout(&self) -> Rectangle<i32, Logical> {
+        let sorties = self.sorties.iter().filter(|une| !une.miroir);
+        sorties
+            .map(|une| Rectangle::new(une.place(), une.vue()))
+            .reduce(Rectangle::merge)
+            .unwrap_or_default()
     }
 
     /// Where a move of the mouse ends: on the output it reaches, or at the
@@ -262,6 +264,94 @@ impl Kinesis {
         true
     }
 
+    /// Puts the outputs in accord with the screens plugged in the machine:
+    /// one that comes lights up, one that leaves takes its output with it,
+    /// and each runs in the mode of its rule. The last one never leaves.
+    /// `sonder` asks the cables themselves.
+    pub fn recheck_screens(&mut self, sonder: bool) {
+        let Some(carte) = self.surface.card().filter(|carte| !carte.is_asleep()) else {
+            return;
+        };
+        let branches = match carte.plugged(sonder) {
+            Ok(branches) => branches,
+            Err(erreur) => {
+                warn!("écrans non relus : {erreur:#}");
+                return;
+            }
+        };
+        let regle = |nom: String| self.configuration.regle_moniteur(&nom);
+        let mut voulus: Vec<_> = branches
+            .iter()
+            .filter_map(|branche| {
+                let regle = regle(branche.to_string());
+                let eteint = regle.is_some_and(|regle| regle.desactive == Some(true));
+                (!eteint).then(|| (branche, regle.and_then(|regle| regle.mode.clone())))
+            })
+            .collect();
+        if voulus.is_empty()
+            && let Some(branche) = branches
+                .iter()
+                .find(|branche| carte.rank_of(branche.handle()).is_some())
+        {
+            warn!("toutes les règles éteignent : {branche} reste allumé");
+            voulus.push((branche, None));
+        }
+        // Those that come first: the windows of those that leave have
+        // somewhere to go.
+        for (branche, mode) in &voulus {
+            let Some(carte) = self.surface.card() else {
+                return;
+            };
+            let resultat = match carte.rank_of(branche.handle()) {
+                Some(rang) => carte.screens_mut()[rang].follow(branche, mode.as_ref()),
+                None => carte
+                    .light(branche, mode.as_ref())
+                    .and_then(|()| self.add_output().map(|_| ())),
+            };
+            if let Err(erreur) = resultat {
+                warn!("{branche} : {erreur:#}");
+            }
+        }
+        for rang in (0..self.sorties.len()).rev() {
+            let Some(ecran) = self.surface.screen(rang) else {
+                continue;
+            };
+            if voulus.iter().any(|(un, _)| ecran.is_on(un.handle())) {
+                continue;
+            }
+            if self.sorties.len() == 1 {
+                ecran.lose();
+            } else if let Err(erreur) = self.remove_output(rang) {
+                warn!("écran débranché : {erreur:#}");
+            }
+        }
+        self.follow_modes();
+    }
+
+    /// Tells the clients the modes the screens run in.
+    fn follow_modes(&mut self) {
+        let mut change = false;
+        for (rang, une) in self.sorties.iter_mut().enumerate() {
+            let mode = crate::sortie::output_mode(&self.surface, rang);
+            if mode == une.mode() {
+                continue;
+            }
+            une.poignee
+                .change_current_state(Some(mode), None, None, None);
+            une.degats = OutputDamageTracker::from_output(&une.poignee);
+            change = true;
+        }
+        if change {
+            self.arrange_layout();
+            self.remeasure();
+            self.aim_cameras(true);
+        }
+        self.redraw();
+        // An image asked for in the dark is still waiting: no scan will come
+        // to wake it.
+        self.render_if_ready();
+    }
+
     /// The lock surface of this output.
     pub fn lock_surface_of(&self, rang: usize) -> Option<WlSurface> {
         let sortie = self.sorties[rang].rang;
@@ -270,7 +360,8 @@ impl Kinesis {
         Some(sienne.wl_surface().clone())
     }
 
-    /// An output leaves: its layers close, and the mouse goes to the first.
+    /// An output leaves: its layers close, and the mouse goes to the first
+    /// that stays.
     pub fn leave_output(&mut self, rang: usize) {
         let poignee = self.sorties[rang].poignee.clone();
         let mut carte = smithay::desktop::layer_map_for_output(&poignee);
@@ -286,10 +377,11 @@ impl Kinesis {
             self.leave_edges();
             self.prise = None;
             self.glisse = None;
-            self.souris_sur = self.sorties[0].rang;
+            let accueil = usize::from(rang == 0);
+            self.souris_sur = self.sorties[accueil].rang;
             self.souris = None;
             if let Some(curseur) = &mut self.curseur {
-                let vue = self.sorties[0].vue().to_f64();
+                let vue = self.sorties[accueil].vue().to_f64();
                 curseur.position = vue.downscale(2.0).to_point();
             }
         }

@@ -54,14 +54,37 @@ fn read_png(fichier: &Path) -> (u32, usize, Vec<u8>) {
 /// How many pixels of the screen differ from what Kinesis says it shows,
 /// outside of the cursor, which the capture does not contain.
 fn mismatches(machine: &Machine) -> usize {
+    mismatches_on(machine, 0)
+}
+
+/// The same, on one of the screens of the card.
+fn mismatches_on(machine: &Machine, rang: u32) -> usize {
+    let ecarts = differences(machine, rang);
+    // All inside a square the size of the cursor?
+    let etendue = |axe: fn(&(u32, u32)) -> u32| {
+        let valeurs = ecarts.iter().map(axe);
+        valeurs.clone().max().unwrap_or(0) - valeurs.min().unwrap_or(0)
+    };
+    if etendue(|p| p.0) < 32 && etendue(|p| p.1) < 32 {
+        return 0;
+    }
+    ecarts.len()
+}
+
+/// The pixels of this screen that Kinesis does not say it shows: the cursor
+/// alone, when all goes well.
+fn differences(machine: &Machine, rang: u32) -> Vec<(u32, u32)> {
     let photo = machine.exchange().join("photo.png");
     // The two only compare if nothing drew itself in between: a terminal may
     // still be writing its last line.
     wait_for(machine, "une image qui ne change plus", || {
         let images = state(machine).images;
         std::thread::sleep(Duration::from_millis(100));
-        machine.screenshot(&photo).unwrap();
-        let demande = Demande::Capture("/echange/capture.png".into());
+        machine.screenshot_of(rang, &photo).unwrap();
+        let demande = Demande::CaptureEcran {
+            ecran: rang + 1,
+            fichier: "/echange/capture.png".into(),
+        };
         assert_eq!(machine.request(&demande).unwrap(), Reponse::Fait);
         state(machine).images == images
     });
@@ -79,15 +102,7 @@ fn mismatches(machine: &Machine) -> usize {
             ecarts.push((rang as u32 % largeur, rang as u32 / largeur));
         }
     }
-    // All inside a square the size of the cursor?
-    let etendue = |axe: fn(&(u32, u32)) -> u32| {
-        let valeurs = ecarts.iter().map(axe);
-        valeurs.clone().max().unwrap_or(0) - valeurs.min().unwrap_or(0)
-    };
-    if etendue(|p| p.0) < 32 && etendue(|p| p.1) < 32 {
-        return 0;
-    }
-    ecarts.len()
+    ecarts
 }
 
 /// Types a word on the machine's keyboard.
@@ -185,6 +200,7 @@ fn session(partage: bool, logind: bool) -> Option<Machine> {
         fenetre: false,
         partage,
         logind,
+        ecrans: 1,
     };
     let depart = Instant::now();
     let machine = Machine::start(&workspace_root(), &["--session"], materiel).unwrap();
@@ -1274,4 +1290,153 @@ fn the_user_manager_knows_the_session() {
             machine.console_log()
         );
     }
+}
+
+/// QUO-23: two screens on the card. Each one shows its own workspace, the
+/// mouse goes from one to the other, the layers and the lock stand on both;
+/// the rules turn, place and switch them off; a cable plugged or pulled is
+/// followed at once, and no window is lost.
+#[test]
+fn two_screens_light_up_and_follow_their_cables() {
+    if !Machine::available() {
+        eprintln!("QEMU ou KVM absent : machine virtuelle non essayée");
+        return;
+    }
+    let materiel = Materiel {
+        fenetre: false,
+        partage: true,
+        logind: true,
+        ecrans: 2,
+    };
+    let machine = Machine::start(&workspace_root(), &["--session"], materiel).unwrap();
+    let ecrans = || state(&machine).rendus.len();
+    wait_for(&machine, "première image", || state(&machine).images > 0);
+    assert_eq!(ecrans(), 1);
+    // QEMU only passes on the cable pulled from a screen it knows the size of.
+    machine.plug_screen(0, Some((1280, 800))).unwrap();
+
+    // A cable comes in: the second screen lights up, in its own size.
+    machine.plug_screen(1, Some((1024, 768))).unwrap();
+    wait_for(&machine, "le second écran s'allume", || ecrans() == 2);
+    assert_eq!(mismatches_on(&machine, 0), 0);
+    assert_eq!(mismatches_on(&machine, 1), 0);
+    let taille = |rang| {
+        let photo = machine.exchange().join("taille.png");
+        machine.screenshot_of(rang, &photo).unwrap();
+        let (largeur, pas, pixels) = read_png(&photo);
+        (largeur, (pixels.len() / pas) as u32 / largeur)
+    };
+    assert_eq!((taille(0), taille(1)), ((1280, 800), (1024, 768)));
+
+    // The mouse of the machine covers both: it goes to the second, the focus
+    // follows, and a window opens there.
+    let terminal = "kitty --config NONE -o cursor_blink_interval=0";
+    let terminal: Vec<String> = terminal.split(' ').map(str::to_owned).collect();
+    machine.request(&Demande::Lancer(terminal.clone())).unwrap();
+    wait_for(&machine, "le premier terminal", || {
+        state(&machine).fenetres.len() == 1
+    });
+    machine.move_mouse(0.8, 0.5).unwrap();
+    wait_for(&machine, "le focus suit la souris", || {
+        state(&machine).numero == 2
+    });
+    // The cursor is drawn there, and nowhere else.
+    assert_eq!(differences(&machine, 0), []);
+    let curseur = differences(&machine, 1);
+    let ici = |(x, y): &(u32, u32)| (550..600).contains(x) && (370..440).contains(y);
+    assert!(
+        !curseur.is_empty() && curseur.iter().all(ici),
+        "{curseur:?}"
+    );
+    machine.request(&Demande::Lancer(terminal)).unwrap();
+    wait_for(&machine, "le second terminal", || {
+        let etat = state(&machine);
+        let ecrans: Vec<_> = etat.fenetres.iter().map(|f| f.ecran).collect();
+        ecrans == [Some(1), Some(2)] && !etat.en_mouvement
+    });
+    assert_eq!(mismatches_on(&machine, 0), 0);
+    assert_eq!(mismatches_on(&machine, 1), 0);
+
+    // A layer on each: a background of one plain color.
+    let teinte = |rang, x: usize, y: usize| -> [u8; 3] {
+        let photo = machine.exchange().join("teinte.png");
+        machine.screenshot_of(rang, &photo).unwrap();
+        let (largeur, pas, pixels) = read_png(&photo);
+        let debut = (y * largeur as usize + x) * pas;
+        pixels[debut..debut + 3].try_into().unwrap()
+    };
+    let fond = ["swaybg", "-c", "#c02040"].map(str::to_owned).to_vec();
+    machine.request(&Demande::Lancer(fond)).unwrap();
+    wait_for(&machine, "le fond sur les deux écrans", || {
+        [0, 1].map(|rang| teinte(rang, 3, 3)) == [[0xc0, 0x20, 0x40]; 2]
+    });
+    assert_eq!(mismatches_on(&machine, 0), 0);
+    assert_eq!(mismatches_on(&machine, 1), 0);
+
+    // The rule of the second, by the name of its connector: upright, and
+    // above the origin. Its image is turned on the panel.
+    let base = fs::read_to_string(machine.exchange().join("kinesis.lua")).unwrap();
+    let regle = |champs: &str| {
+        let texte = format!("{base}\nhl.monitor({{ output = \"Virtual-2\", {champs} }})\n");
+        fs::write(machine.exchange().join("kinesis.lua"), texte).unwrap();
+        machine.request(&Demande::Recharger).unwrap();
+    };
+    regle("position = \"1280x-200\", scale = 1, transform = 1");
+    wait_for(&machine, "l'écran debout", || {
+        let etat = state(&machine);
+        let sienne = etat.fenetres.iter().find(|f| f.ecran == Some(2)).unwrap();
+        sienne.taille.0 < 768 && sienne.taille.1 > 800
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(taille(1), (1024, 768));
+    assert_eq!(mismatches_on(&machine, 1), 0);
+    assert_eq!(mismatches_on(&machine, 0), 0);
+
+    // Switched off by its rule, then lit again: its window comes back.
+    regle("disabled = true");
+    wait_for(&machine, "l'écran éteint par sa règle", || ecrans() == 1);
+    assert_eq!(state(&machine).fenetres.len(), 2);
+    regle("position = \"auto\", scale = 1, transform = 0");
+    let revenu = || ecrans() == 2 && !state(&machine).en_mouvement;
+    wait_for(&machine, "l'écran rallumé", revenu);
+    assert_eq!(mismatches_on(&machine, 1), 0);
+
+    // The first cable is pulled: the second screen holds the session.
+    machine.plug_screen(0, None).unwrap();
+    wait_for(&machine, "le premier écran parti", || ecrans() == 1);
+    assert_eq!(state(&machine).fenetres.len(), 2);
+    // Then the last one: the session waits in the dark, and comes back.
+    machine.plug_screen(1, None).unwrap();
+    wait_for(&machine, "le dernier écran parti", || {
+        machine.console_log().contains("dernier écran débranché")
+    });
+    machine.plug_screen(1, Some((1024, 768))).unwrap();
+    machine.plug_screen(0, Some((1280, 800))).unwrap();
+    wait_for(&machine, "les deux écrans de retour", revenu);
+    let etat = state(&machine);
+    let places: Vec<_> = etat.fenetres.iter().map(|f| f.ecran).collect();
+    assert_eq!(places, [Some(1), Some(2)]);
+    for rang in [0, 1] {
+        wait_for(&machine, "l'image de retour", || {
+            teinte(rang, 3, 3) == [0xc0, 0x20, 0x40]
+        });
+    }
+
+    // The lock covers both, each at its size and in its color, and opens on
+    // the windows it hid.
+    let verrou = ["/kinesis/verrou", "6"].map(str::to_owned);
+    machine.request(&Demande::Lancer(verrou.to_vec())).unwrap();
+    let coins = [(3, 3), (1000, 700)];
+    let vus = || [0, 1].map(|rang| coins.map(|(x, y)| teinte(rang, x, y)));
+    wait_for(&machine, "le verrou sur les deux écrans", || {
+        let [un, autre] = vus();
+        let verts = [[0x20, 0xc0, 0x40]; 2];
+        let bleus = [[0x20, 0x60, 0xe0]; 2];
+        (un, autre) == (verts, bleus) || (un, autre) == (bleus, verts)
+    });
+    wait_for(&machine, "la session rouverte", || {
+        vus().iter().all(|coins| coins[0] == [0xc0, 0x20, 0x40])
+    });
+    assert_eq!(mismatches_on(&machine, 0), 0);
+    assert_eq!(mismatches_on(&machine, 1), 0);
 }

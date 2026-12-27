@@ -309,7 +309,7 @@ fn ouvrir(
 ) {
     let taille = region.map(|coupee| coupee.size).or_else(|| {
         etat.rang_de_nom(&sortie).map(|rang| {
-            let taille = etat.sorties[rang].tampon();
+            let taille = etat.sorties[rang].taille();
             Size::from((taille.w, taille.h))
         })
     });
@@ -440,9 +440,7 @@ impl Kinesis {
             return None;
         }
         let physique = coupee.to_physical_precise_round(echelle);
-        let tournee = sortie
-            .transform()
-            .transform_rect_in(physique, &sortie.taille());
+        let tournee = sortie.on_panel(physique);
         (tournee.size.w > 0 && tournee.size.h > 0).then(|| en_tampon(tournee))
     }
 
@@ -451,7 +449,7 @@ impl Kinesis {
     fn source_capture(&self, source: &ImageCaptureSource) -> Option<(Visee, Size<i32, Tampon>)> {
         if let Some(ecran) = source.user_data().get::<SourceEcran>() {
             let rang = self.rang_de_nom(&ecran.sortie)?;
-            let taille = self.sorties[rang].tampon();
+            let taille = self.sorties[rang].taille();
             return Some((Visee::Ecran(rang), Size::from((taille.w, taille.h))));
         }
         let numero = Numero(source.user_data().get::<SourceFenetre>()?.numero);
@@ -722,7 +720,7 @@ impl Kinesis {
             return;
         };
         let pleine = {
-            let taille = self.sorties[rang].tampon();
+            let taille = self.sorties[rang].taille();
             Rectangle::from_size(Size::<i32, Tampon>::from((taille.w, taille.h)))
         };
         let region = copie.region.unwrap_or(pleine);
@@ -785,7 +783,10 @@ impl Kinesis {
             return;
         };
         let nom = sortie.nom();
-        let dommages: Vec<_> = dommages.iter().map(|dommage| en_tampon(*dommage)).collect();
+        let dommages: Vec<_> = dommages
+            .iter()
+            .map(|dommage| en_tampon(sortie.on_panel(*dommage)))
+            .collect();
         if dommages.is_empty() {
             return;
         }
@@ -829,7 +830,7 @@ impl Kinesis {
             .map_err(|erreur| anyhow!("dmabuf illisible : {erreur}"))?
             .clone();
         let taille_dmabuf = dmabuf.size();
-        let taille_sortie = sortie.tampon();
+        let taille_sortie = sortie.taille();
         if (taille_dmabuf.w, taille_dmabuf.h) != (taille_sortie.w, taille_sortie.h) {
             bail!("le dmabuf n'a pas la taille de l'écran");
         }
@@ -846,7 +847,7 @@ impl Kinesis {
         };
         let (taille, echelle, transform) = {
             let une = &self.sorties[rang];
-            (une.tampon(), une.echelle(), une.transform())
+            (une.vue_pixels(), une.echelle(), une.transform())
         };
         let scene = crate::rendu::Scene::de_capture(
             &self.espace,

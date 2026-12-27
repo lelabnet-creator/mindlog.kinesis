@@ -13,12 +13,13 @@ use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::reexports::wayland_server::backend::GlobalId;
-use smithay::utils::{Logical, Physical, Point, Size, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufState};
 use tracing::{info, warn};
 
 use kinesis_motion::Ressort;
 
+use crate::ecran::Panneau;
 use crate::etat::Kinesis;
 use crate::surface::Surface;
 
@@ -69,17 +70,23 @@ impl Sortie {
         self.mode().size
     }
 
-    /// The size of the plane it sees, in logical pixels: the panel seen
-    /// through its scale, whatever its rotation.
+    /// The size of the plane it sees, in logical pixels: the panel, turned
+    /// the way it stands, seen through its scale.
     pub fn vue(&self) -> Size<i32, Logical> {
-        let taille = self.taille().to_f64();
+        let taille = self.vue_pixels().to_f64();
         taille.to_logical(self.echelle()).to_i32_ceil()
     }
 
-    /// The size of the buffer it renders into: the panel, turned by its
-    /// transform.
-    pub fn tampon(&self) -> Size<i32, Physical> {
+    /// The size of its view, in pixels: the sides of the panel, swapped by a
+    /// quarter turn. The image it shows is always the size of the panel.
+    pub fn vue_pixels(&self) -> Size<i32, Physical> {
         self.transform().transform_size(self.taille())
+    }
+
+    /// Where a place of its view lands in the image of the panel.
+    pub fn on_panel(&self, rect: Rectangle<i32, Physical>) -> Rectangle<i32, Physical> {
+        let tour = self.transform().invert();
+        tour.transform_rect_in(rect, &self.vue_pixels())
     }
 
     /// Its place in the layout, in logical pixels.
@@ -88,26 +95,38 @@ impl Sortie {
     }
 }
 
-/// The Wayland output clients see: named `KINESIS-<rang>`, stood at this
-/// place of the layout.
+/// The Wayland output clients see, stood at this place of the layout: a real
+/// screen bears the name of its connector, the others `KINESIS-<rang>`.
+/// `position` is its rank among the outputs.
 pub fn create_output(
     affichage: &DisplayHandle,
     surface: &Surface,
+    position: usize,
     rang: u32,
     place: Point<i32, Logical>,
 ) -> (Output, GlobalId) {
+    let fiche = surface.panel(position).cloned().unwrap_or_else(|| Panneau {
+        nom: format!("KINESIS-{rang}"),
+        fabricant: "Kinesis".into(),
+        modele: "Bac à sable".into(),
+        serie: rang.to_string(),
+        ..Panneau::default()
+    });
     let sortie = Output::new(
-        format!("KINESIS-{rang}"),
+        fiche.nom,
         PhysicalProperties {
-            size: (0, 0).into(),
+            size: fiche.millimetres.into(),
             subpixel: Subpixel::Unknown,
-            make: "Kinesis".into(),
-            model: "Bac à sable".into(),
-            serial_number: rang.to_string(),
+            make: fiche.fabricant,
+            model: fiche.modele,
+            serial_number: fiche.serie,
         },
     );
     let global = sortie.create_global::<Kinesis>(affichage);
-    let mode = output_mode(surface);
+    let mode = output_mode(surface, position);
+    for propose in fiche.modes {
+        sortie.add_mode(propose);
+    }
     sortie.change_current_state(
         Some(mode),
         Some(Transform::Normal),
@@ -142,7 +161,7 @@ pub fn dmabuf(
 impl Kinesis {
     /// Follows a new size of the surface.
     pub fn resize_output(&mut self) {
-        let mode = output_mode(&self.surface);
+        let mode = output_mode(&self.surface, 0);
         let echelle = Scale::Fractional(self.surface.scale());
         self.sorties[0]
             .poignee
@@ -309,30 +328,57 @@ impl Kinesis {
         self.announce_scale(numero);
     }
 
-    /// Plugs a new output in: it shows a screen of the plan, created beside
-    /// the others if it does not exist yet. Returns its rank.
+    /// Plugs one more output in, at the bench: a real screen comes with its
+    /// cable. Returns the screen of the plan it shows.
     pub fn connect_output(&mut self) -> Result<u32> {
         if !self.surface.en_memoire() {
-            bail!("un seul écran hors du mode sans-fenêtre");
+            bail!("un écran ne s'ajoute à la main que sans fenêtre");
         }
-        let numero = (1..)
-            .find(|numero| {
-                self.sorties.iter().all(|une| une.numero != *numero)
-                    && self.monde.occupants_of(*numero) == 0
-            })
+        self.add_output()
+    }
+
+    /// Plugs a new output in: it shows the screen of the plan it showed when
+    /// it left, or a new one.
+    pub(crate) fn add_output(&mut self) -> Result<u32> {
+        let position = self.sorties.len();
+        let nom = match self.surface.panel(position) {
+            Some(fiche) => fiche.nom.clone(),
+            None => format!("KINESIS-{}", self.free_rank()),
+        };
+        let libre = |numero: u32| self.sorties.iter().all(|une| une.numero != numero);
+        let siens = self.partis.remove(&nom).unwrap_or_default();
+        let siens: Vec<u32> = siens
+            .into_iter()
+            .filter(|numero| libre(*numero) && self.monde.occupants_of(*numero) > 0)
+            .collect();
+        let neuf = |numero: &u32| libre(*numero) && self.monde.occupants_of(*numero) == 0;
+        let numero = siens
+            .first()
+            .copied()
+            .or_else(|| (1..).find(neuf))
             .context("aucun numéro libre")?;
         // Its screen of the plan: beside the others, in the first free cell.
         self.monde.prepare(numero);
         self.arrange();
         self.plug_output(numero, false);
+        let rang = self.sorties[position].rang;
+        self.foyers
+            .extend(siens.into_iter().map(|numero| (numero, rang)));
+        self.remeasure();
         Ok(numero)
+    }
+
+    /// The first rank no output has.
+    fn free_rank(&self) -> u32 {
+        let libre = |rang: &u32| self.sortie_de_rang(*rang).is_none();
+        (1..).find(libre).unwrap_or(1)
     }
 
     /// Plugs a mirror in: another output showing the same screen as the one
     /// of this rank. Each output renders into its own buffer.
     pub fn mirror_output(&mut self, rang: u32) -> Result<u32> {
         if !self.surface.en_memoire() {
-            bail!("un seul écran hors du mode sans-fenêtre");
+            bail!("un miroir ne s'ajoute à la main que sans fenêtre");
         }
         let numero = self
             .sortie_de_rang(rang)
@@ -345,17 +391,19 @@ impl Kinesis {
     /// The common part of plugging an output in: the Wayland output, its
     /// global, its buffer, its place.
     fn plug_output(&mut self, numero: u32, miroir: bool) {
-        let rang = (1..)
-            .find(|rang| self.sortie_de_rang(*rang).is_none())
-            .unwrap_or(1);
+        let rang = self.free_rank();
+        let position = self.sorties.len();
+        let bord = self.layout().loc.x + self.layout().size.w;
         let (poignee, global) = create_output(
             &self.affichage,
             &self.surface,
+            position,
             rang,
-            self.place_de(self.sorties.len()),
+            (bord, 0).into(),
         );
+        let nom = poignee.name();
         let degats = OutputDamageTracker::from_output(&poignee);
-        let taille = transformed_size(&poignee, &self.surface);
+        let taille = output_mode(&self.surface, position).size;
         if let Err(erreur) = self.surface.add_memory_texture(taille) {
             warn!("tampon de la sortie non créé : {erreur:#}");
         }
@@ -375,33 +423,42 @@ impl Kinesis {
             degats,
         });
         self.rendus.push(Default::default());
+        self.arrange_layout();
         self.remeasure();
         let place = self.sorties.len() - 1;
         let but = self.target_of(place);
         let [x, y] = &mut self.sorties[place].camera;
         x.poser(but.x, 0.0);
         y.poser(but.y, 0.0);
-        self.emit_event("monitoradded", &format!("KINESIS-{rang}"));
+        self.emit_event("monitoradded", &nom);
         self.redraw();
-        info!(rang, numero, "écran branché");
+        info!(nom, rang, numero, "écran branché");
     }
 
-    /// Unplugs the output of this rank. Its windows join the screen of
-    /// another output, and the focus stays on a living one: no window is
-    /// lost. A mirror leaves without touching the screen it mirrored.
+    /// Unplugs the output of this rank, at the bench.
     pub fn disconnect_output(&mut self, rang: u32) -> Result<()> {
         if !self.surface.en_memoire() {
-            bail!("un seul écran hors du mode sans-fenêtre");
+            bail!("un écran ne se retire à la main que sans fenêtre");
         }
         let position = self
             .sorties
             .iter()
             .position(|une| une.rang == rang)
             .context("écran inconnu")?;
-        if position == 0 {
-            bail!("l'écran principal ne se débranche pas");
+        self.remove_output(position)
+    }
+
+    /// Unplugs an output. Its screens wait, hidden, on another output, and
+    /// come back with it, like the workspaces of Hyprland; the focus stays on
+    /// a living one. A mirror leaves without touching the screen it mirrored.
+    pub(crate) fn remove_output(&mut self, position: usize) -> Result<()> {
+        if self.sorties.len() == 1 {
+            bail!("le dernier écran ne se débranche pas");
         }
+        let rang = self.sorties[position].rang;
+        let nom = self.sorties[position].nom();
         let numero = self.sorties[position].numero;
+        let mut partis = Vec::new();
         let miroir = self
             .sorties
             .iter()
@@ -411,27 +468,44 @@ impl Kinesis {
         if !miroir {
             // Where its windows go: the screen of the first output that
             // stays.
-            let refuge = self
+            let (refuge, chez) = self
                 .sorties
                 .iter()
                 .find(|une| une.numero != numero)
-                .map(|une| une.numero)
+                .map(|une| (une.numero, une.rang))
                 .context("dernier écran")?;
-            self.monde.evacuate_screen(numero, refuge);
-            if self.monde.active_screen() == numero {
+            let actif = self.monde.active_screen();
+            if self.output_for(actif) == position {
                 self.monde.goto(refuge);
+                self.sortie_active = chez;
             }
-            if !self.monde.remove_screen(numero) {
-                bail!("écran non retiré du plan");
+            // The one it showed comes first: it will show it again.
+            let caches = self.foyers.iter().filter(|(_, ou)| **ou == rang);
+            let caches = caches.map(|(cache, _)| *cache).filter(|un| *un != numero);
+            let siens: Vec<u32> = std::iter::once(numero)
+                .chain(caches)
+                .filter(|un| self.monde.occupants_of(*un) > 0)
+                .collect();
+            for sien in &siens {
+                self.foyers.insert(*sien, chez);
+                // Its windows see the scale of the output that receives them.
+                partis.push(*sien);
             }
-            // The windows that crossed see the scale of the screen that
-            // receives them.
-            self.announce_scale(refuge);
+            if self.monde.occupants_of(numero) == 0 {
+                self.monde.evacuate_screen(numero, refuge);
+                self.monde.remove_screen(numero);
+            }
         }
-        let nom = self.sorties[position].nom();
         self.leave_output(position);
         let sortie = self.sorties.remove(position);
         self.foyers.retain(|_, ou| *ou != sortie.rang);
+        for numero in &partis {
+            self.announce_scale(*numero);
+        }
+        if !partis.is_empty() {
+            self.partis.insert(nom.clone(), partis);
+        }
+        self.espace.unmap_output(&sortie.poignee);
         // A mirror left alone shows the screen on its own account.
         if !sortie.miroir
             && let Some(seule) = self.sorties.iter_mut().find(|une| une.numero == numero)
@@ -441,17 +515,13 @@ impl Kinesis {
         self.fond.remove(position);
         self.rendus.remove(position);
         self.affichage.remove_global::<Self>(sortie.global);
-        self.surface.remove_memory_texture(position);
-        for rang in 0..self.sorties.len() {
-            let place = self.place_de(rang);
-            self.sorties[rang]
-                .poignee
-                .change_current_state(None, None, None, Some(place));
-        }
+        self.surface.remove_image(position);
+        self.arrange_layout();
         self.emit_event("monitorremoved", &nom);
         self.remeasure();
+        self.aim_cameras(true);
         self.redraw();
-        info!(rang, numero, "écran débranché");
+        info!(nom, rang, numero, "écran débranché");
         Ok(())
     }
 
@@ -464,8 +534,8 @@ impl Kinesis {
         echelle: Option<f64>,
         transform: Option<u32>,
     ) -> Result<()> {
-        if !self.surface.en_memoire() {
-            bail!("un seul écran hors du mode sans-fenêtre");
+        if self.surface.host().is_some() {
+            bail!("la session hôte règle sa fenêtre");
         }
         let position = self
             .sorties
@@ -474,30 +544,10 @@ impl Kinesis {
             .context("écran inconnu")?;
         let transform = transform.map(parse_transform);
         let echelle = echelle.map(|echelle| Scale::Fractional(echelle.max(0.1)));
-        let avant;
-        {
-            let une = &self.sorties[position];
-            avant = une.tampon();
-            une.poignee.change_current_state(
-                None,
-                transform,
-                echelle,
-                Some(self.place_de(position)),
-            );
-        }
-        if self.sorties[position].tampon() != avant {
-            // A quarter turn swaps the sides of the buffer: another one is
-            // needed.
-            let taille = self.sorties[position].tampon();
-            self.surface.replace_memory_texture(position, taille)?;
-        }
-        // A scale changed: the outputs stand side by side, the widths moved.
-        for rang in 0..self.sorties.len() {
-            let place = self.place_de(rang);
-            self.sorties[rang]
-                .poignee
-                .change_current_state(None, None, None, Some(place));
-        }
+        let poignee = &self.sorties[position].poignee;
+        poignee.change_current_state(None, transform, echelle, None);
+        // The outputs stand side by side: the widths moved.
+        self.arrange_layout();
         if echelle.is_some() || transform.is_some() {
             // The cells take the size of the largest view: it may change.
             self.arrange_layers();
@@ -514,14 +564,30 @@ impl Kinesis {
         Ok(())
     }
 
-    /// The place of the output of this rank: side by side, each one follows
-    /// the logical widths of the ones before it.
-    fn place_de(&self, rang: usize) -> Point<i32, Logical> {
-        let mut x = 0;
-        for une in self.sorties.iter().take(rang) {
-            x += une.vue().w;
+    /// Stands every output at its place: where its rule says, and the others
+    /// side by side at the right of those, like Hyprland.
+    pub(crate) fn arrange_layout(&mut self) {
+        let voulue = |une: &Sortie| -> Option<Point<i32, Logical>> {
+            let regle = self.configuration.regle_moniteur(&une.nom())?;
+            regle.place.map(Point::from)
+        };
+        let voulues: Vec<_> = self.sorties.iter().map(voulue).collect();
+        let bouts = self.sorties.iter().zip(&voulues);
+        let mut bord = bouts
+            .filter_map(|(une, place)| Some((*place)?.x + une.vue().w))
+            .max()
+            .unwrap_or(0);
+        for (une, voulue) in self.sorties.iter().zip(voulues) {
+            let place = voulue.unwrap_or_else(|| {
+                let libre = bord;
+                bord += une.vue().w;
+                (libre, 0).into()
+            });
+            if place != une.place() {
+                une.poignee
+                    .change_current_state(None, None, None, Some(place));
+            }
         }
-        (x, 0).into()
     }
 
     /// Puts the monitor rules of the configuration in place (AFF-2): the
@@ -530,6 +596,8 @@ impl Kinesis {
     /// depth ride the decisions of the image. The rules of screens that are
     /// not there wait: `hyprctl monitors` says what was asked of them.
     pub fn apply_monitor_rules(&mut self) {
+        // Which screens are lit first, and in what mode.
+        self.recheck_screens(false);
         // What each output reads of its rule, decided before anything moves:
         // the scale follows the place of every output, and a rotation swaps
         // its buffer.
@@ -551,6 +619,7 @@ impl Kinesis {
                 warn!("règle d'écran non appliquée : {erreur:#}");
             }
         }
+        self.arrange_layout();
     }
 }
 
@@ -585,16 +654,9 @@ pub fn write_transform(transform: Transform) -> u32 {
     }
 }
 
-/// The size of the buffer this output renders into.
-fn transformed_size(sortie: &Output, surface: &Surface) -> Size<i32, Physical> {
-    sortie
-        .current_transform()
-        .transform_size(output_mode(surface).size)
-}
-
-fn output_mode(surface: &Surface) -> Mode {
+pub(crate) fn output_mode(surface: &Surface, position: usize) -> Mode {
     Mode {
-        size: surface.size(),
-        refresh: surface.refresh_rate(),
+        size: surface.size(position),
+        refresh: surface.refresh_rate(position),
     }
 }

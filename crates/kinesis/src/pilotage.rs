@@ -372,11 +372,12 @@ impl Kinesis {
                 .sorties
                 .iter()
                 .zip(&self.rendus)
-                .map(|(sortie, rendus)| Rendus {
+                .enumerate()
+                .map(|(position, (sortie, rendus))| Rendus {
                     rang: sortie.rang,
                     composees: rendus.composees,
                     directs: rendus.directs,
-                    en_direct: self.surface.en_direct(sortie.rang),
+                    en_direct: self.surface.en_direct(position),
                     eligible: rendus.candidat,
                     dechirure: rendus.dechirure,
                     vrr_voulu: rendus.vrr_voulu,
