@@ -28,7 +28,7 @@ Les deux tournent avec un hyprdesk isolé, jamais ton démon en service.
   - `kinesis` : protocoles, rendu, entrées, sessions.
 - **Smithay** : notre fork en Rust pur (section 4), recalé sur l'amont volontairement et vérifié par toute la suite.
 - **Rendu GLES** (`glow`). Le HDR est le seul point qui peut forcer Vulkan : il est tranché par la preuve P4.
-- **Configuration :** Lua pour ce que tu écris, Turso Database pour ce que les outils écrivent. Lua l'emporte, et la source de chaque valeur est connue.
+- **Configuration :** tout est dans `kinesis.db` (Turso Database) : le Lua que tu écris, rangé par `kinesis lua`, et ce que les outils changent. Le dernier qui parle l'emporte (décision du 2026-12-27 ; avant, le Lua restait dans des fichiers et gagnait toujours).
 - **Compatibilité Hyprland en deux niveaux.** Le niveau 1 est obligatoire : ta configuration et hyprdesk. Le niveau 2, le reste de `hl.*`, est traité à la demande. Aucun plugin C++.
 - **Code d'autrui :** tout extrait repris garde son auteur et figure dans `CREDITS.md`.
 

@@ -21,8 +21,9 @@ use crate::entrees::{BOUTON_GAUCHE, Pousse};
 use crate::etat::Kinesis;
 use crate::gestes::Mouvement;
 
-/// Beyond this, the line is not a request: we cut.
-const LIGNE_MAX: usize = 64 * 1024;
+/// Beyond this, the line is not a request: we cut. A whole configuration in
+/// Lua holds in one.
+const LIGNE_MAX: usize = 8 << 20;
 
 /// Opens the socket and serves the requests without ever blocking the loop.
 pub fn listen_ipc(boucle: &EventLoop<'static, Kinesis>, socket: &Path) -> Result<()> {
@@ -97,20 +98,79 @@ fn read_requests(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream) -> Re
                     kinesis.souscriptions.insert(qui, flux.try_clone()?);
                     return Ok(PostAction::Continue);
                 }
+                // The answer of these ones comes once the Lua is in place.
+                let demande = match demande {
+                    Ok(Demande::Injecter {
+                        domaine,
+                        motif,
+                        programme,
+                        perimes,
+                    }) => {
+                        let rendre = answer_later(kinesis, flux.try_clone()?);
+                        kinesis.inject_lua(&domaine, motif, programme, perimes, rendre);
+                        return Ok(PostAction::Remove);
+                    }
+                    Ok(Demande::AnnulerLua { domaine }) => {
+                        let rendre = answer_later(kinesis, flux.try_clone()?);
+                        kinesis.undo_lua(&domaine, rendre);
+                        return Ok(PostAction::Remove);
+                    }
+                    autre => autre,
+                };
                 let reponse = match demande {
                     Ok(demande) => kinesis.handle_request(demande),
                     Err(erreur) => Reponse::Erreur(format!("demande illisible : {erreur}")),
                 };
-                if let Ok(mut ligne) = serde_json::to_vec(&reponse) {
-                    ligne.push(b'\n');
-                    // The requester may be gone: it is not our business.
-                    let _ = flux.write_all(&ligne);
-                }
+                send_answer(&kinesis.boucle, flux.try_clone()?, &reponse);
                 Ok(PostAction::Remove)
             },
         )
         .map_err(|erreur| erreur.error)?;
     Ok(())
+}
+
+/// What answers this stream, when the time comes.
+pub type Rendre = Box<dyn FnOnce(&Reponse)>;
+
+fn answer_later(kinesis: &Kinesis, flux: UnixStream) -> Rendre {
+    let boucle = kinesis.boucle.clone();
+    Box::new(move |reponse| send_answer(&boucle, flux, reponse))
+}
+
+/// Sends an answer without ever blocking the loop: what the stream does not
+/// take at once leaves as it empties. The requester may be gone: it is not our
+/// business.
+fn send_answer(poignee: &LoopHandle<'static, Kinesis>, flux: UnixStream, reponse: &Reponse) {
+    let Ok(mut reste) = serde_json::to_vec(reponse) else {
+        return;
+    };
+    reste.push(b'\n');
+    if !push_bytes(&flux, &mut reste) {
+        return;
+    }
+    let source = Generic::new(flux, Interest::WRITE, Mode::Level);
+    let suite = poignee.insert_source(source, move |_, flux, _| {
+        Ok(if push_bytes(flux, &mut reste) {
+            PostAction::Continue
+        } else {
+            PostAction::Remove
+        })
+    });
+    if let Err(erreur) = suite {
+        warn!("pilotage : {}", erreur.error);
+    }
+}
+
+/// Writes what the stream takes. Says whether it will take the rest later.
+fn push_bytes(mut flux: &UnixStream, reste: &mut Vec<u8>) -> bool {
+    while !reste.is_empty() {
+        match flux.write(reste) {
+            Ok(0) => return false,
+            Ok(ecrits) => drop(reste.drain(..ecrits)),
+            Err(erreur) => return erreur.kind() == ErrorKind::WouldBlock,
+        }
+    }
+    false
 }
 
 impl Kinesis {
@@ -304,6 +364,9 @@ impl Kinesis {
                     })
                     .collect(),
             ),
+            Demande::LireLua { domaine } => self.read_lua(&domaine),
+            // Served apart: their answer waits.
+            Demande::Injecter { .. } | Demande::AnnulerLua { .. } => Reponse::Fait,
             Demande::Annuler => match crate::base::undo(self) {
                 Ok(dits) => Reponse::Erreur(format!("annulé : {dits}")),
                 Err(erreur) => Reponse::Erreur(format!("{erreur:#}")),

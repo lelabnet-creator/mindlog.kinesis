@@ -1,7 +1,8 @@
 -- La configuration de Kinesis dans le bac à sable, avec les réglages d'origine.
 -- Enregistrer suffit : ils prennent effet aussitôt, sans rien relancer.
 --
--- Ailleurs, Kinesis lit ~/.config/kinesis/kinesis.lua.
+-- Ailleurs, Kinesis lit ~/.config/kinesis/kinesis.db : « kinesis lua editer » y
+-- ouvre cette configuration, « kinesis lua injecter FICHIER » y range la tienne.
 
 kinesis.config({
   mouvement = {

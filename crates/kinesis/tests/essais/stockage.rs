@@ -119,7 +119,7 @@ fn folder(configuration: &str) -> PathBuf {
 }
 
 fn database_path(dossier: &Path) -> PathBuf {
-    dossier.join("reglages.db")
+    dossier.join("kinesis.db")
 }
 
 /// What a tool writes at run time goes into the base, and `getoption` reads
@@ -178,7 +178,7 @@ fn a_cut_loses_nothing_validated() {
     {
         let base = Base::open(&database_path(&dossier)).unwrap();
         assert_eq!(base.check().unwrap(), Vec::<String>::new());
-        assert_eq!(base.schema_version().unwrap(), 4);
+        assert_eq!(base.schema_version().unwrap(), 6);
         assert_eq!(
             base.rows()
                 .unwrap()

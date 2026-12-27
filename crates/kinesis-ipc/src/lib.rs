@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,22 @@ pub enum Demande {
     },
     /// Undoes the last settings change written by a tool.
     Annuler,
+    /// The Lua the database keeps for this domain: `kinesis`, for the
+    /// compositor itself.
+    LireLua { domaine: String },
+    /// Replaces the Lua of this domain (QUO-24). The answer comes once it is
+    /// in place, or says why it is not, and then nothing changed.
+    Injecter {
+        domaine: String,
+        /// What the history will say of it.
+        motif: String,
+        programme: Programme,
+        /// The settings it lays down anew: what a tool had put in their
+        /// place leaves.
+        perimes: Vec<String>,
+    },
+    /// Goes back to the Lua of before the last injection.
+    AnnulerLua { domaine: String },
     /// Follows the view: the connection stays open and the state goes out on
     /// it at every camera or screen change, without anyone having to ask.
     Abonner,
@@ -127,6 +144,16 @@ pub enum Geste {
     },
 }
 
+/// A configuration in Lua: its texts, and the one that runs first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Programme {
+    /// The folder they came from: the images they name are still there.
+    pub dossier: String,
+    pub entree: String,
+    /// Each text by its path in the folder; whole, for one from elsewhere.
+    pub sources: BTreeMap<String, String>,
+}
+
 /// The response to a request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -135,6 +162,8 @@ pub enum Reponse {
     Etat(Etat),
     /// The input devices, and what each one reads with.
     Appareils(Vec<Appareil>),
+    /// The Lua asked for; none, the database keeps none.
+    Lua(Option<Programme>),
     Erreur(String),
 }
 

@@ -390,6 +390,8 @@ pub struct Kinesis {
     pub leases: Option<crate::lease::Bail>,
     /// The database of settings written by the tools, if there is one.
     pub base: Option<kinesis_base::Base>,
+    /// The Lua being tried: what to do of it once read (QUO-24).
+    pub injection: Option<crate::configuration::Ensuite>,
     /// The process holding the request being served, to tell who writes.
     pub qui_ecrit: Option<i64>,
     /// An undo is under way: its replay does not tell itself.
@@ -710,6 +712,7 @@ impl Kinesis {
             _contextes: contextes,
             leases,
             base: None,
+            injection: None,
             qui_ecrit: None,
             annule: false,
             souscriptions: BTreeMap::new(),

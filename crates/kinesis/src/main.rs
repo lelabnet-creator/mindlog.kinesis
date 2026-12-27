@@ -45,6 +45,7 @@ mod permissions;
 mod pilotage;
 mod plantage;
 mod pointe;
+mod programme;
 mod protocoles;
 mod raccourcis;
 mod recul;
@@ -81,6 +82,8 @@ const USAGE: &str = "\
 usage : kinesis [--session | --sans-fenetre LARGEURxHAUTEUR[@ECHELLE] [--ecrans N]] [--lancer PROGRAMME]...
                 [--publier]   dit au bus de session où est Kinesis, comme --session
         kinesis check [CONFIGURATION.lua]
+        kinesis lua injecter FICHIER.lua | editer [NOM] | extraire DOSSIER | liste | annuler
+                      range ce Lua et ses modules dans kinesis.db, l'ouvre dans l'éditeur, le ressort
         kinesis doctor
         kinesis --types
         kinesis msg etat | quitter | touches alt+droite | ecran COLONNE LIGNE | capture FICHIER | lancer PROGRAMME [ARGUMENT]... | plante
@@ -110,6 +113,7 @@ fn main() -> Result<()> {
                 }
             }
             "check" => return run_check(arguments.next()),
+            "lua" => return programme::run_command(&arguments.collect::<Vec<_>>()),
             "doctor" => return doctor::run(),
             "--types" => {
                 print!("{}", include_str!("../../../types/kinesis.meta.lua"));
@@ -134,16 +138,17 @@ fn main() -> Result<()> {
     run_compositor(programmes, ou, publier)
 }
 
-/// `kinesis check`: reads a Hyprland configuration without showing or running
-/// anything. Says what Hyprland would refuse in it, and what Kinesis does not
-/// apply yet; fails if there is a fault.
+/// `kinesis check`: reads a configuration, the one of Kinesis or this file,
+/// without showing or running anything. Says what Hyprland would refuse in it,
+/// and what Kinesis does not apply yet; fails if there is a fault.
 fn run_check(fichier: Option<String>) -> Result<()> {
-    let fichier = match fichier {
-        Some(fichier) => fichier.into(),
-        None => Path::new(&std::env::var_os("HOME").context("HOME absent")?)
-            .join(".config/hypr/hyprland.lua"),
+    let (quoi, verdict) = match fichier.map(std::path::PathBuf::from) {
+        Some(fichier) => (
+            fichier.display().to_string(),
+            configuration::check_config(&fichier)?,
+        ),
+        None => programme::check_current()?,
     };
-    let verdict = configuration::check_config(&fichier)?;
     let configuration = &verdict.configuration;
     let sans_effet = configuration.sans_effet.values().map(Vec::len);
     let mut lignes = Vec::new();
@@ -151,7 +156,7 @@ fn run_check(fichier: Option<String>) -> Result<()> {
     lignes.extend(verdict.a_voir.iter().map(|f| format!("à voir : {f}")));
     lignes.push(format!(
         "{} : {} faute(s), {} appels, {} raccourcis, {} sans effet pour l'instant",
-        fichier.display(),
+        quoi,
         verdict.fautes.len(),
         verdict.appels,
         configuration.raccourcis.len(),
@@ -278,8 +283,8 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
     if publier {
         kinesis.publish_environment();
     }
-    configuration::watch_config(&boucle, &mut kinesis)?;
     base::open(&mut kinesis);
+    configuration::watch_config(&boucle, &mut kinesis)?;
     base::reapply(&mut kinesis);
     kinesis.restore_session();
     kinesis.read_favorites();
@@ -402,6 +407,8 @@ fn send_message(arguments: &[String]) -> Result<()> {
         Reponse::Appareils(appareils) => {
             println!("{}", serde_json::to_string_pretty(&appareils)?)
         }
+        // Only `kinesis lua` asks for it.
+        Reponse::Lua(_) => {}
         Reponse::Erreur(erreur) => bail!(erreur),
     }
     Ok(())

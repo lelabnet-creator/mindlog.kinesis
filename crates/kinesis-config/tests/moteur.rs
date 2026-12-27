@@ -267,3 +267,90 @@ fn it_moves_across_threads() {
     .unwrap();
     assert_eq!(essai.replay(0, &[]).unwrap(), "vv".into());
 }
+
+/// A configuration of the database finds its modules among its sources, by
+/// `require`, `dofile` and `kinesis.include`, and its functions still find
+/// them later. Nothing is read from the disk in their place.
+#[test]
+fn sources_replace_the_files() {
+    let ailleurs = std::env::temp_dir().join(format!("kinesis-sources-{}", std::process::id()));
+    std::fs::create_dir_all(&ailleurs).unwrap();
+    std::fs::write(ailleurs.join("dehors.lua"), "hl.env('DEHORS', '1')").unwrap();
+    let dossier = ailleurs.to_string_lossy().into_owned();
+    let sources = [
+        (
+            "entree.lua",
+            "require('un'); require('sous.deux'); require('trois')
+             dofile('quatre.lua'); dofile('/chez/lui.lua')
+             kinesis.include('/autre/racine.lua')
+             hl.bind('SUPER + T', function() require('tard') end)
+             hl.env('ABSENT', tostring(pcall(require, 'dehors')))
+             hl.env('FICHIER', tostring(loadfile('dehors.lua')))",
+        ),
+        ("un.lua", "hl.env('UN', '1')"),
+        ("sous/deux.lua", "hl.env('DEUX', '1')"),
+        ("trois/init.lua", "hl.env('TROIS', '1')"),
+        ("quatre.lua", "hl.env('QUATRE', '1')"),
+        ("tard.lua", "hl.env('TARD', '1')"),
+        ("/chez/lui.lua", "hl.env('LUI', '1')"),
+        ("/autre/racine.lua", "require('voisin')"),
+        ("/autre/voisin.lua", "hl.env('VOISIN', '1')"),
+    ];
+    let sources = sources.map(|(nom, texte)| (nom.to_owned(), texte.to_owned()));
+    let mut bureau = Bureau::default();
+    let mut moteur = Moteur::new(Pouvoir::Aucun).unwrap();
+    moteur
+        .run_sources(&dossier, "entree.lua", &sources.into(), &mut bureau)
+        .unwrap();
+    let touche = bureau.bind_function(0);
+    moteur.replay(touche, &[], &mut bureau).unwrap();
+    std::fs::remove_dir_all(&ailleurs).unwrap();
+    let poses: Vec<_> = bureau
+        .appels
+        .iter()
+        .filter(|appel| appel.nom == "hl.env")
+        .map(|appel| match &appel.arguments[..] {
+            [Valeur::Texte(nom), Valeur::Texte(valeur)] => format!("{nom}={valeur}"),
+            autre => panic!("{autre:?}"),
+        })
+        .collect();
+    assert_eq!(
+        poses,
+        [
+            "UN=1",
+            "DEUX=1",
+            "TROIS=1",
+            "QUATRE=1",
+            "LUI=1",
+            "VOISIN=1",
+            "ABSENT=false",
+            "FICHIER=nil",
+            "TARD=1"
+        ]
+    );
+}
+
+/// A fault names the source and its line; an absent module, the database.
+#[test]
+fn a_fault_names_its_source() {
+    let dire = |sources: &[(&str, &str)]| {
+        let sources = sources
+            .iter()
+            .map(|(nom, texte)| ((*nom).to_owned(), (*texte).to_owned()))
+            .collect();
+        let mut moteur = Moteur::new(Pouvoir::Aucun).unwrap();
+        moteur
+            .run_sources("/chez", "a.lua", &sources, &mut Bureau::default())
+            .unwrap_err()
+            .to_string()
+    };
+    let faute = dire(&[("a.lua", "require('b')"), ("b.lua", "\nerror('non')")]);
+    assert!(faute.contains("b.lua:2: non"), "{faute}");
+    let faute = dire(&[("a.lua", "require('b')"), ("b.lua", "\n\nlocal = 3")]);
+    assert!(faute.contains("b.lua:3:"), "{faute}");
+    let faute = dire(&[("a.lua", "require('b')")]);
+    assert!(
+        faute.contains("pas de module 'b' dans kinesis.db"),
+        "{faute}"
+    );
+}

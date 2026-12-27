@@ -1,0 +1,441 @@
+//! The Lua of the user, kept in `kinesis.db` (QUO-24): what puts it there from
+//! files, takes it out, and opens it in an editor.
+//!
+//! Kinesis alone opens the database while it runs: these commands then go
+//! through it, and the Lua is tried before it is kept. Outside any session,
+//! they open it themselves.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail, ensure};
+use kinesis_base::{Base, Injection};
+use kinesis_ipc::{Demande, Programme, Reponse};
+
+use crate::base;
+use crate::configuration::{self, DOMAINE, Verdict};
+use crate::etat::Kinesis;
+use crate::pilotage::Rendre;
+
+const USAGE: &str = "\
+usage : kinesis lua injecter FICHIER.lua   range ce fichier et les modules qu'il charge dans kinesis.db
+        kinesis lua editer [NOM]           l'ouvre dans l'éditeur (VISUAL ou EDITOR), puis le range
+        kinesis lua extraire DOSSIER       en écrit les fichiers dans ce dossier, vide ou nouveau
+        kinesis lua liste                  dit ce que la base garde
+        kinesis lua annuler                revient à celui d'avant";
+
+/// Where the sources from outside the folder go, once taken out.
+const AILLEURS: &str = "_ailleurs";
+
+pub fn from_injection(injection: Injection) -> Programme {
+    Programme {
+        dossier: injection.dossier,
+        entree: injection.entree,
+        sources: injection.sources,
+    }
+}
+
+/// `kinesis lua …`
+pub fn run_command(arguments: &[String]) -> Result<()> {
+    let mots: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    match mots[..] {
+        ["injecter", fichier] => {
+            let programme = collect(Path::new(fichier))?;
+            inject(&Acces::open()?, programme, &format!("injecter {fichier}"))
+        }
+        ["editer"] => edit(None),
+        ["editer", nom] => edit(Some(nom)),
+        ["extraire", dossier] => {
+            let programme = Acces::look()?
+                .read()?
+                .context("kinesis.db ne garde aucun Lua")?;
+            let dossier = Path::new(dossier);
+            let vide = std::fs::read_dir(dossier).map_or(true, |mut noms| noms.next().is_none());
+            ensure!(vide, "{} n'est pas vide", dossier.display());
+            write_out(&programme, dossier)?;
+            say(&format!(
+                "{} fichier(s) dans {}",
+                programme.sources.len(),
+                dossier.display()
+            ));
+            Ok(())
+        }
+        ["liste"] => {
+            match Acces::look()?.read()? {
+                Some(programme) => say(&describe(&programme)),
+                None => say("kinesis.db ne garde aucun Lua : la configuration livrée s'applique"),
+            }
+            Ok(())
+        }
+        ["annuler"] => {
+            Acces::look()?.undo()?;
+            say("revenu au Lua d'avant");
+            Ok(())
+        }
+        _ => bail!("{USAGE}"),
+    }
+}
+
+/// `| head` closes the pipe before the end: it is not an error.
+fn say(texte: &str) {
+    let _ = writeln!(std::io::stdout(), "{texte}");
+}
+
+fn describe(programme: &Programme) -> String {
+    let mut lignes = vec![format!("venu de {}", programme.dossier)];
+    for (nom, texte) in &programme.sources {
+        let marque = if *nom == programme.entree { "*" } else { " " };
+        lignes.push(format!(
+            "{marque} {nom}, {} ligne(s)",
+            texte.lines().count()
+        ));
+    }
+    lignes.join("\n")
+}
+
+/// The configuration as it stands, judged without applying anything.
+pub fn check_current() -> Result<(String, Verdict)> {
+    if let Some(fichier) = configuration::config_file() {
+        let verdict = configuration::check_config(&fichier)?;
+        return Ok((fichier.display().to_string(), verdict));
+    }
+    Ok(match Acces::look()?.read()? {
+        Some(programme) => (
+            "kinesis.db".into(),
+            configuration::check_programme(&programme)?,
+        ),
+        None => (
+            "configuration livrée".into(),
+            configuration::check_programme(&configuration::delivered())?,
+        ),
+    })
+}
+
+/// How we reach the database.
+enum Acces {
+    /// Kinesis holds it: we ask it.
+    Session(PathBuf),
+    /// No one holds it.
+    Direct(Base),
+    /// It does not exist, and reading it is no reason to create it.
+    Absente,
+}
+
+impl Acces {
+    /// To read it only.
+    fn look() -> Result<Self> {
+        let absente = configuration::database_file().is_none_or(|chemin| !chemin.exists());
+        if absente && std::env::var_os(kinesis_ipc::VARIABLE).is_none() {
+            return Ok(Self::Absente);
+        }
+        Self::open()
+    }
+
+    fn open() -> Result<Self> {
+        if let Some(socket) = std::env::var_os(kinesis_ipc::VARIABLE) {
+            return Ok(Self::Session(socket.into()));
+        }
+        let chemin = configuration::database_file().context("ni HOME ni XDG_CONFIG_HOME")?;
+        let base = base::open_at(&chemin).with_context(|| {
+            format!(
+                "{} ne s'ouvre pas ; si Kinesis tourne, lancer la commande depuis sa session",
+                chemin.display()
+            )
+        })?;
+        Ok(Self::Direct(base))
+    }
+
+    fn ask(socket: &Path, demande: &Demande) -> Result<Option<Programme>> {
+        match kinesis_ipc::request(socket, demande)? {
+            Reponse::Lua(programme) => Ok(programme),
+            Reponse::Erreur(erreur) => bail!(erreur),
+            _ => Ok(None),
+        }
+    }
+
+    fn read(&self) -> Result<Option<Programme>> {
+        match self {
+            Self::Session(socket) => Self::ask(
+                socket,
+                &Demande::LireLua {
+                    domaine: DOMAINE.into(),
+                },
+            ),
+            Self::Direct(base) => Ok(base.injection(DOMAINE, 0)?.map(from_injection)),
+            Self::Absente => Ok(None),
+        }
+    }
+
+    fn write(&self, programme: Programme, motif: &str, perimes: Vec<String>) -> Result<()> {
+        match self {
+            Self::Session(socket) => Self::ask(
+                socket,
+                &Demande::Injecter {
+                    domaine: DOMAINE.into(),
+                    motif: motif.into(),
+                    programme,
+                    perimes,
+                },
+            )
+            .map(|_| ()),
+            Self::Direct(base) => Ok(base.inject(
+                DOMAINE,
+                motif,
+                (&programme.dossier, &programme.entree, &programme.sources),
+                &perimes,
+            )?),
+            Self::Absente => bail!("kinesis.db n'existe pas"),
+        }
+    }
+
+    fn undo(&self) -> Result<()> {
+        match self {
+            Self::Session(socket) => Self::ask(
+                socket,
+                &Demande::AnnulerLua {
+                    domaine: DOMAINE.into(),
+                },
+            )
+            .map(|_| ()),
+            Self::Direct(base) => {
+                ensure!(base.injection(DOMAINE, 0)?.is_some(), "rien à annuler");
+                Ok(base.undo_injection(DOMAINE)?)
+            }
+            Self::Absente => bail!("rien à annuler"),
+        }
+    }
+}
+
+/// This file and those it loads, the way the database will keep them.
+fn collect(fichier: &Path) -> Result<Programme> {
+    let fichier = std::path::absolute(fichier)?;
+    let dossier = fichier.parent().context("un fichier est attendu")?;
+    let verdict = configuration::check_config(&fichier)?;
+    let mut sources = BTreeMap::new();
+    for lu in std::iter::once(&fichier).chain(&verdict.lus) {
+        let lu = std::path::absolute(lu)?;
+        // Named but absent: whoever loads it will say so.
+        if !lu.exists() {
+            continue;
+        }
+        let texte = std::fs::read(&lu).with_context(|| format!("lecture de {}", lu.display()))?;
+        let texte = String::from_utf8(texte)
+            .with_context(|| format!("{} n'est pas du texte UTF-8", lu.display()))?;
+        sources.insert(name_of(&lu, dossier), texte);
+    }
+    Ok(Programme {
+        dossier: dossier.to_string_lossy().into_owned(),
+        entree: name_of(&fichier, dossier),
+        sources,
+    })
+}
+
+fn name_of(fichier: &Path, dossier: &Path) -> String {
+    let nom = fichier.strip_prefix(dossier).unwrap_or(fichier);
+    nom.to_string_lossy().into_owned()
+}
+
+/// Judges this Lua alone, away from its files, then puts it in the database.
+fn inject(acces: &Acces, programme: Programme, motif: &str) -> Result<()> {
+    let verdict = configuration::check_programme(&programme)?;
+    if !verdict.fautes.is_empty() {
+        bail!("rien n'est changé :\n{}", verdict.fautes.join("\n"));
+    }
+    let avant = acces.read()?.unwrap_or_else(configuration::delivered);
+    let avant = configuration::check_programme(&avant)?
+        .configuration
+        .reglages;
+    let perimes = base::changed_settings(&avant, &verdict.configuration.reglages);
+    let fait = describe(&programme);
+    acces.write(programme, motif, perimes)?;
+    for remarque in &verdict.a_voir {
+        say(&format!("à voir : {remarque}"));
+    }
+    say(&format!("rangé dans kinesis.db, {fait}"));
+    Ok(())
+}
+
+/// Where a source goes in this folder, and never out of it.
+fn place_of(nom: &str, dossier: &Path) -> PathBuf {
+    let nom = Path::new(nom);
+    let base = if nom.is_absolute() {
+        dossier.join(AILLEURS)
+    } else {
+        dossier.to_owned()
+    };
+    nom.components()
+        .filter(|morceau| matches!(morceau, Component::Normal(_)))
+        .fold(base, |chemin, morceau| chemin.join(morceau))
+}
+
+fn write_out(programme: &Programme, dossier: &Path) -> Result<()> {
+    for (nom, texte) in &programme.sources {
+        let chemin = place_of(nom, dossier);
+        if let Some(parent) = chemin.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&chemin, texte).with_context(|| format!("{}", chemin.display()))?;
+    }
+    Ok(())
+}
+
+/// Takes back what the editor left: the sources we had written, those still
+/// there, and the Lua files it added.
+fn read_back(programme: &Programme, dossier: &Path) -> Result<Programme> {
+    let mut sources = BTreeMap::new();
+    for nom in programme.sources.keys() {
+        let chemin = place_of(nom, dossier);
+        if chemin.exists() {
+            sources.insert(nom.clone(), std::fs::read_to_string(chemin)?);
+        }
+    }
+    let mut a_voir = vec![dossier.to_owned()];
+    while let Some(ici) = a_voir.pop() {
+        for entree in std::fs::read_dir(&ici)?.filter_map(Result::ok) {
+            let chemin = entree.path();
+            if entree.file_type()?.is_dir() {
+                if chemin != dossier.join(AILLEURS) {
+                    a_voir.push(chemin);
+                }
+            } else if chemin.extension().is_some_and(|fin| fin == "lua") {
+                let texte = std::fs::read_to_string(&chemin)?;
+                sources.insert(name_of(&chemin, dossier), texte);
+            }
+        }
+    }
+    Ok(Programme {
+        sources,
+        ..programme.clone()
+    })
+}
+
+/// `kinesis lua editer`: the sources in a folder, the editor, and back. A
+/// fault keeps the folder: nothing typed is lost.
+fn edit(nom: Option<&str>) -> Result<()> {
+    let editeur = ["VISUAL", "EDITOR"]
+        .iter()
+        .find_map(|variable| std::env::var(variable).ok())
+        .filter(|editeur| !editeur.trim().is_empty())
+        .context("ni VISUAL ni EDITOR ne nomme un éditeur")?;
+    let acces = Acces::open()?;
+    let programme = match acces.read()? {
+        Some(programme) => programme,
+        None => configuration::delivered(),
+    };
+    let nom = nom.unwrap_or(&programme.entree);
+    let dossier = std::env::temp_dir().join(format!("kinesis-lua-{}", std::process::id()));
+    std::fs::create_dir(&dossier).with_context(|| format!("{}", dossier.display()))?;
+    write_out(&programme, &dossier)?;
+    let mut mots = editeur.split_whitespace();
+    let etat = Command::new(mots.next().unwrap_or_default())
+        .args(mots)
+        .arg(place_of(nom, &dossier))
+        .status()
+        .with_context(|| format!("{editeur} ne se lance pas"))?;
+    ensure!(
+        etat.success(),
+        "l'éditeur a échoué ; les fichiers restent dans {}",
+        dossier.display()
+    );
+    let apres = read_back(&programme, &dossier)?;
+    if apres == programme {
+        say("rien n'a changé");
+    } else {
+        inject(&acces, apres, &format!("editer {nom}")).with_context(|| {
+            format!(
+                "les fichiers restent dans {} : les corriger, puis « kinesis lua injecter »",
+                dossier.display()
+            )
+        })?;
+    }
+    std::fs::remove_dir_all(&dossier)?;
+    Ok(())
+}
+
+impl Kinesis {
+    /// The database, if it is the one the configuration comes from.
+    fn lua_base(&self, domaine: &str) -> Result<&Base, String> {
+        if domaine != DOMAINE {
+            return Err(format!("domaine inconnu : {domaine}"));
+        }
+        if let Some(fichier) = configuration::config_file() {
+            return Err(format!(
+                "cette session lit {} ({}), pas kinesis.db",
+                fichier.display(),
+                configuration::VARIABLE
+            ));
+        }
+        self.base
+            .as_ref()
+            .ok_or_else(|| "cette session n'a pas pu ouvrir kinesis.db".into())
+    }
+
+    pub fn read_lua(&self, domaine: &str) -> Reponse {
+        match self.lua_base(domaine) {
+            Ok(_) => Reponse::Lua(self.kept_programme()),
+            Err(erreur) => Reponse::Erreur(erreur),
+        }
+    }
+
+    /// Tries this Lua, then keeps it.
+    pub fn inject_lua(
+        &mut self,
+        domaine: &str,
+        motif: String,
+        programme: Programme,
+        perimes: Vec<String>,
+        rendre: Rendre,
+    ) {
+        if let Err(erreur) = self.lua_base(domaine) {
+            return rendre(&Reponse::Erreur(erreur));
+        }
+        let a_garder = programme.clone();
+        self.try_programme(
+            programme,
+            Box::new(move |kinesis, bien| {
+                let bien = bien
+                    .map_err(|fautes| format!("rien n'est changé :\n{fautes}"))
+                    .and_then(|()| {
+                        let Programme {
+                            dossier,
+                            entree,
+                            sources,
+                        } = &a_garder;
+                        let base = kinesis.lua_base(DOMAINE)?;
+                        base.inject(DOMAINE, &motif, (dossier, entree, sources), &perimes)
+                            .map_err(|erreur| format!("appliqué, mais pas gardé : {erreur}"))
+                    });
+                rendre(&bien.map_or_else(Reponse::Erreur, |()| Reponse::Fait));
+            }),
+        );
+    }
+
+    /// Tries the Lua of before, then forgets the last one.
+    pub fn undo_lua(&mut self, domaine: &str, rendre: Rendre) {
+        let avant = self.lua_base(domaine).and_then(|base| {
+            let lire = |rang| {
+                base.injection(DOMAINE, rang)
+                    .map_err(|erreur| erreur.to_string())
+            };
+            lire(0)?.ok_or("rien à annuler")?;
+            lire(1)
+        });
+        let avant = match avant {
+            Ok(avant) => avant.map_or_else(configuration::delivered, from_injection),
+            Err(erreur) => return rendre(&Reponse::Erreur(erreur)),
+        };
+        self.try_programme(
+            avant,
+            Box::new(move |kinesis, bien| {
+                let bien = bien.and_then(|()| {
+                    let base = kinesis.lua_base(DOMAINE)?;
+                    base.undo_injection(DOMAINE)
+                        .map_err(|erreur| erreur.to_string())
+                });
+                rendre(&bien.map_or_else(Reponse::Erreur, |()| Reponse::Fait));
+            }),
+        );
+    }
+}

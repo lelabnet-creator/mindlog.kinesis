@@ -30,6 +30,7 @@ mod hyprctl;
 mod hyprctlbinaire;
 mod hyprdesk;
 mod libre;
+mod lua;
 mod moniteurs;
 mod navigation;
 mod nettete;

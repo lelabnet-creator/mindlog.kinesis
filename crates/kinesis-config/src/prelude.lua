@@ -1,7 +1,8 @@
 -- Donne `hl` et `kinesis` à une configuration. Chaque appel est remis à `agir`,
 -- qui répond. Reçoit aussi les noms valides, de quoi savoir si l'heure est
 -- passée, et si la configuration peut agir sur la machine. Rend de quoi rejouer
--- une fonction, l'oublier, lister les fichiers lus, et évaluer un texte.
+-- une fonction, l'oublier, lister les fichiers lus, évaluer un texte, et ranger
+-- un texte de la base.
 local noms, agir, depassee, vivant = ...
 package.cpath = ""
 
@@ -253,14 +254,53 @@ local function lire(fichier)
     lus[#lus + 1] = fichier
   end
 end
+-- Une configuration rangée dans la base : ses textes, par le chemin qu'ils
+-- avaient, et leur dossier. Aucun fichier n'est alors lu à leur place.
+local rangees, maison_des_rangees
+local compiler = load
+local function compiler_rangee(chemin, ...)
+  local une = rangees[chemin]
+  lire(chemin)
+  return compiler(une.texte, "@" .. une.nom, "t", ...)
+end
 local chercher, trouver = package.searchers[2], package.searchpath
 package.searchers[2] = function(nom)
+  if rangees then
+    local voulu = nom:gsub("%.", "/")
+    for modele in package.path:gmatch("[^;]+") do
+      local chemin = modele:gsub("%?", function() return voulu end)
+      if rangees[chemin] then
+        local morceau, erreur = compiler_rangee(chemin)
+        if not morceau then error(erreur, 0) end
+        return morceau, chemin
+      end
+    end
+    return "\n\tpas de module '" .. nom .. "' dans kinesis.db"
+  end
   lire((trouver(nom, package.path)))
   return chercher(nom)
 end
 for _, cle in ipairs({ "dofile", "loadfile" }) do
   local origine = _G[cle]
   _G[cle] = function(fichier, ...)
+    if rangees then
+      local chemin = tostring(fichier)
+      if chemin:sub(1, 1) ~= "/" then chemin = maison_des_rangees .. "/" .. chemin:gsub("^%./", "") end
+      local morceau, erreur
+      if rangees[chemin] then
+        -- `loadfile(fichier, mode, env)` : le mode est toujours du texte.
+        if cle == "loadfile" and select("#", ...) > 1 then
+          morceau, erreur = compiler_rangee(chemin, (select(2, ...)))
+        else
+          morceau, erreur = compiler_rangee(chemin)
+        end
+      else
+        erreur = "kinesis.db n'a pas de fichier " .. tostring(fichier)
+      end
+      if cle == "loadfile" then return morceau, erreur end
+      if not morceau then error(erreur, 0) end
+      return morceau()
+    end
     lire(fichier)
     return origine(fichier, ...)
   end
@@ -377,4 +417,7 @@ end, function(texte)
     if nombre("#", ...) > 0 then return assembler(...) end
   end
   return rendre(fonction())
+end, function(dossier, chemin, nom, texte)
+  rangees, maison_des_rangees = rangees or {}, dossier
+  rangees[chemin] = { nom = nom, texte = texte }
 end

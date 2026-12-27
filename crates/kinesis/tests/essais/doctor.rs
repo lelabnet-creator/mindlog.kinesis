@@ -84,7 +84,7 @@ fn doctor_covers_the_environment() {
         "WAYLAND_DISPLAY",
         "/dev/dri",
         "KINESIS_CONFIG",
-        "base de réglages",
+        "kinesis.db",
         "kinesis check",
         "HYPRLAND_INSTANCE_SIGNATURE",
         "rangement",

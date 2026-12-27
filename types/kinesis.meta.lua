@@ -566,6 +566,9 @@ function kinesis.dsp.window.anchor(ancre) end
 ---était écrite ici (QUO-19). Ses modules se cherchent à côté d'elle ; `~` est
 ---le dossier de l'utilisateur. Un enregistrement de l'un de ses fichiers
 ---recharge la configuration.
+---
+---Dans `kinesis.db`, cette configuration est rangée avec celle qui la lit : ses
+---fichiers ne sont plus regardés ensuite.
 ---@param fichier string
 function kinesis.include(fichier) end
 

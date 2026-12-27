@@ -26,7 +26,7 @@ impl Dossier {
     }
 
     fn db_path(&self) -> PathBuf {
-        self.0.join("reglages.db")
+        self.0.join("kinesis.db")
     }
 }
 
@@ -270,4 +270,47 @@ fn a_second_process_is_refused() {
         .output()
         .unwrap();
     assert!(!sortie.status.success());
+}
+
+/// The Lua goes in whole with the settings it makes obsolete, the one before
+/// comes back, and each domain has its own.
+#[test]
+fn lua_goes_in_and_comes_back() {
+    let dossier = Dossier::new();
+    let base = Base::open(&dossier.db_path()).unwrap();
+    let sources = |texte: &str| [("a.lua".to_owned(), texte.to_owned())].into();
+    let injecter = |domaine: &str, texte: &str, perimes: &[&str]| {
+        let perimes: Vec<_> = perimes.iter().map(|cle| (*cle).to_owned()).collect();
+        base.inject(
+            domaine,
+            "essai",
+            ("/chez", "a.lua", &sources(texte)),
+            &perimes,
+        )
+        .unwrap();
+    };
+    let texte = |domaine: &str, avant| {
+        base.injection(domaine, avant)
+            .unwrap()
+            .map(|injection| injection.sources["a.lua"].clone())
+    };
+    assert_eq!(texte("kinesis", 0), None);
+    base.write(&[("un", "1"), ("deux", "2")]).unwrap();
+    injecter("kinesis", "premier", &[]);
+    injecter("bureau", "le sien", &[]);
+    injecter("kinesis", "second", &["un"]);
+    assert_eq!(texte("kinesis", 0).as_deref(), Some("second"));
+    assert_eq!(texte("kinesis", 1).as_deref(), Some("premier"));
+    assert_eq!(texte("bureau", 0).as_deref(), Some("le sien"));
+    assert_eq!(base.read("un").unwrap(), None);
+    assert_eq!(base.read("deux").unwrap().as_deref(), Some("2"));
+    base.undo_injection("kinesis").unwrap();
+    assert_eq!(texte("kinesis", 0).as_deref(), Some("premier"));
+    // Beyond fifty, the oldest leave; those of the others stay.
+    for rang in 0..60 {
+        injecter("kinesis", &rang.to_string(), &[]);
+    }
+    assert_eq!(texte("kinesis", 49).as_deref(), Some("10"));
+    assert_eq!(texte("kinesis", 50), None);
+    assert_eq!(texte("bureau", 0).as_deref(), Some("le sien"));
 }

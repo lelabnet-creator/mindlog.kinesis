@@ -1247,10 +1247,8 @@ fichiers et ne touche à aucune entrée existante.
     sudo session/installer.sh
 
 Se déconnecter, choisir « hyprdesk sur Kinesis ». Pour y retrouver tes écrans,
-ton clavier et tes raccourcis, écrire d'abord dans
-`~/.config/kinesis/kinesis.lua` (sans ce fichier, la configuration livrée sert) :
-
-    kinesis.include("~/.config/hypr/hyprland.lua")
+ton clavier et tes raccourcis, les ranger d'abord dans `kinesis.db` (scène G17) ;
+sans cela, la configuration livrée sert.
 
 **À voir :** hyprdesk démarre, barre comprise ; se déconnecter ramène à l'écran
 de connexion ; l'entrée « hyprdesk » d'avant ouvre toujours Hyprland, sans rien
@@ -1265,6 +1263,28 @@ un hyprdesk de la branche `kinesis/installation-diagnostic`.
       cargo test -p xtask --test vm -- one_logs_in
 
 Pour tout retirer : `sudo session/installer.sh --retirer`.
+
+- [ ] Conforme
+
+### G17 · Le Lua rangé dans kinesis.db (QUO-24)
+
+Se joue dans un terminal, par toi : c'est ta configuration qui est copiée.
+`~/.config/hypr` est lu, jamais modifié, et Hyprland ne voit rien changer.
+
+    cargo build -p kinesis
+    target/debug/kinesis lua injecter ~/.config/hypr/hyprland.lua
+    target/debug/kinesis lua liste
+    target/debug/kinesis check
+    EDITOR=nano target/debug/kinesis lua editer
+    target/debug/kinesis lua annuler
+
+**À voir :** `liste` nomme tes fichiers ; `check` compte autant de raccourcis que
+`kinesis check ~/.config/hypr/hyprland.lua`. Dans l'éditeur, une faute de frappe
+est refusée avec son fichier et sa ligne, sans rien changer, et ton texte reste
+dans le dossier indiqué. `annuler` revient à la version d'avant.
+
+Pour tout retirer : effacer `~/.config/kinesis/kinesis.db` et
+`~/.config/kinesis/kinesis.db-wal`, Kinesis fermé.
 
 - [ ] Conforme
 

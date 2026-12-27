@@ -112,8 +112,18 @@ Dans le bac à sable : `Alt` + flèches change de fenêtre puis d'écran,
 `Alt` + `Entrée` ouvre un terminal, `Alt` + `Q` ferme la fenêtre, `Alt` + `A`
 ouvre l'atlas, `Alt` + `Origine` revient au départ.
 
-Les réglages tiennent dans un fichier commenté, [kinesis.lua](kinesis.lua),
-appliqué dès qu'on l'enregistre.
+Le bac à sable lit un fichier commenté, [kinesis.lua](kinesis.lua), appliqué dès
+qu'on l'enregistre. Partout ailleurs, la configuration tient dans une seule
+base, `~/.config/kinesis/kinesis.db`, et `kinesis lua` y range ton Lua :
+
+```sh
+kinesis lua injecter ~/.config/hypr/hyprland.lua   # ce fichier et ses modules
+kinesis lua editer                                 # l'ouvre dans l'éditeur
+kinesis lua annuler                                # revient à celui d'avant
+```
+
+Une configuration fautive est refusée, avec son fichier et sa ligne, et ne
+change rien.
 
 ## État
 
@@ -124,8 +134,8 @@ appliqué dès qu'on l'enregistre.
 | Plusieurs écrans, branchement à chaud, haute densité, applications X11 | Le HDR sur un vrai écran HDR |
 | Partage d'écran, verrouillage, gestes du pavé tactile, méthodes de saisie | L'éclairage nocturne : la table de couleurs est reçue, pas appliquée |
 
-Ensuite : une seule base, `kinesis.db`, pour toute la configuration, que
-kinesis_desktop étendra.
+Ensuite : raccourcis, écrans et règles modifiables dans `kinesis.db` sans Lua, et
+une extension de son schéma pour kinesis_desktop.
 
 ## Le dépôt
 

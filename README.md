@@ -107,8 +107,17 @@ In the sandbox: `Alt` + arrows moves between windows then screens,
 `Alt` + `Enter` opens a terminal, `Alt` + `Q` closes the window, `Alt` + `A`
 opens the atlas, `Alt` + `Home` goes back to the start.
 
-Settings live in one commented file, [kinesis.lua](kinesis.lua), applied as
-soon as it is saved.
+The sandbox reads one commented file, [kinesis.lua](kinesis.lua), applied as
+soon as it is saved. Everywhere else, the configuration lives in a single
+database, `~/.config/kinesis/kinesis.db`, and `kinesis lua` puts your Lua there:
+
+```sh
+kinesis lua injecter ~/.config/hypr/hyprland.lua   # this file and its modules
+kinesis lua editer                                 # opens it in your editor
+kinesis lua annuler                                # back to the one before
+```
+
+A faulty configuration is refused, with its file and line, and changes nothing.
 
 ## Status
 
@@ -119,8 +128,8 @@ soon as it is saved.
 | Several screens, hotplug, HiDPI, X11 applications | HDR on a real HDR screen |
 | Screen sharing, session lock, touchpad gestures, input methods | Night light: color tables are received, not applied |
 
-Next: a single database, `kinesis.db`, for the whole configuration, which
-kinesis_desktop will extend.
+Next: shortcuts, screens and rules editable in `kinesis.db` without Lua, and an
+extension of its schema for kinesis_desktop.
 
 ## Repository
 

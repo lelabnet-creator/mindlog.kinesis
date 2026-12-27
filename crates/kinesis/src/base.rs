@@ -1,34 +1,70 @@
-//! The database of settings written by the tools: Turso Database, next to the
-//! configuration. What a client changes at run time through `hl.config` is
-//! written there as soon as its "ok" answer leaves, and taken up again at the
-//! next start. The Lua configuration remains the source of what it writes: a
-//! reload wins, the database will be read again at the start after it from
-//! what it keeps.
+//! `kinesis.db`, the one place of the configuration (QUO-24): Turso Database.
+//! It holds the Lua of the user, and what a client changes at run time through
+//! `hl.config`, written as soon as its "ok" answer leaves. Between the two,
+//! the last one to speak wins: what an injected Lua lays down anew takes the
+//! place of what a tool had changed, and the rest stays.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use kinesis_base::Base;
 use serde_json::Value as Json;
 use tracing::{info, warn};
 
+use crate::configuration;
 use crate::etat::Kinesis;
 use crate::reglages::Reglages;
 
-/// Opens the database, next to the configuration file.
+/// Opens the database. Without it, nothing of this session will be kept.
 pub fn open(kinesis: &mut Kinesis) {
-    let Some(fichier) = crate::configuration::config_file() else {
-        info!("pas de configuration nommée : pas de base de réglages");
+    let Some(chemin) = configuration::database_file() else {
+        info!("ni HOME ni XDG_CONFIG_HOME : pas de base");
         return;
     };
-    let chemin: PathBuf = fichier.parent().unwrap_or(&fichier).join("reglages.db");
-    match Base::open(&chemin) {
+    match open_at(&chemin) {
         Ok(base) => {
-            info!("base de réglages ouverte : {}", chemin.display());
+            info!("base ouverte : {}", chemin.display());
             kinesis.base = Some(base);
         }
-        Err(erreur) => warn!("base de réglages ignorée : {erreur}"),
+        Err(erreur) => warn!("base ignorée, {} : {erreur:#}", chemin.display()),
     }
+}
+
+/// Opens this database, and creates its folder as needed.
+pub fn open_at(chemin: &Path) -> anyhow::Result<Base> {
+    if let Some(dossier) = chemin.parent() {
+        std::fs::create_dir_all(dossier)?;
+    }
+    let base = Base::open(chemin)?;
+    // A configuration can hold what is no one else's business. What was just
+    // written is still in the journal of the database, beside it.
+    let mut journal = chemin.as_os_str().to_owned();
+    journal.push("-wal");
+    for fichier in [chemin, Path::new(&journal)] {
+        if fichier.exists() {
+            std::fs::set_permissions(fichier, Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(base)
+}
+
+/// The settings that do not say the same thing in the two: those the new Lua
+/// lays down, or no longer lays down.
+pub fn changed_settings(avant: &Reglages, apres: &Reglages) -> Vec<String> {
+    let feuilles = |reglages: &Reglages| -> BTreeMap<String, Json> {
+        leaves(&serde_json::to_value(reglages).unwrap_or(Json::Null), "")
+            .into_iter()
+            .collect()
+    };
+    let (avant, apres) = (feuilles(avant), feuilles(apres));
+    let toutes: std::collections::BTreeSet<_> = avant.keys().chain(apres.keys()).collect();
+    toutes
+        .into_iter()
+        .filter(|cle| avant.get(*cle) != apres.get(*cle))
+        .cloned()
+        .collect()
 }
 
 /// What a run-time `hl.config` has just changed: written to the database

@@ -2,6 +2,7 @@
 //! each call back to its host at the moment it happens.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::time::Duration;
@@ -54,6 +55,8 @@ pub struct Moteur {
     lus: Value,
     /// And to evaluate a text.
     evaluer: Value,
+    /// And to put away a text of the database.
+    ranger: Value,
 }
 
 // SAFETY: `Vm` is not `Send` because of its pointers, all of which lead into
@@ -77,6 +80,7 @@ impl Moteur {
             oublier: piece(1),
             lus: piece(2),
             evaluer: piece(3),
+            ranger: piece(4),
             vm,
         };
         Ok(moteur)
@@ -89,14 +93,36 @@ impl Moteur {
             .map_err(|erreur| Erreur::Fichier(fichier.to_owned(), erreur))?;
         let dossier = fichier.parent().unwrap_or(Path::new("/")).to_string_lossy();
         self.with_limits(LECTURE, hote, |vm| {
-            let chemin = format!("{dossier}/?.lua;{dossier}/?/init.lua");
-            let chemin = Value::Str(vm.intern_str(&chemin));
-            let cle = vm.intern_str("package");
-            let mut package = Value::Table(vm.globals());
-            package = as_table(package).map_or(Value::Nil, |g| g.get_str(cle));
-            set_field(vm, package, "path", chemin)?;
+            search_in(vm, &dossier)?;
             let nom = fichier.to_string_lossy();
             let configuration = vm.load_file(Some(nom.as_bytes()), Some(b"t"))?;
+            vm.call_value(configuration, &[])
+        })?;
+        Ok(())
+    }
+
+    /// Runs a configuration kept in the database: its sources, by the path
+    /// they had in `dossier`. It finds its modules among them, as it did in
+    /// the files, and reads no file in their place.
+    pub fn run_sources(
+        &mut self,
+        dossier: &str,
+        entree: &str,
+        sources: &BTreeMap<String, String>,
+        hote: &mut dyn Hote,
+    ) -> Result<(), Erreur> {
+        let ranger = self.ranger;
+        self.with_limits(LECTURE, hote, |vm| {
+            for (nom, texte) in sources {
+                let chemin = Path::new(dossier).join(nom);
+                let mots = [dossier, &chemin.to_string_lossy(), nom, texte];
+                let mots = mots.map(|mot| Value::Str(vm.intern_str(mot)));
+                vm.call_value(ranger, &mots)?;
+            }
+            search_in(vm, dossier)?;
+            let texte = sources.get(entree).map_or("", String::as_str);
+            let nom = format!("@{entree}");
+            let configuration = vm.load_buffer(texte.as_bytes(), nom.as_bytes(), None)?;
             vm.call_value(configuration, &[])
         })?;
         Ok(())
@@ -188,6 +214,16 @@ impl Moteur {
 }
 
 /// The processor time already taken by this thread.
+/// `require` searches in this folder.
+fn search_in(vm: &mut Vm, dossier: &str) -> Result<(), LuaError> {
+    let chemin = format!("{dossier}/?.lua;{dossier}/?/init.lua");
+    let chemin = Value::Str(vm.intern_str(&chemin));
+    let cle = vm.intern_str("package");
+    let mut package = Value::Table(vm.globals());
+    package = as_table(package).map_or(Value::Nil, |g| g.get_str(cle));
+    set_field(vm, package, "path", chemin)
+}
+
 fn cpu_time() -> Duration {
     let temps = clock_gettime(ClockId::ThreadCPUTime);
     Duration::try_from(temps).unwrap_or_default()

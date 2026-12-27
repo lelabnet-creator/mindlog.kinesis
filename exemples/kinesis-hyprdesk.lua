@@ -1,4 +1,6 @@
--- ~/.config/kinesis/kinesis.lua : hyprdesk sur Kinesis (QUO-19).
+-- hyprdesk sur Kinesis (QUO-19), à ranger dans la base :
+--
+--     kinesis lua injecter exemples/kinesis-hyprdesk.lua
 --
 -- La configuration d'Hyprland, que hyprdesk écrit, est lue telle quelle et
 -- reste valide sous Hyprland. Ce qui est propre à Kinesis vient ensuite, ici

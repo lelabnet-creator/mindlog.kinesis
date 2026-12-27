@@ -3,6 +3,7 @@
 //! A single process opens the database: the compositor. The others go through
 //! it. Within that process, each thread takes its own [`Base::access`].
 
+use std::collections::BTreeMap;
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,7 +45,37 @@ const SCHEMA: &[&str] = &[
          ligne INTEGER NOT NULL, \
          zoom REAL NOT NULL)",
     "CREATE TABLE session (cle TEXT PRIMARY KEY NOT NULL, valeur TEXT NOT NULL)",
+    "CREATE TABLE injection (\
+         lot INTEGER PRIMARY KEY AUTOINCREMENT, \
+         domaine TEXT NOT NULL, \
+         instant INTEGER NOT NULL, \
+         motif TEXT NOT NULL, \
+         dossier TEXT NOT NULL, \
+         entree TEXT NOT NULL)",
+    "CREATE TABLE source (\
+         lot INTEGER NOT NULL, \
+         nom TEXT NOT NULL, \
+         texte TEXT NOT NULL, \
+         PRIMARY KEY (lot, nom))",
 ];
+
+/// How many injections of a domain are kept: beyond it, the oldest leave.
+const INJECTIONS: i64 = 50;
+
+/// The Lua of a domain, as it was injected at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Injection {
+    pub lot: i64,
+    /// In seconds since 1970.
+    pub instant: i64,
+    pub motif: String,
+    /// The folder it came from: what it names by a relative path is there.
+    pub dossier: String,
+    /// The source that runs first; the others are called by it.
+    pub entree: String,
+    /// The text of each source, by its path in the folder.
+    pub sources: BTreeMap<String, String>,
+}
 
 /// A favorite of place: a name, its screen, its cell and the lens.
 #[derive(Debug, Clone, PartialEq)]
@@ -287,6 +318,132 @@ impl Base {
         })
     }
 
+    /// Keeps this Lua as the one of the domain, and forgets these settings:
+    /// it says otherwise since then. All of it, or nothing.
+    pub fn inject(
+        &self,
+        domaine: &str,
+        motif: &str,
+        (dossier, entree, sources): (&str, &str, &BTreeMap<String, String>),
+        perimes: &[String],
+    ) -> Resultat<()> {
+        let instant = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0i64, |duree| duree.as_secs() as i64);
+        self.with_transaction(|| {
+            self.play(
+                "INSERT INTO injection (domaine, instant, motif, dossier, entree) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                &[
+                    text(domaine),
+                    integer(instant),
+                    text(motif),
+                    text(dossier),
+                    text(entree),
+                ],
+            )?;
+            let lot = self
+                .latest_injections(domaine, 1)?
+                .pop()
+                .ok_or_else(|| Erreur::Interne("aucune injection écrite".to_owned()))?;
+            for (nom, texte) in sources {
+                self.play(
+                    "INSERT INTO source (lot, nom, texte) VALUES (?1, ?2, ?3)",
+                    &[integer(lot), text(nom), text(texte)],
+                )?;
+            }
+            for cle in perimes {
+                self.play("DELETE FROM reglage WHERE cle = ?1", &[text(cle)])?;
+            }
+            let gardees = self.latest_injections(domaine, INJECTIONS)?;
+            if let Some(&plus_ancienne) = gardees.last() {
+                self.play(
+                    "DELETE FROM source WHERE lot IN \
+                     (SELECT lot FROM injection WHERE domaine = ?1 AND lot < ?2)",
+                    &[text(domaine), integer(plus_ancienne)],
+                )?;
+                self.play(
+                    "DELETE FROM injection WHERE domaine = ?1 AND lot < ?2",
+                    &[text(domaine), integer(plus_ancienne)],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The Lua of the domain; `avant` goes back that many injections.
+    pub fn injection(&self, domaine: &str, avant: usize) -> Resultat<Option<Injection>> {
+        let lots = self.latest_injections(domaine, avant as i64 + 1)?;
+        let Some(&lot) = lots.get(avant) else {
+            return Ok(None);
+        };
+        let fiche = self.ask(
+            "SELECT instant, motif, dossier, entree FROM injection WHERE lot = ?1",
+            &[integer(lot)],
+        )?;
+        let texte = |ligne: &[Value], rang: usize| {
+            ligne.get(rang).and_then(Value::to_text).map(str::to_owned)
+        };
+        let Some(fiche) = fiche.first() else {
+            return Ok(None);
+        };
+        let sources = self.ask(
+            "SELECT nom, texte FROM source WHERE lot = ?1",
+            &[integer(lot)],
+        )?;
+        Ok(Some(Injection {
+            lot,
+            instant: fiche
+                .first()
+                .and_then(|instant| instant.to_string().parse().ok())
+                .unwrap_or(0),
+            motif: texte(fiche, 1).unwrap_or_default(),
+            dossier: texte(fiche, 2).unwrap_or_default(),
+            entree: texte(fiche, 3).unwrap_or_default(),
+            sources: sources
+                .iter()
+                .filter_map(|ligne| Some((texte(ligne, 0)?, texte(ligne, 1)?)))
+                .collect(),
+        }))
+    }
+
+    /// Forgets the last injection of the domain: the one before is back.
+    pub fn undo_injection(&self, domaine: &str) -> Resultat<()> {
+        self.with_transaction(|| {
+            if let Some(lot) = self.latest_injections(domaine, 1)?.pop() {
+                self.play("DELETE FROM source WHERE lot = ?1", &[integer(lot)])?;
+                self.play("DELETE FROM injection WHERE lot = ?1", &[integer(lot)])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The numbers of its last injections, the most recent first.
+    fn latest_injections(&self, domaine: &str, nombre: i64) -> Resultat<Vec<i64>> {
+        let lignes = self.ask(
+            "SELECT lot FROM injection WHERE domaine = ?1 ORDER BY lot DESC LIMIT ?2",
+            &[text(domaine), integer(nombre)],
+        )?;
+        Ok(lignes
+            .iter()
+            .filter_map(|ligne| ligne.first()?.to_string().parse().ok())
+            .collect())
+    }
+
+    /// The rows this request gives.
+    fn ask(&self, requete: &str, valeurs: &[Value]) -> Resultat<Vec<Vec<Value>>> {
+        let mut requete = self.connexion.prepare(requete)?;
+        bind_values(&mut requete, valeurs)?;
+        Ok(requete.run_collect_rows()?)
+    }
+
+    /// Plays this request, which gives nothing.
+    fn play(&self, requete: &str, valeurs: &[Value]) -> Resultat<()> {
+        let mut requete = self.connexion.prepare(requete)?;
+        bind_values(&mut requete, valeurs)?;
+        Ok(requete.run_ignore_rows()?)
+    }
+
     /// What the last session left under this name.
     pub fn read_session(&self, cle: &str) -> Resultat<Option<String>> {
         let mut requete = self
@@ -440,10 +597,23 @@ impl Base {
     }
 }
 
+fn text(texte: &str) -> Value {
+    Value::build_text(texte.to_owned())
+}
+
+fn integer(entier: i64) -> Value {
+    Value::Numeric(Numeric::Integer(entier))
+}
+
 fn bind(requete: &mut Statement, valeurs: &[&str]) -> Resultat<()> {
+    let valeurs: Vec<_> = valeurs.iter().map(|valeur| text(valeur)).collect();
+    bind_values(requete, &valeurs)
+}
+
+fn bind_values(requete: &mut Statement, valeurs: &[Value]) -> Resultat<()> {
     for (rang, valeur) in (1..).zip(valeurs) {
         if let Some(rang) = NonZero::new(rang) {
-            requete.bind_at(rang, Value::build_text((*valeur).to_owned()))?;
+            requete.bind_at(rang, valeur.clone())?;
         }
     }
     Ok(())

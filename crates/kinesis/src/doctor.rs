@@ -4,7 +4,7 @@
 //! only a live session can tell is written as such.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
 
@@ -14,8 +14,9 @@ use crate::reponses;
 /// What reading the configuration gave, honest about what it could not read.
 #[derive(Default)]
 struct Verification {
-    /// The file looked for, named by `KINESIS_CONFIG` or guessed from `HOME`.
-    fichier: Option<PathBuf>,
+    /// Where it comes from: the file named by `KINESIS_CONFIG`, the database,
+    /// or Kinesis itself.
+    source: Option<String>,
     /// What `kinesis check` says about it: played entirely, nothing applied.
     verdict: Option<Verdict>,
     /// Why the configuration could not be read at all.
@@ -141,8 +142,7 @@ fn configuration_section(verification: &Verification) -> String {
     let mut lignes = Vec::new();
     lignes.push(match std::env::var_os(configuration::VARIABLE) {
         Some(fichier) => format!("  KINESIS_CONFIG={}", fichier.to_string_lossy()),
-        None => "  KINESIS_CONFIG absent : la configuration cherchée est celle de l'utilisateur"
-            .to_owned(),
+        None => "  KINESIS_CONFIG absent : la configuration est celle de kinesis.db".to_owned(),
     });
     // The folder of the user, then the file looked for.
     let maison = std::env::var_os("HOME").map(|h| Path::new(&h).join(".config/kinesis"));
@@ -153,22 +153,24 @@ fn configuration_section(verification: &Verification) -> String {
             "  HOME absent : le dossier de configuration de l'utilisateur est inconnu".to_owned()
         }
     });
-    let Some(fichier) = &verification.fichier else {
-        lignes.push("  configuration : rien trouvé : ni KINESIS_CONFIG ni HOME".to_owned());
+    if let Some(source) = &verification.source {
+        lignes.push(format!("  configuration : {source}"));
+    }
+    let Some(base) = configuration::database_file() else {
+        lignes.push("  base : rien trouvé : ni KINESIS_CONFIG ni HOME".to_owned());
         return lignes.join("\n");
     };
-    if fichier.exists() {
-        lignes.push(format!("  configuration : {}", fichier.display()));
-    } else {
-        lignes.push(format!("  configuration : {} : absent", fichier.display()));
-    }
-    // The settings database lives next to the configuration.
-    let base = fichier.parent().unwrap_or(fichier).join("reglages.db");
     lignes.push(if base.exists() {
-        format!("  base de réglages : {}", base.display())
+        format!("  base : {}", base.display())
     } else {
-        format!("  base de réglages : rien trouvé ({})", base.display())
+        format!("  base : rien trouvé ({})", base.display())
     });
+    if let Some(ancien) = configuration::file_of_before() {
+        lignes.push(format!(
+            "  {0} n'est plus lu : « kinesis lua injecter {0} » le range dans la base",
+            ancien.display()
+        ));
+    }
     match (&verification.verdict, &verification.erreur) {
         (Some(verdict), _) => {
             if verdict.fautes.is_empty() {
@@ -186,10 +188,7 @@ fn configuration_section(verification: &Verification) -> String {
                 }
                 let reste = verdict.fautes.len().saturating_sub(5);
                 if reste > 0 {
-                    lignes.push(format!(
-                        "    … et {reste} autres : kinesis check {}",
-                        fichier.display()
-                    ));
+                    lignes.push(format!("    … et {reste} autres : kinesis check"));
                 }
             }
             if !verdict.a_voir.is_empty() {
@@ -294,19 +293,22 @@ fn journal_section() -> String {
 /// nothing applied. Its verdict serves the configuration and settings
 /// sections.
 fn read_configuration() -> Verification {
-    let Some(fichier) = configuration::config_file() else {
-        return Verification::default();
-    };
-    match configuration::check_config(&fichier) {
-        Ok(verdict) => Verification {
-            fichier: Some(fichier),
+    if let Some(fichier) = configuration::config_file().filter(|fichier| !fichier.exists()) {
+        return Verification {
+            source: Some(format!("{} : absent", fichier.display())),
+            erreur: Some("fichier absent".into()),
+            ..Verification::default()
+        };
+    }
+    match crate::programme::check_current() {
+        Ok((source, verdict)) => Verification {
+            source: Some(source),
             verdict: Some(verdict),
             erreur: None,
         },
         Err(erreur) => Verification {
-            fichier: Some(fichier),
-            verdict: None,
             erreur: Some(format!("{erreur:#}")),
+            ..Verification::default()
         },
     }
 }

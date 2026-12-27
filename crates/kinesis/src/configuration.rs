@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use kinesis_config::{Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Valeur, at_rest, options};
+use kinesis_ipc::Programme;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use smithay::reexports::calloop::channel::{self, Event};
 use smithay::reexports::calloop::generic::Generic;
@@ -24,21 +25,45 @@ use crate::raccourcis::{self, Declencheur, Modificateurs, Options, Raccourci};
 use crate::reglages::{Courbe, Feuille, Reglages};
 use crate::regles::{self, Attentes, Regles};
 
-/// Environment variable that names the configuration.
+/// Environment variable that names a configuration file, read in the place of
+/// the database: for the tests, and for a login screen.
 pub const VARIABLE: &str = "KINESIS_CONFIG";
+
+/// The domain of the Lua of the compositor in the database.
+pub const DOMAINE: &str = "kinesis";
 
 /// The delivered configuration, when the user has none.
 const LIVREE: &str = include_str!("../../../kinesis.lua");
 
-/// The configuration to read: the one we name, or the one of the user.
+/// The configuration file we name; none, the database holds everything.
 pub fn config_file() -> Option<PathBuf> {
-    if let Some(fichier) = std::env::var_os(VARIABLE) {
-        return Some(fichier.into());
+    std::env::var_os(VARIABLE).map(PathBuf::from)
+}
+
+/// The database: the one of the user, or beside the file we name.
+pub fn database_file() -> Option<PathBuf> {
+    if let Some(fichier) = config_file() {
+        return Some(fichier.parent().unwrap_or(&fichier).join("kinesis.db"));
     }
     let dossier = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(Path::new(&std::env::var_os("HOME")?).join(".config")))?;
-    Some(dossier.join("kinesis/kinesis.lua"))
+    Some(dossier.join("kinesis/kinesis.db"))
+}
+
+/// The file Kinesis used to read, if it is still there.
+pub fn file_of_before() -> Option<PathBuf> {
+    let fichier = database_file()?.with_file_name("kinesis.lua");
+    (config_file().is_none() && fichier.exists()).then_some(fichier)
+}
+
+/// The configuration that applies when the user has none.
+pub fn delivered() -> Programme {
+    Programme {
+        dossier: "/".into(),
+        entree: "kinesis.lua".into(),
+        sources: BTreeMap::from([("kinesis.lua".into(), LIVREE.into())]),
+    }
 }
 
 /// Everything a configuration declared.
@@ -688,6 +713,20 @@ impl Charge {
     }
 }
 
+impl Charge {
+    /// What it says wrong, if it says anything wrong.
+    fn faults(&self) -> Option<String> {
+        match &self.rendu {
+            Ok((_, configuration)) if configuration.fautes.is_empty() => None,
+            Ok((_, configuration)) => Some(configuration.fautes.join("\n")),
+            Err(erreur) => Some(erreur.to_string()),
+        }
+    }
+}
+
+/// What remains to be done once a configuration is in place, or refused.
+pub type Ensuite = Box<dyn FnOnce(&mut Kinesis, Result<(), String>)>;
+
 /// What `kinesis check` found.
 #[derive(Default)]
 pub struct Verdict {
@@ -698,6 +737,8 @@ pub struct Verdict {
     pub a_voir: Vec<String>,
     pub appels: usize,
     pub configuration: Configuration,
+    /// The files it read.
+    pub lus: Vec<PathBuf>,
     fonctions: Vec<u64>,
 }
 
@@ -714,9 +755,31 @@ impl Hote for Verdict {
 /// Plays a configuration and its functions, without touching anything on the
 /// machine.
 pub fn check_config(fichier: &Path) -> Result<Verdict> {
+    judge(|moteur, hote| moteur.run_file(fichier, hote))
+}
+
+/// The same, for a configuration of the database.
+pub fn check_programme(programme: &Programme) -> Result<Verdict> {
+    judge(|moteur, hote| run_programme(moteur, programme, hote))
+}
+
+fn run_programme(
+    moteur: &mut Moteur,
+    programme: &Programme,
+    hote: &mut dyn Hote,
+) -> Result<(), Erreur> {
+    let Programme {
+        dossier,
+        entree,
+        sources,
+    } = programme;
+    moteur.run_sources(dossier, entree, sources, hote)
+}
+
+fn judge(lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur>) -> Result<Verdict> {
     let mut moteur = Moteur::new(Pouvoir::Aucun)?;
     let mut verdict = Verdict::default();
-    match moteur.run_file(fichier, &mut verdict) {
+    match lire(&mut moteur, &mut verdict) {
         Err(erreur @ Erreur::Fichier(..)) => return Err(erreur.into()),
         Err(erreur) => verdict.configuration.fautes.push(erreur.to_string()),
         Ok(()) => {}
@@ -731,6 +794,7 @@ pub fn check_config(fichier: &Path) -> Result<Verdict> {
     }
     verdict.a_voir.append(&mut verdict.configuration.fautes);
     verdict.a_voir.append(&mut verdict.configuration.avis);
+    verdict.lus = moteur.loaded_files();
     Ok(verdict)
 }
 
@@ -879,6 +943,20 @@ impl Guet {
 /// Reads the configuration, then reads it again at each change of one of its
 /// files.
 pub fn watch_config(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis) -> Result<()> {
+    if config_file().is_none() {
+        if let Some(programme) = kinesis.kept_programme() {
+            let charge = Charge::run(
+                |appel| kinesis.answer(appel),
+                |moteur, hote| run_programme(moteur, &programme, hote),
+            );
+            kinesis.apply(charge);
+        } else if let Some(ancien) = file_of_before() {
+            warn!(
+                "{0} n'est plus lu : « kinesis lua injecter {0} » le range dans kinesis.db",
+                ancien.display()
+            );
+        }
+    }
     if let Some(fichier) = config_file() {
         let mut guet = Guet::new(fichier.clone())?;
         // Before reading: a write during the reading is not lost.
@@ -925,15 +1003,60 @@ impl Kinesis {
         self.reload_config();
     }
 
-    /// Reads the configuration of the user again, if it exists. Another
-    /// thread reads it: no image waits for it, even if it spins without end.
+    /// Reads the configuration of the user again, if it exists.
     /// Says whether a reading started: [`Kinesis::serve_waiting`] will follow
     /// it.
     pub fn reload_config(&mut self) -> bool {
-        let fichier = self.guet.as_ref().map(|guet| guet.fichier.clone());
-        let Some(fichier) = fichier.filter(|fichier| fichier.exists()) else {
+        if let Some(guet) = &self.guet {
+            let fichier = guet.fichier.clone();
+            return fichier.exists()
+                && self.start_reading(move |moteur, hote| moteur.run_file(&fichier, hote), None);
+        }
+        let Some(programme) = self.kept_programme() else {
             return false;
         };
+        self.start_reading(
+            move |moteur, hote| run_programme(moteur, &programme, hote),
+            None,
+        )
+    }
+
+    /// The Lua the database keeps for the compositor.
+    pub fn kept_programme(&self) -> Option<Programme> {
+        match self.base.as_ref()?.injection(DOMAINE, 0) {
+            Ok(injection) => injection.map(crate::programme::from_injection),
+            Err(erreur) => {
+                warn!("le Lua de la base est illisible : {erreur}");
+                None
+            }
+        }
+    }
+
+    /// Puts this Lua in place, then lets `ensuite` keep it, or say what is
+    /// wrong. A fault leaves everything as it was.
+    pub fn try_programme(&mut self, programme: Programme, ensuite: Ensuite) {
+        let partie = self.start_reading(
+            move |moteur, hote| run_programme(moteur, &programme, hote),
+            Some(ensuite),
+        );
+        if !partie && let Some(ensuite) = self.injection.take() {
+            ensuite(self, Err("la lecture n'a pas pu commencer".into()));
+        }
+    }
+
+    /// Another thread reads: no image waits for it, even if it spins without
+    /// end.
+    fn start_reading(
+        &mut self,
+        lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur> + Send + 'static,
+        ensuite: Option<Ensuite>,
+    ) -> bool {
+        // The one it cuts short will never come: whoever waits for it learns
+        // it now.
+        if let Some(ensuite) = self.injection.take() {
+            ensuite(self, Err("une autre lecture a pris sa place".into()));
+        }
+        self.injection = ensuite;
         self.lecture += 1;
         let lecture = self.lecture;
         let (envoi, reception) = channel::channel();
@@ -950,12 +1073,13 @@ impl Kinesis {
                     }
                     Event::Msg(Nouvelle::Finie(charge)) => {
                         kinesis.lecture += 1;
-                        if kinesis.apply(*charge) {
-                            kinesis.announce_event("config.reloaded", &[]);
-                        }
+                        kinesis.finish_reading(*charge);
                         kinesis.serve_waiting();
                     }
                     Event::Closed => {
+                        if let Some(ensuite) = kinesis.injection.take() {
+                            ensuite(kinesis, Err("la lecture a échoué".into()));
+                        }
                         kinesis
                             .announce_fault(Some("la lecture de la configuration a échoué".into()));
                         kinesis.serve_waiting();
@@ -981,14 +1105,43 @@ impl Kinesis {
             .name("configuration".into())
             .stack_size(8 << 20)
             .spawn(move || {
-                let charge =
-                    Charge::run(interroger, |moteur, hote| moteur.run_file(&fichier, hote));
+                let charge = Charge::run(interroger, lire);
                 let _ = envoi.send(Nouvelle::Finie(Box::new(charge)));
             });
         if let Err(erreur) = &fil {
             warn!("configuration non relue : {erreur}");
         }
         fil.is_ok()
+    }
+
+    fn finish_reading(&mut self, charge: Charge) {
+        let ensuite = self.injection.take();
+        // What is injected has no fault, or changes nothing at all.
+        if let Some(fautes) = ensuite.as_ref().and_then(|_| charge.faults()) {
+            if let Some(ensuite) = ensuite {
+                ensuite(self, Err(fautes));
+            }
+            return;
+        }
+        let en_place = self.apply(charge);
+        if let Some(ensuite) = ensuite {
+            ensuite(
+                self,
+                if en_place {
+                    Ok(())
+                } else {
+                    Err("la configuration n'a pas pris".into())
+                },
+            );
+        }
+        if en_place {
+            // The database holds both the Lua and what the tools changed: one
+            // does not come back without the other.
+            if self.guet.is_none() {
+                crate::base::reapply(self);
+            }
+            self.announce_event("config.reloaded", &[]);
+        }
     }
 
     /// Puts a read configuration in place, if it is faultless. Says whether
