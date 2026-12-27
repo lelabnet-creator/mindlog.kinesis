@@ -28,6 +28,8 @@ pub struct Sortie {
     /// The screen of the plan it shows. Two outputs may share it: a mirror.
     pub numero: u32,
     pub poignee: Output,
+    /// True for a mirror: it follows the output whose screen it shares.
+    pub miroir: bool,
     /// The global to remove when the screen is unplugged.
     pub global: GlobalId,
     /// Its own follow-up of the damage: each output ages its own buffers.
@@ -161,21 +163,148 @@ impl Kinesis {
         self.sorties.iter().find(|une| une.numero == numero)
     }
 
-    /// The name of the output that shows this screen of the plan; the main
-    /// one, when no output shows it.
+    /// The name of the output of this screen of the plan: see
+    /// `monitor_rank_of`.
     pub fn monitor_name_of(&self, numero: u32) -> String {
-        self.sortie_de(numero)
-            .map(Sortie::nom)
-            .unwrap_or_else(|| self.sorties[0].nom())
+        self.sorties[self.monitor_rank_of(numero)].nom()
     }
 
-    /// The rank in `sorties` of the output that shows this screen; 0, the
-    /// main one, when no output shows it.
+    /// The rank in `sorties` of the output that shows this screen, or that
+    /// it waits on; 0, the main one, when it never was on any.
     pub fn monitor_rank_of(&self, numero: u32) -> usize {
         self.sorties
             .iter()
             .position(|une| une.numero == numero)
+            .or_else(|| {
+                let rang = self.home_of(numero)?;
+                self.sorties.iter().position(|une| une.rang == rang)
+            })
             .unwrap_or(0)
+    }
+
+    /// The rank in `sorties` of the output this screen shows on, or would
+    /// show on: the one showing it, the one a hidden screen was last on, or
+    /// for a new one the output that has the focus — the way a workspace of
+    /// Hyprland keeps its monitor.
+    fn output_for(&self, numero: u32) -> usize {
+        let montre = |une: &Sortie| une.numero == numero && !une.miroir;
+        let rang = |rang: u32| self.sorties.iter().position(|une| une.rang == rang);
+        self.sorties
+            .iter()
+            .position(montre)
+            .or_else(|| rang(self.home_of(numero)?))
+            .or_else(|| rang(self.sortie_active))
+            .unwrap_or(0)
+    }
+
+    /// The output a hidden screen waits on. An empty one waits nowhere:
+    /// Hyprland would have destroyed it.
+    fn home_of(&self, numero: u32) -> Option<u32> {
+        let occupe = self.monde.occupants_of(numero) > 0;
+        self.foyers.get(&numero).copied().filter(|_| occupe)
+    }
+
+    /// The rank in `sorties` of the output that has the focus.
+    pub fn focused_output(&self) -> usize {
+        self.output_for(self.monde.active_screen())
+    }
+
+    /// The screen of the plan the main output looks at: the active one,
+    /// unless the focus is on another monitor. The first one then keeps what
+    /// it showed.
+    pub fn main_screen(&self) -> u32 {
+        if self.focused_output() == 0 {
+            self.monde.active_screen()
+        } else {
+            self.sorties[0].numero
+        }
+    }
+
+    /// The active screen shows on its output, the main one or another.
+    pub fn follow_active_screen(&mut self) {
+        let actif = self.monde.active_screen();
+        let rang = self.focused_output();
+        self.sortie_active = self.sorties[rang].rang;
+        if self.sorties[rang].numero != actif {
+            self.show_on_output(rang, actif);
+        }
+    }
+
+    /// Takes a screen of the plan to another output, like
+    /// `moveWorkspaceToMonitor`. The output that loses it shows another one
+    /// of its own, or a new one. The active screen shows on its new output
+    /// and keeps the focus; another one waits there, hidden.
+    pub fn move_screen_to_output(&mut self, numero: u32, vers: usize) {
+        let depuis = self.output_for(numero);
+        if depuis == vers {
+            return;
+        }
+        let actif = self.monde.active_screen() == numero;
+        if self.sorties[depuis].numero == numero {
+            let ici = self.sorties[depuis].rang;
+            let libre = |autre: &u32| self.sorties.iter().all(|une| une.numero != *autre);
+            let sien = self
+                .monde
+                .screens()
+                .map(|(autre, ..)| autre)
+                .find(|autre| libre(autre) && self.home_of(*autre) == Some(ici));
+            let neuf = |autre: &u32| libre(autre) && self.monde.occupants_of(*autre) == 0;
+            let Some(suivant) = sien.or_else(|| (1..).find(neuf)) else {
+                return;
+            };
+            self.monde.prepare(suivant);
+            self.show_on_output(depuis, suivant);
+        }
+        if actif {
+            // Hyprland names the screen the monitor showed until now.
+            let remplace = self.describe_screen(self.sorties[vers].numero).address();
+            let moniteur = self.sorties[vers].nom();
+            self.dit_apres_focus("focusedmon", &format!("{moniteur},{remplace}"));
+            self.dit_apres_focus("focusedmonv2", &format!("{moniteur},{remplace}"));
+            self.show_on_output(vers, numero);
+        }
+        self.foyers.insert(numero, self.sorties[vers].rang);
+        self.say_screen_moved(numero, vers);
+    }
+
+    /// Exchanges the screens two outputs show, like `swapActiveWorkspaces`.
+    pub fn swap_outputs(&mut self, un: usize, autre: usize) {
+        let (a, b) = (self.sorties[un].numero, self.sorties[autre].numero);
+        if a == b {
+            return;
+        }
+        // The focused monitor keeps the focus: it is the screen that changes.
+        let focus = self.focused_output();
+        self.show_on_output(un, b);
+        self.show_on_output(autre, a);
+        if focus == un || focus == autre {
+            self.monde.goto(self.sorties[focus].numero);
+        }
+        for (ecran, vers) in [(a, autre), (b, un)] {
+            self.say_screen_moved(ecran, vers);
+        }
+    }
+
+    fn say_screen_moved(&mut self, numero: u32, vers: usize) {
+        let moniteur = self.sorties[vers].nom();
+        let nom = self.describe_screen(numero).address();
+        self.dit_apres_focus("moveworkspace", &format!("{nom},{moniteur}"));
+        self.dit_apres_focus("moveworkspacev2", &format!("{nom},{nom},{moniteur}"));
+    }
+
+    /// This output shows this screen, and so do its mirrors.
+    fn show_on_output(&mut self, rang: usize, numero: u32) {
+        let avant = self.sorties[rang].numero;
+        for (place, une) in self.sorties.iter_mut().enumerate() {
+            if place == rang || (une.miroir && une.numero == avant) {
+                une.numero = numero;
+            }
+        }
+        // The one that leaves will come back here.
+        let rang = self.sorties[rang].rang;
+        self.foyers.insert(avant, rang);
+        self.foyers.insert(numero, rang);
+        self.announce_scale(numero);
     }
 
     /// Plugs a new output in: it shows a screen of the plan, created beside
@@ -185,12 +314,15 @@ impl Kinesis {
             bail!("un seul écran hors du mode sans-fenêtre");
         }
         let numero = (1..)
-            .find(|numero| self.sorties.iter().all(|une| une.numero != *numero))
+            .find(|numero| {
+                self.sorties.iter().all(|une| une.numero != *numero)
+                    && self.monde.occupants_of(*numero) == 0
+            })
             .context("aucun numéro libre")?;
         // Its screen of the plan: beside the others, in the first free cell.
         self.monde.prepare(numero);
         self.arrange();
-        self.plug_output(numero);
+        self.plug_output(numero, false);
         Ok(numero)
     }
 
@@ -204,13 +336,13 @@ impl Kinesis {
             .sortie_de_rang(rang)
             .map(|une| une.numero)
             .context("écran inconnu")?;
-        self.plug_output(numero);
+        self.plug_output(numero, true);
         Ok(numero)
     }
 
     /// The common part of plugging an output in: the Wayland output, its
     /// global, its buffer, its place.
-    fn plug_output(&mut self, numero: u32) {
+    fn plug_output(&mut self, numero: u32, miroir: bool) {
         let rang = (1..)
             .find(|rang| self.sortie_de_rang(*rang).is_none())
             .unwrap_or(1);
@@ -233,6 +365,7 @@ impl Kinesis {
         self.sorties.push(Sortie {
             rang,
             numero,
+            miroir,
             poignee,
             global,
             degats,
@@ -287,6 +420,13 @@ impl Kinesis {
         }
         let nom = self.sorties[position].nom();
         let sortie = self.sorties.remove(position);
+        self.foyers.retain(|_, ou| *ou != sortie.rang);
+        // A mirror left alone shows the screen on its own account.
+        if !sortie.miroir
+            && let Some(seule) = self.sorties.iter_mut().find(|une| une.numero == numero)
+        {
+            seule.miroir = false;
+        }
         self.fond.remove(position);
         self.rendus.remove(position);
         self.affichage.remove_global::<Self>(sortie.global);

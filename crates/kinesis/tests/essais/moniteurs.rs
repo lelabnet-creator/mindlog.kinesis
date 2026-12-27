@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kinesis_banc::Fenetre;
+use kinesis_banc::{Fenetre, Oracle};
 use kinesis_ipc::{Demande, Reponse};
 use serde_json::Value;
 
@@ -556,4 +556,173 @@ fn a_window_moves_to_the_monitor_its_bind_names() {
     let apres = etat();
     assert_eq!(apres.fenetres[0].ecran, Some(2), "rien n'a bougé");
     assert_eq!(apres.fenetres.len(), 1, "rien n'a disparu");
+}
+
+/// What a compositor with two monitors says, monitor by monitor in their
+/// order: its workspace, whether it has the focus; then the workspace of each
+/// window.
+fn arrangement(moniteurs: &Value, clients: &Value) -> String {
+    let mut dit: Vec<String> = moniteurs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            format!(
+                "{}{}",
+                m["activeWorkspace"]["id"],
+                if m["focused"] == true { "*" } else { "" }
+            )
+        })
+        .collect();
+    let mut fenetres: Vec<String> = clients
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            format!(
+                "{}@{}/{}",
+                c["class"].as_str().unwrap(),
+                c["workspace"]["id"],
+                c["monitor"]
+            )
+        })
+        .collect();
+    fenetres.sort();
+    dit.append(&mut fenetres);
+    dit.join(" ")
+}
+
+/// The actions from monitor to monitor of hyprdesk (QUO-20), played on
+/// Hyprland and on Kinesis: the same workspaces on the same monitors, the
+/// same focus, and the same events about them.
+#[test]
+fn the_actions_between_monitors_match_the_oracle() {
+    if !Oracle::available() {
+        eprintln!("Hyprland ou bwrap absent : actions entre écrans non comparées");
+        return;
+    }
+    let hote = Banc::new();
+    let oracle = Oracle::launch(
+        &hote.dossier.join("wayland-1"),
+        &hote.dossier.join("oracle"),
+        "",
+    )
+    .unwrap();
+    let banc = Banc::screens("1280x800", 2, "");
+    let lui = Instance::from_bench(&banc);
+    assert_eq!(
+        oracle.request("output create headless").unwrap().trim(),
+        "ok"
+    );
+    // Its place follows the size Hyprland's first screen had at the start:
+    // stated again, both touch.
+    oracle
+        .request("eval hl.monitor({ output = 'HEADLESS-1', mode = '1280x800@60', position = '1280x0', scale = 1 })")
+        .unwrap();
+    let chez_lui = || {
+        arrangement(
+            &oracle.json("monitors").unwrap(),
+            &oracle.json("clients").unwrap(),
+        )
+    };
+    let chez_nous = || {
+        let lu = |quoi| serde_json::from_str(&lui.request(quoi)).unwrap();
+        arrangement(&lu("j/monitors"), &lu("j/clients"))
+    };
+    wait_for("le second écran d'Hyprland est là", || {
+        chez_lui() == "1* 2"
+    });
+    assert_eq!(chez_nous(), "1* 2");
+
+    let mut evenements = UnixStream::connect(lui.0.join(".socket2.sock")).unwrap();
+    evenements.set_nonblocking(true).unwrap();
+    // The events told of the monitors, and of the change of workspace. The
+    // mouse Hyprland warps gives the focus back and forth on its way: only
+    // the last word of a run counts.
+    let choisis = |lignes: Vec<String>| -> Vec<String> {
+        lignes
+            .into_iter()
+            .filter(|l| {
+                ["focusedmon", "moveworkspace", "workspace"]
+                    .iter()
+                    .any(|n| l.starts_with(n))
+            })
+            .map(|l| {
+                l.replace("KINESIS-1", "A")
+                    .replace("KINESIS-2", "B")
+                    .replace("WAYLAND-1", "A")
+                    .replace("HEADLESS-1", "B")
+            })
+            .fold(Vec::new(), |mut dits: Vec<String>, ligne| {
+                let mots = ligne.split(">>").next().unwrap_or_default().to_owned();
+                if mots.starts_with("focusedmon") {
+                    dits.retain(|autre| autre.split(">>").next() != Some(&mots));
+                }
+                dits.push(ligne);
+                dits
+            })
+    };
+    let mut fenetres = Vec::new();
+    let mut fautes = Vec::new();
+    let suite: &[(&str, &str)] = &[
+        ("", "a"),
+        ("hl.dsp.focus({ monitor = '+1' })", "b"),
+        ("hl.dsp.focus({ monitor = '+1' })", ""),
+        ("hl.dsp.focus({ monitor = 'l' })", ""),
+        ("hl.dsp.focus({ monitor = 'r' })", ""),
+        ("hl.dsp.focus({ monitor = '0' })", ""),
+        ("hl.dsp.workspace.move({ monitor = '+1' })", ""),
+        ("hl.dsp.workspace.move({ monitor = '+1' })", ""),
+        ("hl.dsp.focus({ monitor = '+1' })", ""),
+        ("hl.dsp.workspace.move({ monitor = 'current' })", ""),
+        ("hl.dsp.workspace.move({ monitor = '-1' })", ""),
+        (
+            "hl.dsp.workspace.swap_monitors({ monitor1 = '0', monitor2 = '1' })",
+            "",
+        ),
+        ("hl.dsp.focus({ workspace = 1 })", ""),
+        ("hl.dsp.focus({ monitor = '+1' })", ""),
+        ("hl.dsp.focus({ workspace = 7 })", ""),
+        ("hl.dsp.focus({ workspace = 2 })", ""),
+        (
+            "hl.dsp.workspace.move({ workspace = 1, monitor = '1' })",
+            "",
+        ),
+        ("hl.dsp.focus({ workspace = 1 })", ""),
+        ("hl.dsp.focus({ monitor = 'absent' })", ""),
+        ("hl.dsp.window.move({ monitor = '+1' })", ""),
+    ];
+    for (action, ouvre) in suite {
+        oracle.drain_events();
+        let mut reste = String::new();
+        let _ = evenements.read_to_string(&mut reste);
+        if !action.is_empty() {
+            let demande = format!("dispatch {action}");
+            let _ = (oracle.request(&demande).unwrap(), lui.request(&demande));
+        }
+        if !ouvre.is_empty() {
+            for socket in [oracle.socket(), banc.dossier.join("wayland-1")] {
+                fenetres.push(
+                    Fenetre::open(&socket, ouvre, kinesis_banc::Taille::Suivie(400, 300)).unwrap(),
+                );
+            }
+            wait_for("la fenêtre est là des deux côtés", || {
+                chez_lui().contains(&format!("{ouvre}@"))
+                    && chez_nous().contains(&format!("{ouvre}@"))
+            });
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let mut dits = String::new();
+        let _ = evenements.read_to_string(&mut dits);
+        let nous = (
+            chez_nous(),
+            choisis(dits.lines().map(str::to_owned).collect()),
+        );
+        let eux = (chez_lui(), choisis(oracle.drain_events()));
+        println!("{action} {ouvre}\n  Hyprland {eux:?}\n  Kinesis  {nous:?}");
+        if nous != eux {
+            fautes.push(*action);
+        }
+    }
+    assert!(fautes.is_empty(), "diffèrent : {fautes:#?}");
 }

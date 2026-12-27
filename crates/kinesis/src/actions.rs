@@ -4,10 +4,11 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use kinesis_core::{Etat, Fenetre as Numero, Plein, Rect};
+use kinesis_core::{Etat, Fenetre as Numero, Plein, Rect, Sens};
 use rustix::process::{Pid, Signal, getpid, kill_process};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::Resource;
+use smithay::utils::{Logical, Rectangle};
 use tracing::{info, warn};
 
 use crate::etat::Kinesis;
@@ -102,6 +103,13 @@ impl Kinesis {
                         *vu = *voulu;
                     }
                 }
+                for une in &mut self.sorties {
+                    if une.numero == numero {
+                        une.numero = *voulu;
+                    }
+                }
+                let foyer = self.foyers.remove(&numero);
+                self.foyers.extend(foyer.map(|foyer| (*voulu, foyer)));
                 self.connus.remove(&numero);
                 self.connus.insert(*voulu);
                 let nom = self.noms.remove(&numero);
@@ -133,6 +141,25 @@ impl Kinesis {
                 self.cache_special_dit();
                 let numero = self.screen_number(lieu);
                 self.monde.goto(numero);
+            }
+            Action::AllerMoniteur(moniteur) => {
+                let rang = self.output_of_monitor(moniteur)?;
+                if rang != self.focused_output() {
+                    let numero = self.sorties[rang].numero;
+                    self.monde.goto(numero);
+                }
+            }
+            Action::DeplacerEcran { lieu, moniteur } => {
+                let numero = match lieu {
+                    Some(lieu) => self.existing_screen(lieu)?,
+                    None => self.monde.active_screen(),
+                };
+                let rang = self.output_of_monitor(moniteur)?;
+                self.move_screen_to_output(numero, rang);
+            }
+            Action::EchangerMoniteurs(un, autre) => {
+                let (un, autre) = (self.output_of_monitor(un)?, self.output_of_monitor(autre)?);
+                self.swap_outputs(un, autre);
             }
             Action::Activer(cible) => {
                 if let Some(fenetre) = self.target_window(cible)? {
@@ -669,38 +696,63 @@ impl Kinesis {
         numero.context("workspace not found")
     }
 
-    /// The screen of the plan the designated monitor shows (AFF-2): by its
-    /// name, its number the way `hyprctl monitors` says it, `current`, a
-    /// side, or so many monitors further.
+    /// The screen of the plan the designated monitor shows (AFF-2).
     fn screen_of_monitor(&self, moniteur: &Moniteur) -> Result<u32> {
-        let absent = || "Invalid monitor / monitor doesn't exist";
-        Ok(match moniteur {
-            Moniteur::Actuel => self.monde.active_screen(),
-            Moniteur::Cote(sens) => self.monde.neighbor_screen(*sens).context(absent())?,
+        match moniteur {
+            Moniteur::Actuel => Ok(self.monde.active_screen()),
+            _ => Ok(self.sorties[self.output_of_monitor(moniteur)?].numero),
+        }
+    }
+
+    /// The rank in `sorties` of the designated monitor: by its name, its
+    /// number the way `hyprctl monitors` says it, `current`, a side, or so
+    /// many monitors further.
+    fn output_of_monitor(&self, moniteur: &Moniteur) -> Result<usize> {
+        let ici = self.focused_output();
+        let trouve = match moniteur {
+            Moniteur::Actuel => Some(ici),
+            Moniteur::Cote(sens) => self.output_beside(ici, *sens),
             Moniteur::Relatif(ecart) => {
-                let ici = self.monde.active_screen();
-                let ici = self
-                    .sorties
-                    .iter()
-                    .position(|une| une.numero == ici)
-                    .unwrap_or(0);
-                let compte = self.sorties.len();
+                let compte = i64::try_from(self.sorties.len()).unwrap_or(1);
                 let rang = i64::from(*ecart) + i64::try_from(ici).unwrap_or(0);
-                let rang = rang.rem_euclid(i64::try_from(compte).unwrap_or(1));
-                self.sorties[usize::try_from(rang).unwrap_or(0)].numero
+                usize::try_from(rang.rem_euclid(compte)).ok()
             }
-            Moniteur::Numero(numero) => self
-                .sorties
-                .get(usize::try_from(*numero).unwrap_or(usize::MAX))
-                .map(|une| une.numero)
-                .context(absent())?,
-            Moniteur::Nomme(nom) => self
-                .sorties
-                .iter()
-                .find(|une| une.nom() == *nom)
-                .map(|une| une.numero)
-                .context(absent())?,
-        })
+            Moniteur::Numero(numero) => usize::try_from(*numero)
+                .ok()
+                .filter(|rang| *rang < self.sorties.len()),
+            Moniteur::Nomme(nom) => self.sorties.iter().position(|une| une.nom() == *nom),
+        };
+        trouve.context("Invalid monitor / monitor doesn't exist")
+    }
+
+    /// The output that touches this one on this side, the one that shares
+    /// the longest edge with it, like `directionLookup`.
+    fn output_beside(&self, ici: usize, sens: Sens) -> Option<usize> {
+        let boite = |une: &crate::sortie::Sortie| Rectangle::new(une.place(), une.vue());
+        let depart: Rectangle<i32, Logical> = boite(&self.sorties[ici]);
+        let (coin, bout) = (depart.loc, depart.loc + depart.size);
+        let mut trouve: Option<(usize, i32)> = None;
+        for (rang, une) in self.sorties.iter().enumerate() {
+            let (a, b) = (boite(une).loc, boite(une).loc + boite(une).size);
+            let ecart = match sens {
+                Sens::Gauche => coin.x - b.x,
+                Sens::Droite => a.x - bout.x,
+                Sens::Haut => coin.y - b.y,
+                Sens::Bas => a.y - bout.y,
+            };
+            let commun = if sens.vertical() {
+                bout.x.min(b.x) - coin.x.max(a.x)
+            } else {
+                bout.y.min(b.y) - coin.y.max(a.y)
+            };
+            if rang != ici
+                && ecart.abs() < 2
+                && trouve.is_none_or(|(_, avant)| commun.max(0) > avant)
+            {
+                trouve = Some((rang, commun.max(0)));
+            }
+        }
+        Some(trouve?.0)
     }
 
     /// The name of a screen, if it has one other than its number.

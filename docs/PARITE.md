@@ -275,6 +275,17 @@ cliquables, sur tous les écrans (QUO-21).
    effet (les défauts d'Hyprland les laissent off) ; le flush est noté
    P6 (notre fork de smithay le fermera).
 
+## Moniteurs (AFF-2, QUO-20)
+
+**Servi, au banc** : plusieurs écrans, échelle, rotation, miroir, branchement ;
+chaque espace garde son écran ; focus, déplacement et échange d'espaces d'un
+écran à l'autre, comparés à Hyprland.
+
+### Écart restant, avec décision
+
+1. **La vraie session n'allume qu'un écran**, et la souris, les couches et le
+   verrou ne vivent que sur l'écran principal. **Décision : QUO-23.**
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,
@@ -314,7 +325,10 @@ sous le pointeur ne bouge pas, avis annoncé), mouvement réduit
    le bus de session du bac est absent à dessein). **Décision : jugé au
    poste à la reprise**, tout ce que Kinesis fournit est servi et prouvé.
 2. **Les fenêtres de candidats IM** non dessinées : **lot 5** (rendu).
-3. **Le flou : variantes non-Kawase, `xray`, flou des popups et
+3. **Sous les couches** (QUO-20), `hl.layer_rule` floute comme Hyprland
+   (`blur`, `ignore_alpha`, `xray`) ; `blur_popups`, `dim_around`, `order`,
+   `above_lock` et `no_screen_share` restent sans effet. **Pour les
+   fenêtres : variantes non-Kawase, `xray`, flou des popups et
    `input_methods`, `special`, `proportional`** : réglages tenus, passes
    non dessinées. **Décision : le noyau Kawase porté est celui de
    Hyprland 0.57 ; les variantes attendent un besoin réel mesuré**

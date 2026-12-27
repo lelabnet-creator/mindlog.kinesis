@@ -96,6 +96,7 @@ use xkbcommon::xkb;
 
 use crate::banc::{Banc, Image, wait_for};
 
+mod couches;
 pub(crate) mod glisser;
 
 /// The capture of the inputs of Hyprland, generated from the XML of the

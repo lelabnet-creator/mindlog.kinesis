@@ -162,6 +162,8 @@ pub(crate) enum Siege {
 #[derive(Default)]
 pub(crate) struct Instantane {
     pub(crate) actif: u32,
+    /// The rank of the output that has the focus.
+    sortie: usize,
     pub(crate) active: Option<Numero>,
     /// The workspace of each placed window; a pinned one has none.
     ecrans: BTreeMap<u64, String>,
@@ -202,6 +204,7 @@ impl Kinesis {
     pub(crate) fn snapshot(&self) -> Instantane {
         let mut un = Instantane {
             actif: self.monde.active_screen(),
+            sortie: self.focused_output(),
             active: self.monde.active(),
             ..Default::default()
         };
@@ -349,8 +352,16 @@ impl Kinesis {
             }
             if bouge {
                 let nom = self.describe_screen(maintenant.actif).address();
-                self.emit_event("workspace", &nom);
-                self.emit_event("workspacev2", &format!("{nom},{nom}"));
+                if maintenant.sortie == avant.sortie {
+                    self.emit_event("workspace", &nom);
+                    self.emit_event("workspacev2", &format!("{nom},{nom}"));
+                } else {
+                    // Another monitor took the focus: its screen was shown
+                    // already, Hyprland names the monitor and not a change.
+                    let moniteur = self.sorties[maintenant.sortie].nom();
+                    self.emit_event("focusedmon", &format!("{moniteur},{nom}"));
+                    self.emit_event("focusedmonv2", &format!("{moniteur},{nom}"));
+                }
             }
             if bouge && !changee {
                 // The screen refocuses its own on arrival.

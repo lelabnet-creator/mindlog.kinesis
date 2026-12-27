@@ -28,7 +28,7 @@ use smithay::backend::renderer::gles::ffi;
 use smithay::backend::renderer::gles::{
     GlesError, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType,
 };
-use smithay::backend::renderer::{Bind, Frame, Offscreen, Renderer};
+use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer};
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 use crate::reglages;
@@ -47,6 +47,8 @@ pub struct Passe {
     pub descende: GlesTexProgram,
     /// The noise, and the brightness under one.
     pub fin: GlesTexProgram,
+    /// What keeps the blurred view where a layer is opaque enough.
+    pub masque: GlesTexProgram,
     /// The two textures of the ping-pong, the size of the view.
     tampons: std::cell::RefCell<Tampons>,
 }
@@ -84,7 +86,15 @@ impl Passe {
                 UniformName::new("luminosite", UniformType::_1f),
             ],
         )?;
+        let masque = moteur.compile_custom_texture_shader(
+            include_str!("../shaders/flou_masque.frag"),
+            &[
+                UniformName::new("couche", UniformType::_1i),
+                UniformName::new("seuil", UniformType::_1f),
+            ],
+        )?;
         Ok(Self {
+            masque,
             prepare,
             monte,
             descende,
@@ -100,6 +110,8 @@ impl Passe {
 struct Tampons {
     taille: Option<Size<i32, Buffer>>,
     jeu: [Option<GlesTexture>; 2],
+    /// The layer whose opacity cuts the blurred view.
+    couche: Option<GlesTexture>,
 }
 
 impl Tampons {
@@ -113,6 +125,7 @@ impl Tampons {
     ) -> Option<(GlesTexture, GlesTexture)> {
         if self.taille != Some(taille) {
             self.jeu = [None, None];
+            self.couche = None;
             self.taille = Some(taille);
         }
         for creneau in &mut self.jeu {
@@ -153,6 +166,32 @@ impl Tampons {
     }
 }
 
+impl Tampons {
+    /// The layer alone over nothing, the size of the view: its opacity is
+    /// what the mask reads.
+    fn layer_texture(
+        &mut self,
+        taille: Size<i32, Physical>,
+        echelle: f64,
+        elements: &[Element],
+        moteur: &mut GlesRenderer,
+    ) -> Option<GlesTexture> {
+        let mut texture = match self.couche.take() {
+            Some(texture) => texture,
+            None => moteur
+                .create_buffer(Fourcc::Abgr8888, Size::from((taille.w, taille.h)))
+                .ok()?,
+        };
+        {
+            let mut liee = moteur.bind(&mut texture).ok()?;
+            OutputDamageTracker::new(taille, echelle, Transform::Normal)
+                .render_output(moteur, &mut liee, 0, elements, Color32F::TRANSPARENT)
+                .ok()?;
+        }
+        Some(texture)
+    }
+}
+
 /// The blurred view for under one translucent window: the piece that draws
 /// it, at the box of the window. None when the blur is off, the window is
 /// opaque, or the chain could not run — the window then shows the plain
@@ -164,7 +203,9 @@ impl Tampons {
 /// `alpha` the strength the blurred view carries: the fade of the window
 /// when the blur ignores the opacity, the fade times the opacity when it
 /// does not. `decoupe` cuts it to the corners of the window, by their radius
-/// and their power.
+/// and their power. `masque`, a layer and an opacity: the blurred view
+/// only stays where the layer is more opaque than that, the `ignore_alpha`
+/// of its rule.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn piece(
     moteur: &mut GlesRenderer,
@@ -172,6 +213,7 @@ pub(crate) fn piece(
     flou: &reglages::Flou,
     (decoupe, rayon, puissance): (&GlesTexProgram, f32, f32),
     derriere: &[Element],
+    masque: Option<(&[Element], f32)>,
     boite: Rectangle<i32, Physical>,
     plein: Size<i32, Physical>,
     echelle: f64,
@@ -200,6 +242,13 @@ pub(crate) fn piece(
     let (premier, second) = tampons.textures(Size::from((plein.w, plein.h)), moteur)?;
     let mut textures = [Some(premier), Some(second)];
     let mut courant = 0usize;
+    let couche = match masque {
+        Some((elements, seuil)) => {
+            let couche = tampons.layer_texture(taille_vue, echelle, elements, moteur)?;
+            Some((couche, seuil))
+        }
+        None => None,
+    };
     let resultat = (|| {
         // What stands behind, this very image, under the same view: the
         // whole of it, since the chain reads the zone and its neighbourhood.
@@ -292,10 +341,42 @@ pub(crate) fn piece(
                 taille_vue,
             )?;
         }
+        if let Some((couche, seuil)) = &couche {
+            let nom = couche.tex_id();
+            moteur
+                .with_context(|gl| {
+                    // The second unit holds the layer; Smithay draws from
+                    // the first one, and never touches this one.
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        gl.ActiveTexture(ffi::TEXTURE1);
+                        gl.BindTexture(ffi::TEXTURE_2D, nom);
+                        // Without mipmaps, the default filter would read an
+                        // opaque black everywhere.
+                        for filtre in [ffi::TEXTURE_MIN_FILTER, ffi::TEXTURE_MAG_FILTER] {
+                            gl.TexParameteri(ffi::TEXTURE_2D, filtre, ffi::NEAREST as i32);
+                        }
+                        gl.ActiveTexture(ffi::TEXTURE0);
+                    }
+                })
+                .ok()?;
+            passe_chaine(
+                moteur,
+                &mut textures,
+                &mut courant,
+                &passe.masque,
+                &[Uniform::new("couche", 1), Uniform::new("seuil", *seuil)],
+                &[boite.intersection(tout)?],
+                taille_vue,
+            )?;
+        }
         Some(())
     })()
     .is_some();
 
+    if let Some((couche, _)) = couche {
+        tampons.couche = Some(couche);
+    }
     if !resultat {
         // Nothing of the chain shows: the textures go back, and the next
         // image starts from them again.
@@ -395,6 +476,9 @@ fn passe_chaine(
     let mut image = moteur
         .render(&mut liee, taille_vue, Transform::Normal)
         .ok()?;
+    // The pass blends over what it writes on: nothing must stay there of the
+    // pass before, where this one writes a hole.
+    image.clear(Color32F::TRANSPARENT, degats).ok()?;
     image
         .render_texture_from_to(
             entree,

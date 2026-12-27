@@ -619,8 +619,14 @@ impl Kinesis {
 
     /// Where the mouse is, seen from the active screen.
     pub fn mouse_on_screen(&self) -> PointDuPlan {
-        // The view always stops centered on the active screen.
-        let souris = self.mouse_or_center();
+        // The view stops centered on the active screen, unless another
+        // output shows it: the mouse is not over it then, its middle stands
+        // for it.
+        let souris = if self.focused_output() == 0 {
+            self.mouse_or_center()
+        } else {
+            self.view_size().to_f64().downscale(2.0).to_point()
+        };
         let marge = self.monde.plan().margin(self.view_size().to_f64().into());
         PointDuPlan {
             x: souris.x + marge.x,
@@ -1158,6 +1164,7 @@ impl Kinesis {
             self.recentes.retain(|recente| *recente != active);
             self.recentes.insert(0, active);
         }
+        self.follow_active_screen();
         let but = self.view_target();
         if (self.camera[0].cible, self.camera[1].cible) != (but.x, but.y) {
             if self.configuration.reglages.animations.mouvement_reduit {
@@ -1416,11 +1423,13 @@ impl Kinesis {
         }
     }
 
-    /// Where the view settles: the active screen is centered in it.
+    /// Where the view settles: the screen of the main output is centered in
+    /// it, the active one unless another output shows it.
     pub fn view_target(&self) -> PointDuPlan {
-        self.monde
-            .plan()
-            .frame_of(self.active_cell(), self.view_size().to_f64().into())
+        self.monde.plan().frame_of(
+            self.monde.cell_of(self.main_screen()).unwrap_or_default(),
+            self.view_size().to_f64().into(),
+        )
     }
 
     /// The cell of the active screen.
@@ -1451,7 +1460,10 @@ impl Kinesis {
     /// The top left corner of the view, once placed in front of the active
     /// screen.
     pub fn view_origin(&self) -> Point<i32, Logical> {
-        let but = self.view_target();
+        let but = self
+            .monde
+            .plan()
+            .frame_of(self.active_cell(), self.view_size().to_f64().into());
         Point::<f64, Logical>::from((but.x, but.y)).to_i32_round()
     }
 

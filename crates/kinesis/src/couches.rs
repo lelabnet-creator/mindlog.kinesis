@@ -16,6 +16,7 @@ use smithay::wayland::shell::wlr_layer::{
 use kinesis_core::Marges;
 
 use crate::etat::Kinesis;
+use crate::regles::FlouCouche;
 
 /// What `hyprctl layers` tells of a layer.
 pub struct FicheCouche {
@@ -23,6 +24,17 @@ pub struct FicheCouche {
     /// From 0 (background) to 3 (above everything).
     pub niveau: u8,
     pub place: Rectangle<i32, Logical>,
+}
+
+/// A laid-out layer, the way the scene draws it.
+#[derive(Clone)]
+pub struct CoucheMontree {
+    pub couche: CouchePosee,
+    /// From 0 (background) to 3 (above everything).
+    pub niveau: u8,
+    pub place: Rectangle<i32, Logical>,
+    /// What the rules say of the blur behind it.
+    pub flou: FlouCouche,
 }
 
 impl Kinesis {
@@ -75,16 +87,17 @@ impl Kinesis {
 
     /// The laid-out layers, with their level (0 background to 3 above
     /// everything) and their place on the screen.
-    pub fn layers(&self) -> Vec<(CouchePosee, u8, Rectangle<i32, Logical>)> {
+    pub fn layers(&self) -> Vec<CoucheMontree> {
         let carte = layer_map_for_output(self.sortie());
         carte
             .layers()
             .filter_map(|couche| {
-                Some((
-                    couche.clone(),
-                    couche.layer() as u8,
-                    carte.layer_geometry(couche)?,
-                ))
+                Some(CoucheMontree {
+                    couche: couche.clone(),
+                    niveau: couche.layer() as u8,
+                    place: carte.layer_geometry(couche)?,
+                    flou: self.configuration.regles.layer_blur(couche.namespace()),
+                })
             })
             .collect()
     }

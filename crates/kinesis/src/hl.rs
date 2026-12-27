@@ -47,6 +47,15 @@ pub enum Action {
         lieu: Lieu,
         suivre: bool,
     },
+    /// Gives the focus to this monitor, and to the screen it shows.
+    AllerMoniteur(Moniteur),
+    /// Takes a screen, the active one unless named, to this monitor.
+    DeplacerEcran {
+        lieu: Option<Lieu>,
+        moniteur: Moniteur,
+    },
+    /// Exchanges the screens two monitors show.
+    EchangerMoniteurs(Moniteur, Moniteur),
     /// Sends it to the screen the monitor named shows, Hyprland's `monitor`
     /// field of `window.move` (AFF-2). The focus follows it, unless `follow`
     /// says no.
@@ -488,8 +497,8 @@ impl Action {
                     Self::Aller(Lieu::parse(lieu)?)
                 } else if premier.field("window").is_some() {
                     Self::Activer(Cible::parse(premier)?)
-                } else if premier.field("monitor").is_some() {
-                    return Err(Refus::PlusTard("AFF-2"));
+                } else if let Some(moniteur) = premier.field("monitor") {
+                    Self::AllerMoniteur(Moniteur::parse(moniteur)?)
                 } else if ["last", "urgent_or_last"]
                     .iter()
                     .any(|n| premier.field(n).is_some())
@@ -666,6 +675,22 @@ impl Action {
                     }
                 }
             }
+            "workspace.move" => {
+                let Some(moniteur) = premier.field("monitor") else {
+                    return fault("monitor est attendu");
+                };
+                Self::DeplacerEcran {
+                    lieu: premier.field("workspace").map(Lieu::parse).transpose()?,
+                    moniteur: Moniteur::parse(moniteur)?,
+                }
+            }
+            "workspace.swap_monitors" => {
+                let lu = |nom| match premier.field(nom) {
+                    Some(moniteur) => Moniteur::parse(moniteur),
+                    None => fault("monitor1 et monitor2 sont attendus"),
+                };
+                Self::EchangerMoniteurs(lu("monitor1")?, lu("monitor2")?)
+            }
             _ => return Err(Refus::PlusTard(ticket_for(nom, ACTIONS))),
         })
     }
@@ -679,8 +704,6 @@ fn ticket_for(nom: &str, tickets: &[(&str, &'static str)]) -> &'static str {
 
 const ACTIONS: &[(&str, &str)] = &[
     ("group", "PAR-1"),
-    ("workspace.swap_monitors", "AFF-2"),
-    ("workspace.move", "AFF-2"),
     ("window", "PAR-1"),
     ("cursor", "ENT-1"),
     ("dpms", "AFF-1"),

@@ -728,6 +728,8 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Verrouillage qui survit à un plantage | SEC-1 | `protocoles` |
 | Permissions | SEC-2 | `protocoles` |
 | Moniteurs, échelle, rotation, miroir | AFF-2 | `moniteurs` |
+| Focus et espaces d'un écran à l'autre | QUO-20 | `moniteurs::the_actions` |
+| Flou des couches, comparé à Hyprland | QUO-20 | `protocoles::couches` |
 | Synchronisation, VRR, affichage direct | AFF-3 à 5 | `synco`, `tearing`, `affichage` |
 | Dix bits et HDR (aucun écran HDR ici) | AFF-6 | `couleurs` |
 | Menus, bulles et lanceurs X11 | QUO-21 | `x11::menus` |
@@ -830,6 +832,29 @@ Hyprland n'en est pas changée.
 fenêtre ; une autre fenêtre passée devant ne se voit pas chez les autres ;
 fermer la fenêtre arrête le partage. OBS montre l'écran, puis la fenêtre, et
 s'arrête proprement. La capture et l'enregistrement de hyprdesk marchent.
+
+- [ ] Conforme
+
+### G5 · Vitre floutée d'une couche (QUO-20)
+
+**À voir :** `fuzzel`, un lanceur, s'ouvre en vitre sombre. D'abord le texte du
+terminal se lit net à travers ; puis la règle est posée, la même que celle de
+hyprdesk pour sa barre, et il devient flou, sous la vitre seulement. Il faut
+`fuzzel`. Les raccourcis d'un écran à l'autre se jugent sans l'œil (chapitre F) :
+le bac n'a qu'un écran.
+
+```demo
+lancer kitty --class texte -o background=#12343b sh -c 'for i in $(seq 60); do echo "Kinesis montre ce texte derrière la vitre, ligne $i, encore et encore, jusqu au bord de la fenêtre et au delà"; done; sleep 600'
+verifier reponse clients => class: texte
+pause 1
+dire La vitre, sans règle : le texte reste net
+lancer fuzzel --background-color=10182066 --width=60 --lines=12
+verifier reponse layers => launcher
+pause 3
+dire La règle de flou est posée
+regler hl.layer_rule({ match = { namespace = "launcher" }, blur = true, ignore_alpha = 0.2 })
+pause 3
+```
 
 - [ ] Conforme
 

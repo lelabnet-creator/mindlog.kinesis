@@ -254,6 +254,11 @@ pub struct Kinesis {
     pub precedent: u32,
     /// The names given to the screens.
     pub noms: BTreeMap<u32, String>,
+    /// The output each screen was last on, by its rank: where a hidden one
+    /// comes back.
+    pub foyers: BTreeMap<u32, u32>,
+    /// The rank of the output that has the focus.
+    pub sortie_active: u32,
     /// The favorites of place, by name (DRI-4).
     pub favoris: BTreeMap<String, crate::favoris::Favori>,
     /// The sleeping windows (DRI-5): their image holds their place.
@@ -447,6 +452,7 @@ impl Kinesis {
         let sortie_principale = crate::sortie::Sortie {
             rang: 1,
             numero: 1,
+            miroir: false,
             poignee: sortie,
             global,
             degats,
@@ -574,6 +580,8 @@ impl Kinesis {
             lances: Vec::new(),
             connus: BTreeSet::new(),
             noms: BTreeMap::new(),
+            foyers: BTreeMap::new(),
+            sortie_active: 1,
             favoris: BTreeMap::new(),
             veilleuses: Vec::new(),
             memoire: crate::reprise::Memoire::default(),

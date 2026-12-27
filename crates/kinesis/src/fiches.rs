@@ -299,7 +299,7 @@ impl Kinesis {
                     transform: crate::sortie::write_transform(une.transform()),
                     actif: self.describe_screen(une.numero),
                     miroir,
-                    focused: id == 0,
+                    focused: id == self.focused_output(),
                     desactive: false,
                     modes: une
                         .poignee

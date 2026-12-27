@@ -379,8 +379,8 @@ impl Configuration {
             "hl.curve" => self.curve(appel)?,
             "hl.animation" => self.animation(appel)?,
             "hl.layer_rule" => {
-                regles::check_layer_rule(argument(0))?;
-                return Err(Refus::PlusTard("PRO-1"));
+                let attentes = self.regles.add_layer(appel.numero, argument(0))?;
+                self.defer_all(appel, attentes);
             }
             "hl.version" => return Ok(at_rest("hl.version")),
             // Out of a desktop, there is nothing to describe.
@@ -598,10 +598,10 @@ impl Configuration {
         let raccourci = self.raccourcis.iter_mut().find(|r| r.numero == vise);
         let minuterie = self.minuteries.iter_mut().find(|m| m.numero == vise);
         match (objet, methode) {
-            ("hl.window_rule" | "hl.workspace_rule", "set_enabled") => {
+            ("hl.window_rule" | "hl.workspace_rule" | "hl.layer_rule", "set_enabled") => {
                 self.regles.set_enabled(vise, voulu);
             }
-            ("hl.window_rule" | "hl.workspace_rule", "is_enabled") => {
+            ("hl.window_rule" | "hl.workspace_rule" | "hl.layer_rule", "is_enabled") => {
                 return Ok(self.regles.enabled(vise).into());
             }
             ("hl.bind", "set_enabled") => {

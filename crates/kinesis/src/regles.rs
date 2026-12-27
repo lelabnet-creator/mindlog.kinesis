@@ -491,6 +491,36 @@ pub struct Regle {
     effets: Vec<(String, Effet)>,
 }
 
+/// What a rule changes on a layer (bar, menu, launcher).
+#[derive(Debug, Clone, PartialEq)]
+enum EffetCouche {
+    Flou(bool),
+    /// Under this opacity, the layer lets the plain view through.
+    Seuil(f32),
+    /// The blur shows the background alone, not the windows.
+    Percer(bool),
+}
+
+/// A rule of layers.
+#[derive(Debug, Clone)]
+struct RegleCouche {
+    numero: u64,
+    nom: Option<String>,
+    actif: bool,
+    /// The namespaces it bears on. None, it has no criterion: it bears on
+    /// nothing.
+    espaces: Option<Vec<Motif>>,
+    effets: Vec<(String, EffetCouche)>,
+}
+
+/// What the rules say of the blur of a layer.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FlouCouche {
+    pub actif: bool,
+    pub seuil: Option<f32>,
+    pub percer: Option<bool>,
+}
+
 /// What a rule changes on a screen.
 #[derive(Debug, Clone, PartialEq)]
 enum EffetEcran {
@@ -576,6 +606,7 @@ pub struct RegleEcran {
 pub struct Regles {
     fenetres: Vec<Regle>,
     pub ecrans: Vec<RegleEcran>,
+    couches: Vec<RegleCouche>,
     /// True as long as the open windows have not followed them.
     pub changees: bool,
 }
@@ -687,6 +718,73 @@ impl Regles {
         Ok(attentes)
     }
 
+    /// `hl.layer_rule`. A rule of the same name is completed, like the ones
+    /// of the windows.
+    pub fn add_layer(&mut self, numero: u64, table: &Valeur) -> Lu<Attentes> {
+        let mut attentes = Attentes::new();
+        let nom = table.field("name").and_then(as_string);
+        let actif = table.field("enabled").and_then(as_bool).unwrap_or(true);
+        let espaces = match table.field("match") {
+            None => None,
+            Some(criteres) => {
+                let mut espaces = Vec::new();
+                let criteres = fields(criteres)?;
+                for (nom, valeur) in &criteres {
+                    // Only the namespace counts on a layer: Hyprland skips
+                    // the other criteria.
+                    Critere::parse(nom, valeur)?;
+                    if *nom == "namespace" {
+                        espaces.push(Motif::parse(&as_string(valeur).unwrap_or_default()));
+                    }
+                }
+                (!criteres.is_empty()).then_some(espaces)
+            }
+        };
+        let autres = fields(table)?.into_iter();
+        let autres = autres.filter(|(nom, _)| !matches!(*nom, "name" | "enabled" | "match"));
+        let nouveaux = parse_effects(autres, parse_layer_effect, &mut attentes)?;
+        self.changees = true;
+        let deja = nom.as_ref().and_then(|nom| {
+            let mut regles = self.couches.iter_mut();
+            regles.find(|regle| regle.nom.as_ref() == Some(nom))
+        });
+        if let Some(regle) = deja {
+            (regle.numero, regle.actif) = (numero, actif);
+            regle.espaces = espaces.or(regle.espaces.take());
+            merge_effects(&mut regle.effets, nouveaux);
+        } else {
+            self.couches.push(RegleCouche {
+                numero,
+                nom,
+                actif,
+                espaces,
+                effets: nouveaux,
+            });
+        }
+        Ok(attentes)
+    }
+
+    /// What the rules say of the blur of the layers of this namespace: the
+    /// last one to speak wins.
+    pub fn layer_blur(&self, espace: &str) -> FlouCouche {
+        let mut flou = FlouCouche::default();
+        let portent = self.couches.iter().filter(|regle| {
+            regle.actif
+                && regle
+                    .espaces
+                    .as_ref()
+                    .is_some_and(|motifs| motifs.iter().all(|motif| motif.matches(espace)))
+        });
+        for (_, effet) in portent.flat_map(|regle| &regle.effets) {
+            match effet {
+                EffetCouche::Flou(actif) => flou.actif = *actif,
+                EffetCouche::Seuil(seuil) => flou.seuil = Some(*seuil),
+                EffetCouche::Percer(percer) => flou.percer = Some(*percer),
+            }
+        }
+        flou
+    }
+
     /// `hl.workspace_rule`.
     pub fn add_screen(&mut self, numero: u64, table: &Valeur) -> Lu<Attentes> {
         let mut attentes = Attentes::new();
@@ -729,7 +827,8 @@ impl Regles {
     fn enabled_mut(&mut self, numero: u64) -> Option<&mut bool> {
         let fenetres = self.fenetres.iter_mut().map(|r| (r.numero, &mut r.actif));
         let ecrans = self.ecrans.iter_mut().map(|r| (r.numero, &mut r.actif));
-        let mut toutes = fenetres.chain(ecrans);
+        let couches = self.couches.iter_mut().map(|r| (r.numero, &mut r.actif));
+        let mut toutes = fenetres.chain(ecrans).chain(couches);
         Some(toutes.find(|(n, _)| *n == numero)?.1)
     }
 
@@ -1112,21 +1211,28 @@ fn parse_pair(nom: &str, valeur: &Valeur) -> Lu<Option<Paire>> {
     Ok(Some(paire))
 }
 
-/// `hl.layer_rule`: we tell its faults, its effect will come with the layers.
-pub fn check_layer_rule(table: &Valeur) -> Lu<()> {
-    for (nom, valeur) in fields(table)? {
-        match nom {
-            "match" => {
-                for (nom, valeur) in fields(valeur)? {
-                    Critere::parse(nom, valeur)?;
-                }
-            }
-            "above_lock" | "animation" | "blur" | "blur_popups" | "dim_around" | "enabled"
-            | "ignore_alpha" | "name" | "no_anim" | "no_screen_share" | "order" | "xray" => {}
-            _ => return fault(format!("{nom} : effet inconnu")),
+/// An effect of `hl.layer_rule`. Nothing: what Kinesis already does — it
+/// animates no layer, so that `none` is true of all of them.
+fn parse_layer_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetCouche>> {
+    let oui = || match as_bool(valeur) {
+        Some(oui) => Ok(oui),
+        None => fault("vrai ou faux est attendu"),
+    };
+    Ok(match nom {
+        "blur" => Some(EffetCouche::Flou(oui()?)),
+        "xray" => Some(EffetCouche::Percer(oui()?)),
+        "ignore_alpha" => match hl::number(Some(valeur)) {
+            Some(seuil) => Some(EffetCouche::Seuil(seuil.clamp(0.0, 1.0) as f32)),
+            None => return fault("un nombre de 0 à 1 est attendu"),
+        },
+        "no_anim" => None,
+        "animation" if valeur.as_text() == Some("none") => None,
+        "animation" => return Err(Refus::PlusTard("QUO-10")),
+        "above_lock" | "blur_popups" | "dim_around" | "no_screen_share" | "order" => {
+            return Err(Refus::PlusTard("PAR-1"));
         }
-    }
-    Ok(())
+        _ => return fault("effet inconnu"),
+    })
 }
 
 /// An effect of `hl.workspace_rule`.

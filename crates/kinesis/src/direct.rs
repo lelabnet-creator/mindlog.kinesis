@@ -118,7 +118,7 @@ impl Kinesis {
                 .or(self.avis.as_ref())
                 .and_then(Annonce::drawing)
                 .is_some()
-                || self.layers().iter().any(|(_, niveau, _)| *niveau >= 2))
+                || self.layers().iter().any(|couche| couche.niveau >= 2))
         {
             return None;
         }
