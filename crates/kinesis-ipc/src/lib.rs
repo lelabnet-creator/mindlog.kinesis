@@ -165,6 +165,9 @@ pub struct Etat {
     /// The magnification of the view, the lens of the accessibility (A11Y-1):
     /// 1.0, closed. A client of the view may show where the lens stands.
     pub zoom: f64,
+    /// The scale the plane is drawn at, its semantic zoom (ZOO-1): 1.0, the
+    /// plain view.
+    pub recul: f64,
     /// Number of frames rendered since startup.
     pub images: u64,
     /// Why the last configuration was ignored, if it was.

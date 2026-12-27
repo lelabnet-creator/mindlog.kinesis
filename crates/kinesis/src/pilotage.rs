@@ -127,7 +127,7 @@ impl Kinesis {
         let en_mouvement = self.is_moving();
         // The lens moves the state as a change of view does (A11Y-1): the
         // subscribers learn of it at once.
-        let zoom = self.zoom.facteur;
+        let zoom = [self.zoom.facteur, self.plane_factor(0)];
         // The end of the movement is pushed too: the subscriber must see the
         // settling.
         if self.derniere_vue_poussee == Some((vue, numero, en_mouvement, zoom)) {
@@ -366,6 +366,7 @@ impl Kinesis {
             sous_mode: self.sous_mode.clone(),
             en_mouvement: self.is_moving(),
             zoom: self.zoom.facteur,
+            recul: self.plane_factor(self.mouse_output()),
             images: self.images,
             erreur: self.annonce.as_ref().map(|a| a.message().to_owned()),
             rendus: self

@@ -442,6 +442,7 @@
 ---@class kinesis.Zoom
 ---@field facteur? number
 ---@field etapes? number[]
+---@field plan? number[]
 
 ---Une courbe : une bézier, dite par ses deux points de contrôle, ou un
 ---ressort, dit par sa raideur, son frein et sa masse.
@@ -498,6 +499,12 @@ function kinesis.dsp.zoom_in() end
 ---Rétrécit la vue d'une étape de la loupe, jusqu'à la fermer (100 %).
 ---@return HL.Dispatcher
 function kinesis.dsp.zoom_out() end
+
+---Recule du plan ou s'en approche d'une étape de `zoom.plan` (ZOO-1), ou va
+---à ce pourcentage. De loin, un clic mène à la fenêtre ou à l'écran touché.
+---@param niveau "in"|"out"|number
+---@return HL.Dispatcher
+function kinesis.dsp.scale(niveau) end
 
 ---Libère la souris du programme qui la retient, un jeu ou une machine
 ---virtuelle (QUO-11). Un clic dans sa fenêtre la lui rend.

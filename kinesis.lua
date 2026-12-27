@@ -207,6 +207,9 @@ kinesis.config({
   zoom = {
     facteur = 1.0,
     etapes = { 150, 200, 300 }, -- grossissements, en %
+    -- Le zoom du plan (ZOO-1) : reculer pour voir plusieurs écrans, chacun
+    -- avec son nom ; de loin, le titre remplace le texte des fenêtres.
+    plan = { 10, 25, 50, 75, 150 }, -- en %, 100 toujours compris
   },
   clavier = {
     disposition = "", -- comme "fr" ; vide, celle du système
@@ -334,6 +337,12 @@ kinesis.bind(mod .. " + mouse:273", dsp.window.resize(), { mouse = true })
 -- étape par étape, puis revenir à 100 %.
 kinesis.bind(mod .. " + Z", dsp.zoom_in())
 kinesis.bind(mod .. " + SHIFT + Z", dsp.zoom_out())
+
+-- Le zoom du plan (ZOO-1), par la place des touches : `-` recule, `=`
+-- s'approche, `0` revient à 100 %. De loin, un clic mène à ce qu'il touche.
+kinesis.bind(mod .. " + code:20", dsp.scale("out"))
+kinesis.bind(mod .. " + code:21", dsp.scale("in"))
+kinesis.bind(mod .. " + code:19", dsp.scale(100))
 
 -- Un programme retient la souris (un jeu, une machine virtuelle) : la
 -- libérer. Un clic dans sa fenêtre la lui rend (QUO-11).

@@ -167,6 +167,10 @@ impl crate::etat::Kinesis {
         if voulu == self.zoom.facteur {
             return;
         }
+        if voulu != 1.0 {
+            // One zoom at a time.
+            self.plane_zoom(crate::recul::Pas::A(100.0));
+        }
         self.zoom.facteur = voulu;
         self.dire_zoom(voulu);
         self.redraw();
@@ -235,7 +239,7 @@ impl crate::etat::Kinesis {
     #[must_use]
     pub fn vue_sous(&self, ecran: Point<f64, Logical>) -> Point<f64, Logical> {
         if !self.zoom.actif() {
-            return ecran;
+            return self.through_plane(ecran);
         }
         let sortie = &self.sorties[self.mouse_output()];
         let recadrage = self.recadrage_zoom(sortie.vue_pixels());
@@ -362,6 +366,7 @@ mod tests {
         let zoom = |etapes: Vec<u32>| crate::reglages::Zoom {
             facteur: 1.0,
             etapes,
+            plan: Vec::new(),
         };
         assert_eq!(etapes(&zoom(vec![300, 150, 200])), [1.5, 2.0, 3.0]);
         // The dezoom walks with the rest (DRI-2); the one hundred is no

@@ -708,6 +708,7 @@ impl<'a> Scene<'a> {
                 ["fenetres", n] => (etat.fenetres.len().to_string(), (*n).to_owned()),
                 ["veilleuses", n] => (etat.veilleuses.len().to_string(), (*n).to_owned()),
                 ["ecran", n] => (etat.numero.to_string(), (*n).to_owned()),
+                ["recul", n] => (format!("{:.0}", etat.recul * 100.0), (*n).to_owned()),
                 ["zoom", n] => (etat.zoom.to_string(), (*n).to_owned()),
                 ["active", nom] => {
                     let active = etat.fenetres.iter().find(|f| f.active);

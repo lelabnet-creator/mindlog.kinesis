@@ -67,6 +67,12 @@ const GESTES: &[Geste] = &[
             .contains("true")
         });
     }),
+    ("reculer", |scene| {
+        dispatch(scene, "kinesis.dsp.scale(25)");
+    }),
+    ("se rapprocher", |scene| {
+        dispatch(scene, "kinesis.dsp.scale(100)");
+    }),
     ("changer d'écran", |scene| {
         dispatch(scene, "hl.dsp.focus({ workspace = 2 })");
     }),

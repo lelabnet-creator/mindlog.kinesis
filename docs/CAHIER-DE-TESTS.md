@@ -1164,6 +1164,51 @@ verifier ecran 1
 
 - [ ] Conforme
 
+### G14 · Reculer du plan (ZOO-1)
+
+**À voir :** la vue recule de 75 à 10 %. Chaque écran devient une carte avec
+son numéro ; à partir de 50 %, le titre des fenêtres se lit au milieu, toujours
+à la même taille. La barre éventuelle ne bouge pas. Un clic sur une fenêtre
+lointaine y mène, à 100 %, net.
+
+À la main : `Alt + -` recule, `Alt + =` approche, `Alt + 0` revient à 100 %. À
+150 %, la vue suit la souris.
+
+```demo
+ouvrir a #12343b
+touches alt+2
+ouvrir b #3b1f2b
+ouvrir c #2b3b1f
+dire Un pas en arrière, puis un autre
+faire kinesis.dsp.scale("out")
+verifier recul 75
+pause 1.5
+faire kinesis.dsp.scale("out")
+verifier recul 50
+pause 1.5
+faire kinesis.dsp.scale("out")
+verifier recul 25
+pause 2
+faire kinesis.dsp.scale("out")
+verifier recul 10
+pause 2
+dire Retour à 100 %, net
+faire kinesis.dsp.scale(100)
+verifier recul 100
+pause 1.5
+dire De plus près : la vue suit la souris
+faire kinesis.dsp.scale("in")
+verifier recul 150
+souris 200 200
+pause 1
+souris 1000 600
+pause 1
+faire kinesis.dsp.scale(100)
+verifier recul 100
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

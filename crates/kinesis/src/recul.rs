@@ -1,0 +1,496 @@
+//! The semantic zoom of the plane (ZOO-1), from 150 % down to 10 %.
+//!
+//! The lens of the accessibility magnifies the image of a view; this one
+//! steps back from the plane itself, and shows more of it. The bars stay in
+//! front, at their size. Under one hundred, each screen is a card with its
+//! name; when the text of the windows can no longer be read, their titles
+//! stand over them, always at the size of a text.
+//!
+//! At one hundred, nothing of this is on the way: the image is drawn as if
+//! the zoom did not exist.
+
+use kinesis_core::Case;
+use kinesis_motion::Ressort;
+use smithay::backend::renderer::Renderer as _;
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
+};
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
+use smithay::backend::renderer::element::texture::TextureRenderElement;
+use smithay::backend::renderer::element::{Id, Kind};
+use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
+
+use crate::departs::paint;
+use crate::etat::Kinesis;
+use crate::reglages::Decor;
+use crate::rendu::Element;
+
+/// The level where the plane is drawn as it is.
+const CENT: f64 = 100.0;
+
+/// Under this one, the windows are told by their titles, and a click goes to
+/// them instead of into them.
+pub const TITRES: f64 = 0.6;
+
+/// The size of the texts, in logical pixels, and the room around them.
+const TEXTE: u32 = 16;
+const MARGE: i32 = 6;
+
+/// The colors, premultiplied: the card of a screen, its rim, the one of the
+/// active screen, and what lies under a text.
+const CARTE: [f32; 4] = [0.02, 0.03, 0.05, 0.35];
+const LISERE: [f32; 4] = [0.25, 0.28, 0.34, 0.8];
+const LISERE_ACTIF: [f32; 4] = [0.45, 0.93, 0.76, 1.0];
+const DESSOUS: [f32; 4] = [0.03, 0.04, 0.07, 0.85];
+const ENCRE: [f32; 3] = [0.92, 0.95, 0.98];
+
+/// The level of the zoom of the plane, held by the compositor.
+pub struct Recul {
+    /// In percents, on its way to the asked one.
+    niveau: Ressort,
+    /// The `rang` of the output that steps back.
+    sortie: u32,
+    /// The button whose press was taken: its release is too.
+    pub bouton: Option<u32>,
+}
+
+impl Default for Recul {
+    fn default() -> Self {
+        Self {
+            niveau: Ressort::immobile(CENT, 1.0),
+            sortie: 0,
+            bouton: None,
+        }
+    }
+}
+
+/// What a shortcut asks of the zoom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pas {
+    Plus,
+    Moins,
+    /// This level, in percents.
+    A(f64),
+}
+
+/// The next step from this level, or the level itself at the end of the
+/// way. One hundred is always a step.
+fn next_step(etapes: &[u32], depuis: f64, avant: bool) -> f64 {
+    let etapes = etapes.iter().map(|e| f64::from(*e)).chain([CENT]);
+    if avant {
+        etapes.filter(|e| *e > depuis).reduce(f64::min)
+    } else {
+        etapes.filter(|e| *e < depuis).reduce(f64::max)
+    }
+    .unwrap_or(depuis)
+}
+
+/// How far the drawn plane stands from the one at one hundred, in the
+/// coordinates of the view: its middle stays when stepping back, the point
+/// under the mouse when coming closer.
+fn offset(
+    facteur: f64,
+    vue: Size<f64, Logical>,
+    souris: Point<f64, Logical>,
+) -> Point<f64, Logical> {
+    let fixe = if facteur > 1.0 {
+        souris
+    } else {
+        vue.downscale(2.0).to_point()
+    };
+    fixe.upscale(1.0 - 1.0 / facteur)
+}
+
+/// A text laid over the plane, and where its middle goes, in pixels of the
+/// view.
+struct Etiquette {
+    texte: String,
+    milieu: Point<i32, Physical>,
+    /// The width it may take.
+    largeur: i32,
+}
+
+/// The view that stepped back: what the scene draws instead of the plain
+/// one.
+pub struct VueReculee {
+    pub vue: Point<i32, Physical>,
+    /// The pixels of the screen for one pixel of the plane.
+    pub echelle: f64,
+    /// The decor without the blur, which only knows the plain view.
+    pub decor: Decor,
+    /// The screens, and whether each is the active one.
+    cartes: Vec<(Rectangle<i32, Physical>, bool)>,
+    etiquettes: Vec<Etiquette>,
+}
+
+impl Kinesis {
+    /// How much larger than one this output draws the plane.
+    pub fn plane_factor(&self, rang: usize) -> f64 {
+        if self.verrouille || self.sorties[rang].rang != self.recul.sortie {
+            return 1.0;
+        }
+        self.recul.niveau.position / CENT
+    }
+
+    /// The point of the view, at one hundred, that shows at this place of
+    /// the screen.
+    pub fn through_plane(&self, ecran: Point<f64, Logical>) -> Point<f64, Logical> {
+        let rang = self.mouse_output();
+        let facteur = self.plane_factor(rang);
+        if facteur == 1.0 {
+            return ecran;
+        }
+        let vue = self.sorties[rang].vue().to_f64();
+        offset(facteur, vue, ecran) + ecran.downscale(facteur)
+    }
+
+    /// The other way: where a point of the view shows on the screen.
+    pub fn on_glass(&self, sur_vue: Point<f64, Logical>) -> Point<f64, Logical> {
+        let rang = self.mouse_output();
+        let facteur = self.plane_factor(rang);
+        if facteur >= 1.0 {
+            // The point under the mouse is the fixed one.
+            return sur_vue;
+        }
+        let vue = self.sorties[rang].vue().to_f64();
+        (sur_vue - offset(facteur, vue, sur_vue)).upscale(facteur)
+    }
+
+    /// Changes the level with the mouse held in place on the screen.
+    fn move_level(&mut self, change: impl FnOnce(&mut Ressort)) {
+        let sur_ecran = self.souris.map(|souris| self.on_glass(souris));
+        change(&mut self.recul.niveau);
+        self.souris = sur_ecran.map(|point| self.through_plane(point));
+    }
+
+    /// Steps back from the plane, or comes closer.
+    pub fn plane_zoom(&mut self, pas: Pas) {
+        let reglages = &self.configuration.reglages;
+        let (repos, depuis) = (!self.plane_moves(), self.recul.niveau.cible);
+        let voulu = match pas {
+            Pas::Plus => next_step(&reglages.zoom.plan, depuis, true),
+            Pas::Moins => next_step(&reglages.zoom.plan, depuis, false),
+            Pas::A(niveau) => niveau.clamp(5.0, 400.0),
+        };
+        if voulu == depuis {
+            return;
+        }
+        let (immobile, raideur) = (reglages.animations.still(), reglages.camera_stiffness());
+        // One zoom at a time: the lens closes.
+        self.set_zoom(1.0);
+        if repos && depuis == CENT {
+            self.recul.sortie = self.sorties[self.mouse_output()].rang;
+        }
+        if !self.is_moving() {
+            self.derniere_image = None;
+        }
+        self.move_level(|niveau| {
+            niveau.raideur = raideur;
+            niveau.cible = voulu;
+            if immobile {
+                niveau.poser(voulu, 0.0);
+            }
+        });
+        self.redraw();
+    }
+
+    /// Brings the level to this instant. True, some way remains.
+    pub fn advance_plane(&mut self, dt: f64) -> bool {
+        if !self.plane_moves() {
+            return false;
+        }
+        self.move_level(|niveau| {
+            niveau.avancer(dt);
+            niveau.conclure();
+        });
+        self.plane_moves()
+    }
+
+    pub fn plane_moves(&self) -> bool {
+        self.recul.niveau.position != self.recul.niveau.cible
+    }
+
+    /// A press while the windows are told by their titles: it goes to the
+    /// window, or to the screen, and back to one hundred. True when taken.
+    pub fn press_on_plane(&mut self, bouton: u32, point: Point<f64, Logical>) -> bool {
+        if self.plane_factor(self.mouse_output()) >= TITRES {
+            return false;
+        }
+        let visee = self.beneath(point).map(|dessous| dessous.numero);
+        if visee.is_none() && self.screen_at(point).is_none() {
+            return false;
+        }
+        self.recul.bouton = Some(bouton);
+        match (visee, self.screen_at(point)) {
+            (Some(numero), _) => {
+                self.monde.focus(numero);
+                self.arrange();
+            }
+            (None, Some(case)) => self.visit_cell(case),
+            (None, None) => {}
+        }
+        self.plane_zoom(Pas::A(CENT));
+        true
+    }
+
+    /// The screens of the plane, and the box each one shows.
+    fn screen_boxes(&self) -> Vec<(u32, Case, Rectangle<f64, Logical>)> {
+        let plan = self.monde.plan();
+        self.monde
+            .screens()
+            .map(|(numero, case, _)| {
+                let vue = self.view_size_of(numero).to_f64();
+                let coin = plan.frame_of(case, vue.into());
+                (numero, case, Rectangle::new((coin.x, coin.y).into(), vue))
+            })
+            .collect()
+    }
+
+    /// The screen that holds this point of the plane.
+    fn screen_at(&self, point: Point<f64, Logical>) -> Option<Case> {
+        let boites = self.screen_boxes();
+        let (_, case, _) = boites
+            .into_iter()
+            .find(|(.., boite)| boite.contains(point))?;
+        Some(case)
+    }
+
+    /// What this output draws when it stepped back; none, at one hundred.
+    pub fn stepped_back(&self, rang: usize) -> Option<VueReculee> {
+        let facteur = self.plane_factor(rang);
+        if facteur == 1.0 {
+            return None;
+        }
+        let une = &self.sorties[rang];
+        let echelle = une.echelle() * facteur;
+        let souris = if rang == self.mouse_output() {
+            self.mouse_or_center()
+        } else {
+            une.vue().to_f64().downscale(2.0).to_point()
+        };
+        let coin = self.view_of(rang) + offset(facteur, une.vue().to_f64(), souris);
+        let vue: Point<i32, Physical> = coin.to_physical(echelle).to_i32_round();
+        let a_l_ecran = |boite: Rectangle<f64, Logical>| {
+            let mut boite: Rectangle<i32, Physical> = boite.to_physical_precise_round(echelle);
+            boite.loc -= vue;
+            boite
+        };
+        let mut decor = self.configuration.reglages.decor.clone();
+        decor.flou.actif = false;
+        let mut cartes = Vec::new();
+        let mut etiquettes = Vec::new();
+        if facteur < 1.0 {
+            let ligne = (f64::from(TEXTE) * une.echelle()) as i32 + 2 * MARGE;
+            let actif = self.monde.active_screen();
+            for (numero, _, boite) in self.screen_boxes() {
+                let carte = a_l_ecran(boite);
+                let nom = self.screen_name(numero);
+                etiquettes.push(Etiquette {
+                    texte: nom.map_or_else(|| numero.to_string(), str::to_owned),
+                    // Just inside its top: the gap between two screens is
+                    // too thin for it.
+                    milieu: (carte.loc.x + carte.size.w / 2, carte.loc.y + ligne / 2).into(),
+                    largeur: carte.size.w,
+                });
+                cartes.push((carte, numero == actif));
+            }
+        }
+        if facteur < TITRES {
+            let mut dessus: Vec<Rectangle<i32, Physical>> = Vec::new();
+            for (suivie, place) in self.visible_windows() {
+                let boite = a_l_ecran(suivie.place_now(place).boite.to_f64());
+                let milieu = boite.loc + boite.size.downscale(2).to_point();
+                // Under another window, its title would be read as the one
+                // of the other.
+                if !dessus.iter().any(|autre| autre.contains(milieu)) {
+                    let (classe, titre) = suivie.names();
+                    let court = classe.rsplit('.').next().unwrap_or_default();
+                    // Far away, the program says more than half a title.
+                    let texte = if titre.is_empty() || facteur < 0.2 && !court.is_empty() {
+                        court.to_owned()
+                    } else {
+                        titre
+                    };
+                    etiquettes.push(Etiquette {
+                        texte,
+                        milieu,
+                        largeur: boite.size.w,
+                    });
+                }
+                dessus.push(boite);
+            }
+        }
+        Some(VueReculee {
+            vue,
+            echelle,
+            decor,
+            cartes,
+            etiquettes,
+        })
+    }
+}
+
+impl VueReculee {
+    /// The titles and the names, over the plane.
+    pub(crate) fn labels(&self, moteur: &mut GlesRenderer, echelle: f64) -> Vec<Element> {
+        let mut elements = Vec::new();
+        for etiquette in &self.etiquettes {
+            let Some((dessin, taille)) = label(etiquette, echelle) else {
+                continue;
+            };
+            let coin = etiquette.milieu - taille.downscale(2).to_point();
+            if let Ok(texte) = MemoryRenderBufferRenderElement::from_buffer(
+                moteur,
+                coin.to_f64(),
+                &dessin,
+                None,
+                None,
+                None,
+                Kind::Unspecified,
+            ) {
+                elements.push(Element::Annonce(texte));
+            }
+            let marge = Point::from((MARGE, MARGE / 2));
+            let fond = Rectangle::new(coin - marge, taille + marge.upscale(2).to_size());
+            elements.push(flat(fond, DESSOUS));
+        }
+        elements
+    }
+
+    /// The cards of the screens, under the windows.
+    pub(crate) fn cards(&self) -> Vec<Element> {
+        let mut elements = Vec::new();
+        for (carte, actif) in &self.cartes {
+            let (trait_, couleur) = if *actif {
+                (3, LISERE_ACTIF)
+            } else {
+                (1, LISERE)
+            };
+            let (l, h) = (carte.size.w, carte.size.h);
+            for (x, y, l, h) in [
+                (0, 0, l, trait_),
+                (0, h - trait_, l, trait_),
+                (0, 0, trait_, h),
+                (l - trait_, 0, trait_, h),
+            ] {
+                let cote = Rectangle::new(carte.loc + Point::from((x, y)), (l, h).into());
+                elements.push(flat(cote, couleur));
+            }
+            elements.push(flat(*carte, CARTE));
+        }
+        elements
+    }
+
+    /// The windows, drawn at this scale into one image. Far away, twice as
+    /// large as shown: a smaller step for the sampling, which only looks at
+    /// four pixels.
+    pub(crate) fn flatten(
+        &self,
+        moteur: &mut GlesRenderer,
+        taille: Size<i32, Physical>,
+        echelle_ecran: f64,
+        pieces: impl FnOnce(&mut GlesRenderer, Point<i32, Physical>, f64) -> Vec<Element>,
+    ) -> Option<Element> {
+        let fois = if self.echelle < 0.5 && taille.w <= 4096 {
+            2
+        } else {
+            1
+        };
+        let (vue, echelle) = (self.vue.upscale(fois), self.echelle * f64::from(fois));
+        let pieces = pieces(moteur, vue, echelle);
+        let grande = taille.upscale(fois);
+        let texture = paint(moteur, &pieces, grande, echelle)?;
+        Some(Element::Flou(
+            TextureRenderElement::from_texture_with_damage(
+                Id::new(),
+                moteur.context_id(),
+                Point::default(),
+                texture,
+                1,
+                Transform::Normal,
+                None,
+                Some(Rectangle::from_size((grande.w, grande.h).into()).to_f64()),
+                Some(taille.to_f64().to_logical(echelle_ecran).to_i32_round()),
+                None,
+                DamageSnapshot::empty(),
+                Kind::Unspecified,
+            ),
+        ))
+    }
+}
+
+/// A plain rectangle.
+fn flat(place: Rectangle<i32, Physical>, couleur: [f32; 4]) -> Element {
+    Element::from(SolidColorRenderElement::new(
+        Id::new(),
+        place,
+        CommitCounter::default(),
+        couleur,
+        Kind::Unspecified,
+    ))
+}
+
+/// The text of a label and its size, cut with a dot (the font has no
+/// ellipsis) to the width it may take; none when
+/// less than three letters would fit.
+fn label(etiquette: &Etiquette, echelle: f64) -> Option<(MemoryRenderBuffer, Size<i32, Physical>)> {
+    let (chasse, hauteur) = crate::decor::text_step(TEXTE, echelle);
+    let place = usize::try_from((etiquette.largeur - 2 * MARGE) / chasse).ok()?;
+    let longueur = etiquette.texte.chars().count();
+    let texte = if longueur <= place {
+        etiquette.texte.clone()
+    } else if place >= 3 {
+        let debut: String = etiquette.texte.chars().take(place - 1).collect();
+        format!("{}.", debut.trim_end())
+    } else {
+        return None;
+    };
+    let largeur = i32::try_from(texte.chars().count()).ok()? * chasse;
+    let (dessin, _) = crate::decor::texte_bande(&texte, ENCRE, TEXTE, largeur, hauteur, echelle)?;
+    Some((dessin, (largeur, hauteur).into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_steps_go_through_one_hundred() {
+        let etapes = [75, 10, 150, 25, 50];
+        let mut niveau = CENT;
+        let mut vus = Vec::new();
+        for _ in 0..6 {
+            niveau = next_step(&etapes, niveau, false);
+            vus.push(niveau);
+        }
+        assert_eq!(vus, [75.0, 50.0, 25.0, 10.0, 10.0, 10.0]);
+        vus.clear();
+        for _ in 0..6 {
+            niveau = next_step(&etapes, niveau, true);
+            vus.push(niveau);
+        }
+        assert_eq!(vus, [25.0, 50.0, 75.0, 100.0, 150.0, 150.0]);
+    }
+
+    #[test]
+    fn a_text_is_cut_to_its_window_or_left_out() {
+        let dit = |texte: &str, largeur| {
+            let etiquette = Etiquette {
+                texte: texte.to_owned(),
+                milieu: Point::default(),
+                largeur,
+            };
+            label(&etiquette, 1.0).map(|(_, taille)| taille.w)
+        };
+        let (chasse, _) = crate::decor::text_step(TEXTE, 1.0);
+        assert_eq!(dit("kitty", 400), Some(5 * chasse));
+        assert_eq!(
+            dit("un-titre-bien-long", 10 * chasse + 12),
+            Some(10 * chasse)
+        );
+        assert_eq!(dit("kitty", 2 * chasse + 12), None);
+        assert_eq!(dit("1", chasse + 12), Some(chasse));
+    }
+}

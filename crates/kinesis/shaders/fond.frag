@@ -28,13 +28,20 @@ float contour(vec2 p) {
     vec2 q = p - pas * floor((p + (pas - cadre) * 0.5) / pas) - cadre * 0.5;
     vec2 d = abs(q) - cadre * 0.5;
     float bord = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-    return 1.0 - smoothstep(0.5, 1.5, abs(bord + 6.0));
+    // De loin (ZOO-1), le trait garde l'épaisseur d'un pixel.
+    float trait = max(1.0, 1.0 / echelle);
+    return 1.0 - smoothstep(0.5 * trait, 1.5 * trait, abs(bord + 6.0));
 }
 
 void main() {
     vec2 ecran = v_coords * size / echelle;
     float loin = points(ecran + camera * parallaxe, 64.0, 1.0);
     float pres = points(ecran + camera, 40.0, 1.2);
+
+    // De loin, les points se serrent : ils s'effacent avant de scintiller.
+    float semis = smoothstep(0.2, 0.6, echelle);
+    loin *= semis;
+    pres *= semis;
 
     vec3 couleur = mix(haut, bas, v_coords.y) + lointains * loin + proches * pres;
     couleur = mix(couleur, contour_couleur, contour(ecran + camera) * contour_force);

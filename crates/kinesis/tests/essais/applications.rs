@@ -36,7 +36,8 @@ fn try_app(nom: &str, programme: &[&str]) {
     );
 
     // It may only be ready to read a bit after its first frame: a lost
-    // letter is typed again.
+    // letter is typed again — long after, for one that is only late would
+    // come twice.
     let limite = Instant::now() + Duration::from_secs(10);
     let mut titre = ouverte.titre;
     for lettre in BONJOUR {
@@ -44,7 +45,7 @@ fn try_app(nom: &str, programme: &[&str]) {
         while titre == avant {
             assert!(Instant::now() < limite, "{nom} n'a reçu que « {titre} »");
             banc.request(&Demande::Touches(vec![lettre]));
-            let essai = Instant::now() + Duration::from_millis(500);
+            let essai = Instant::now() + Duration::from_secs(2);
             while titre == avant && Instant::now() < essai {
                 std::thread::sleep(Duration::from_millis(5));
                 titre = banc.state().fenetres[0].titre.clone();

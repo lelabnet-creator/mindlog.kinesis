@@ -1818,22 +1818,8 @@ impl Kinesis {
         {
             return Some(Viser::Menu(surface, loc.to_f64()));
         }
-        let carte = layer_map_for_output(&self.sorties[self.mouse_output()].poignee);
-        let vue = self.mouse_view();
-        let sur_vue = point - vue;
-        for niveau in [WlrLayer::Overlay, WlrLayer::Top] {
-            if let Some(couche) = carte.layer_under(niveau, sur_vue) {
-                let Some(place) = carte.layer_geometry(couche) else {
-                    continue;
-                };
-                let relatif = sur_vue - place.loc.to_f64();
-                let sorte = WindowSurfaceType::POPUP
-                    | WindowSurfaceType::SUBSURFACE
-                    | WindowSurfaceType::TOPLEVEL;
-                if let Some((surface, loc)) = couche.surface_under(relatif, sorte) {
-                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64() + vue));
-                }
-            }
+        if let Some(barre) = self.bar_beneath(point) {
+            return Some(barre);
         }
         if let Some((surface, loc)) = self.menu_beneath(point) {
             return Some(Viser::Menu(surface, loc));
@@ -1841,21 +1827,29 @@ impl Kinesis {
         if let Some(dessous) = self.beneath(point) {
             return Some(Viser::Fenetre(dessous));
         }
-        for niveau in [WlrLayer::Bottom, WlrLayer::Background] {
-            if let Some(couche) = carte.layer_under(niveau, sur_vue) {
-                let Some(place) = carte.layer_geometry(couche) else {
-                    continue;
-                };
-                let relatif = sur_vue - place.loc.to_f64();
-                let sorte = WindowSurfaceType::POPUP
-                    | WindowSurfaceType::SUBSURFACE
-                    | WindowSurfaceType::TOPLEVEL;
-                if let Some((surface, loc)) = couche.surface_under(relatif, sorte) {
-                    return Some(Viser::Couche(surface, (loc + place.loc).to_f64() + vue));
-                }
-            }
-        }
-        None
+        self.layer_beneath(point, [WlrLayer::Bottom, WlrLayer::Background])
+    }
+
+    /// The layer over the windows at this point of the plane.
+    pub fn bar_beneath(&self, point: Point<f64, Logical>) -> Option<Viser> {
+        self.layer_beneath(point, [WlrLayer::Overlay, WlrLayer::Top])
+    }
+
+    fn layer_beneath(&self, point: Point<f64, Logical>, niveaux: [WlrLayer; 2]) -> Option<Viser> {
+        let carte = layer_map_for_output(&self.sorties[self.mouse_output()].poignee);
+        // A layer is fixed on the screen, however far the plane is.
+        let sur_ecran = self.on_glass(point - self.mouse_view());
+        niveaux.into_iter().find_map(|niveau| {
+            let couche = carte.layer_under(niveau, sur_ecran)?;
+            let place = carte.layer_geometry(couche)?;
+            let relatif = sur_ecran - place.loc.to_f64();
+            let sorte = WindowSurfaceType::POPUP
+                | WindowSurfaceType::SUBSURFACE
+                | WindowSurfaceType::TOPLEVEL;
+            let (surface, loc) = couche.surface_under(relatif, sorte)?;
+            let origine = point - sur_ecran;
+            Some(Viser::Couche(surface, (loc + place.loc).to_f64() + origine))
+        })
     }
 }
 

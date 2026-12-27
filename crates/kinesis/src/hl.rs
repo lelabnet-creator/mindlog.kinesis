@@ -153,6 +153,8 @@ pub enum Action {
     /// down (A11Y-1): an extension of ours — Hyprland drives its zoom by
     /// `cursor.zoom_factor` and a pinch gesture, not by a dispatcher.
     Zoom(bool),
+    /// One step of the semantic zoom of the plane, or this level (ZOO-1).
+    Reculer(crate::recul::Pas),
     /// The mouse goes free of the program that holds it (QUO-11).
     LibererSouris,
     Recharger,
@@ -478,6 +480,14 @@ impl Action {
             // screen magnifier, walked through by a shortcut (A11Y-1).
             "zoom_in" => Self::Zoom(true),
             "zoom_out" => Self::Zoom(false),
+            "scale" => Self::Reculer(match premier {
+                Valeur::Texte(sens) if sens == "in" => crate::recul::Pas::Plus,
+                Valeur::Texte(sens) if sens == "out" => crate::recul::Pas::Moins,
+                _ => match number(Some(premier)) {
+                    Some(niveau) if niveau > 0.0 => crate::recul::Pas::A(niveau),
+                    _ => return fault("scale : « in », « out » ou un pourcentage est attendu"),
+                },
+            }),
             "release_pointer" => Self::LibererSouris,
             "pan" => Self::Prendre(Prise::Vue),
             // The favorites of place (DRI-4), ours alone.

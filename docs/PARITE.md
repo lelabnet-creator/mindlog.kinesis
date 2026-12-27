@@ -301,6 +301,17 @@ même nom, `suppress_event`, le jeton sans geste, `urgent_or_last`.
 2. **`ext-workspace` ne dit pas l'état urgent** d'un espace ; `has_urgent` et
    l'évènement `urgent` le disent. **Décision : à revoir à l'usage** (QUO-15).
 
+## Zoom du plan (ZOO-1)
+
+Un ajout à nous, sans équivalent dans Hyprland. Écarts connus :
+
+1. **Hors de 100 %, le flou s'éteint**, sous les fenêtres et sous les
+   couches. **Décision : accepté**, il revient avec 100 %.
+2. **À 150 %, le texte est agrandi**, pas redessiné par les programmes.
+   **Décision : accepté.**
+3. **Un seul moniteur recule à la fois**, celui de la souris.
+   **Décision : accepté.**
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,

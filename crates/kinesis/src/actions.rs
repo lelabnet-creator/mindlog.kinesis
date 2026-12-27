@@ -61,6 +61,10 @@ impl Kinesis {
                 self.zoom_step(*avant);
                 return Ok(());
             }
+            Action::Reculer(pas) => {
+                self.plane_zoom(*pas);
+                return Ok(());
+            }
             Action::LibererSouris => {
                 self.release_pointer();
                 return Ok(());

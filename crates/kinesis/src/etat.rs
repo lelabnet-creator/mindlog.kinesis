@@ -91,6 +91,10 @@ pub struct Glisse {
     pub partie: bool,
 }
 
+/// What the subscribers were last told: the place of the view, its screen,
+/// whether it moves, and its two zooms.
+pub type VuePoussee = ((i32, i32), u32, bool, [f64; 2]);
+
 /// A window being moved, or one of its corners being dragged.
 pub struct FenetrePrise {
     pub numero: kinesis_core::Fenetre,
@@ -228,6 +232,8 @@ pub struct Kinesis {
     /// The screen magnifier of the accessibility (A11Y-1): the lens the
     /// shortcuts walk through. 1.0, closed.
     pub zoom: crate::zoom::Zoom,
+    /// The semantic zoom of the plane (ZOO-1).
+    pub recul: crate::recul::Recul,
     pub derniere_image: Option<Instant>,
     pub glisse: Option<Glisse>,
     /// A window held by the mouse.
@@ -394,7 +400,7 @@ pub struct Kinesis {
     /// screen, whether the movement still goes, and the lens of the
     /// magnifier (A11Y-1). Nothing leaves as long as
     /// this quadruple does not change.
-    pub derniere_vue_poussee: Option<((i32, i32), u32, bool, f64)>,
+    pub derniere_vue_poussee: Option<VuePoussee>,
 
     // Kept alive so their global objects stay advertised.
     _inhibes: IdleInhibitManagerState,
@@ -636,6 +642,7 @@ impl Kinesis {
             souris_sur: 1,
             reserves: Vec::new(),
             zoom: crate::zoom::Zoom::default(),
+            recul: crate::recul::Recul::default(),
             derniere_image: None,
             glisse: None,
             prise: None,
@@ -1021,6 +1028,7 @@ impl Kinesis {
             ressort.avancer(dt);
             en_route |= !ressort.conclure();
         }
+        en_route |= self.advance_plane(dt);
         self.derniere_image = en_route.then_some(maintenant);
         // What moves or fades keeps the images coming until it lands
         // (REN-1, QUO-10).
@@ -1030,6 +1038,7 @@ impl Kinesis {
     /// True as long as the view has not joined its screen.
     pub fn is_moving(&self) -> bool {
         self.glisse.is_some()
+            || self.plane_moves()
             || self
                 .sorties
                 .iter()

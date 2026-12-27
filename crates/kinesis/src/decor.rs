@@ -962,23 +962,10 @@ fn titre_barre(
     Some((dessin, lieu + Point::from((marge + boutons_total, 0))))
 }
 
-/// A text rasterized for a band of this height: a premultiplied buffer of
-/// glyphs in this color, cut at `largeur` — the width it may take — and
-/// centered in what is left, at its middle in height. The size asked is
-/// the one the settings put in logical pixels; the bitmap font of the
-/// session has none that small, and the first raster that covers it is
-/// taken (REN-2).
-#[allow(clippy::too_many_arguments)]
-fn texte_bande(
-    texte: &str,
-    teinte: [f32; 3],
-    taille_texte: u32,
-    largeur: i32,
-    hauteur: i32,
-    echelle: f64,
-) -> Option<(MemoryRenderBuffer, Point<i32, Physical>)> {
+/// The first raster of the font that covers this size.
+fn raster_for(taille_texte: u32, echelle: f64) -> RasterHeight {
     let vise = (f64::from(taille_texte) * echelle).round() as usize;
-    let corps = [
+    [
         RasterHeight::Size16,
         RasterHeight::Size20,
         RasterHeight::Size24,
@@ -986,7 +973,32 @@ fn texte_bande(
     ]
     .into_iter()
     .find(|corps| corps.val() >= vise)
-    .unwrap_or(RasterHeight::Size32);
+    .unwrap_or(RasterHeight::Size32)
+}
+
+/// The width of a letter and the height of a line at this size, in pixels.
+pub(crate) fn text_step(taille_texte: u32, echelle: f64) -> (i32, i32) {
+    let corps = raster_for(taille_texte, echelle);
+    let chasse = get_raster_width(FontWeight::Regular, corps);
+    (chasse.max(1) as i32, corps.val() as i32)
+}
+
+/// A text rasterized for a band of this height: a premultiplied buffer of
+/// glyphs in this color, cut at `largeur` — the width it may take — and
+/// centered in what is left, at its middle in height. The size asked is
+/// the one the settings put in logical pixels; the bitmap font of the
+/// session has none that small, and the first raster that covers it is
+/// taken (REN-2).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn texte_bande(
+    texte: &str,
+    teinte: [f32; 3],
+    taille_texte: u32,
+    largeur: i32,
+    hauteur: i32,
+    echelle: f64,
+) -> Option<(MemoryRenderBuffer, Point<i32, Physical>)> {
+    let corps = raster_for(taille_texte, echelle);
     let chasse = get_raster_width(FontWeight::Regular, corps);
     let raster = corps.val();
     if chasse == 0 || largeur <= 0 || hauteur <= 0 {

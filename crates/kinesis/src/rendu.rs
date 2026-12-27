@@ -108,10 +108,13 @@ smithay::backend::renderer::element::render_elements! {
     Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
+/// Where a background was drawn from: the corner, the size, the scale.
+type Regard = (Point<i32, Physical>, Size<i32, Logical>, f64);
+
 /// The background of the space, drawn by a shader tied to the plane.
 pub struct Fond {
     element: PixelShaderElement,
-    dessine: Option<(Point<i32, Physical>, Size<i32, Logical>)>,
+    dessine: Option<Regard>,
 }
 
 impl Fond {
@@ -164,10 +167,10 @@ impl Fond {
         teintes: &reglages::Fond,
         parallaxe: f32,
     ) {
-        if self.dessine == Some((vue, taille)) {
+        if self.dessine == Some((vue, taille, echelle)) {
             return;
         }
-        self.dessine = Some((vue, taille));
+        self.dessine = Some((vue, taille, echelle));
         let cadre = [plan.largeur as f32, plan.hauteur as f32];
         let ecart = plan.ecart as f32;
         let vue = vue.to_f64().to_logical(echelle);
@@ -212,6 +215,9 @@ impl Kinesis {
         let plan = self.monde.plan();
         let reglages = &self.configuration.reglages;
         let (teintes, parallaxe) = (&reglages.fond, reglages.parallax());
+        let recul = self.stepped_back(rang);
+        let (vue, echelle) = recul.map_or((vue, echelle), |recul| (recul.vue, recul.echelle));
+        let une = &self.sorties[rang];
         self.fond[rang].follow(vue, une.vue(), echelle, plan, teintes, parallaxe);
     }
 
@@ -243,9 +249,11 @@ impl Kinesis {
             // the dezoom (DRI-2) — and the screen may read nothing but that
             // image — no window goes as it is.
             let sous_souris = rang == sous;
-            let zoome = sous_souris && self.zoom.actif();
+            let loupe = sous_souris && self.zoom.actif();
+            let recul = self.stepped_back(rang);
+            let zoome = loupe || recul.is_some();
             let taille_vue = self.sorties[rang].vue_pixels();
-            let recadrage = zoome.then(|| self.recadrage_zoom(taille_vue));
+            let recadrage = loupe.then(|| self.recadrage_zoom(taille_vue));
             if zoome {
                 // A magnified frame is damaged whole: the lens moved, or the
                 // clients moved under it, and the crop changes what every
@@ -351,7 +359,10 @@ impl Kinesis {
                     .collect(),
                 fond: &self.fond[rang],
                 habillage: self.habillage.as_ref(),
-                decor: &self.configuration.reglages.decor,
+                decor: recul
+                    .as_ref()
+                    .map_or(&self.configuration.reglages.decor, |recul| &recul.decor),
+                recul: recul.as_ref(),
                 animations: &self.configuration.reglages.animations,
                 annonce: if principale {
                     self.annonce
@@ -830,6 +841,7 @@ impl Kinesis {
         // nothing else is borrowed: the scene takes the fields apart.
         let vue = self.camera_of(rang);
         let couches = self.layers_of(rang);
+        let recul = self.stepped_back(rang);
         let sous_souris = rang == self.mouse_output();
         let annonce = if rang == 0 {
             self.annonce
@@ -849,7 +861,10 @@ impl Kinesis {
             &self.fond[rang],
             self.sorties[rang].rang,
             self.habillage.as_ref(),
-            &self.configuration.reglages.decor,
+            recul
+                .as_ref()
+                .map_or(&self.configuration.reglages.decor, |recul| &recul.decor),
+            recul.as_ref(),
             &self.configuration.reglages.animations,
             annonce,
             couches,
@@ -989,6 +1004,8 @@ pub(crate) struct Scene<'a> {
     /// programs refused to compile: the plain path for every window.
     habillage: Option<&'a crate::decor::Habillage>,
     decor: &'a reglages::Decor,
+    /// The plane seen from farther, or closer (ZOO-1).
+    recul: Option<&'a crate::recul::VueReculee>,
     /// The declared animations (REN-1): what the menus fade in along.
     animations: &'a reglages::Animations,
     annonce: Option<&'a annonce::Dessin>,
@@ -1022,6 +1039,7 @@ impl<'a> Scene<'a> {
         sortie: u32,
         habillage: Option<&'a crate::decor::Habillage>,
         decor: &'a reglages::Decor,
+        recul: Option<&'a crate::recul::VueReculee>,
         animations: &'a reglages::Animations,
         annonce: Option<&'a annonce::Dessin>,
         couches: Vec<CoucheMontree>,
@@ -1043,6 +1061,7 @@ impl<'a> Scene<'a> {
             fond,
             habillage,
             decor,
+            recul,
             animations,
             annonce,
             couches,
@@ -1098,6 +1117,13 @@ impl Scene<'_> {
         {
             elements.push(Element::Annonce(annonce));
         }
+        if let Some(recul) = self.recul {
+            self.layers_in_order(moteur, &mut elements, true);
+            self.stepped_back_elements(moteur, recul, &mut elements);
+            self.layers_in_order(moteur, &mut elements, false);
+            elements.push(Element::from(self.fond.element.clone()));
+            return elements;
+        }
         // The candidates of the input method, over everything (QUO-8).
         if let Some((surface, boite)) = &self.candidats {
             let fois = Scale::from(self.echelle);
@@ -1129,6 +1155,42 @@ impl Scene<'_> {
         self.layers_in_order(moteur, &mut elements, false);
         elements.push(Element::from(self.fond.element.clone()));
         elements
+    }
+
+    /// The plane at the scale of its zoom, between the layers (ZOO-1): the
+    /// titles, the windows in one image, the cards of the screens.
+    fn stepped_back_elements(
+        &self,
+        moteur: &mut GlesRenderer,
+        recul: &crate::recul::VueReculee,
+        elements: &mut Vec<Element>,
+    ) {
+        elements.extend(recul.labels(moteur, self.echelle));
+        let taille = self.plein.size;
+        let plan = recul.flatten(moteur, taille, self.echelle, |moteur, vue, echelle| {
+            let scene = Scene {
+                departs: self.departs.clone(),
+                annonce: None,
+                recul: None,
+                couches: Vec::new(),
+                candidats: None,
+                surface_verrou: None,
+                vue,
+                echelle,
+                ..*self
+            };
+            let mut pieces = Vec::new();
+            scene.x11_menu_elements(moteur, &mut pieces);
+            scene.windows_in_order(moteur, &mut pieces, |scene, moteur, rang, visibles| {
+                let (suivie, place) = visibles[rang];
+                let mut pieces = Vec::new();
+                scene.window_elements(moteur, suivie, place, &[], &mut pieces);
+                pieces
+            });
+            pieces
+        });
+        elements.extend(plan);
+        elements.extend(recul.cards());
     }
 
     /// The menus that fade out.

@@ -24,7 +24,9 @@
     document.title = `partage ${toile.width}x${toile.height} ${r},${v},${b} ${images}`;
     video.requestVideoFrameCallback(regarder);
   }
-  document.onclick = async () => {
+  document.onclick = async (clic) => {
+    // Un clic pour « Autoriser », arrivé après la question : pas pour nous.
+    if (clic.clientX > 400) return;
     // Rien ne s'arrête avant la première image, ni ne se demande deux fois.
     if (demande || (flux && !images)) return;
     if (flux) {

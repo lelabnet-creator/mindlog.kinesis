@@ -691,6 +691,8 @@ pub struct Zoom {
     /// a `zoom_out` walks back. Above the last one, nothing grows anymore;
     /// under the first one, the lens closes.
     pub etapes: Vec<u32>,
+    /// The steps of the semantic zoom of the plane, in percents (ZOO-1).
+    pub plan: Vec<u32>,
 }
 
 /// A curve: a bezier, told by its two control points, or a spring, told by
@@ -1260,6 +1262,7 @@ impl Default for Zoom {
         Self {
             facteur: 1.0,
             etapes: vec![150, 200, 300],
+            plan: vec![10, 25, 50, 75, 150],
         }
     }
 }

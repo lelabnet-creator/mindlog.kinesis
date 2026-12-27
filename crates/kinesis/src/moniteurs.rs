@@ -59,7 +59,8 @@ impl Kinesis {
 
     /// Where the mouse is in the layout of the outputs.
     pub fn mouse_in_layout(&self) -> Point<f64, Logical> {
-        self.mouse_or_center() + self.sorties[self.mouse_output()].place().to_f64()
+        let sur_ecran = self.on_glass(self.mouse_or_center());
+        sur_ecran + self.sorties[self.mouse_output()].place().to_f64()
     }
 
     /// The rank of this output, given by its handle.

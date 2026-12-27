@@ -466,7 +466,7 @@ impl Kinesis {
     /// pointer turns without end.
     pub fn push_pointer(&mut self, pousse: Pousse, temps: InputTime) {
         let depart = self.curseur.as_ref().map(|curseur| curseur.position);
-        let depart = depart.unwrap_or_else(|| self.mouse_or_center());
+        let depart = depart.unwrap_or_else(|| self.on_glass(self.mouse_or_center()));
         let avant = self.souris_sur;
         let but = self.end_of_push(depart, pousse.ecart);
         if but != depart || self.souris_sur != avant {
@@ -487,6 +487,10 @@ impl Kinesis {
     pub fn move_pointer(&mut self, sur_ecran: Point<f64, Logical>, temps: InputTime) {
         let sur_vue = self.vue_sous(sur_ecran);
         self.move_pointer_vu(sur_vue, temps);
+        if self.plane_factor(self.mouse_output()) > 1.0 {
+            // Closer than the screen can show, the view follows the mouse.
+            self.redraw();
+        }
         self.watch_edges(sur_ecran);
     }
 
@@ -687,6 +691,7 @@ impl Kinesis {
         if garde != Garde::Libre && self.pousse.is_some() {
             let tenu = cible - self.mouse_view();
             self.souris = Some(tenu);
+            let tenu = self.on_glass(tenu);
             if let Some(curseur) = &mut self.curseur {
                 curseur.position = tenu;
             }
@@ -708,7 +713,10 @@ impl Kinesis {
             return;
         }
         let vise = self.pick_at(cible);
+        // Stepped back, the mouse flies over screens nobody asked to go to.
+        let de_pres = self.plane_factor(self.mouse_output()) >= 1.0;
         if self.configuration.reglages.souris.suivre
+            && de_pres
             && bougee
             && !pointeur.is_grabbed()
             && let Some(crate::fenetres::Viser::Fenetre(dessous)) = &vise
@@ -839,6 +847,9 @@ impl Kinesis {
             // The gestures of the session end whatever the capture holds:
             // a grab kept past the capture would hold the pointer forever.
             self.release_grab(bouton);
+            if self.recul.bouton.take_if(|tenu| *tenu == bouton).is_some() {
+                return;
+            }
             // The release of a press the title band took (REN-2): ours,
             // both sides — the client never hears either, the way hyprbars
             // cancels the down it took.
@@ -865,6 +876,13 @@ impl Kinesis {
             return;
         }
         if avale {
+            return;
+        }
+        if enfonce
+            && !pointeur.is_grabbed()
+            && self.bar_beneath(pointeur.current_location()).is_none()
+            && self.press_on_plane(bouton, pointeur.current_location())
+        {
             return;
         }
         if enfonce

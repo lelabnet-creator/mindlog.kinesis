@@ -836,6 +836,7 @@ impl Kinesis {
         }
         let vue = self.camera_of(rang);
         let couches = self.layers_of(rang);
+        let recul = self.stepped_back(rang);
         let sous_souris = rang == self.mouse_output();
         let annonce = if rang == 0 {
             self.annonce
@@ -857,7 +858,10 @@ impl Kinesis {
             &self.fond[rang],
             self.sorties[rang].rang,
             self.habillage.as_ref(),
-            &self.configuration.reglages.decor,
+            recul
+                .as_ref()
+                .map_or(&self.configuration.reglages.decor, |recul| &recul.decor),
+            recul.as_ref(),
             &self.configuration.reglages.animations,
             annonce,
             couches,
