@@ -1035,6 +1035,11 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     ("input.left_handed", "souris.main_gauche", Passage::Logique),
     ("input.accel_profile", "souris.acceleration", Passage::Tel),
     (
+        "input.force_no_accel",
+        "souris.sans_acceleration",
+        Passage::Logique,
+    ),
+    (
         "binds.drag_threshold",
         "souris.seuil_de_glisse",
         Passage::Tel,

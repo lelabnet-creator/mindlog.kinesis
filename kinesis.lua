@@ -165,7 +165,8 @@ kinesis.config({
     facteur_molette = 1.0, -- ce que fait défiler un cran de molette
     main_gauche = false, -- les deux boutons principaux échangés
     seuil_de_glisse = 0, -- pixels parcourus avant de déplacer plutôt que cliquer
-    acceleration = "", -- ou "flat", "adaptive"
+    acceleration = "", -- "adaptive" (comme vide), "flat" ou "custom <pas> <points>"
+    sans_acceleration = false, -- les pas bruts de la souris, sans vitesse ni courbe
   },
   pave = {
     molette_naturelle = false, -- les doigts traînent la vue

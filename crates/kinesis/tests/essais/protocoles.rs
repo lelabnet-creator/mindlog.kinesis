@@ -2920,6 +2920,56 @@ fn the_relative_moves_are_told() {
     });
 }
 
+/// A game holds the mouse and looks around: the moves keep coming well past
+/// the width of the screen, and the mouse is found where it was held.
+#[test]
+fn a_held_mouse_turns_without_end() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    sujet.virtual_pointer();
+    sujet.relative_pointer();
+    sujet.move_pointer(640, 400);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    let surface = sujet.etat.fenetre.as_ref().unwrap().clone();
+    sujet.lock_pointer(&surface, zwp_pointer_constraints_v1::Lifetime::Persistent);
+    wait_for("le verrou actif", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::ContrainteActive))
+    });
+    sujet.etat.dits.clear();
+    let pousse = |dx, dy| {
+        let demande = kinesis_ipc::Demande::Pousser { dx, dy };
+        assert_eq!(banc.request(&demande), kinesis_ipc::Reponse::Fait);
+    };
+    for _ in 0..50 {
+        pousse(100.0, -30.0);
+    }
+    let tourne = |sujet: &Sujet| {
+        let dits = sujet.etat.dits.iter();
+        dits.fold((0.0, 0.0), |(x, y), dit| match dit {
+            Dit::Relatif { dx, dy } => (x + dx, y + dy),
+            _ => (x, y),
+        })
+    };
+    wait_for("cinquante mouvements", || {
+        sujet.roundtrip();
+        tourne(&sujet) == (5000.0, -1500.0)
+    });
+    // Let go, the mouse is still over the window: one step moves it by one.
+    sujet.release_constraint();
+    sujet.etat.dits.clear();
+    pousse(5.0, 5.0);
+    wait_for("le mouvement libre", || {
+        sujet.roundtrip();
+        tourne(&sujet) == (5.0, 5.0)
+    });
+    assert!(!sujet.said(&|dit| matches!(dit, Dit::PointeurSorti)));
+}
+
 /// A client asks the cursor to jump inside its own window: it jumps, and
 /// the client sees itself. A wish outside the surface is dropped.
 #[test]

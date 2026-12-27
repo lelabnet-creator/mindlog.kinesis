@@ -232,6 +232,8 @@ pub struct Kinesis {
     /// Where the mouse is on the view: it stays there when the view moves.
     /// Absent until one entered.
     pub souris: Option<Point<f64, Logical>>,
+    /// The relative move being played, when the mouse says one.
+    pub pousse: Option<crate::entrees::Pousse>,
     /// The cursor, if drawing it is up to us.
     pub curseur: Option<Curseur>,
 
@@ -624,6 +626,7 @@ impl Kinesis {
             glisse: None,
             prise: None,
             souris: None,
+            pousse: None,
             curseur: None,
             sous_mode: String::new(),
             frappes: crate::raccourcis::Clavier::default(),

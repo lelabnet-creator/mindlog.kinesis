@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod acceleration;
 mod cases;
 mod ecran;
 mod geometrie;

@@ -199,10 +199,11 @@ Raccourcis : accords, `long_press`, `click`, `drag`, `transparent`.
    sont sans effet. **Décision : acceptés**, à revoir à l'usage.
    **Raccourcis :** `switch:`, `dont_inhibit`, `allow_input_capture` et
    `device` restent sans effet.
-2. **`accel_profile` accepté sans courbe** (tout est flat), `sensitivity`
-   linéaire. **Décision : la courbe libinput n'est pas portée en Rust pur
-   disponible ; le facteur reste** — à reprendre si un utilisateur le
-   mesure (personne ne l'a relevé dans le corpus).
+2. **Souris :** `accel_profile`, `sensitivity` et `force_no_accel` donnent les
+   nombres de libinput (QUO-5). Le trackpoint et le pavé tactile, qui ont
+   chez elle des courbes à eux, n'ont que `sensitivity`, linéaire ;
+   `scroll_points` est sans effet. **Décision : acceptés**, faute de
+   matériel pour en juger.
 3. **Les ~20 champs `hl.device` sans équivalent evdev brut** (`scroll_points`,
    `active_area_*`, `rotation`…) : acceptés, avis « sans effet ». **Décision :
    ils restent acceptés sans effet** — leur effet chez Hyprland passe par

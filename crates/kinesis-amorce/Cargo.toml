@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 evdev = "0.13"
+# The libinput of the machine, to compare with: never linked.
+libloading = "0.8"
 rustix = { version = "1", features = ["fs", "mount", "process", "system"] }
 
 [lints]

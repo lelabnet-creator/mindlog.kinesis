@@ -24,6 +24,13 @@ use crate::saisie::Ecrit;
 /// The evdev code of the left button.
 pub const BOUTON_GAUCHE: u32 = 0x110;
 
+/// A move the mouse says itself: with its curve, and as its sensor read it.
+#[derive(Debug, Clone, Copy)]
+pub struct Pousse {
+    pub ecart: Point<f64, Logical>,
+    pub brut: Point<f64, Logical>,
+}
+
 /// What a pointer constraint leaves of a mouse move: everything, nothing,
 /// or the axes that stay inside.
 #[derive(Default, PartialEq, Debug)]
@@ -452,6 +459,28 @@ impl Kinesis {
         }
     }
 
+    /// The mouse moves by this much. The place stops at the edges of the
+    /// view, the move told to the clients does not: a game that holds the
+    /// pointer turns without end.
+    pub fn push_pointer(&mut self, pousse: Pousse, temps: InputTime) {
+        let depart = self.curseur.as_ref().map(|curseur| curseur.position);
+        let depart = depart.unwrap_or_else(|| self.mouse_or_center());
+        let taille = self.view_size().to_f64();
+        let but = Point::from((
+            (depart.x + pousse.ecart.x).clamp(0.0, taille.w - 1.0),
+            (depart.y + pousse.ecart.y).clamp(0.0, taille.h - 1.0),
+        ));
+        if but != depart {
+            if let Some(curseur) = &mut self.curseur {
+                curseur.position = but;
+            }
+            self.redraw();
+        }
+        self.pousse = Some(pousse);
+        self.move_pointer(but, temps);
+        self.pousse = None;
+    }
+
     /// The mouse goes to this position of the screen. The lens of the
     /// magnifier stands (A11Y-1): the move addresses the view through it —
     /// what one sees under the pointer is what one reaches — then the move
@@ -646,12 +675,22 @@ impl Kinesis {
                 if y { position.y } else { avant.y },
             ),
         };
-        // The relative move the clients read: the difference with the last
-        // place, told before the move itself (PRO-3). The first move has no
-        // place of before, and says nothing. A held pointer reads the raw
-        // move on its own surface — a lock freezes the pointer, not the
-        // reading of the mouse.
+        // The relative move the clients read, told before the move itself
+        // (PRO-3): the one of the mouse, or the difference with the last
+        // place when only places are told. The first move has no place of
+        // before, and says nothing. A held pointer reads the move on its own
+        // surface — a lock freezes the pointer, not the reading of the mouse.
         let ecart = ancien.map_or_else(|| Point::from((0.0, 0.0)), |avant| sur_vue - avant);
+        let Pousse { ecart, brut } = self.pousse.unwrap_or(Pousse { ecart, brut: ecart });
+        // A held pointer stays where it is for the next move too: without
+        // it, it would slip to the edge behind the back of its holder.
+        if garde != Garde::Libre && self.pousse.is_some() {
+            let tenu = cible - self.view();
+            self.souris = Some(tenu);
+            if let Some(curseur) = &mut self.curseur {
+                curseur.position = tenu;
+            }
+        }
         if garde != Garde::Libre && cible == avant {
             if ecart != Point::from((0.0, 0.0)) {
                 let vise = self.pointed_at(tenue.clone());
@@ -660,7 +699,7 @@ impl Kinesis {
                     vise,
                     &RelativeMotionEvent {
                         delta: ecart,
-                        delta_unaccel: ecart,
+                        delta_unaccel: brut,
                         time: temps,
                     },
                 );
@@ -701,7 +740,7 @@ impl Kinesis {
                 vise,
                 &RelativeMotionEvent {
                     delta: ecart,
-                    delta_unaccel: ecart,
+                    delta_unaccel: brut,
                     time: temps,
                 },
             );

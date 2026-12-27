@@ -96,7 +96,16 @@ impl Machine {
         memoire: &str,
     ) -> Result<Self> {
         let statut = Command::new(env!("CARGO"))
-            .args(["build", "--quiet", "-p", "kinesis", "-p", "kinesis-amorce"])
+            .args([
+                "build",
+                "--quiet",
+                "-p",
+                "kinesis",
+                "-p",
+                "kinesis-amorce",
+                "-p",
+                "hyprctl",
+            ])
             .current_dir(racine)
             .status()?;
         ensure!(statut.success(), "la compilation a échoué");

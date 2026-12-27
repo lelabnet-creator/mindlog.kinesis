@@ -6,6 +6,7 @@
 //! simple utilisateur, sous logind, comme sur une vraie machine.
 
 mod pave;
+mod souris;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -41,6 +42,14 @@ fn main() {
         if std::env::args().nth(1).as_deref() == Some("pave") {
             if let Err(erreur) = pave::play(std::env::args().skip(2)) {
                 eprintln!("amorce : pavé tactile : {erreur:#}");
+            }
+            return;
+        }
+        // A mouse, as the real libinput reads it.
+        if std::env::args().nth(1).as_deref() == Some("souris") {
+            let sortie = std::env::args().nth(2).unwrap_or_default();
+            if let Err(erreur) = souris::play(&sortie, std::env::args().skip(3)) {
+                eprintln!("amorce : souris : {erreur:#}");
             }
             return;
         }

@@ -1154,6 +1154,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "evdev",
+ "libloading",
  "rustix 1.1.6",
 ]
 
@@ -3032,6 +3033,7 @@ dependencies = [
  "anyhow",
  "ctrlc",
  "kinesis-banc",
+ "kinesis-core",
  "kinesis-ipc",
  "png",
  "rayon",

@@ -7,6 +7,7 @@ use std::io::BufReader;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use kinesis_core::acceleration::{Acceleration, Profil};
 use kinesis_ipc::{Appareil, Demande, Etat, EtatFenetre, Reponse};
 use serde_json::json;
 use xtask::bac::workspace_root;
@@ -1123,6 +1124,100 @@ fn a_touchpad_plays_the_gestures_of_the_user() {
         !appareils(&machine).iter().any(|a| a.nom.contains("essai"))
     });
     assert_eq!(joues(), "vue\napplis\nbureau\navis\nexpose\n");
+}
+
+/// QUO-5: the mouse goes as far with Kinesis as with the libinput of the
+/// machine, for each profile, sensitivity and resolution: the same moves of
+/// a mouse of the kernel, at the same instants.
+#[test]
+fn the_mouse_goes_as_fast_as_with_libinput() {
+    let Some(machine) = session(true, false) else {
+        return;
+    };
+    let profils = ["adaptive", "flat", "custom 0.5 0 0.4 1.5 4 4.5"];
+    let mut cas = Vec::new();
+    for profil in profils {
+        for sensibilite in ["-1", "-0.4", "0", "0.7", "1"] {
+            cas.push(format!("1000:{sensibilite}:{profil}"));
+        }
+    }
+    cas.extend(["400:0:adaptive", "800:0.5:adaptive", "3200:0:adaptive"].map(str::to_owned));
+    let mut commande = ["/kinesis/kinesis-amorce", "souris", "/echange/souris"]
+        .map(str::to_owned)
+        .to_vec();
+    commande.extend(cas.clone());
+    machine.request(&Demande::Lancer(commande)).unwrap();
+    let fichier = machine.exchange().join("souris");
+    wait_for(&machine, "les mouvements de libinput", || fichier.exists());
+
+    let texte = fs::read_to_string(&fichier).unwrap();
+    let blocs: Vec<_> = texte.split("cas ").skip(1).collect();
+    assert_eq!(blocs.len(), cas.len());
+    for bloc in blocs {
+        let mut lignes = bloc.lines();
+        let nom = lignes.next().unwrap();
+        let mots: Vec<_> = nom.splitn(3, ':').collect();
+        let profil = Profil::read(mots[2]).unwrap();
+        let sensibilite = mots[1].parse().unwrap();
+        let mut souris = Acceleration::new(mots[0].parse().unwrap());
+        let mut lus = 0;
+        for ligne in lignes {
+            let (instant, reste) = ligne.split_once(' ').unwrap();
+            let nombres: Vec<f64> = reste.split(' ').map(|n| n.parse().unwrap()).collect();
+            let [x, y, brut_x, brut_y] = nombres[..] else {
+                panic!("{nom} : {ligne}");
+            };
+            let instant = instant.parse().unwrap();
+            let (notre_x, notre_y) = souris.filter(&profil, sensibilite, (brut_x, brut_y), instant);
+            assert!(
+                (notre_x - x).abs() < 1e-6 && (notre_y - y).abs() < 1e-6,
+                "{nom}, mouvement {lus} : {notre_x} {notre_y} au lieu de {x} {y}"
+            );
+            lus += 1;
+        }
+        assert!(lus > 40, "{nom} : {lus} mouvements seulement");
+    }
+
+    // The session itself: its cursor goes where libinput would lead it, at
+    // the resolution udev gives to this mouse.
+    let configuration = machine.exchange().join("kinesis.lua");
+    let mut lua = fs::read_to_string(&configuration).unwrap();
+    lua += "\nhl.config({ input = { sensitivity = 0.3 } })\n";
+    fs::write(&configuration, lua).unwrap();
+    machine.request(&Demande::Recharger).unwrap();
+    assert_eq!(state(&machine).erreur, None);
+    machine.move_mouse(0.5, 0.5).unwrap();
+    let commande = "cd /echange; /kinesis/hyprctl cursorpos > avant; \
+                    /kinesis/kinesis-amorce souris /echange/seule 1600:0.3:adaptive; \
+                    /kinesis/hyprctl cursorpos > apres; mv apres arrivee";
+    let commande = ["sh", "-c", commande].map(str::to_owned).to_vec();
+    machine.request(&Demande::Lancer(commande)).unwrap();
+    let arrivee = machine.exchange().join("arrivee");
+    wait_for(&machine, "la souris seule", || arrivee.exists());
+    let place = |nom: &str| -> [f64; 2] {
+        let texte = fs::read_to_string(machine.exchange().join(nom)).unwrap();
+        let (x, y) = texte.trim().split_once(", ").expect(&texte);
+        [x.parse().unwrap(), y.parse().unwrap()]
+    };
+    let [mut x, mut y] = place("avant");
+    assert!(
+        (x - 640.0).abs() < 2.0 && (y - 400.0).abs() < 2.0,
+        "{x} {y}"
+    );
+    for ligne in fs::read_to_string(machine.exchange().join("seule"))
+        .unwrap()
+        .lines()
+        .skip(1)
+    {
+        let nombres: Vec<f64> = ligne.split(' ').map(|n| n.parse().unwrap()).collect();
+        x = (x + nombres[1]).clamp(0.0, 1279.0);
+        y = (y + nombres[2]).clamp(0.0, 799.0);
+    }
+    let [vu_x, vu_y] = place("arrivee");
+    assert!(
+        (vu_x - x).abs() < 3.0 && (vu_y - y).abs() < 3.0,
+        "arrivée en {vu_x} {vu_y}, libinput mène en {x} {y}"
+    );
 }
 
 /// The mouse alone is a change for who records the screen with its cursor

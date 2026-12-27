@@ -735,6 +735,7 @@ se joue par `scripts/verifier.sh`, ou groupe par groupe avec
 | Menus, bulles et lanceurs X11 | QUO-21 | `x11::menus` |
 | Partage d'écran, enregistrement | QUO-16 | `portail::`, `capture::` |
 | Presse-papiers (`cliphist`), glisser X11 ↔ Wayland | QUO-6, QUO-22 | `x11` |
+| Vitesse de la souris, comparée à libinput | QUO-5 | `cargo test -p xtask --test vm the_mouse_goes` |
 | Boutons du vrai hyprlock | QUO-7 | `protocoles::hyprlock` |
 | Raccourcis : accords, appui long, clic, glisse | QUO-4 | `raccourcis` |
 | Gestes, sur un pavé fabriqué par le noyau | QUO-4 | `gestes`, `cargo test -p xtask --test vm a_touchpad` |

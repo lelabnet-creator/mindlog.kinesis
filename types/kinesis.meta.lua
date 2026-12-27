@@ -169,8 +169,11 @@
 ---@field main_gauche? boolean
 ---Pixels parcourus, un bouton tenu, avant de déplacer plutôt que cliquer.
 ---@field seuil_de_glisse? integer
----"flat" (ce que fait Kinesis) ou "adaptive" ; vide, sans accélération.
+---"adaptive", la courbe de libinput (comme vide), "flat", ou "custom" suivi
+---de son pas et de ses points.
 ---@field acceleration? string
+---Les pas bruts de la souris, sans vitesse ni courbe.
+---@field sans_acceleration? boolean
 
 ---Les doigts qui mènent la vue, par `hl.gesture` et l'action "workspace".
 ---@class kinesis.Gestes

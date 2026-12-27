@@ -11,12 +11,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use evdev::{
     AbsoluteAxisCode, Device, EventSummary, InputEvent, KeyCode, PropType, RelativeAxisCode,
 };
+use kinesis_core::acceleration::{self, Acceleration, Profil};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::input::keyboard::Keycode;
@@ -27,6 +28,7 @@ use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, Regist
 use smithay::utils::{Logical, Point, Size};
 use tracing::{info, warn};
 
+use crate::entrees::Pousse;
 use crate::etat::Kinesis;
 use crate::gestes::{Main, Voie};
 use crate::hl::RegleAppareil;
@@ -69,6 +71,8 @@ pub struct ReglagesLus {
     pub facteur_molette: f64,
     /// The speed of the pointer: -1 slow, 1 fast.
     pub sensibilite: f64,
+    /// The curve of a mouse; none, its raw moves.
+    pub acceleration: Option<Profil>,
     /// The two main buttons of the mouse are swapped.
     pub main_gauche: bool,
     /// The relative axes speak the other way.
@@ -147,6 +151,14 @@ impl ReglagesLus {
             sensibilite: regle
                 .and_then(|regle| regle.sensibilite)
                 .unwrap_or(reglages.souris.sensibilite),
+            acceleration: (!reglages.souris.sans_acceleration).then(|| {
+                let profil = regle.and_then(|regle| regle.acceleration.as_deref());
+                let profil = profil.unwrap_or(&reglages.souris.acceleration);
+                Profil::read(profil).unwrap_or_else(|| {
+                    warn!("profil d'accélération refusé : {profil}");
+                    Profil::default()
+                })
+            }),
             main_gauche: regle
                 .and_then(|regle| regle.main_gauche)
                 .unwrap_or(reglages.souris.main_gauche),
@@ -163,7 +175,7 @@ impl ReglagesLus {
         }
     }
 
-    /// What a step of the mouse becomes, with the speed of its settings.
+    /// What a move of the fingers becomes, with the speed of its settings.
     fn pointeur(&self, valeur: f64) -> f64 {
         #[allow(clippy::cast_precision_loss)]
         let facteur = (1.0 + self.sensibilite).max(0.0);
@@ -326,7 +338,7 @@ pub fn attach_device(
     } else if bornes[0].is_some() || bornes[1].is_some() {
         Lecture::Absolu([None; 2])
     } else {
-        Lecture::Relative
+        Lecture::Relative(None)
     };
     info!(nom = nom_brut, "périphérique");
     let peripherique = Peripherique {
@@ -337,6 +349,7 @@ pub fn attach_device(
         molette_fine,
         deplacement: (0.0, 0.0),
         defilement: (0.0, 0.0),
+        instant: 0,
     };
     let source = Generic::new(peripherique, Interest::READ, Mode::Level);
     let jeton = boucle
@@ -386,10 +399,26 @@ pub fn attach_device(
     }))
 }
 
+/// The resolution of a mouse, as udev knows it: the marked one, or the last.
+fn resolution(souris: &Device) -> u32 {
+    let lue = || {
+        let numero = rustix::fs::fstat(souris).ok()?.st_rdev;
+        let (a, b) = (rustix::fs::major(numero), rustix::fs::minor(numero));
+        let dit = fs::read_to_string(format!("/run/udev/data/c{a}:{b}")).ok()?;
+        let dites = dit.lines().find_map(|l| l.strip_prefix("E:MOUSE_DPI="))?;
+        let mots = || dites.split_whitespace();
+        let mot = mots().find(|mot| mot.starts_with('*')).or(mots().last())?;
+        let nombre = mot.trim_start_matches('*').split('@').next()?;
+        nombre.parse().ok().filter(|dpi| *dpi > 0)
+    };
+    lue().unwrap_or(acceleration::DPI)
+}
+
 /// How the axes of a pointer are read.
 enum Lecture {
-    /// The deltas of the axes, as a mouse speaks.
-    Relative,
+    /// The deltas of the axes, as a mouse speaks. Its curve comes with its
+    /// first move: just plugged, udev has not said its resolution yet.
+    Relative(Option<Acceleration>),
     /// The place on the view, the way a tablet speaks.
     Absolu([Option<f64>; 2]),
     /// The fingers of a touchpad.
@@ -409,6 +438,8 @@ struct Peripherique {
     /// What the current batch has accumulated.
     deplacement: (f64, f64),
     defilement: (f64, f64),
+    /// When the kernel read the last event, in microseconds.
+    instant: u64,
 }
 
 impl AsFd for Peripherique {
@@ -429,6 +460,10 @@ impl Peripherique {
         reglages: &ReglagesLus,
     ) {
         let temps = InputTime::now();
+        self.instant = evenement
+            .timestamp()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |depuis| depuis.as_micros() as u64);
         match evenement.destructure() {
             // 2 is a repetition: the clients and XKB take care of it.
             EventSummary::Key(_, _, 2) => {}
@@ -480,7 +515,7 @@ impl Peripherique {
                         } else {
                             valeur
                         };
-                        self.deplacement.0 += reglages.pointeur(valeur);
+                        self.deplacement.0 += valeur;
                     }
                     RelativeAxisCode::REL_Y => {
                         let valeur = if reglages.axes_inverses[1] {
@@ -488,7 +523,7 @@ impl Peripherique {
                         } else {
                             valeur
                         };
-                        self.deplacement.1 += reglages.pointeur(valeur);
+                        self.deplacement.1 += valeur;
                     }
                     RelativeAxisCode::REL_WHEEL_HI_RES => {
                         self.defilement.1 += signe * valeur * facteur
@@ -549,14 +584,29 @@ impl Peripherique {
             Lecture::Absolu(absolu) => std::mem::take(absolu),
             _ => [None; 2],
         };
+        if (dx, dy) != (0.0, 0.0) {
+            let ecart = match (&mut self.lecture, &reglages.acceleration) {
+                (Lecture::Relative(souris), Some(profil)) => {
+                    let souris =
+                        souris.get_or_insert_with(|| Acceleration::new(resolution(&self.appareil)));
+                    souris.filter(profil, reglages.sensibilite, (dx, dy), self.instant)
+                }
+                _ => (dx, dy),
+            };
+            let pousse = Pousse {
+                ecart: ecart.into(),
+                brut: (dx, dy).into(),
+            };
+            kinesis.push_pointer(pousse, temps);
+        }
         let but: Point<f64, Logical> = (
-            x.map_or(depart.x + dx, |x| x * taille.w)
+            x.map_or(depart.x, |x| x * taille.w)
                 .clamp(0.0, taille.w - 1.0),
-            y.map_or(depart.y + dy, |y| y * taille.h)
+            y.map_or(depart.y, |y| y * taille.h)
                 .clamp(0.0, taille.h - 1.0),
         )
             .into();
-        if but != depart {
+        if (x.is_some() || y.is_some()) && but != depart {
             if let Some(curseur) = &mut kinesis.curseur {
                 curseur.position = but;
             }

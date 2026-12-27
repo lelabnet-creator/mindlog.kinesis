@@ -141,9 +141,11 @@ pub struct Souris {
     /// How far the mouse goes, a button held, before it is a drag and no
     /// longer a click, in pixels.
     pub seuil_de_glisse: u16,
-    /// "flat" (what Kinesis does) or "adaptive"; empty, the choice of XKB,
-    /// which is flat as well.
+    /// `accel_profile` of Hyprland: "adaptive", "flat", or "custom" with its
+    /// step and its points. Empty, the choice of libinput: adaptive.
     pub acceleration: String,
+    /// The pointer follows the raw moves of the mouse, whatever the rest.
+    pub sans_acceleration: bool,
 }
 
 /// The touchpads, before a rule of their own says otherwise.
@@ -556,6 +558,7 @@ impl Default for Souris {
             main_gauche: false,
             seuil_de_glisse: 0,
             acceleration: String::new(),
+            sans_acceleration: false,
         }
     }
 }

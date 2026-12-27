@@ -17,7 +17,7 @@ use smithay::reexports::calloop::{
 };
 use tracing::warn;
 
-use crate::entrees::BOUTON_GAUCHE;
+use crate::entrees::{BOUTON_GAUCHE, Pousse};
 use crate::etat::Kinesis;
 use crate::gestes::Mouvement;
 
@@ -183,6 +183,14 @@ impl Kinesis {
                     };
                     self.button(BOUTON_GAUCHE, etat, temps);
                 }
+                Reponse::Fait
+            }
+            Demande::Pousser { dx, dy } => {
+                let pousse = Pousse {
+                    ecart: (dx, dy).into(),
+                    brut: (dx, dy).into(),
+                };
+                self.push_pointer(pousse, InputTime::now());
                 Reponse::Fait
             }
             Demande::Bouton { code, enfonce } => {

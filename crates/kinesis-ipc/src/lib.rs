@@ -37,6 +37,9 @@ pub enum Demande {
         y: f64,
         bouton: Option<bool>,
     },
+    /// Reserved for tests (QUO-5): moves the mouse by this much, the way a
+    /// real one does, where `Souris` says a place.
+    Pousser { dx: f64, dy: f64 },
     /// Press or release a mouse button (evdev code), without moving the mouse.
     Bouton { code: u32, enfonce: bool },
     /// Reserved for tests (ENT-3): brings the pen of the virtual tablet to
