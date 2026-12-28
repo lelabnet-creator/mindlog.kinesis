@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use kinesis_core::{Point as PointDuPlan, Rect};
+use kinesis_core::{Case, Etat, Point as PointDuPlan, Rect};
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::output::Output;
@@ -31,6 +31,16 @@ impl std::ops::Deref for SurfaceVerrou {
 
     fn deref(&self) -> &LockSurface {
         &self.surface
+    }
+}
+
+/// How far the view goes along one axis to show this stretch, start first when
+/// it is too long for it.
+fn step_into((debut, longueur): (f64, f64), (de, a): (f64, f64)) -> f64 {
+    if debut < de {
+        debut - de
+    } else {
+        (debut + longueur - a).min(debut - de).max(0.0)
     }
 }
 
@@ -82,16 +92,142 @@ impl Kinesis {
         self.sorties[self.monitor_rank_of(numero)].vue()
     }
 
-    /// Where the camera of this output settles: its screen is centered.
-    pub fn target_of(&self, rang: usize) -> PointDuPlan {
-        let numero = if rang == 0 {
+    /// The screen this output shows.
+    fn screen_on(&self, rang: usize) -> u32 {
+        if rang == 0 {
             self.main_screen()
         } else {
             self.sorties[rang].numero
-        };
+        }
+    }
+
+    /// The middle of a screen, for the camera of this output.
+    fn middle_of(&self, rang: usize, numero: u32) -> PointDuPlan {
         let case = self.monde.cell_of(numero).unwrap_or_default();
         let vue = self.sorties[rang].vue().to_f64();
         self.monde.plan().frame_of(case, vue.into())
+    }
+
+    /// Where the camera of this output settles: its screen is centered,
+    /// unless the free plan lets it look beside.
+    pub fn target_of(&self, rang: usize) -> PointDuPlan {
+        let milieu = self.middle_of(rang, self.screen_on(rang));
+        let derive = self.drift_of(rang);
+        PointDuPlan {
+            x: milieu.x + derive.x,
+            y: milieu.y + derive.y,
+        }
+    }
+
+    /// How far this output looks from the middle of its screen. The free
+    /// plan (DRI-1) has no cell to snap onto: the view stays where the hand
+    /// leaves it. The tiles bring it back, and so does a window that covers
+    /// the screen, for as long as it does.
+    pub fn drift_of(&self, rang: usize) -> PointDuPlan {
+        let numero = self.screen_on(rang);
+        let ecran = self.monde.screen(numero);
+        let couvert = ecran.is_some_and(|ecran| ecran.fullscreen().is_some());
+        match self.sorties[rang].derive {
+            Some((sur, derive)) if sur == numero && !couvert && self.free_screen(numero) => derive,
+            _ => PointDuPlan::default(),
+        }
+    }
+
+    /// The same, for the output that shows this screen; none, no drift.
+    pub fn drift_on(&self, numero: u32) -> PointDuPlan {
+        let rang = (0..self.sorties.len()).find(|rang| self.screen_on(*rang) == numero);
+        rang.map_or_else(PointDuPlan::default, |rang| self.drift_of(rang))
+    }
+
+    /// Leaves the view of this output there, on the free plan. It belongs to
+    /// the screen it is over; over a cell without any, to the one it comes
+    /// from: looking around creates no screen. False when tiles are there:
+    /// the view snaps onto them as usual.
+    pub fn leave_view(&mut self, rang: usize, la: PointDuPlan, case: Case) -> bool {
+        let ici = self.screen_on(rang);
+        let autre = self.monde.screen_at(case).filter(|autre| {
+            let mut autres = (0..self.sorties.len()).filter(|r| *r != rang);
+            autres.all(|r| self.screen_on(r) != *autre)
+        });
+        let numero = autre.unwrap_or(ici);
+        if !self.free_screen(ici) || !self.free_screen(numero) {
+            return false;
+        }
+        self.monde.goto(numero);
+        self.derniere_image = None;
+        self.arrange();
+        // Last: the window that takes the keyboard there does not lead the
+        // view, the hand does.
+        let milieu = self.middle_of(rang, numero);
+        self.sorties[rang].derive = Some((
+            numero,
+            PointDuPlan {
+                x: (la.x - milieu.x).round(),
+                y: (la.y - milieu.y).round(),
+            },
+        ));
+        self.arrange();
+        true
+    }
+
+    /// Going to the screen one is on brings the view back from wherever it
+    /// went on the free plan: to its middle, or to the active window if it
+    /// is not there.
+    pub fn come_back(&mut self) {
+        let rang = self.focused_output();
+        if self.sorties[rang].derive.take().is_some() {
+            self.derniere_image = None;
+            self.show_active();
+        }
+    }
+
+    /// Forgets where an output looked on a screen it no longer shows.
+    pub fn forget_drifts(&mut self) {
+        for rang in 0..self.sorties.len() {
+            let numero = self.screen_on(rang);
+            self.sorties[rang].derive.take_if(|(sur, _)| *sur != numero);
+        }
+    }
+
+    /// On the free plan, a window can be anywhere: the one that just got the
+    /// keyboard comes into the view, by as little as it takes. One the mouse
+    /// is on is seen already, and nothing moves under a hand.
+    pub fn show_active(&mut self) {
+        let rang = self.focused_output();
+        let numero = self.screen_on(rang);
+        if !self.free_screen(numero) || self.glisse.is_some() || self.prise.is_some() {
+            return;
+        }
+        let place = self.active_window().and_then(|suivie| suivie.place);
+        let Some(place) = place.filter(|p| p.etat == Etat::Flottante && !p.epinglee) else {
+            return;
+        };
+        let boite = place.boite.to_f64();
+        let but = self.target_of(rang);
+        let coin = Point::<f64, Logical>::from((but.x, but.y));
+        let sous_la_souris = self
+            .souris
+            .is_some_and(|souris| boite.contains(souris + coin));
+        if rang == self.mouse_output() && sous_la_souris {
+            return;
+        }
+        let vue = self.sorties[rang].vue().to_f64();
+        let reserve = self.reserves.get(rang).copied().unwrap_or_default();
+        let debut = coin + Point::from((reserve.gauche, reserve.haut));
+        let fin = coin + Point::from((vue.w - reserve.droite, vue.h - reserve.bas));
+        let pas = PointDuPlan {
+            x: step_into((boite.loc.x, boite.size.w), (debut.x, fin.x)),
+            y: step_into((boite.loc.y, boite.size.h), (debut.y, fin.y)),
+        };
+        if pas != PointDuPlan::default() {
+            let derive = self.drift_of(rang);
+            let derive = PointDuPlan {
+                x: (derive.x + pas.x).round(),
+                y: (derive.y + pas.y).round(),
+            };
+            self.sorties[rang].derive = Some((numero, derive));
+            self.derniere_image = None;
+        }
     }
 
     /// Leads every camera to its screen; at once, when nothing may glide.

@@ -174,7 +174,8 @@ impl Kinesis {
             .monde
             .plan()
             .frame_of(case, self.view_size_of(ecran).to_f64().into());
-        Point::<f64, Logical>::from((coin.x, coin.y)).to_i32_round()
+        let derive = self.drift_on(ecran);
+        Point::<f64, Logical>::from((coin.x + derive.x, coin.y + derive.y)).to_i32_round()
     }
 
     /// The screen a menu opens on: the one of its parent when it names one,

@@ -723,7 +723,7 @@ impl Kinesis {
 
     /// True when this screen serves the free plan (DRI-1): every window
     /// opens floating there, at a box of its own.
-    fn free_screen(&self, numero: u32) -> bool {
+    pub fn free_screen(&self, numero: u32) -> bool {
         self.monde.rules_for(numero).rangement == Rangement::Libre
     }
 
@@ -758,9 +758,10 @@ impl Kinesis {
             vue.downscale(2.0).to_point()
         };
         let marge = self.monde.plan().margin(vue.into());
+        let derive = self.drift_of(rang);
         PointDuPlan {
-            x: souris.x + marge.x,
-            y: souris.y + marge.y,
+            x: souris.x + marge.x + derive.x,
+            y: souris.y + marge.y + derive.y,
         }
     }
 
@@ -1075,6 +1076,12 @@ impl Kinesis {
         let plein = plein.filter(|_| !epinglee && !muette);
 
         let ici = self.monde.active_screen();
+        // On the free plan it opens in front of the eyes, wherever they are;
+        // next to its parent, if it has one.
+        let derive = Some(self.drift_on(ecran)).filter(|derive| {
+            let libre = parent.is_none() || jugement.centre || position.is_some();
+            ecran == ici && libre && *derive != PointDuPlan::default()
+        });
         self.monde.prepare(ecran);
         let reglage = self.upcoming_rules(ecran, flotte);
         let sien = (reglage != *self.monde.rules()).then_some(reglage);
@@ -1109,6 +1116,11 @@ impl Kinesis {
                 boite.x = boite.x.max(0.0).min(plan.largeur - boite.l);
                 boite.y = boite.y.max(0.0).min(plan.hauteur - boite.h);
                 monde.set_floating_box(numero, boite);
+            }
+            if let Some(derive) = derive
+                && let Some(boite) = monde.floating_box(numero)
+            {
+                monde.set_floating_box(numero, boite.translate(derive.x, derive.y));
             }
             if epinglee && monde.active() == Some(numero) {
                 monde.anchor(ancre, vue);
@@ -1296,13 +1308,19 @@ impl Kinesis {
             }
         }
         self.grant_keyboard();
+        let mut nouvelle = false;
         if let Some(active) = self.monde.active()
             && self.recentes.first() != Some(&active)
         {
             self.recentes.retain(|recente| *recente != active);
             self.recentes.insert(0, active);
+            nouvelle = true;
         }
         self.follow_active_screen();
+        self.forget_drifts();
+        if nouvelle {
+            self.show_active();
+        }
         // The reduced motion of the accessibility (A11Y-1): the cameras pose
         // themselves on their screen this very image — no glide, no
         // in-between place.
@@ -1362,16 +1380,9 @@ impl Kinesis {
     pub fn view_frame(&self, suivie: &Suivie) -> Rectangle<i32, Logical> {
         let ecran = self.monde.screen_of(suivie.numero);
         let vue = ecran.map_or(self.view_size(), |numero| self.view_size_of(numero));
-        let case = self
-            .monde
-            .screen_of(suivie.numero)
-            .and_then(|numero| self.monde.cell_of(numero));
-        let coin = case.map_or_else(
+        let coin = ecran.map_or_else(
             || self.view().to_i32_round(),
-            |case| {
-                let coin = self.monde.plan().frame_of(case, vue.to_f64().into());
-                Point::<f64, Logical>::from((coin.x, coin.y)).to_i32_round()
-            },
+            |numero| self.corner_of(numero),
         );
         Rectangle::new(coin, vue)
     }
@@ -1669,7 +1680,8 @@ impl Kinesis {
     pub fn view_origin(&self) -> Point<i32, Logical> {
         let vue = self.sorties[self.focused_output()].vue().to_f64();
         let but = self.monde.plan().frame_of(self.active_cell(), vue.into());
-        Point::<f64, Logical>::from((but.x, but.y)).to_i32_round()
+        let derive = self.drift_on(self.monde.active_screen());
+        Point::<f64, Logical>::from((but.x + derive.x, but.y + derive.y)).to_i32_round()
     }
 
     /// A client asks to cover the screen, or to stop doing it.

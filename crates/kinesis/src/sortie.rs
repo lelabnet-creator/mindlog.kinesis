@@ -35,6 +35,9 @@ pub struct Sortie {
     pub miroir: bool,
     /// Where it looks on the plane, gliding (QUO-23).
     pub camera: [Ressort; 2],
+    /// On the free plan, how far it looks from the middle of a screen: the
+    /// hand left the view there. It is forgotten once another screen shows.
+    pub derive: Option<(u32, kinesis_core::Point)>,
     /// The global to remove when the screen is unplugged.
     pub global: GlobalId,
     /// Its own follow-up of the damage: each output ages its own buffers.
@@ -421,6 +424,7 @@ impl Kinesis {
             numero,
             miroir,
             camera: [Ressort::immobile(0.0, raideur); 2],
+            derive: None,
             poignee,
             global,
             degats,

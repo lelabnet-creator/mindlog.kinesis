@@ -168,7 +168,13 @@ impl Kinesis {
                         self.monde.send_to(tenue, numero);
                         self.monde.focus(tenue);
                     }
-                    None => self.monde.goto(numero),
+                    None => {
+                        let deja = numero == self.monde.active_screen();
+                        self.monde.goto(numero);
+                        if deja {
+                            self.come_back();
+                        }
+                    }
                 }
             }
             Action::AllerMoniteur(moniteur) => {

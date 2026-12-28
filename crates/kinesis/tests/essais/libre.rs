@@ -64,6 +64,12 @@ impl Instance {
         self.ouvre(&format!(r#"hl.dsp.layout({{ name = "{nom}" }})"#));
     }
 
+    /// A number `hyprctl monitors` says of the only screen.
+    fn moniteur(&self, champ: &str) -> i32 {
+        let dits: Value = serde_json::from_str(&self.request("j/monitors")).unwrap();
+        i32::try_from(dits[0][champ].as_i64().unwrap()).unwrap()
+    }
+
     /// What `hyprctl getoption` says of the layout of the day.
     fn layout_dit(&self) -> String {
         let dit = self.request("getoption general:layout");
@@ -198,4 +204,95 @@ fn a_bascule_vers_le_plan_libre_ne_perd_pas_une_position() {
         avant,
         "le retour a changé les boîtes"
     );
+}
+
+/// Throws nothing: takes the plane with ALT, leads it, stops, lets go.
+fn mener_la_vue(banc: &Banc, (dx, dy): (f64, f64)) {
+    let (x, y) = (700.0, 500.0);
+    banc.move_mouse(x, y);
+    banc.key(56, true); // ALT
+    banc.button(0x110, true);
+    for pas in 1..=10 {
+        let part = f64::from(pas) / 10.0;
+        banc.move_mouse(x + dx * part, y + dy * part);
+    }
+    // A stopped hand gives no momentum.
+    std::thread::sleep(Duration::from_millis(120));
+    banc.button(0x110, false);
+    banc.key(56, false);
+}
+
+/// The view has settled there.
+fn vue_en(banc: &Banc, (x, y): (f64, f64)) -> bool {
+    let camera = banc.state().camera;
+    (camera.0 - x).abs() < 1.0 && (camera.1 - y).abs() < 1.0
+}
+
+#[test]
+fn sur_le_plan_libre_la_vue_reste_ou_on_la_laisse() {
+    let banc = Banc::new();
+    let instance = Instance::from_kinesis(&banc.dossier);
+    let _a = banc.tile("a");
+    let espaces = || {
+        let dits: Value = serde_json::from_str(&instance.request("j/workspaces")).unwrap();
+        dits.as_array().unwrap().len()
+    };
+
+    // With tiles, the view comes back to its screen.
+    mener_la_vue(&banc, (-200.0, -90.0));
+    wait_for("la vue revenue", || vue_en(&banc, (0.0, 0.0)));
+
+    // On the free plan it stays, to the pixel, and what is open does not
+    // move on the plane.
+    instance.ranger("free");
+    let a = banc.place("a");
+    mener_la_vue(&banc, (-200.0, -90.0));
+    wait_for("la vue restée", || vue_en(&banc, (200.0, 90.0)));
+    assert_eq!(banc.place("a"), a, "a a bougé avec la vue");
+
+    // Far away there is no screen, and none is born from looking.
+    for _ in 0..6 {
+        mener_la_vue(&banc, (-600.0, -400.0));
+    }
+    wait_for("la vue au loin", || vue_en(&banc, (3800.0, 2490.0)));
+    assert_eq!(espaces(), 1, "regarder ailleurs a créé un espace");
+
+    // A window opens where one looks.
+    let _b = banc.tile("b");
+    let vue = banc.state().camera;
+    assert!(
+        vue_en(&banc, (3800.0, 2490.0)),
+        "la vue est partie : {vue:?}"
+    );
+    let b = banc.place("b");
+    let largeur = f64::from(instance.moniteur("width"));
+    let hauteur = f64::from(instance.moniteur("height"));
+    assert!(
+        f64::from(b[0]) >= 3800.0 && f64::from(b[0] + b[2]) <= 3800.0 + largeur,
+        "b est hors de la vue : {b:?}"
+    );
+    assert!(
+        f64::from(b[1]) >= 2490.0 && f64::from(b[1] + b[3]) <= 2490.0 + hauteur,
+        "b est hors de la vue : {b:?}"
+    );
+
+    // The keyboard goes back to the first: the view brings it in.
+    instance.ouvre(r#"hl.dsp.focus({ window = "class:a" })"#);
+    wait_for("a de retour dans la vue", || {
+        let (camera, a) = (banc.state().camera, banc.place("a"));
+        f64::from(a[0]) >= camera.0 - 1.0
+            && f64::from(a[1]) >= camera.1 - 1.0
+            && f64::from(a[0] + a[2]) <= camera.0 + largeur + 1.0
+            && f64::from(a[1] + a[3]) <= camera.1 + hauteur + 1.0
+    });
+
+    // Lost far away, going to the screen one is on leads back to it.
+    mener_la_vue(&banc, (-600.0, -400.0));
+    mener_la_vue(&banc, (-600.0, -400.0));
+    instance.ouvre("hl.dsp.focus({ workspace = 1 })");
+    wait_for("la vue revenue à l'espace", || vue_en(&banc, (0.0, 0.0)));
+
+    // The tiles come back, and the view on them.
+    instance.ranger("dwindle");
+    wait_for("la vue sur les tuiles", || vue_en(&banc, (0.0, 0.0)));
 }

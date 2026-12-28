@@ -1511,6 +1511,42 @@ verifier recul 100
 
 - [ ] Conforme
 
+### G25 · Plan libre : la vue reste où on la lâche (ESSAI-6)
+
+**À voir :** en plan libre, `Alt` + glisser promène la vue, et elle reste là où
+la main la laisse. Une fenêtre s'ouvre devant les yeux. Activer une fenêtre hors
+champ la ramène dans la vue. Aller à l'écran où l'on est déjà recentre tout, et
+les tuiles aussi.
+
+```demo
+ouvrir a #12343b
+faire hl.dsp.layout({ name = "free" })
+retenir
+dire La vue part, et ne revient pas
+promener -500 -300
+promener -500 -300
+promener -500 -300
+verifier places
+pause 1.5
+dire Une fenêtre s'ouvre là où l'on regarde
+ouvrir b #3b1f2b
+verifier active b
+pause 1.5
+dire Activer la première la ramène dans la vue
+faire hl.dsp.focus({ window = "class:a" })
+verifier active a
+pause 1.5
+dire Aller à l'écran 1 recentre la vue
+faire hl.dsp.focus({ workspace = 1 })
+verifier ecran 1
+pause 1.5
+faire hl.dsp.layout({ name = "dwindle" })
+verifier etat a tiled
+verifier fenetres 2
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

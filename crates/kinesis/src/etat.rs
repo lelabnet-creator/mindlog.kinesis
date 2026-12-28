@@ -483,6 +483,7 @@ impl Kinesis {
             numero: 1,
             miroir: false,
             camera: [ressort; 2],
+            derive: None,
             poignee: sortie,
             global,
             degats,
@@ -1019,10 +1020,13 @@ impl Kinesis {
         camera[1].vitesse = vitesse.1;
         let plan = self.monde.plan();
         let marge = plan.margin(vue.into());
-        self.visit_cell(plan.closest(PointDuPlan {
+        let case = plan.closest(PointDuPlan {
             x: vise.x - marge.x,
             y: vise.y - marge.y,
-        }));
+        });
+        if !self.leave_view(rang, vise, case) {
+            self.visit_cell(case);
+        }
     }
 
     /// Advances the animation of the view. True if some way remains.
