@@ -52,6 +52,13 @@ const LISERE_ACTIF: [f32; 4] = [0.45, 0.93, 0.76, 1.0];
 const DESSOUS: [f32; 4] = [0.03, 0.04, 0.07, 0.85];
 const ENCRE: [f32; 3] = [0.92, 0.95, 0.98];
 
+/// The grid the screens stand on: a hint of a line, premultiplied, and the
+/// level where it is all there.
+const TRAME: [f32; 4] = [0.17, 0.18, 0.2, 0.2];
+const TRAME_PLEINE: f64 = 0.8;
+/// More lines than this on a side would be a veil, not a grid.
+const TRAITS: f64 = 100.0;
+
 /// The level of the zoom of the plane, held by the compositor.
 pub struct Recul {
     /// In percents, on its way to the asked one.
@@ -122,6 +129,20 @@ fn next_step(etapes: &[u32], depuis: f64, avant: bool) -> f64 {
     .unwrap_or(depuis)
 }
 
+/// Where the lines of the grid cross this stretch of the plane: in the middle
+/// of the gap between two cells.
+fn grid_lines(debut: f64, longueur: f64, cellule: f64, ecart: f64) -> Vec<f64> {
+    let pas = cellule + ecart;
+    if pas <= 0.0 || longueur / pas > TRAITS {
+        return Vec::new();
+    }
+    let premier = ((debut + ecart / 2.0) / pas).ceil();
+    std::iter::successors(Some(premier), |rang| Some(rang + 1.0))
+        .map(|rang| rang * pas - ecart / 2.0)
+        .take_while(|place| *place < debut + longueur)
+        .collect()
+}
+
 /// How far the drawn plane stands from the one at one hundred, in the
 /// coordinates of the view: its middle stays when stepping back, the point
 /// under the mouse when coming closer.
@@ -159,6 +180,9 @@ pub struct VueReculee {
     pub portee: Option<(Numero, Point<i32, Logical>)>,
     /// The screens, and whether each is the active one.
     cartes: Vec<(Rectangle<i32, Physical>, bool)>,
+    /// The lines of the grid, and how much of them shows.
+    trame: Vec<Rectangle<i32, Physical>>,
+    presence: f32,
     etiquettes: Vec<Etiquette>,
 }
 
@@ -469,7 +493,21 @@ impl Kinesis {
         decor.flou.actif = false;
         let mut cartes = Vec::new();
         let mut etiquettes = Vec::new();
+        let mut trame = Vec::new();
         if facteur < 1.0 {
+            let plan = self.monde.plan();
+            let montre = une.vue().to_f64().downscale(facteur);
+            let ecran: Size<i32, Physical> =
+                une.vue().to_f64().to_physical_precise_round(une.echelle());
+            let trait_ = (une.echelle().round() as i32).max(1);
+            for x in grid_lines(coin.x, montre.w, plan.largeur, plan.ecart) {
+                let x = ((x - coin.x) * echelle).round() as i32;
+                trame.push(Rectangle::new((x, 0).into(), (trait_, ecran.h).into()));
+            }
+            for y in grid_lines(coin.y, montre.h, plan.hauteur, plan.ecart) {
+                let y = ((y - coin.y) * echelle).round() as i32;
+                trame.push(Rectangle::new((0, y).into(), (ecran.w, trait_).into()));
+            }
             let ligne = (f64::from(TEXTE) * une.echelle()) as i32 + 2 * MARGE;
             // The lit card says where the window in the hand would land.
             let vise = porte.map(|porte| self.cell_under(porte.ici));
@@ -532,6 +570,8 @@ impl Kinesis {
             decor,
             portee,
             cartes,
+            trame,
+            presence: ((1.0 - facteur) / (1.0 - TRAME_PLEINE)).clamp(0.0, 1.0) as f32,
             etiquettes,
         })
     }
@@ -564,7 +604,7 @@ impl VueReculee {
         elements
     }
 
-    /// The cards of the screens, under the windows.
+    /// The cards of the screens, under the windows, and the grid under them.
     pub(crate) fn cards(&self) -> Vec<Element> {
         let mut elements = Vec::new();
         for (carte, actif) in &self.cartes {
@@ -585,6 +625,8 @@ impl VueReculee {
             }
             elements.push(flat(*carte, CARTE));
         }
+        let couleur = TRAME.map(|part| part * self.presence);
+        elements.extend(self.trame.iter().map(|trait_| flat(*trait_, couleur)));
         elements
     }
 
@@ -676,6 +718,21 @@ mod tests {
             vus.push(niveau);
         }
         assert_eq!(vus, [25.0, 50.0, 75.0, 100.0, 150.0, 150.0]);
+    }
+
+    #[test]
+    fn the_grid_runs_in_the_gaps() {
+        // Cells of 1920 with 120 between them: a line 60 before each.
+        assert_eq!(
+            grid_lines(-500.0, 5000.0, 1920.0, 120.0),
+            [-60.0, 1980.0, 4020.0]
+        );
+        // The same lines, wherever one looks from.
+        assert_eq!(grid_lines(1980.0, 100.0, 1920.0, 120.0), [1980.0]);
+        assert!(grid_lines(0.0, 1900.0, 1920.0, 120.0).is_empty());
+        // Neither an endless loop nor a veil.
+        assert!(grid_lines(0.0, 1e6, 10.0, 0.0).is_empty());
+        assert!(grid_lines(0.0, 100.0, 0.0, 0.0).is_empty());
     }
 
     #[test]

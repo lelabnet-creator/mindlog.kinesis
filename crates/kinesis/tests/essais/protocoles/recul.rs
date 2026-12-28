@@ -137,6 +137,31 @@ fn closer_the_view_follows_the_mouse_and_the_bars_stay() {
     assert!(large > mince, "bord de {large} pixels contre {mince}");
 }
 
+/// The screens stand on a grid: from afar, a line runs in the middle of each
+/// gap, free places included.
+#[test]
+fn from_afar_the_plane_shows_its_grid() {
+    let banc = Banc::with_config("1280x800", CONFIGURATION);
+    scale(&banc, "50");
+    let image = banc.capture();
+    let clarte = |x: u32, y: u32| -> u32 {
+        let [r, g, b, ..] = image.pixel(x, y);
+        u32::from(r) + u32::from(g) + u32::from(b)
+    };
+    // Half of a cell of 1280 by 800 and of its gap of 120, from the middle:
+    // 350 pixels aside, 230 above and below.
+    for (x, y) in [(290, 400), (990, 400), (990, 60), (640, 170), (640, 630)] {
+        let (ici, a_cote) = if y == 170 || y == 630 {
+            let ici = (y - 1..=y + 1).map(|y| clarte(x, y)).max();
+            (ici, clarte(x, y - 6))
+        } else {
+            let ici = (x - 1..=x + 1).map(|x| clarte(x, y)).max();
+            (ici, clarte(x - 6, y))
+        };
+        assert!(ici.unwrap() > a_cote + 20, "{x} {y} : {ici:?}, {a_cote}");
+    }
+}
+
 /// The atlas (ZOO-2): every screen at once, alive, and a window carried by
 /// hand to another one, or to a free place.
 #[test]

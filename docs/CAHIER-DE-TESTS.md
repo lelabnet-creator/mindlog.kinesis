@@ -1481,6 +1481,36 @@ pause 1
 
 - [ ] Conforme
 
+### G24 · La grille sous les écrans (ESSAI-5)
+
+**À voir :** à 100 %, rien ne change. Dès qu'on recule, un trait fin passe au
+milieu de chaque intervalle, sous les cartes, places libres comprises. L'atlas
+le montre aussi.
+
+```demo
+ouvrir a #12343b
+touches alt+2
+ouvrir b #3b1f2b
+dire À 100 %, pas de grille
+pause 1.5
+dire Un pas en arrière : la grille se devine, puis se voit
+faire kinesis.dsp.scale("out")
+verifier recul 75
+pause 2
+faire kinesis.dsp.scale("out")
+verifier recul 50
+pause 2
+faire kinesis.dsp.scale(100)
+verifier recul 100
+dire Dans l'atlas aussi
+faire kinesis.dsp.atlas()
+pause 3
+faire kinesis.dsp.atlas()
+verifier recul 100
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,
