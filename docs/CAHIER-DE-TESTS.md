@@ -1359,6 +1359,39 @@ pause 1
 
 - [ ] Conforme
 
+### G20 · Un mauvais réglage revient seul (QUO-30)
+
+**À voir :** la bordure devient énorme, et personne ne confirme : elle revient
+seule après 3 secondes. La fois suivante, elle est confirmée et reste, même
+quand un autre réglage revient seul à côté.
+
+Dans le bac, la fenêtre de l'hôte ne change pas de taille : la bordure tient ici
+la place de l'écran. Le vrai retour d'un écran, éteint ou dans un autre mode, est
+vu en machine virtuelle.
+
+À la main, sur un vrai Kinesis :
+`kinesis config set monitor NOM '{"scale": 3}' --confirm-within 15`, puis ne rien
+faire. `kinesis config confirm` le garde.
+
+```demo
+ouvrir a #12343b
+dire Une bordure énorme, et personne pour confirmer
+declarer {"reason":"cahier","confirm_within":3,"changes":[{"kind":"setting","name":"windows.border","value":60}]}
+verifier reponse getoption general:border_size => int: 60
+verifier reponse getoption general:border_size => !int: 60
+pause 1
+dire Confirmée, elle reste
+declarer {"reason":"cahier","confirm_within":2,"changes":[{"kind":"setting","name":"windows.border","value":12}]}
+confirmer
+declarer {"reason":"cahier","confirm_within":3,"changes":[{"kind":"setting","name":"windows.gaps_in","value":40}]}
+verifier reponse getoption general:gaps_in => 40
+verifier reponse getoption general:gaps_in => !40
+verifier reponse getoption general:border_size => int: 12
+pause 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

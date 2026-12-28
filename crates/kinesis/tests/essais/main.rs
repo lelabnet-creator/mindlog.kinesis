@@ -14,6 +14,7 @@ mod bords;
 mod bus;
 mod capture;
 mod configuration;
+mod confirmation;
 mod couleurs;
 mod declarations;
 mod decor;

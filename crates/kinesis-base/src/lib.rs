@@ -95,6 +95,8 @@ const SCHEMA: &[&str] = &[
     // follows the changes compares them.
     "CREATE TABLE compteur (dernier INTEGER NOT NULL)",
     "INSERT INTO compteur (dernier) SELECT IFNULL(MAX(lot), 0) FROM changement",
+    // The batches that come undone by themselves if no one confirms them.
+    "CREATE TABLE attente (lot INTEGER PRIMARY KEY NOT NULL)",
 ];
 
 /// The domain of the compositor itself. The others are those of its clients
@@ -415,6 +417,28 @@ impl Base {
     /// What already was so is not a change: when nothing else was asked, the
     /// batch is empty, and its number is the one of the last.
     pub fn amend(&self, auteur: &Auteur, motif: &str, voulues: &[Declaration]) -> Resultat<Lot> {
+        self.write_batch(auteur, motif, voulues, false)
+    }
+
+    /// The same, but this batch waits for [`Self::confirm`]: until then,
+    /// [`Self::revert`] takes it back whatever happened since, a crash
+    /// included.
+    pub fn amend_to_confirm(
+        &self,
+        auteur: &Auteur,
+        motif: &str,
+        voulues: &[Declaration],
+    ) -> Resultat<Lot> {
+        self.write_batch(auteur, motif, voulues, true)
+    }
+
+    fn write_batch(
+        &self,
+        auteur: &Auteur,
+        motif: &str,
+        voulues: &[Declaration],
+        attend: bool,
+    ) -> Resultat<Lot> {
         let mut lot = Lot {
             numero: 0,
             defait: None,
@@ -446,6 +470,12 @@ impl Base {
                 return Ok(());
             }
             self.count(lot.numero)?;
+            if attend {
+                self.play(
+                    "INSERT INTO attente (lot) VALUES (?1)",
+                    &[integer(lot.numero)],
+                )?;
+            }
             if lot.numero % MENAGE == 0 {
                 self.trim_history()?;
             }
@@ -483,7 +513,9 @@ impl Base {
             &[],
         )?;
         let mut parts: BTreeMap<String, usize> = BTreeMap::new();
-        let (mut gardes, mut vus) = (BTreeSet::new(), BTreeSet::new());
+        // One that waits may still have to come undone.
+        let mut gardes: BTreeSet<i64> = self.awaiting()?.into_iter().collect();
+        let mut vus = BTreeSet::new();
         for ligne in &lignes {
             let (Some(lot), Some(domaine)) = (number_at::<i64>(ligne, 0), text_at(ligne, 1)) else {
                 continue;
@@ -568,29 +600,118 @@ impl Base {
                 return Ok(());
             };
             self.nothing_since(&lot)?;
-            lot.lignes.reverse();
-            for ligne in &mut lot.lignes {
-                std::mem::swap(&mut ligne.ancienne, &mut ligne.nouvelle);
-                self.put(&Declaration {
-                    domaine: ligne.domaine.clone(),
-                    espece: ligne.espece.clone(),
-                    nom: ligne.nom.clone(),
-                    valeur: ligne.nouvelle.clone(),
-                })?;
-            }
-            self.play(
-                "DELETE FROM changement WHERE lot = ?1",
-                &[integer(lot.numero)],
-            )?;
-            lot.auteur = auteur.clone();
-            lot.instant = now();
-            lot.defait = Some(lot.numero);
-            lot.numero = self.last_batch()? + 1;
-            self.count(lot.numero)?;
+            self.take_back(&mut lot, auteur)?;
             fait = Some(lot);
             Ok(())
         })?;
         Ok(fait)
+    }
+
+    /// Puts these lines back the way they were, and takes the batch out of
+    /// the history. It then tells the undo itself.
+    fn take_back(&self, lot: &mut Lot, auteur: &Auteur) -> Resultat<()> {
+        lot.lignes.reverse();
+        for ligne in &mut lot.lignes {
+            std::mem::swap(&mut ligne.ancienne, &mut ligne.nouvelle);
+            self.put(&Declaration {
+                domaine: ligne.domaine.clone(),
+                espece: ligne.espece.clone(),
+                nom: ligne.nom.clone(),
+                valeur: ligne.nouvelle.clone(),
+            })?;
+        }
+        for oublier in [
+            "DELETE FROM changement WHERE lot = ?1",
+            "DELETE FROM attente WHERE lot = ?1",
+        ] {
+            self.play(oublier, &[integer(lot.numero)])?;
+        }
+        lot.auteur = auteur.clone();
+        lot.instant = now();
+        lot.defait = Some(lot.numero);
+        lot.numero = self.last_batch()? + 1;
+        self.count(lot.numero)
+    }
+
+    /// The batches that wait to be confirmed.
+    pub fn awaiting(&self) -> Resultat<Vec<i64>> {
+        let lignes = self.ask("SELECT lot FROM attente ORDER BY lot", &[])?;
+        Ok(lignes
+            .iter()
+            .filter_map(|ligne| number_at(ligne, 0))
+            .collect())
+    }
+
+    /// The batch that waits and that writing this would cross: the same
+    /// thing, or the version of the domain.
+    pub fn held_by(&self, voulue: &Declaration) -> Resultat<Option<i64>> {
+        let lignes = self.ask(
+            "SELECT lot FROM changement \
+             WHERE lot IN (SELECT lot FROM attente) AND domaine = ?1 \
+             AND ((espece = ?2 AND nom = ?3) OR espece = ?4 OR ?2 = ?4) LIMIT 1",
+            &[
+                text(&voulue.domaine),
+                text(&voulue.espece),
+                text(&voulue.nom),
+                text(VERSION),
+            ],
+        )?;
+        Ok(lignes.first().and_then(|ligne| number_at(ligne, 0)))
+    }
+
+    /// Keeps this batch for good; none, all those that wait. False, there
+    /// was nothing to confirm.
+    pub fn confirm(&self, lot: Option<i64>) -> Resultat<bool> {
+        let mut confirmes = self.awaiting()?;
+        confirmes.retain(|un| lot.is_none_or(|voulu| voulu == *un));
+        self.with_transaction(|| {
+            for un in &confirmes {
+                self.play("DELETE FROM attente WHERE lot = ?1", &[integer(*un)])?;
+            }
+            Ok(())
+        })?;
+        Ok(!confirmes.is_empty())
+    }
+
+    /// Takes back this batch no one confirmed. Nothing holds it back: what
+    /// was changed again since stays the way it is, and all the rest returns.
+    /// None, it does not wait, or no longer.
+    pub fn revert(&self, numero: i64, auteur: &Auteur) -> Resultat<Option<Lot>> {
+        let mut fait = None;
+        self.with_transaction(|| {
+            if !self.awaiting()?.contains(&numero) {
+                return Ok(());
+            }
+            let mut lot = self.batch(numero)?;
+            for ligne in std::mem::take(&mut lot.lignes) {
+                if self.current(&ligne.domaine, &ligne.espece, &ligne.nom)? == ligne.nouvelle {
+                    lot.lignes.push(ligne);
+                } else {
+                    self.relink(numero, &ligne)?;
+                }
+            }
+            self.take_back(&mut lot, auteur)?;
+            fait = Some(lot);
+            Ok(())
+        })?;
+        Ok(fait)
+    }
+
+    /// The change that came after this line follows what was before it:
+    /// undone in turn, it must not bring back what no one confirmed.
+    fn relink(&self, numero: i64, ligne: &Ligne) -> Resultat<()> {
+        self.play(
+            "UPDATE changement SET ancienne = ?1 WHERE rang = (\
+                 SELECT MIN(rang) FROM changement \
+                 WHERE lot > ?2 AND domaine = ?3 AND espece = ?4 AND nom = ?5)",
+            &[
+                text_or_null(ligne.ancienne.as_deref()),
+                integer(numero),
+                text(&ligne.domaine),
+                text(&ligne.espece),
+                text(&ligne.nom),
+            ],
+        )
     }
 
     /// Refuses if a later batch, of another domain, touched the same things,

@@ -138,6 +138,7 @@ pub fn tell(lot: kinesis_base::Lot) -> Lot {
     let mut dit = Lot {
         numero: lot.numero,
         defait: lot.defait,
+        delai: None,
         instant: lot.instant,
         pid: lot.auteur.pid,
         programme: lot.auteur.programme,

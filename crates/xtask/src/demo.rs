@@ -435,6 +435,9 @@ impl<'a> Scene<'a> {
                 };
                 self.request(&demande)?;
             }
+            "confirmer" => {
+                self.request(&Demande::Confirmer { lot: None })?;
+            }
             "configurer" => {
                 let fichier = self.options.configuration.as_ref();
                 let fichier = fichier.context("sans configuration")?;

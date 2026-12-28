@@ -488,6 +488,101 @@ fn a_version_holds_back_the_undo_of_the_others() {
     }
 }
 
+/// A batch no one confirms comes undone by itself, after a cut too, and
+/// what was changed again since stays.
+#[test]
+fn a_batch_no_one_confirms_comes_undone() {
+    let dossier = Dossier::new();
+    let mut base = Base::open(&dossier.db_path()).unwrap();
+    let bord = |valeur| declaration("setting", "windows.border", Some(valeur));
+    let ecran = |valeur| declaration("monitor", "DP-1", Some(valeur));
+    base.amend(&moi(), "", &[bord("1"), ecran("{}")]).unwrap();
+    let avant = base.declarations().unwrap();
+    let noir = [
+        bord("9"),
+        ecran(r#"{"mode":"9x9"}"#),
+        declaration("env", "A", Some("1")),
+    ];
+    let attend = |base: &Base| base.amend_to_confirm(&moi(), "", &noir).unwrap().numero;
+
+    // While it waits, one knows what it holds.
+    let lot = attend(&base);
+    assert_eq!(base.awaiting().unwrap(), [lot]);
+    assert_eq!(base.held_by(&ecran("{}")).unwrap(), Some(lot));
+    assert_eq!(base.held_by(&declaration("env", "B", None)).unwrap(), None);
+    // The machine stops before the answer.
+    drop(base);
+    base = Base::open(&dossier.db_path()).unwrap();
+    assert_eq!(base.awaiting().unwrap(), [lot]);
+    let repris = base.revert(lot, &moi()).unwrap().unwrap();
+    assert_eq!((repris.defait, repris.lignes.len()), (Some(lot), 3));
+    assert!(repris.numero > lot);
+    assert_eq!(base.declarations().unwrap(), avant);
+    assert_eq!(base.awaiting().unwrap(), []);
+    assert_eq!(base.revert(lot, &moi()).unwrap(), None);
+
+    // Confirmed, it stays, and comes undone like any other.
+    let lot = attend(&base);
+    assert!(!base.confirm(Some(lot + 1)).unwrap());
+    assert!(base.confirm(Some(lot)).unwrap());
+    assert!(!base.confirm(None).unwrap());
+    assert_eq!(base.revert(lot, &moi()).unwrap(), None);
+    base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
+    assert_eq!(base.declarations().unwrap(), avant);
+
+    // Undone by hand, it no longer waits.
+    let lot = attend(&base);
+    base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
+    assert_eq!(base.revert(lot, &moi()).unwrap(), None);
+
+    // Someone changed the border again: it keeps that, and undoing that
+    // gives back the border of before the black screen.
+    let lot = attend(&base);
+    base.amend(&moi(), "", &[bord("5")]).unwrap();
+    let repris = base.revert(lot, &moi()).unwrap().unwrap();
+    let noms: Vec<_> = repris
+        .lignes
+        .iter()
+        .map(|ligne| ligne.nom.as_str())
+        .collect();
+    assert_eq!(noms, ["A", "DP-1"]);
+    assert_eq!(base.read("windows.border").unwrap().as_deref(), Some("5"));
+    base.undo(COMPOSITEUR, &moi()).unwrap().unwrap();
+    assert_eq!(base.declarations().unwrap(), avant);
+}
+
+/// The version of a domain holds everything of it while it waits.
+#[test]
+fn a_version_that_waits_holds_its_domain() {
+    let dossier = Dossier::new();
+    let base = Base::open(&dossier.db_path()).unwrap();
+    let chez = |espece, nom, valeur| declaration_of("bureau", espece, nom, Some(valeur));
+    base.amend(
+        &moi(),
+        "",
+        &[chez(VERSION, "", "1"), chez(VALEUR, "barre", "28")],
+    )
+    .unwrap();
+    let evolution = [chez(VERSION, "", "2"), chez(VALEUR, "dock", "1")];
+    let lot = base
+        .amend_to_confirm(&moi(), "", &evolution)
+        .unwrap()
+        .numero;
+    assert_eq!(
+        base.held_by(&chez(VALEUR, "barre", "30")).unwrap(),
+        Some(lot)
+    );
+    base.revert(lot, &moi()).unwrap().unwrap();
+    let (version, valeurs) = base.domain("bureau").unwrap();
+    assert_eq!((version, valeurs.len()), (1, 1));
+    let lot = base
+        .amend_to_confirm(&moi(), "", &[chez(VALEUR, "barre", "30")])
+        .unwrap()
+        .numero;
+    assert_eq!(base.held_by(&chez(VERSION, "", "2")).unwrap(), Some(lot));
+    assert_eq!(base.held_by(&chez(VALEUR, "dock", "2")).unwrap(), None);
+}
+
 /// Saying again what already is leaves no trace: an undo then takes back a
 /// real change.
 #[test]
@@ -516,13 +611,17 @@ fn each_domain_has_its_share_of_the_history() {
         declaration_of("bavard", VALEUR, "y", Some("0")),
     ];
     let rare = base.amend(&moi(), "rare", &rare).unwrap();
+    // This one waits all along: it must still be able to come undone.
+    let essai = declaration_of("bavard", VALEUR, "z", Some("1"));
+    let essai = base.amend_to_confirm(&moi(), "", &[essai]).unwrap().numero;
     for rang in 0..1150 {
         let valeur = declaration_of("bavard", VALEUR, "x", Some(&rang.to_string()));
         base.amend(&moi(), "", &[valeur]).unwrap();
     }
     assert_eq!(base.history(COMPOSITEUR, None, 9).unwrap(), [rare]);
     let gardes = base.history("bavard", None, 5000).unwrap();
-    assert!((1000..1052).contains(&gardes.len()), "{}", gardes.len());
+    assert!((1000..1053).contains(&gardes.len()), "{}", gardes.len());
+    assert_eq!(base.revert(essai, &moi()).unwrap().unwrap().lignes.len(), 1);
     let ligne = |valeur: &str, avant: &str| Ligne {
         domaine: "bavard".to_owned(),
         espece: VALEUR.to_owned(),

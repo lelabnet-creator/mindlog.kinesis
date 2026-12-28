@@ -38,6 +38,7 @@ fn configure(changements: Vec<Declaration>, depot: Depot) -> Demande {
         motif: "essai".into(),
         changements,
         domaines: BTreeMap::from([(BUREAU.into(), depot)]),
+        delai: None,
     })
 }
 
@@ -64,7 +65,7 @@ impl Maison {
         }
     }
 
-    fn past(&self, domaine: &str, avant: Option<i64>) -> Vec<Lot> {
+    pub fn past(&self, domaine: &str, avant: Option<i64>) -> Vec<Lot> {
         let demande = Demande::Historique {
             domaine: domaine.into(),
             combien: 50,
@@ -77,7 +78,7 @@ impl Maison {
     }
 
     /// Follows these domains; what comes arrives here. The `done` came.
-    fn follow(&self, domaines: &[&str]) -> Receiver<Reponse> {
+    pub fn follow(&self, domaines: &[&str]) -> Receiver<Reponse> {
         let domaines = domaines.iter().map(|&nom| nom.to_owned()).collect();
         let nouvelles = kinesis_ipc::watch(&self.socket(), domaines).unwrap();
         let (envoi, reception) = channel();
@@ -111,7 +112,7 @@ fn next(nouvelles: &Receiver<Reponse>) -> Reponse {
     nouvelles.recv_timeout(Duration::from_secs(10)).unwrap()
 }
 
-fn changed(nouvelles: &Receiver<Reponse>) -> Lot {
+pub fn changed(nouvelles: &Receiver<Reponse>) -> Lot {
     match next(nouvelles) {
         Reponse::Change(lot) => lot,
         autre => panic!("{autre:?}"),

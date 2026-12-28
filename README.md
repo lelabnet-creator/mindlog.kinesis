@@ -132,6 +132,9 @@ kinesis config list > mine.json                  # and later: kinesis config app
 kinesis config undo                              # takes the last change back
 ```
 
+A wrong screen setting may leave you in the dark. With `--confirm-within 15`, what
+was before comes back by itself unless you type `kinesis config confirm` in time.
+
 The kinds are `setting`, `bind`, `monitor`, `window_rule`, `layer_rule`,
 `workspace_rule`, `device`, `gesture`, `env` and `exec`. Except for the settings,
 which are those of [kinesis.lua](kinesis.lua), the values take the fields of the

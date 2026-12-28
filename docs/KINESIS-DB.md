@@ -48,6 +48,30 @@ Un nom tient en 256 octets, une valeur en 1 Mio, une demande en 8 Mio. Kinesis
 attend le disque à chaque lot (1,5 ms en moyenne, 17 ms au pire sur un NVMe) :
 pendant qu'un curseur glisse, écrire quand on le relâche.
 
+## Un changement qui revient seul
+
+Un écran mal réglé peut rester noir, et plus personne ne voit de quoi le
+remettre. Avec `confirm_within`, en secondes (de 1 à 300), le lot attend une
+confirmation :
+
+```json
+{"configure":{"confirm_within":15,
+  "changes":[{"kind":"monitor","name":"DP-1","value":{"mode":"2560x1440@144"}}]}}
+```
+
+- **La réponse** répète `confirm_within` : `{"configured":{"batch":120,"remarks":[],"confirm_within":15}}`.
+  S'il n'y est pas, tout était déjà ainsi et il n'y a rien à confirmer. Le
+  `changed` du lot le porte aussi.
+- **Garder :** `{"confirm":{"batch":120}}` répond `"done"`. Sans numéro
+  (`{"confirm":{}}`), tout ce qui attend est gardé.
+- **Revenir tout de suite :** `{"revert":{"batch":120}}`.
+- **Se taire suffit pour revenir.** Kinesis compte lui-même : le programme peut
+  avoir disparu. Si c'est Kinesis qui tombe, il reprend le lot à son retour, sans
+  attendre la fin du délai. Un `changed` avec `undoes` le dit.
+
+Pendant l'attente, un autre lot qui touche aux mêmes choses est refusé. Ce qu'un
+outil change sur le moment par `hyprctl` reste ; tout le reste revient.
+
 ## Déclarer, faire évoluer
 
 `from` dit de quelle version on vient. La version et les valeurs changent

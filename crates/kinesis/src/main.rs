@@ -86,7 +86,7 @@ usage: kinesis [--session | --headless WIDTHxHEIGHT[@SCALE] [--screens N]] [--ex
        kinesis check [CONFIG.lua]
        kinesis lua inject FILE.lua | edit [NAME] | extract FOLDER | list | undo
                       puts this Lua and its modules in kinesis.db, opens it in the editor, takes it out
-       kinesis config list [KIND] | set KIND NAME VALUE | forget KIND NAME | apply FILE.json | undo
+       kinesis config list [KIND] | set KIND NAME VALUE | forget KIND NAME | apply FILE.json | undo | confirm
                       declares settings, shortcuts, screens, rules… in kinesis.db, without Lua
        kinesis domain list | read NAME | lua NAME | history NAME [N] | apply FILE.json | undo NAME | watch NAME...
                       what other programs keep of their own in kinesis.db

@@ -49,6 +49,12 @@ pub fn open_at(chemin: &Path) -> anyhow::Result<Base> {
             std::fs::set_permissions(fichier, Permissions::from_mode(0o600))?;
         }
     }
+    // No one holds it but us: who had to confirm these is gone, or Kinesis
+    // fell while they waited.
+    for lot in base.awaiting()? {
+        warn!("changement jamais confirmé, repris : lot {lot}");
+        base.revert(lot, &declarations::myself())?;
+    }
     Ok(base)
 }
 

@@ -18,6 +18,7 @@ use smithay::reexports::calloop::{
 };
 use tracing::warn;
 
+use crate::declarations;
 use crate::entrees::{BOUTON_GAUCHE, Pousse};
 use crate::etat::Kinesis;
 use crate::gestes::Mouvement;
@@ -418,6 +419,12 @@ impl Kinesis {
             } => self.read_history(&domaine, avant, combien),
             Demande::AnnulerDomaine { domaine } => match self.undo_domain(&domaine) {
                 Ok(lot) => Reponse::Change(lot),
+                Err(erreur) => Reponse::Erreur(erreur),
+            },
+            Demande::Confirmer { lot } => self.confirm_batch(lot),
+            Demande::Reprendre { lot } => match self.revert_batch(lot) {
+                Ok(Some(lot)) => Reponse::Change(lot),
+                Ok(None) => Reponse::Erreur(declarations::nothing_awaits(Some(lot))),
                 Err(erreur) => Reponse::Erreur(erreur),
             },
             Demande::LireConfiguration { espece } => self.read_configuration(espece),

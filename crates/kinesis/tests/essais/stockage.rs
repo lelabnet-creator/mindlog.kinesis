@@ -178,7 +178,7 @@ fn a_cut_loses_nothing_validated() {
     {
         let base = Base::open(&database_path(&dossier)).unwrap();
         assert_eq!(base.check().unwrap(), Vec::<String>::new());
-        assert_eq!(base.schema_version().unwrap(), 17);
+        assert_eq!(base.schema_version().unwrap(), 18);
         assert_eq!(
             base.rows()
                 .unwrap()

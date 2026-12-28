@@ -263,7 +263,9 @@ impl Machine {
 
     /// Waits for the machine's control socket, then checks Kinesis answers.
     fn wait_until_ready(&mut self) -> Result<()> {
-        const PATIENCE: Duration = Duration::from_secs(45);
+        // Not a measure of the start: on a busy host, the login screen of
+        // the full machine has taken more than 45 s to come.
+        const PATIENCE: Duration = Duration::from_secs(120);
         let limite = Instant::now() + PATIENCE;
         while !self.socket().exists() && self.is_running() && Instant::now() < limite {
             std::thread::sleep(Duration::from_millis(5));

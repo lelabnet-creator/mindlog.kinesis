@@ -9,14 +9,16 @@ use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use kinesis_base::{Auteur, Base, COMPOSITEUR};
 use kinesis_config::{Appel, Controle, NOMS, Valeur};
-use kinesis_ipc::{Configurer, Declaration, Demande, Espece, Faute, Reponse};
+use kinesis_ipc::{Configurer, Declaration, Demande, Espece, Faute, Lot, Reponse};
 use regex::Regex;
 use serde_json::Value as Json;
-use tracing::warn;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use tracing::{info, warn};
 
 use crate::configuration::Configuration;
 use crate::domaines;
@@ -30,6 +32,8 @@ usage: kinesis config list [KIND]              tells what is declared without Lu
        kinesis config forget KIND NAME         gives the word back to the Lua
        kinesis config apply FILE.json          several at once, as list writes them: all, or none
        kinesis config undo                     takes the last change back
+       kinesis config confirm                  keeps what waits for it
+set, forget and apply take --confirm-within SECONDS: without a confirm by then, what was before comes back
 KIND: setting, bind, monitor, window_rule, layer_rule, workspace_rule, device, gesture, env, exec";
 
 /// The numbers from here on are those of the calls made for the database: the
@@ -38,6 +42,9 @@ pub const RESERVE: u64 = 1 << 40;
 
 /// What is said when the session runs without its database.
 pub const SANS_BASE: &str = "cette session n'a pas pu ouvrir kinesis.db";
+
+/// The longest a batch waits to be confirmed, in seconds.
+const DELAI_MAX: u32 = 300;
 
 /// Where these calls say they come from.
 const ORIGINE: &str = "kinesis.db";
@@ -395,15 +402,22 @@ fn keep(
         motif,
         changements,
         domaines,
+        delai,
     } = voulu;
     let (mut fautes, mut remarques) = (Vec::new(), Vec::new());
-    if changements.is_empty() && domaines.is_empty() {
+    let mut sur_le_tout = |message: String| {
         fautes.push(Faute {
             espece: None,
             domaine: None,
             nom: String::new(),
-            message: "rien à déclarer".into(),
+            message,
         });
+    };
+    if changements.is_empty() && domaines.is_empty() {
+        sur_le_tout("rien à déclarer".into());
+    }
+    if delai.is_some_and(|delai| !(1..=DELAI_MAX).contains(&delai)) {
+        sur_le_tout(format!("confirm_within : de 1 à {DELAI_MAX} secondes"));
     }
     match judge(changements) {
         Ok(dites) => remarques = dites,
@@ -415,11 +429,41 @@ fn keep(
         fautes.extend(domaines::judge(domaine, depot, version));
         lignes.extend(domaines::to_base(domaine, depot));
     }
+    for ligne in &lignes {
+        if let Some(lot) = base.held_by(ligne)? {
+            fautes.push(held(ligne, lot));
+        }
+    }
     if !fautes.is_empty() {
         return Err(Rejet::Fautes(fautes));
     }
     remarques.extend(already_absent(base, changements)?);
-    Ok((base.amend(auteur, motif, &lignes)?, remarques))
+    let lot = if delai.is_some() {
+        base.amend_to_confirm(auteur, motif, &lignes)?
+    } else {
+        base.amend(auteur, motif, &lignes)?
+    };
+    Ok((lot, remarques))
+}
+
+/// The refusal of what would cross a batch that waits: once back, it would no
+/// longer be what was before.
+fn held(ligne: &kinesis_base::Declaration, lot: i64) -> Faute {
+    let ailleurs = ligne.domaine != COMPOSITEUR;
+    Faute {
+        espece: Espece::from_name(&ligne.espece).filter(|_| !ailleurs),
+        domaine: ailleurs.then(|| ligne.domaine.clone()),
+        nom: ligne.nom.clone(),
+        message: format!("le lot {lot}, qui attend d'être confirmé, y touche déjà"),
+    }
+}
+
+/// Said to who confirms, or takes back, what does not wait.
+pub fn nothing_awaits(lot: Option<i64>) -> String {
+    match lot {
+        Some(lot) => format!("le lot {lot} n'attend pas d'être confirmé"),
+        None => "rien n'attend d'être confirmé".into(),
+    }
 }
 
 /// This very process, as an author.
@@ -447,14 +491,67 @@ impl Kinesis {
             Err(Rejet::Fautes(fautes)) => Reponse::Refuse(fautes),
             Err(Rejet::Base(erreur)) => Reponse::Erreur(erreur.to_string()),
             Ok((lot, remarques)) => {
-                let lot = domaines::tell(lot);
+                let mut lot = domaines::tell(lot);
+                // What already was so has nothing to come back from.
+                let change = !lot.changements.is_empty() || !lot.domaines.is_empty();
+                lot.delai = voulu.delai.filter(|_| change);
+                // Before anything moves: what follows may well be what fails.
+                if let Some(delai) = lot.delai {
+                    self.await_confirmation(lot.numero, Duration::from_secs(delai.into()));
+                }
                 self.take_up(&voulu.changements);
                 self.announce_batch(&lot);
                 Reponse::Configure {
                     lot: lot.numero,
                     remarques,
+                    delai: lot.delai,
                 }
             }
+        }
+    }
+
+    /// Takes this batch back after this time, if it still waits by then.
+    fn await_confirmation(&self, lot: i64, delai: Duration) {
+        let minuterie = Timer::from_duration(delai);
+        let suite = self.boucle.insert_source(minuterie, move |_, (), kinesis| {
+            match kinesis.revert_batch(lot) {
+                Ok(Some(_)) => info!("sans confirmation, repris : lot {lot}"),
+                Ok(None) => {}
+                // A full disk is no reason to stay in the dark.
+                Err(erreur) => {
+                    warn!("lot {lot} pas encore repris : {erreur}");
+                    return TimeoutAction::ToDuration(Duration::from_secs(1));
+                }
+            }
+            TimeoutAction::Drop
+        });
+        if let Err(erreur) = suite {
+            warn!("le lot {lot} ne reviendra pas seul : {}", erreur.error);
+        }
+    }
+
+    /// Takes back a batch that waits, in the session too. None, it does not
+    /// wait.
+    pub fn revert_batch(&mut self, lot: i64) -> Result<Option<Lot>, String> {
+        let base = self.base.as_ref().ok_or(SANS_BASE)?;
+        let repris = base.revert(lot, &self.writer());
+        let Some(lot) = repris.map_err(|erreur| erreur.to_string())? else {
+            return Ok(None);
+        };
+        let lot = domaines::tell(lot);
+        self.take_up(&domaines::declared(&lot));
+        self.announce_batch(&lot);
+        Ok(Some(lot))
+    }
+
+    pub fn confirm_batch(&self, lot: Option<i64>) -> Reponse {
+        let Some(base) = &self.base else {
+            return Reponse::Erreur(SANS_BASE.into());
+        };
+        match base.confirm(lot) {
+            Ok(true) => Reponse::Fait,
+            Ok(false) => Reponse::Erreur(nothing_awaits(lot)),
+            Err(erreur) => Reponse::Erreur(erreur.to_string()),
         }
     }
 
@@ -544,7 +641,19 @@ impl Kinesis {
 
 /// `kinesis config …`
 pub fn run_command(arguments: &[String]) -> Result<()> {
-    let mots: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut mots: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let delai = match mots.iter().position(|&mot| mot == "--confirm-within") {
+        Some(rang) => {
+            ensure!(rang + 1 < mots.len(), "{USAGE}");
+            mots.remove(rang);
+            Some(mots.remove(rang).parse().with_context(|| USAGE)?)
+        }
+        None => None,
+    };
+    ensure!(
+        delai.is_none() || matches!(mots.first(), Some(&("set" | "forget" | "apply"))),
+        "{USAGE}"
+    );
     let espece = |mot: &str| {
         Espece::from_name(mot).with_context(|| format!("sorte inconnue : {mot}\n{USAGE}"))
     };
@@ -562,6 +671,7 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
                     nom: nom.into(),
                     valeur: Some(valeur),
                 }],
+                delai,
             )
         }
         ["forget", mot, nom] => declare(
@@ -571,6 +681,7 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
                 nom: nom.into(),
                 valeur: None,
             }],
+            delai,
         ),
         ["apply", fichier] => {
             let texte = std::fs::read_to_string(Path::new(fichier))
@@ -578,7 +689,16 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
             let voulues = serde_json::from_str(&texte).with_context(|| {
                 format!("{fichier} : une liste de {{\"kind\", \"name\", \"value\"}} est attendue")
             })?;
-            declare(format!("apply {fichier}"), voulues)
+            declare(format!("apply {fichier}"), voulues, delai)
+        }
+        ["confirm"] => {
+            // Opened outside a session, the database took them back already.
+            let Acces::Session(socket) = Acces::look()? else {
+                bail!(nothing_awaits(None));
+            };
+            ask(&socket, &Demande::Confirmer { lot: None })?;
+            say("gardé");
+            Ok(())
         }
         ["undo"] => {
             let rendues = match Acces::look()? {
@@ -640,10 +760,11 @@ fn list(espece: Option<Espece>) -> Result<()> {
     Ok(())
 }
 
-fn declare(motif: String, changements: Vec<Declaration>) -> Result<()> {
+fn declare(motif: String, changements: Vec<Declaration>, delai: Option<u32>) -> Result<()> {
     change(Configurer {
         motif,
         changements,
+        delai,
         ..Configurer::default()
     })
 }
@@ -652,9 +773,21 @@ fn declare(motif: String, changements: Vec<Declaration>) -> Result<()> {
 pub fn change(voulu: Configurer) -> Result<()> {
     let remarques = match Acces::open()? {
         Acces::Session(socket) => match ask(&socket, &Demande::Configurer(voulu))? {
-            Reponse::Configure { remarques, .. } => remarques,
+            Reponse::Configure {
+                remarques, delai, ..
+            } => {
+                if let Some(delai) = delai {
+                    say(&format!(
+                        "revient dans {delai} s, sauf avec : kinesis config confirm"
+                    ));
+                }
+                remarques
+            }
             autre => bail!("réponse inattendue : {autre:?}"),
         },
+        Acces::Direct(_) if voulu.delai.is_some() => {
+            bail!("sans session, rien ne se voit : il n'y a rien à confirmer")
+        }
         Acces::Direct(base) => match keep(&base, &myself(), &voulu) {
             Ok((_, remarques)) => remarques,
             Err(Rejet::Fautes(fautes)) => bail!(say_faults(&fautes)),

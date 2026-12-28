@@ -11,7 +11,7 @@ use serde_json::{Value as Json, json};
 use crate::banc::{Banc, wait_for};
 use crate::lua::Maison;
 
-fn declare(espece: Espece, nom: &str, valeur: impl Into<Option<Json>>) -> Declaration {
+pub fn declare(espece: Espece, nom: &str, valeur: impl Into<Option<Json>>) -> Declaration {
     Declaration {
         espece,
         nom: nom.into(),
@@ -32,14 +32,14 @@ impl Maison {
         kinesis_ipc::request(&self.socket(), demande).unwrap()
     }
 
-    fn configured(&self, changements: Vec<Declaration>) -> Vec<String> {
+    pub fn configured(&self, changements: Vec<Declaration>) -> Vec<String> {
         match self.ask(&configure(changements)) {
             Reponse::Configure { remarques, .. } => remarques,
             autre => panic!("accepté attendu, reçu {autre:?}"),
         }
     }
 
-    fn refused(&self, changements: Vec<Declaration>) -> String {
+    pub fn refused(&self, changements: Vec<Declaration>) -> String {
         match self.ask(&configure(changements.clone())) {
             Reponse::Refuse(fautes) => {
                 let lignes: Vec<_> = fautes.iter().map(ToString::to_string).collect();
@@ -49,7 +49,7 @@ impl Maison {
         }
     }
 
-    fn kept(&self) -> Vec<Declaration> {
+    pub fn kept(&self) -> Vec<Declaration> {
         match self.ask(&Demande::LireConfiguration { espece: None }) {
             Reponse::Configuration { declarations, .. } => declarations,
             autre => panic!("{autre:?}"),
@@ -74,7 +74,7 @@ impl Maison {
     }
 
     /// What the session shows of everything the test declares.
-    fn view(&self) -> (String, Vec<(String, String, String)>, Json, Json) {
+    pub fn view(&self) -> (String, Vec<(String, String, String)>, Json, Json) {
         let moniteurs = self.json("monitors");
         (
             self.border(),
@@ -84,14 +84,14 @@ impl Maison {
         )
     }
 
-    fn config_ok(&self, arguments: &[&str]) -> String {
+    pub fn config_ok(&self, arguments: &[&str]) -> String {
         let sortie = self.tool("config", arguments);
         let erreur = String::from_utf8_lossy(&sortie.stderr);
         assert!(sortie.status.success(), "{arguments:?} : {erreur}");
         String::from_utf8(sortie.stdout).unwrap()
     }
 
-    fn config_refused(&self, arguments: &[&str]) -> String {
+    pub fn config_refused(&self, arguments: &[&str]) -> String {
         let sortie = self.tool("config", arguments);
         assert!(!sortie.status.success(), "{arguments:?} aurait dû échouer");
         String::from_utf8(sortie.stderr).unwrap()

@@ -116,6 +116,19 @@ pub enum Demande {
         #[serde(rename = "domain")]
         domaine: String,
     },
+    /// Keeps for good a batch that waits for it; none named, all those that
+    /// wait.
+    #[serde(rename = "confirm")]
+    Confirmer {
+        #[serde(rename = "batch", default)]
+        lot: Option<i64>,
+    },
+    /// Takes back a batch that waits to be confirmed, without waiting more.
+    #[serde(rename = "revert")]
+    Reprendre {
+        #[serde(rename = "batch")]
+        lot: i64,
+    },
     /// Follows what changes in these domains: the connection stays open.
     /// First `done`, then a `changed` for each batch that touches one of
     /// them, whoever wrote it, and a `lua-changed`. Who watches first and
@@ -363,6 +376,15 @@ pub struct Configurer {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub domaines: BTreeMap<String, Depot>,
+    /// Without a [`Demande::Confirmer`] within these seconds, Kinesis takes
+    /// the batch back by itself: a screen no one sees anything on comes back
+    /// (QUO-30).
+    #[serde(
+        rename = "confirm_within",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delai: Option<u32>,
 }
 
 /// What a client puts in its domain. Kinesis keeps it without knowing what it
@@ -416,6 +438,14 @@ pub struct Lot {
     /// The batch it takes back, for an undo.
     #[serde(rename = "undoes", default, skip_serializing_if = "Option::is_none")]
     pub defait: Option<i64>,
+    /// It has just been written, and comes back in that many seconds unless
+    /// it is confirmed.
+    #[serde(
+        rename = "confirm_within",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delai: Option<u32>,
     /// In seconds since 1970.
     #[serde(rename = "at")]
     pub instant: i64,
@@ -494,6 +524,13 @@ pub enum Reponse {
         /// What is worth knowing, though it was accepted.
         #[serde(rename = "remarks")]
         remarques: Vec<String>,
+        /// It comes back in that many seconds, unless it is confirmed.
+        #[serde(
+            rename = "confirm_within",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        delai: Option<u32>,
     },
     /// The batch is not taken: everything that is wrong in it.
     #[serde(rename = "refused")]
@@ -757,6 +794,19 @@ mod tests {
         assert_eq!((depot.version, depot.depuis), (4, Some(3)));
         assert_eq!(depot.valeurs["bar.height"], Some(32.into()));
         assert_eq!(depot.valeurs["dock.size"], None);
+        assert_eq!(voulu.delai, None);
+        let demande = r#"{"configure":{"confirm_within":15}}"#;
+        let Demande::Configurer(voulu) = serde_json::from_str(demande).unwrap() else {
+            panic!();
+        };
+        assert_eq!(voulu.delai, Some(15));
+        for (demande, lot) in [
+            (r#"{"confirm":{}}"#, None),
+            (r#"{"confirm":{"batch":7}}"#, Some(7)),
+        ] {
+            let lue: Demande = serde_json::from_str(demande).unwrap();
+            assert_eq!(lue, Demande::Confirmer { lot });
+        }
         // A misspelt word is said, not ignored.
         let faute = r#"{"configure":{"domain":{}}}"#;
         assert!(serde_json::from_str::<Demande>(faute).is_err());
@@ -773,6 +823,7 @@ mod tests {
         let lot = Reponse::Change(Lot {
             numero: 118,
             defait: None,
+            delai: None,
             instant: 1000,
             pid: 7,
             programme: "essai".into(),

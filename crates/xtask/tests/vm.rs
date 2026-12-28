@@ -29,13 +29,15 @@ fn appareils(machine: &Machine) -> Vec<Appareil> {
     }
 }
 
+/// How long a thing may take to happen. What is checked is that it does: the
+/// whole batch of machines runs in parallel, and a guest under the load of
+/// the others, or of a busy host, is slow, not wrong.
+const PATIENCE: Duration = Duration::from_secs(120);
+
 /// Waits until `condition` holds, failing with the machine console after
-/// 40 s: the whole batch of machines runs in parallel, and a guest under
-/// the load of the others is slow, not wrong — a terminal takes up to
-/// half a minute to open there, several times what it takes on a machine
-/// alone.
+/// [`PATIENCE`].
 fn wait_for(machine: &Machine, quoi: &str, condition: impl Fn() -> bool) {
-    let limite = Instant::now() + Duration::from_secs(40);
+    let limite = Instant::now() + PATIENCE;
     while !condition() {
         let journal = machine.console_log();
         assert!(Instant::now() < limite, "trop long : {quoi}\n{journal}");
@@ -176,7 +178,7 @@ fn attend_fichier_stable(machine: &Machine, nom: &str) -> String {
     // than once — each machine's echo takes its time — and the last copies
     // still run for a while after the echo: two equal readings, a second
     // apart, are what tells the writing is done.
-    let limite = Instant::now() + Duration::from_secs(45);
+    let limite = Instant::now() + PATIENCE;
     let mut texte = String::new();
     loop {
         let journal = machine.console_log();
@@ -463,8 +465,11 @@ fn one_logs_in_without_hyprland() {
     // Who runs the compositor that answers, and the layers it shows.
     let couches = |attendu: &str| {
         let fichier = machine.exchange().join(format!("couches-{attendu}"));
-        let commande = "$(ls /usr/lib/kinesis*/hyprctl) layers > /tmp/couches; \
-                        cp --remove-destination /tmp/couches /echange/couches-$(id -un); rm /tmp/couches";
+        // A file for each reading: one cut short as the login screen leaves
+        // would stay, and the next account could not write over it.
+        let commande = "$(ls /usr/lib/kinesis*/hyprctl) layers > /tmp/couches-$$; \
+                        cp --remove-destination /tmp/couches-$$ /echange/couches-$(id -un); \
+                        rm /tmp/couches-$$";
         let commande = ["sh", "-c", commande].map(str::to_owned).to_vec();
         let _ = machine.request(&Demande::Lancer(commande));
         std::thread::sleep(Duration::from_secs(1));
@@ -473,19 +478,51 @@ fn one_logs_in_without_hyprland() {
     wait_for(&machine, "l'écran de connexion sur Kinesis", || {
         shows_the_desktop(&couches("greeter"))
     });
-    std::thread::sleep(Duration::from_secs(2));
+    // The layer comes before its picture: what is typed until then is lost.
+    // The top of the card, once it no longer moves, tells where the login is.
+    let carte = || {
+        // With the other pictures if they are asked for: one sees where it stopped.
+        let dossier = std::env::var_os("KINESIS_PHOTOS").map_or(machine.exchange(), Into::into);
+        let fichier = dossier.join("carte.png");
+        let haut = || {
+            machine.screenshot(&fichier).unwrap();
+            let (largeur, pas, pixels) = read_png(&fichier);
+            let colonne = largeur as usize * 4 / 5;
+            let bleutees: Vec<bool> = pixels
+                .chunks(largeur as usize * pas)
+                .map(|ligne| {
+                    let point = &ligne[colonne * pas..];
+                    point[2] >= point[0].saturating_add(8)
+                })
+                .collect();
+            // Some points of the background are that blue, one or two at a time.
+            bleutees.windows(30).position(|w| w.iter().all(|&oui| oui))
+        };
+        let vu = haut()?;
+        std::thread::sleep(Duration::from_millis(500));
+        (haut() == Some(vu)).then_some(vu)
+    };
+    let debut = std::cell::Cell::new(0);
+    wait_for(&machine, "la carte de connexion dessinée", || {
+        debut.set(carte().unwrap_or(0));
+        debut.get() > 0
+    });
     let photo = |nom: &str| {
         if let Some(dossier) = std::env::var_os("KINESIS_PHOTOS") {
             machine.screenshot(&Path::new(&dossier).join(nom)).unwrap();
         }
     };
     photo("connexion.png");
-    // The account, then its password, asked once greetd knows the account.
+    // The account, then its password, asked once greetd knows the account:
+    // the card grows to make room for it.
     type_text(&machine, "essai\n");
-    std::thread::sleep(Duration::from_secs(2));
+    wait_for(&machine, "le mot de passe demandé", || {
+        carte().is_some_and(|haut| haut + 10 < debut.get())
+    });
     photo("mot-de-passe.png");
     type_text(&machine, "essai\n");
     wait_for(&machine, "hyprdesk dans la session ouverte", || {
+        photo("bureau.png");
         shows_the_desktop(&couches("essai"))
     });
     std::thread::sleep(Duration::from_secs(3));
@@ -587,13 +624,18 @@ fn open_terminal(machine: &Machine) {
 }
 
 /// Types a command through the machine's keyboard until the file it
-/// creates appears. A pause between attempts: a slow machine echoes late,
-/// and copies of the command typed on top of each other would only queue
-/// more work for it.
+/// creates appears: a console visited for the first time, or a machine that
+/// reads its devices again, may swallow a keystroke. Rarely, though: a slow
+/// machine only echoes late, and every copy typed meanwhile would run in
+/// turn, and empty the file again.
 fn type_until_file(machine: &Machine, commande: &str, fichier: &str) {
-    wait_for(machine, "la frappe arrive au terminal", || {
-        type_text(machine, &format!("{commande}\n"));
-        std::thread::sleep(Duration::from_millis(500));
+    const REPRISE: Duration = Duration::from_secs(10);
+    let tapee = std::cell::Cell::new(None::<Instant>);
+    wait_for(machine, &format!("le fichier {fichier}"), || {
+        if tapee.get().is_none_or(|quand| quand.elapsed() > REPRISE) {
+            type_text(machine, &format!("{commande}\n"));
+            tapee.set(Some(Instant::now()));
+        }
         machine.exchange().join(fichier).exists()
     });
 }
@@ -931,11 +973,7 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
     // machine that is about to re-read its devices may swallow a keystroke
     // on the way.
     open_terminal(&machine);
-    wait_for(&machine, "la ligne de cat", || {
-        type_text(&machine, "cat > /echange/frappe\n");
-        std::thread::sleep(Duration::from_millis(500));
-        machine.exchange().join("frappe").exists()
-    });
+    type_until_file(&machine, "cat > /echange/frappe", "frappe");
     std::thread::sleep(Duration::from_millis(200));
 
     // The devices the machine holds already: its keyboard and its tablet,
@@ -1009,10 +1047,8 @@ fn devices_plugged_at_hot_take_their_settings_and_leave_nothing() {
     type_text(&machine, "a");
     std::thread::sleep(Duration::from_millis(200));
     fin_de_fichier(&machine);
-    wait_for(&machine, "la frappe des deux claviers", || {
-        machine.exchange().join("frappe").exists()
-    });
-    let frappe = fs::read_to_string(machine.exchange().join("frappe")).unwrap();
+    // The file is there since `cat` started, and empty until it ends.
+    let frappe = attend_fichier_stable(&machine, "frappe");
     assert_eq!(
         frappe, "qa",
         "chaque clavier devrait écrire selon sa disposition, sans touche fantôme"
@@ -1169,14 +1205,11 @@ fn a_crash_leaves_an_exploitable_trace() {
     // the first time may swallow the keystrokes of one attempt.
     basculer(&machine, "f2");
     std::thread::sleep(Duration::from_millis(300));
-    wait_for(&machine, "le journal du plantage", || {
-        type_text(
-            &machine,
-            "journalctl -b -u kinesis > /echange/journal-crash\n",
-        );
-        std::thread::sleep(Duration::from_millis(500));
-        machine.exchange().join("journal-crash").exists()
-    });
+    type_until_file(
+        &machine,
+        "journalctl -b -u kinesis > /echange/journal-crash",
+        "journal-crash",
+    );
     let journal = attend_fichier_stable(&machine, "journal-crash");
     assert!(journal.contains("Main process exited"), "{journal}");
     assert!(journal.contains("Scheduled restart job"), "{journal}");
@@ -1251,14 +1284,11 @@ fn after_repeated_crashes_a_text_console_remains() {
     // the stop by the start limit. Typed until its file exists — a console
     // being visited for the first time may swallow the keystrokes of one
     // attempt.
-    wait_for(&machine, "le journal de la limite", || {
-        type_text(
-            &machine,
-            "journalctl -b -u kinesis > /echange/journal-limite\n",
-        );
-        std::thread::sleep(Duration::from_millis(500));
-        machine.exchange().join("journal-limite").exists()
-    });
+    type_until_file(
+        &machine,
+        "journalctl -b -u kinesis > /echange/journal-limite",
+        "journal-limite",
+    );
     let journal = attend_fichier_stable(&machine, "journal-limite");
     assert!(journal.contains("Main process exited"), "{journal}");
     assert!(journal.contains("Scheduled restart job"), "{journal}");
@@ -1267,11 +1297,11 @@ fn after_repeated_crashes_a_text_console_remains() {
     // The unit is failed, and a human at the console brings the session
     // back: the failure is cleared, Kinesis starts, and the screen draws
     // whole again.
-    wait_for(&machine, "l'état de l'unité", || {
-        type_text(&machine, "systemctl is-failed kinesis > /echange/etat\n");
-        std::thread::sleep(Duration::from_millis(500));
-        machine.exchange().join("etat").exists()
-    });
+    type_until_file(
+        &machine,
+        "systemctl is-failed kinesis > /echange/etat",
+        "etat",
+    );
     let etat = attend_fichier_stable(&machine, "etat");
     assert_eq!(etat.trim(), "failed", "{etat}");
 
@@ -1633,6 +1663,30 @@ fn two_screens_light_up_and_follow_their_cables() {
     regle("position = \"auto\", scale = 1, transform = 0");
     let revenu = || ecrans() == 2 && !state(&machine).en_mouvement;
     wait_for(&machine, "l'écran rallumé", revenu);
+    assert_eq!(mismatches_on(&machine, 1), 0);
+
+    // Set without Lua, and no one there to confirm: it comes back by itself,
+    // from another mode as from the dark (QUO-30).
+    let essai = |champs| {
+        let demande = Demande::Configurer(Configurer {
+            changements: vec![Declaration {
+                espece: Espece::Monitor,
+                nom: "Virtual-2".into(),
+                valeur: Some(champs),
+            }],
+            delai: Some(4),
+            ..Configurer::default()
+        });
+        let reponse = machine.request(&demande).unwrap();
+        assert!(matches!(reponse, Reponse::Configure { .. }), "{reponse:?}");
+    };
+    essai(json!({ "mode": "800x600" }));
+    wait_for(&machine, "un autre mode", || taille(1) == (800, 600));
+    wait_for(&machine, "le mode d'avant", || taille(1) == (1024, 768));
+    essai(json!({ "disabled": true }));
+    wait_for(&machine, "l'écran éteint pour voir", || ecrans() == 1);
+    wait_for(&machine, "l'écran revenu seul", revenu);
+    assert_eq!(taille(1), (1024, 768));
     assert_eq!(mismatches_on(&machine, 1), 0);
 
     // The first cable is pulled: the second screen holds the session.

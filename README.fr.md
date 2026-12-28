@@ -138,6 +138,9 @@ kinesis config list > mine.json                  # et plus tard : kinesis config
 kinesis config undo                              # reprend le dernier changement
 ```
 
+Un écran mal réglé peut rester noir. Avec `--confirm-within 15`, l'ancien réglage
+revient seul, sauf si `kinesis config confirm` est tapé à temps.
+
 Les sortes sont `setting`, `bind`, `monitor`, `window_rule`, `layer_rule`,
 `workspace_rule`, `device`, `gesture`, `env` et `exec`. Sauf pour les réglages,
 qui sont ceux de [kinesis.lua](kinesis.lua), les valeurs prennent les champs de
