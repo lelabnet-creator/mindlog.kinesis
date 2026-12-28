@@ -699,6 +699,20 @@ pub struct Rendus {
     /// format.
     #[serde(rename = "depth")]
     pub profondeur: u8,
+    /// What applies the color table a night light laid on this screen
+    /// (QUO-27); none, it shows its own colors.
+    #[serde(rename = "color_table", default)]
+    pub table: Option<Table>,
+}
+
+/// What applies the color table of a screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Table {
+    #[serde(rename = "card")]
+    Carte,
+    /// Its card has none.
+    #[serde(rename = "drawing")]
+    Dessin,
 }
 
 /// A window and its place on the plane.

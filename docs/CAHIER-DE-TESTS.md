@@ -1392,6 +1392,36 @@ pause 1
 
 - [ ] Conforme
 
+### G21 · L'éclairage nocturne (QUO-27)
+
+**À voir :** l'image devient chaude, le blanc tire vers l'orange, comme le soir
+avec `wlsunset`. Quelques secondes plus tard le programme se ferme, et les
+couleurs d'avant reviennent.
+
+Dans le bac, c'est le dessin qui change les couleurs. En session, c'est la carte
+elle-même : vu en machine virtuelle sur une carte qui a une table. Les captures
+gardent les vraies couleurs, comme sous Hyprland.
+
+À la main, sur un vrai Kinesis : `wlsunset -t 3000 -T 3001 -S 06:00 -s 18:00`,
+puis Ctrl + C. Il faut `wlsunset`.
+
+```demo
+ouvrir a #f2efe6
+ouvrir b #6a8fc0
+verifier couleurs none
+pause 1.5
+dire La nuit tombe
+lancer wlsunset -t 3000 -T 3001 -S 06:00 -s 18:00 & echo $! > "$XDG_RUNTIME_DIR/nuit"; wait
+verifier couleurs drawing
+pause 5
+dire Le programme se ferme : les couleurs reviennent
+lancer kill $(cat "$XDG_RUNTIME_DIR/nuit")
+verifier couleurs none
+pause 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

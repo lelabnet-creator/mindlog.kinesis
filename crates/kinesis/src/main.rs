@@ -63,6 +63,7 @@ mod session;
 mod sortie;
 mod surface;
 mod synchronisation;
+mod tables;
 mod tablette;
 mod tearing;
 mod veille;
@@ -281,7 +282,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
         Err(erreur) => tracing::warn!("hyprctl ne répondra pas : {erreur:#}"),
     }
     etrangers::create_output_power_global(&kinesis.affichage);
-    etrangers::create_gamma_global(&kinesis.affichage);
+    tables::create_global(&kinesis.affichage);
     etrangers::create_foreign_toplevel_global(&kinesis.affichage);
     etrangers::create_workspace_global(&kinesis.affichage);
     etrangers::create_output_manager_global(&kinesis.affichage);

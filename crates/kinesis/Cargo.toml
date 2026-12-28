@@ -51,6 +51,9 @@ x11rb = "0.13"
 # Its blocking calls are ours since its version 6 (`bus.rs`).
 zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy"] }
 futures-core = { version = "0.3", default-features = false }
+# The color tables of a card (QUO-27): their length is only known at run
+# time, which the safe wrapper of `drm` does not take.
+drm-ffi = "0.9"
 
 [dev-dependencies]
 kinesis-banc.workspace = true

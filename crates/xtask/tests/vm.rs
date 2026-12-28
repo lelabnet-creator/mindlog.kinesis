@@ -8,7 +8,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kinesis_core::acceleration::{Acceleration, Profil};
-use kinesis_ipc::{Appareil, Configurer, Declaration, Demande, Espece, Etat, EtatFenetre, Reponse};
+use kinesis_ipc::{
+    Appareil, Configurer, Declaration, Demande, Espece, Etat, EtatFenetre, Reponse, Table,
+};
 use serde_json::json;
 use xtask::bac::workspace_root;
 use xtask::vm::{Machine, Materiel};
@@ -76,6 +78,20 @@ fn mismatches_on(machine: &Machine, rang: u32) -> usize {
 /// The pixels of this screen that Kinesis does not say it shows: the cursor
 /// alone, when all goes well.
 fn differences(machine: &Machine, rang: u32) -> Vec<(u32, u32)> {
+    let (largeur, points) = both_images(machine, rang);
+    let ecarts = points.iter().enumerate().filter(|(_, (ecran, capture))| {
+        (ecran.iter().zip(capture)).any(|(a, b)| a.abs_diff(*b) > 1)
+    });
+    ecarts
+        .map(|(rang, _)| (rang as u32 % largeur, rang as u32 / largeur))
+        .collect()
+}
+
+/// What the screen shows at one point, and what Kinesis says it shows there.
+type Point = ([u8; 3], [u8; 3]);
+
+/// The width of this screen, and each of its points.
+fn both_images(machine: &Machine, rang: u32) -> (u32, Vec<Point>) {
     let photo = machine.exchange().join("photo.png");
     // The two only compare if nothing drew itself in between: a terminal may
     // still be writing its last line.
@@ -94,17 +110,10 @@ fn differences(machine: &Machine, rang: u32) -> Vec<(u32, u32)> {
     let (_, pas_capture, capture) = read_png(&machine.exchange().join("capture.png"));
     fs::remove_file(&photo).unwrap();
     assert_eq!(ecran.len() / pas, capture.len() / pas_capture);
-    let mut ecarts = Vec::new();
-    for (rang, (a, b)) in ecran
-        .chunks_exact(pas)
-        .zip(capture.chunks_exact(pas_capture))
-        .enumerate()
-    {
-        if a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 1) {
-            ecarts.push((rang as u32 % largeur, rang as u32 / largeur));
-        }
-    }
-    ecarts
+    let couleur = |point: &[u8]| [point[0], point[1], point[2]];
+    let points = ecran.chunks_exact(pas).map(couleur);
+    let siens = capture.chunks_exact(pas_capture).map(couleur);
+    (largeur, points.zip(siens).collect())
 }
 
 /// Types a word on the machine's keyboard.
@@ -203,6 +212,7 @@ fn session(partage: bool, logind: bool) -> Option<Machine> {
         partage,
         logind,
         ecrans: 1,
+        table: false,
     };
     let depart = Instant::now();
     let machine = Machine::start(&workspace_root(), &["--session"], materiel).unwrap();
@@ -295,6 +305,7 @@ fn the_login_entry_opens_the_desktop() {
         partage: true,
         logind: false,
         ecrans: 1,
+        table: false,
     };
     let entree = [
         "/usr/bin/env",
@@ -419,6 +430,7 @@ fn one_logs_in_without_hyprland() {
         partage: true,
         logind: true,
         ecrans: 1,
+        table: false,
     };
     let machine =
         Machine::start_prepared(&racine, &["/usr/bin/greetd"], materiel, "4G", |echange| {
@@ -1571,6 +1583,7 @@ fn two_screens_light_up_and_follow_their_cables() {
         partage: true,
         logind: true,
         ecrans: 2,
+        table: false,
     };
     let machine = Machine::start(&workspace_root(), &["--session"], materiel).unwrap();
     let ecrans = || state(&machine).rendus.len();
@@ -1727,4 +1740,211 @@ fn two_screens_light_up_and_follow_their_cables() {
     });
     assert_eq!(mismatches_on(&machine, 0), 0);
     assert_eq!(mismatches_on(&machine, 1), 0);
+}
+
+/// Runs a night light at 3000 K, day and night. False if there is none here.
+fn night_light(machine: &Machine) -> bool {
+    if !Path::new("/usr/bin/wlsunset").exists() {
+        eprintln!("wlsunset absent : éclairage nocturne non essayé");
+        return false;
+    }
+    let commande = "wlsunset -t 3000 -T 3001 -S 06:00 -s 18:00 & echo $! >/echange/nuit; wait";
+    let commande = ["sh", "-c", commande].map(str::to_owned).to_vec();
+    machine.request(&Demande::Lancer(commande)).unwrap();
+    true
+}
+
+/// Closes it.
+fn end_night(machine: &Machine) {
+    let commande = ["sh", "-c", "kill $(cat /echange/nuit)"].map(str::to_owned);
+    let demande = Demande::Lancer(commande.to_vec());
+    machine.request(&demande).unwrap();
+    wait_for(machine, "les couleurs rendues", || {
+        state(machine).rendus[0].table.is_none()
+    });
+}
+
+/// QUO-27: a night light warms the screen of a card without a color table —
+/// the drawing does it —, while the captures keep the true colors; and the
+/// screen takes them back when it closes.
+#[test]
+fn a_night_light_warms_the_screen() {
+    let Some(machine) = session(true, false) else {
+        return;
+    };
+    // A plain color where the three show, and the mouse out of the way.
+    let fond = ["swaybg", "-c", "#e0c8f0"].map(str::to_owned).to_vec();
+    machine.request(&Demande::Lancer(fond)).unwrap();
+    let vus = || both_images(&machine, 0).1;
+    let milieu = 1280 * 200 + 640;
+    wait_for(&machine, "le fond", || {
+        vus()[milieu] == ([0xe0, 0xc8, 0xf0], [0xe0, 0xc8, 0xf0])
+    });
+    if !night_light(&machine) {
+        return;
+    }
+    wait_for(&machine, "la table posée", || {
+        state(&machine).rendus[0].table == Some(Table::Dessin)
+    });
+    let (largeur, points) = both_images(&machine, 0);
+    let (chaud, vrai) = points[milieu];
+    println!("{vrai:?} devient {chaud:?}");
+    assert_eq!(vrai, [0xe0, 0xc8, 0xf0]);
+    let part = |canal: usize| f64::from(chaud[canal]) / f64::from(vrai[canal]);
+    assert!(part(0) > 0.99, "le rouge reste");
+    assert!((0.6..0.8).contains(&part(1)), "le vert baisse");
+    assert!((0.3..0.5).contains(&part(2)), "le bleu baisse plus encore");
+    // The same everywhere, cursor aside.
+    let ailleurs: Vec<_> = (points.iter().enumerate())
+        .filter(|(_, (ecran, capture))| {
+            (0..3).any(|canal| {
+                let voulu = f64::from(capture[canal]) * part(canal);
+                (f64::from(ecran[canal]) - voulu).abs() > 2.0
+            })
+        })
+        .map(|(rang, _)| (rang as u32 % largeur, rang as u32 / largeur))
+        .collect();
+    let etendue = |axe: fn(&(u32, u32)) -> u32| {
+        let valeurs = ailleurs.iter().map(axe);
+        valeurs.clone().max().unwrap_or(0) - valeurs.min().unwrap_or(0)
+    };
+    assert!(
+        etendue(|p| p.0) < 32 && etendue(|p| p.1) < 32,
+        "{} pixels d'une autre teinte",
+        ailleurs.len()
+    );
+
+    end_night(&machine);
+    assert_eq!(mismatches(&machine), 0);
+    assert_eq!(vus()[milieu].0, [0xe0, 0xc8, 0xf0]);
+}
+
+/// What the guest reads of the made-up card, as root, each time it is asked:
+/// the fingerprint of what its screen shows, which the kernel computes after
+/// the color table, and the table itself. Asked otherwise, it erases the
+/// table, as another compositor would, or kills Kinesis without a word.
+const GUETTEUR: &str = r#"
+cd /echange
+ecran=/sys/kernel/debug/dri/0/crtc-0/crc
+circuit() { modetest -M vkms -p | grep -A 2 '^CRTCs' | tail -n 1 | cut -f 1; }
+while :; do
+    if [ -e lire ]; then
+        rm lire
+        echo auto > $ecran/control
+        head -n 3 $ecran/data | tr -d '\0' | tail -n 1 | cut -d ' ' -f 2 > lu
+        modetest -M vkms -p | sed -n '/GAMMA_LUT:/,/GAMMA_LUT_SIZE/p' >> lu
+        mv lu carte
+    fi
+    if [ -e effacer ]; then
+        modetest -M vkms -w "$(circuit):GAMMA_LUT:0" && rm effacer
+    fi
+    if [ -e tuer ]; then
+        pkill -9 -x kinesis
+        rm tuer
+    fi
+    sleep 0.1
+done
+"#;
+
+/// QUO-27: a card that has a color table applies it itself, as the real ones
+/// do. Another console may erase it meanwhile: coming back lays it again. And
+/// a session never keeps the colors of the one before.
+#[test]
+fn the_card_applies_the_table_it_has() {
+    if !Machine::available() {
+        eprintln!("QEMU ou KVM absent : machine virtuelle non essayée");
+        return;
+    }
+    let materiel = Materiel {
+        fenetre: false,
+        partage: true,
+        logind: true,
+        ecrans: 1,
+        table: true,
+    };
+    let preparer = |echange: &Path| {
+        fs::write(echange.join("guet.sh"), GUETTEUR)?;
+        let lancer = "setsid sh /echange/guet.sh </dev/null >/echange/guet.log 2>&1 &\n";
+        fs::write(echange.join("preparer"), lancer)?;
+        Ok(())
+    };
+    let racine = workspace_root();
+    let machine =
+        Machine::start_prepared(&racine, &["--session"], materiel, "2G", preparer).unwrap();
+    wait_for(&machine, "première image", || pret(&machine));
+    let dit = |phrase: &str| machine.console_log().matches(phrase).count();
+    let demander = |quoi: &str| {
+        let demande = machine.exchange().join(quoi);
+        fs::write(&demande, "").unwrap();
+        wait_for(&machine, quoi, || !demande.exists());
+    };
+    // The fingerprint, and what the table makes of each level.
+    let lire = || -> (String, Vec<[u16; 3]>) {
+        let carte = machine.exchange().join("carte");
+        let _ = fs::remove_file(&carte);
+        demander("lire");
+        wait_for(&machine, "la carte lue", || carte.exists());
+        let texte = fs::read_to_string(&carte).unwrap();
+        let (empreinte, reste) = texte.split_once('\n').unwrap();
+        assert!(empreinte.starts_with("0x"), "{texte}");
+        let hexa: String = (reste.lines().map(str::trim))
+            .filter(|ligne| ligne.len() == 32 && ligne.chars().all(|c| c.is_ascii_hexdigit()))
+            .collect();
+        let mots: Vec<u16> = (0..hexa.len() / 4)
+            .map(|rang| u16::from_str_radix(&hexa[4 * rang..4 * rang + 4], 16).unwrap())
+            .map(u16::swap_bytes)
+            .collect();
+        let niveaux = (mots.as_chunks::<4>().0.iter())
+            .map(|n| [n[0], n[1], n[2]])
+            .collect();
+        (empreinte.to_owned(), niveaux)
+    };
+    // The image stands still: what draws itself late would change it too.
+    let stable = || {
+        let vue = std::cell::RefCell::new(lire());
+        wait_for(&machine, "une image qui ne change plus", || {
+            std::thread::sleep(Duration::from_millis(500));
+            let suivante = lire();
+            vue.replace(suivante.clone()) == suivante
+        });
+        vue.into_inner()
+    };
+    let nue = stable();
+    assert!(nue.1.is_empty());
+
+    if !night_light(&machine) {
+        return;
+    }
+    let posee = || state(&machine).rendus[0].table == Some(Table::Carte);
+    wait_for(&machine, "la table posée", posee);
+    let chaude = stable();
+    assert_ne!(chaude.0, nue.0, "l'écran montre les mêmes couleurs");
+    assert_eq!(chaude.1.len(), 256);
+    for (rang, [rouge, vert, bleu]) in chaude.1.iter().enumerate() {
+        assert_eq!(usize::from(*rouge), rang * 257);
+        let part = |canal: &u16| f64::from(*canal) / f64::from((*rouge).max(1));
+        assert!(rang == 0 || (0.6..0.8).contains(&part(vert)), "{vert}");
+        assert!(rang == 0 || (0.3..0.5).contains(&part(bleu)), "{bleu}");
+    }
+
+    // Erased from another console, it is there again on the way back.
+    basculer(&machine, "f2");
+    wait_for(&machine, "l'autre console", || dit("écran repris") == 1);
+    demander("effacer");
+    assert!(lire().1.is_empty());
+    basculer(&machine, "f1");
+    wait_for(&machine, "le retour", || dit("écran rendu") == 1);
+    wait_for(&machine, "la table revenue", || lire() == chaude);
+
+    end_night(&machine);
+    wait_for(&machine, "les couleurs d'avant", || lire() == nue);
+
+    // Killed with the table laid: the card keeps it, the next one does not.
+    assert!(night_light(&machine));
+    wait_for(&machine, "la table posée de nouveau", posee);
+    demander("tuer");
+    wait_for(&machine, "Kinesis relancé", || dit("carte prise") == 2);
+    wait_for(&machine, "sa première image", || pret(&machine));
+    assert_eq!(state(&machine).rendus[0].table, None);
+    wait_for(&machine, "les vraies couleurs", || lire().1.is_empty());
 }

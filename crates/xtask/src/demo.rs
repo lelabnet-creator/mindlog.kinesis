@@ -758,6 +758,13 @@ impl<'a> Scene<'a> {
                     let vu = if etat.erreur.is_some() { "oui" } else { "non" };
                     (vu.to_owned(), (*oui).to_owned())
                 }
+                // What applies a night light: `card`, `drawing` or `none`.
+                ["couleurs", voulu] => {
+                    let table = etat.rendus.first().and_then(|rendus| rendus.table);
+                    let vu = serde_json::to_value(table)?;
+                    let vu = vu.as_str().unwrap_or("none").to_owned();
+                    (vu, (*voulu).to_owned())
+                }
                 ["places"] => {
                     let mut vues = places(&etat);
                     let mut voulues = self.retenues.clone();

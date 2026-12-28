@@ -231,6 +231,12 @@ impl Surface {
         }
     }
 
+    /// How many levels the color table of this output tells (QUO-27).
+    pub fn table_size(&self, rang: usize) -> u32 {
+        let carte = self.lit(rang).and_then(Ecran::table_size);
+        carte.unwrap_or(crate::tables::NIVEAUX)
+    }
+
     /// The refresh rate of this output, in millihertz.
     pub fn refresh_rate(&self, rang: usize) -> i32 {
         self.lit(rang).map_or(60_000, Ecran::refresh_rate)
@@ -330,7 +336,7 @@ pub fn texture(
 }
 
 /// Rendering by the card of this screen, or by the first one that answers.
-fn create_renderer(ecran: Option<&Path>) -> Result<GlesRenderer> {
+pub(crate) fn create_renderer(ecran: Option<&Path>) -> Result<GlesRenderer> {
     let mut cartes: Vec<_> = EGLDevice::enumerate()
         .context("cartes graphiques")?
         .collect();

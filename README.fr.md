@@ -160,7 +160,7 @@ avec sa propre version de schéma, et être prévenu quand ils changent ;
 | Rangements (`dwindle`, `master`, défilant, libre), groupes, espaces spéciaux | La validation sur une vraie machine, NVIDIA surtout |
 | Zoom, atlas, favoris de lieu, fenêtres en veille, retour de session | Un paquet |
 | Plusieurs écrans, branchement à chaud, haute densité, applications X11 | Le HDR sur un vrai écran HDR |
-| Partage d'écran, verrouillage, gestes du pavé tactile, méthodes de saisie | L'éclairage nocturne : la table de couleurs est reçue, pas appliquée |
+| Partage d'écran, verrouillage, gestes du pavé tactile, méthodes de saisie, éclairage nocturne (`wlsunset`, `gammastep`) | |
 
 Ensuite : une extension du schéma de `kinesis.db` pour kinesis_desktop.
 

@@ -2,12 +2,11 @@
 //! the same bindings as their clients. Each has its client in
 //! `tests/essais/protocoles.rs`.
 //!
-//! For now: the standby of the screen (`output-power`). The others — foreign
-//! toplevel wlr, ext-workspace, gamma and the output management — arrive here
-//! along the batch.
+//! The standby of the screen (`output-power`), the foreign toplevels of wlr,
+//! ext-workspace and the output management. The color tables have their own
+//! module (`tables.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read as _;
 
 use kinesis_core::Fenetre as Numero;
 use smithay::output::Output;
@@ -16,9 +15,6 @@ use smithay::reexports::wayland_protocols::ext::workspace::v1::server::{
 };
 use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::{
     zwlr_foreign_toplevel_handle_v1, zwlr_foreign_toplevel_manager_v1,
-};
-use smithay::reexports::wayland_protocols_wlr::gamma_control::v1::server::{
-    zwlr_gamma_control_manager_v1, zwlr_gamma_control_v1,
 };
 use smithay::reexports::wayland_protocols_wlr::output_management::v1::server::{
     zwlr_output_configuration_head_v1, zwlr_output_configuration_v1, zwlr_output_head_v1,
@@ -171,117 +167,6 @@ impl Kinesis {
         }
         self.apply_output_power();
     }
-}
-
-/// The data of the global of the gamma manager.
-pub struct GestionGamma;
-
-/// Those of a gamma table: the name of its screen and the size we told it.
-pub struct Gamma {
-    nom: String,
-    taille: u32,
-}
-
-/// What a gamma table laid down, screen by screen. Its application to the
-/// colors of the screen waits for the real session; here, it is kept and read
-/// back.
-#[derive(Default)]
-pub struct Gammas {
-    pub rampes: BTreeMap<String, Vec<u16>>,
-}
-
-/// The size of the tables we announce: the one of an ordinary screen.
-const TAILLE_GAMMA: u32 = 1024;
-
-impl GlobalDispatch2<zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1, Kinesis>
-    for GestionGamma
-{
-    fn bind(
-        &self,
-        _: &mut Kinesis,
-        _: &DisplayHandle,
-        _: &Client,
-        resource: New<zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1>,
-        data_init: &mut DataInit<'_, Kinesis>,
-    ) {
-        data_init.init(resource, GestionGamma);
-    }
-
-    fn can_view(&self, _: &Client) -> bool {
-        true
-    }
-}
-
-impl Dispatch2<zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1, Kinesis> for GestionGamma {
-    fn request(
-        &self,
-        _: &mut Kinesis,
-        _: &Client,
-        _: &zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1,
-        request: zwlr_gamma_control_manager_v1::Request,
-        _: &DisplayHandle,
-        data_init: &mut DataInit<'_, Kinesis>,
-    ) {
-        match request {
-            zwlr_gamma_control_manager_v1::Request::GetGammaControl { id, output } => {
-                eprintln!("SONDE gamma demandé");
-                let nom = Output::from_resource(&output)
-                    .map(|sortie| sortie.name())
-                    .unwrap_or_default();
-                let gamma = data_init.init(
-                    id,
-                    Gamma {
-                        nom,
-                        taille: TAILLE_GAMMA,
-                    },
-                );
-                gamma.gamma_size(TAILLE_GAMMA);
-            }
-            zwlr_gamma_control_manager_v1::Request::Destroy => {}
-            _ => unreachable!(),
-        }
-    }
-}
-
-impl Dispatch2<zwlr_gamma_control_v1::ZwlrGammaControlV1, Kinesis> for Gamma {
-    fn request(
-        &self,
-        etat: &mut Kinesis,
-        _: &Client,
-        gamma: &zwlr_gamma_control_v1::ZwlrGammaControlV1,
-        request: zwlr_gamma_control_v1::Request,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Kinesis>,
-    ) {
-        match request {
-            zwlr_gamma_control_v1::Request::SetGamma { fd } => {
-                // Three tables of u16, one per channel, at the announced size.
-                let mut rampe = vec![0u16; 3 * self.taille as usize];
-                let mut octets = vec![0u8; rampe.len() * 2];
-                let mut fichier = std::fs::File::from(fd);
-                match fichier.read_exact(&mut octets) {
-                    Ok(()) => {
-                        for (rang, valeur) in rampe.iter_mut().enumerate() {
-                            let morceau = &octets[rang * 2..rang * 2 + 2];
-                            *valeur = u16::from_le_bytes([morceau[0], morceau[1]]);
-                        }
-                        etat.gammas.rampes.insert(self.nom.clone(), rampe);
-                    }
-                    Err(_) => gamma.failed(),
-                }
-            }
-            zwlr_gamma_control_v1::Request::Destroy => {}
-            _ => unreachable!(),
-        }
-    }
-}
-
-/// The gamma global is laid down with the others.
-pub fn create_gamma_global(affichage: &DisplayHandle) -> GlobalId {
-    affichage.create_global::<Kinesis, zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1, GestionGamma>(
-        1,
-        GestionGamma,
-    )
 }
 
 /// The gestures a client of the foreign list can ask: told by the protocol as

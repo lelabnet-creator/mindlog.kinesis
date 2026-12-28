@@ -32,7 +32,7 @@ fn dispatch(banc: &Banc, geste: &str) -> String {
     hyprctl(banc, &format!("dispatch {geste}"))
 }
 
-fn hyprctl(banc: &Banc, demande: &str) -> String {
+pub fn hyprctl(banc: &Banc, demande: &str) -> String {
     use std::io::{Read, Write};
     let mut instances = std::fs::read_dir(banc.dossier.join("hypr"))
         .unwrap()
@@ -59,7 +59,7 @@ fn capture(banc: &Banc, ecran: u32) -> Image {
 }
 
 /// The second monitor, as this client knows it.
-fn second_output(sujet: &Sujet) -> wl_output::WlOutput {
+pub fn second_output(sujet: &Sujet) -> wl_output::WlOutput {
     let globaux = sujet.etat.objets.contents().clone_list();
     let mut noms: Vec<_> = globaux
         .iter()

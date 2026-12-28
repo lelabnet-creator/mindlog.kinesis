@@ -261,8 +261,10 @@ impl Kinesis {
                 self.sorties[rang].degats =
                     OutputDamageTracker::from_output(&self.sorties[rang].poignee);
             }
-            // AFF-4: the one window that could take this output whole.
-            let candidat = self.candidat_direct(rang);
+            // AFF-4: the one window that could take this output whole. A
+            // color table the drawing applies asks for a drawing (QUO-27).
+            let teinte = self.rendus[rang].teinte.is_some();
+            let candidat = self.candidat_direct(rang).filter(|_| !teinte);
             self.rendus[rang].candidat = candidat.is_some();
             // AFF-5: what the decision asks of this output — the variable
             // refresh rate from the rules and the settings, the asynchronous
@@ -388,7 +390,7 @@ impl Kinesis {
             let place_direct = candidat.as_ref().map(|c| c.place);
             let suivi = &mut self.sorties[rang].degats;
             let curseur = &mut self.curseur;
-            let change = self.surface.draw(rang, |moteur, tampon| {
+            let mut peindre = |moteur: &mut GlesRenderer, tampon: &mut GlesTarget<'_>| {
                 let elements = match (
                     present,
                     numero.and_then(|numero| self.fenetres.iter().find(|f| f.numero == numero)),
@@ -446,6 +448,11 @@ impl Kinesis {
                 }
                 dommages[rang] = rendu.damage.cloned();
                 Ok(rendu.damage.is_some().then_some(rendu.sync))
+            };
+            let teinte = self.rendus[rang].teinte.as_mut();
+            let change = self.surface.draw(rang, |moteur, tampon| match teinte {
+                Some(teinte) => teinte.through(moteur, tampon, peindre),
+                None => peindre(moteur, tampon),
             });
             // A screen that fails does not take the others with it.
             let change = match change {

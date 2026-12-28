@@ -290,6 +290,20 @@ chaque espace garde son écran ; focus, déplacement et échange d'espaces d'un
 4. **Une action qui change de moniteur pose la souris au milieu** du nouveau ;
    Hyprland la pose sur la fenêtre visée. **Décision : accepté.**
 
+### Les couleurs d'un écran (QUO-27)
+
+`wlr-gamma-control` répond et refuse comme Hyprland : un seul programme à la
+fois par écran, une table d'une autre taille est une faute du client, l'écran
+reprend ses couleurs quand le programme se ferme ou tombe. La carte applique la
+table (`GAMMA_LUT`) ; le changement attend au plus un balayage.
+
+1. **Une carte sans table** (machine virtuelle, fenêtre du bac) : Hyprland
+   refuse, Kinesis dessine la teinte par une passe de plus. Une fenêtre en plein
+   écran n'y passe donc plus telle quelle. **Décision : écart voulu.**
+2. **`hyprsunset` ne marche pas** : il parle `hyprland-ctm-control`, un
+   protocole privé d'Hyprland. `wlsunset` et `gammastep` font la même chose par
+   le protocole commun. **Décision : accepté**, tant que rien ne le demande.
+
 ## Fenêtres urgentes (VIV-2)
 
 **Servi et essayé** contre Hyprland : `misc.focus_on_activate`, la règle du

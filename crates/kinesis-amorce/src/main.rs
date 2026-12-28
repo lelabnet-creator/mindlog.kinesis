@@ -112,13 +112,14 @@ fn demarrer() -> Result<()> {
     for nom in ["bin", "sbin"] {
         symlink("usr/bin", format!("/{nom}"))?;
     }
+    // The kernel hands over as variables the options it does not know.
+    let carte = std::env::var("KINESIS_CARTE").unwrap_or_else(|_| "virtio-gpu".into());
     Command::new("/usr/bin/modprobe")
-        .args(["-a", "virtio-gpu", "virtio_input", "uinput"])
+        .args(["-a", &carte, "virtio_input", "uinput"])
         .status()
         .context("modprobe")?;
     attendre(Path::new("/dev/dri/card0"))?;
 
-    // Le noyau passe en variables les options qu'il ne connaît pas.
     if std::env::var_os("KINESIS_LOGIND").is_some() {
         return systemd();
     }

@@ -40,6 +40,7 @@ use crate::hl::ModeEcran;
 use crate::partage::export;
 use crate::session::Acces;
 use crate::surface::{DIX_BITS, FLOTTANT, FORMAT, texture};
+use crate::tables::Table;
 
 /// The image shown, the one replacing it, the one being drawn.
 const TAMPONS: usize = 3;
@@ -103,6 +104,30 @@ pub struct Ecran {
     /// Whether the screen took the HDR metadata: true while it carries the
     /// one the decision asked for.
     hdr_armed: bool,
+    /// The color table of its circuit (QUO-27); none, the card has none.
+    couleurs: Option<TableCarte>,
+}
+
+/// Where a card takes the color table of a circuit, and its size.
+struct TableCarte {
+    propriete: property::Handle,
+    niveaux: u32,
+}
+
+impl TableCarte {
+    fn probe(acces: &DrmDeviceFd, crtc: crtc::Handle) -> Option<Self> {
+        let (mut propriete, mut niveaux) = (None, 0);
+        for (poignee, valeur) in acces.get_properties(crtc).ok()?.iter() {
+            let info = acces.get_property(*poignee).ok()?;
+            if info.name() == c"GAMMA_LUT" {
+                propriete = Some(*poignee);
+            } else if info.name() == c"GAMMA_LUT_SIZE" {
+                niveaux = u32::try_from(*valeur).ok()?;
+            }
+        }
+        let propriete = propriete.filter(|_| niveaux > 1)?;
+        Some(Self { propriete, niveaux })
+    }
 }
 
 struct Tampon {
@@ -352,6 +377,7 @@ impl Ecran {
             .is_ok_and(|prise| prise > 0);
         let vrr = surface.vrr_supported(connecteur);
         let hdr = CapaciteHdr::probe(&acces, connecteur, crtc);
+        let couleurs = TableCarte::probe(&acces, crtc);
         let fiche = describe(&acces, branche);
         info!(
             nom = fiche.nom,
@@ -364,12 +390,13 @@ impl Ecran {
             hdr_metadonnees = hdr.metadonnees_propriete.is_some(),
             hdr_colorspace = hdr.couleurs,
             hdr_max_bpc = hdr.max_bpc,
+            table_de_couleurs = couleurs.as_ref().map_or(0, |table| table.niveaux),
             "écran pris"
         );
         if let Err(erreur) = vrr {
             debug!("vrr inconnu : {erreur:#}");
         }
-        Ok(Self {
+        let mut ecran = Self {
             surface,
             acces,
             fiche,
@@ -393,7 +420,52 @@ impl Ecran {
             hdr,
             hdr_demande: None,
             hdr_armed: false,
-        })
+            couleurs,
+        };
+        // The circuit may keep the table of the screen, or of the compositor,
+        // that had it before.
+        ecran.set_table(None);
+        Ok(ecran)
+    }
+
+    /// How many levels the color table of the card tells.
+    pub fn table_size(&self) -> Option<u32> {
+        self.couleurs.as_ref().map(|table| table.niveaux)
+    }
+
+    /// Has the card apply this color table, or none (QUO-27). False if it has
+    /// no such thing, or refuses this one.
+    pub fn set_table(&mut self, table: Option<&Table>) -> bool {
+        let Some(TableCarte { propriete, .. }) = self.couleurs else {
+            return false;
+        };
+        // The card is not ours for now: this comes with the wake-up.
+        if self.endormi {
+            return true;
+        }
+        let poser = || {
+            let blob = match table {
+                Some(table) => {
+                    // `drm_color_lut`: red, green, blue, and nothing.
+                    let niveaux = (0..table.len()).map(|rang| table.level(rang));
+                    let mots = niveaux.flat_map(|[rouge, vert, bleu]| [rouge, vert, bleu, 0]);
+                    let mut octets: Vec<u8> = mots.flat_map(u16::to_ne_bytes).collect();
+                    drm_ffi::mode::create_property_blob(self.acces.as_fd(), &mut octets)?.blob_id
+                }
+                None => 0,
+            };
+            let pose = (self.acces).set_property(self.surface.crtc(), propriete, u64::from(blob));
+            if blob != 0 {
+                // The circuit holds it from now on.
+                let _ = self.acces.destroy_property_blob(u64::from(blob));
+            }
+            pose
+        };
+        let pose: std::io::Result<()> = poser();
+        if let Err(erreur) = &pose {
+            warn!(nom = self.fiche.nom, "table de couleurs refusée : {erreur}");
+        }
+        pose.is_ok()
     }
 
     /// Follows its connector, plugged: back after an absence, or asked for

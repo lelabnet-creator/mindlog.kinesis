@@ -518,6 +518,7 @@ impl Kinesis {
         }
         self.fond.remove(position);
         self.rendus.remove(position);
+        self.tables.lose(&nom);
         self.affichage.remove_global::<Self>(sortie.global);
         self.surface.remove_image(position);
         self.arrange_layout();

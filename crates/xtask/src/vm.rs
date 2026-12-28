@@ -43,6 +43,10 @@ pub struct Materiel {
     pub logind: bool,
     /// How many screens can be plugged in the card; the first one is.
     pub ecrans: u32,
+    /// The card is the one the kernel makes up (vkms), which has a color
+    /// table, as the real ones do and QEMU's does not. Nothing can take a
+    /// picture of its screen: the guest reads its fingerprint.
+    pub table: bool,
 }
 
 /// The name of the graphics card, for QEMU.
@@ -183,22 +187,28 @@ impl Machine {
             .arg(dossier.join("amorce.cpio"))
             .arg("-append")
             .arg(format!(
-                "console=ttyS0 quiet panic=-1 rdinit=/init{}",
+                "console=ttyS0 quiet panic=-1 rdinit=/init{}{}",
                 if materiel.logind {
                     " KINESIS_LOGIND=1"
                 } else {
                     ""
+                },
+                if materiel.table {
+                    " KINESIS_CARTE=vkms"
+                } else {
+                    ""
                 }
-            ))
-            .arg("-device")
-            .arg(format!(
+            ));
+        if !materiel.table {
+            qemu.arg("-device").arg(format!(
                 "virtio-gpu-pci,id={CARTE},max_outputs={},xres=1280,yres=800,blob={}",
                 materiel.ecrans, materiel.partage
-            ))
-            // Root ports of PCIe, where the devices plugged in at hot land
-            // (`plug_device`): one each, for a keyboard and a pointer. The
-            // kernel of the machine holds the hotplug driver built in.
-            .args(["-device", "pcie-root-port,id=port-clavier,chassis=1,slot=8"])
+            ));
+        }
+        // Root ports of PCIe, where the devices plugged in at hot land
+        // (`plug_device`): one each, for a keyboard and a pointer. The
+        // kernel of the machine holds the hotplug driver built in.
+        qemu.args(["-device", "pcie-root-port,id=port-clavier,chassis=1,slot=8"])
             .args(["-device", "pcie-root-port,id=port-souris,chassis=2,slot=9"])
             .args(["-device", "virtio-keyboard-pci"])
             .args(["-device", "virtio-tablet-pci"])
@@ -531,6 +541,7 @@ pub fn open(racine: &Path, programmes: &[String]) -> Result<()> {
         partage: true,
         logind: true,
         ecrans: 1,
+        table: false,
     };
     let depart = Instant::now();
     let mut machine = Machine::start(racine, &arguments, materiel)?;

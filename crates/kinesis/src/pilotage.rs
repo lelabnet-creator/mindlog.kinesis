@@ -505,6 +505,10 @@ impl Kinesis {
                     hdr_arme: rendus.hdr_arme,
                     dix_bits_voulu: rendus.dix_bits_voulu,
                     profondeur: rendus.profondeur,
+                    table: match rendus.teinte {
+                        Some(_) => Some(kinesis_ipc::Table::Dessin),
+                        None => rendus.table_carte.then_some(kinesis_ipc::Table::Carte),
+                    },
                 })
                 .collect(),
             fenetres,

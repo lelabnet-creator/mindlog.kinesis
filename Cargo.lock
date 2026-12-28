@@ -1119,6 +1119,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "calloop-wayland-source",
+ "drm-ffi",
  "evdev",
  "futures-core",
  "kinesis-banc",

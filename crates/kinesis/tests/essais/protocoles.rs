@@ -103,6 +103,7 @@ mod moniteurs;
 mod niveaux;
 mod recul;
 mod reperes;
+mod tables;
 
 /// The capture of the inputs of Hyprland, generated from the XML of the
 /// sources: the very description the server serves (ENT-3), and the one
@@ -295,7 +296,6 @@ struct Etat {
     serie_couche: Option<u32>,
     /// The screen's power saving.
     veille: Option<zwlr_output_power_v1::ZwlrOutputPowerV1>,
-    gamma: Option<zwlr_gamma_control_v1::ZwlrGammaControlV1>,
     /// The foreign windows, by title, in the order they came.
     etrangeres: Vec<(
         zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
@@ -402,7 +402,6 @@ impl Sujet {
             shm,
             serie_couche: None,
             veille: None,
-            gamma: None,
             tete: None,
             configuration: None,
             etrangeres: Vec::new(),
@@ -771,48 +770,6 @@ impl Sujet {
             panic!("pas de fenêtre étrangère « {titre} »");
         };
         poignee.close();
-        file.roundtrip(etat).unwrap();
-    }
-
-    /// Listens to the screen's gamma table, then lays a complete ramp in it.
-    fn listen_gamma(&mut self) {
-        let Self { file, etat } = self;
-        let manager: zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1 =
-            etat.bind_global(1..=1);
-        etat.gamma = Some(manager.get_gamma_control(&etat.sortie, &etat.poignee, ()));
-        file.roundtrip(etat).unwrap();
-    }
-
-    fn set_gamma_ramp(&mut self, taille: u32) {
-        let Self { file, etat } = self;
-        let mut rampe = Vec::new();
-        // Rising red, pale green and blue: a recognizable content.
-        for canal in 0..3 {
-            for rang in 0..taille {
-                rampe.push(match canal {
-                    0 => (rang * 257) as u16,
-                    _ => u16::MAX / 2,
-                });
-            }
-        }
-        let mut octets = Vec::new();
-        for valeur in &rampe {
-            octets.extend_from_slice(&valeur.to_le_bytes());
-        }
-        let chemin = unnamed_path();
-        let mut fichier = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&chemin)
-            .unwrap();
-        fichier.write_all(&octets).unwrap();
-        // The file's cursor is shared with the server: we set it back to the
-        // beginning, or it would read the end.
-        use std::io::Seek as _;
-        fichier.rewind().unwrap();
-        std::fs::remove_file(&chemin).unwrap();
-        etat.gamma.as_ref().unwrap().set_gamma(fichier.as_fd());
         file.roundtrip(etat).unwrap();
     }
 
@@ -2741,27 +2698,6 @@ fn screen_power_can_be_requested() {
             .dits
             .contains(&Dit::Veille(zwlr_output_power_v1::Mode::Off))
     });
-}
-
-/// The gamma table can be read: its size is announced and the ramp goes
-/// through.
-#[test]
-fn the_gamma_table_is_set() {
-    let banc = Banc::with_config("1280x800", CONFIG);
-    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
-    sujet.listen_gamma();
-    wait_for("la taille du gamma", || {
-        sujet.said(&|dit| matches!(dit, Dit::GammaTaille(1024)))
-    });
-    sujet.set_gamma_ramp(1024);
-    for _ in 0..3 {
-        sujet.roundtrip();
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    assert!(
-        !sujet.said(&|dit| matches!(dit, Dit::GammaEchec)),
-        "la rampe a été refusée"
-    );
 }
 
 /// The wlr foreign list shows the windows and carries their orders.

@@ -144,6 +144,10 @@ pub struct SortieRendus {
     /// bench, and 10 in a session where the display engine took the wide
     /// format.
     pub profondeur: u8,
+    /// The card of this screen applies the color table laid on it (QUO-27).
+    pub table_carte: bool,
+    /// It has none: the drawing does.
+    pub teinte: Option<crate::tables::Teinte>,
 }
 
 pub struct Kinesis {
@@ -360,8 +364,8 @@ pub struct Kinesis {
     pub clavier_de_couche: Option<(WlSurface, Option<kinesis_core::Fenetre>)>,
     /// The standby states asked for, screen by screen.
     pub veilles: crate::etrangers::Veilles,
-    /// The gamma tables laid down, screen by screen.
-    pub gammas: crate::etrangers::Gammas,
+    /// Who holds the colors of the screens (QUO-27).
+    pub tables: crate::tables::Tables,
     /// What the clients of the wlr foreign list see of our windows.
     pub etranges_wlr: crate::etrangers::Etranges,
     /// What the clients of ext-workspace see of our screens.
@@ -704,7 +708,7 @@ impl Kinesis {
             clavier_de_couche: None,
             reserve: Marges::default(),
             veilles: Default::default(),
-            gammas: Default::default(),
+            tables: Default::default(),
             etranges_wlr: Default::default(),
             espaces_wlr: Default::default(),
             gestion_ecran: Default::default(),
@@ -815,6 +819,7 @@ impl Kinesis {
         if let Err(erreur) = carte.wake() {
             warn!("réveil : {erreur:#}");
         }
+        self.restore_tables();
         self.recheck_screens(true);
     }
 

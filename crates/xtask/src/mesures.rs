@@ -36,6 +36,7 @@ const MATERIEL: Materiel = Materiel {
     partage: true,
     logind: true,
     ecrans: 1,
+    table: false,
 };
 
 /// The terminal every session opens at startup, the same for the two
