@@ -32,6 +32,7 @@ mod groupes;
 mod hyprctl;
 mod hyprctlbinaire;
 mod hyprdesk;
+mod lettres;
 mod libre;
 mod lua;
 mod moniteurs;

@@ -637,18 +637,17 @@ fn flat(place: Rectangle<i32, Physical>, couleur: [f32; 4]) -> Element {
     ))
 }
 
-/// The text of a label and its size, cut with a dot (the font has no
-/// ellipsis) to the width it may take; none when
-/// less than three letters would fit.
+/// The text of a label and its size, cut with an ellipsis to the width it may
+/// take; none when less than three letters would fit.
 fn label(etiquette: &Etiquette, echelle: f64) -> Option<(MemoryRenderBuffer, Size<i32, Physical>)> {
     let (chasse, hauteur) = crate::decor::text_step(TEXTE, echelle);
     let place = usize::try_from((etiquette.largeur - 2 * MARGE) / chasse).ok()?;
-    let longueur = etiquette.texte.chars().count();
-    let texte = if longueur <= place {
-        etiquette.texte.clone()
+    let texte: String = crate::lettres::drawable(&etiquette.texte).collect();
+    let texte = if texte.chars().count() <= place {
+        texte
     } else if place >= 3 {
-        let debut: String = etiquette.texte.chars().take(place - 1).collect();
-        format!("{}.", debut.trim_end())
+        let debut: String = texte.chars().take(place - 1).collect();
+        format!("{}…", debut.trim_end())
     } else {
         return None;
     };

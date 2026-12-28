@@ -71,7 +71,7 @@
 //! ours under 10 pixels.
 
 use anyhow::{Context, Result};
-use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
+use noto_sans_mono_bitmap::RasterHeight;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::Renderer as _;
@@ -92,6 +92,7 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, T
 
 use crate::direct;
 use crate::fenetres::{Place, Suivie};
+use crate::lettres;
 use crate::reglages;
 use crate::rendu::Element as Piece;
 use kinesis_core::{Etat, Plein};
@@ -979,7 +980,7 @@ fn raster_for(taille_texte: u32, echelle: f64) -> RasterHeight {
 /// The width of a letter and the height of a line at this size, in pixels.
 pub(crate) fn text_step(taille_texte: u32, echelle: f64) -> (i32, i32) {
     let corps = raster_for(taille_texte, echelle);
-    let chasse = get_raster_width(FontWeight::Regular, corps);
+    let chasse = lettres::width(corps);
     (chasse.max(1) as i32, corps.val() as i32)
 }
 
@@ -999,25 +1000,20 @@ pub(crate) fn texte_bande(
     echelle: f64,
 ) -> Option<(MemoryRenderBuffer, Point<i32, Physical>)> {
     let corps = raster_for(taille_texte, echelle);
-    let chasse = get_raster_width(FontWeight::Regular, corps);
+    let chasse = lettres::width(corps);
     let raster = corps.val();
     if chasse == 0 || largeur <= 0 || hauteur <= 0 {
         return None;
     }
     let nombre = (largeur / chasse as i32).max(0) as usize;
-    let texte: String = texte.chars().take(nombre).collect();
+    let texte: String = lettres::drawable(texte).take(nombre).collect();
     if texte.is_empty() {
         return None;
     }
     let (largeur_texte, hauteur_texte) = (texte.chars().count() * chasse, raster);
     let mut pixels = vec![0u8; largeur_texte * hauteur_texte * 4];
     for (rang, lettre) in texte.chars().enumerate() {
-        let Some(dessin) = get_raster(lettre, FontWeight::Regular, corps)
-            .or_else(|| get_raster('?', FontWeight::Regular, corps))
-        else {
-            continue;
-        };
-        for (dy, ligne) in dessin.rows().enumerate() {
+        for (dy, ligne) in lettres::rows(lettre, corps).enumerate() {
             for (dx, force) in ligne.iter().enumerate() {
                 let case = ((dy * largeur_texte) + rang * chasse + dx) * 4;
                 let Some(pixel) = pixels.get_mut(case..case + 4) else {

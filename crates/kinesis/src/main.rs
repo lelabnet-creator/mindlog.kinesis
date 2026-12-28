@@ -39,6 +39,7 @@ mod hl;
 mod hote;
 mod hyprctl;
 mod lease;
+mod lettres;
 mod menus_x11;
 mod moniteurs;
 mod partage;

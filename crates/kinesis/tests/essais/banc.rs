@@ -177,7 +177,8 @@ impl Banc {
     }
 
     fn wait_for_answer(&mut self) {
-        wait_for("Kinesis répond", || {
+        // On a loaded machine, a program may take seconds to run at all.
+        wait_at_most(Duration::from_secs(20), "Kinesis répond", || {
             if let Some(statut) = self.kinesis.try_wait().unwrap() {
                 panic!("Kinesis s'est arrêté au démarrage : {statut}");
             }
@@ -425,8 +426,12 @@ impl Drop for Application<'_> {
 }
 
 /// Waits for a condition to become true, five seconds at most.
-pub fn wait_for(quoi: &str, mut condition: impl FnMut() -> bool) {
-    let limite = Instant::now() + Duration::from_secs(5);
+pub fn wait_for(quoi: &str, condition: impl FnMut() -> bool) {
+    wait_at_most(Duration::from_secs(5), quoi, condition);
+}
+
+fn wait_at_most(duree: Duration, quoi: &str, mut condition: impl FnMut() -> bool) {
+    let limite = Instant::now() + duree;
     while !condition() {
         assert!(Instant::now() < limite, "trop long : {quoi}");
         std::thread::sleep(Duration::from_millis(10));

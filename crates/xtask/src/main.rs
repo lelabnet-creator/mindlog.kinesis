@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use xtask::{bac, comparaison, demo, mesures, vm};
+use xtask::{bac, comparaison, demo, lettres, mesures, vm};
 
 const USAGE: &str = "\
 usage: cargo xtask <command>
@@ -26,7 +26,9 @@ usage: cargo xtask <command>
   session [SECONDS]                   tries Kinesis on the real screen, from a console; stops
                                       by itself, after 30 seconds by default
   purity [--report]                   checks that no dependency links C
-                                      --report: shows the gaps without failing";
+                                      --report: shows the gaps without failing
+  glyphs [DIRECTORY]                  draws the signs of crates/kinesis/polices again, from the
+                                      Noto fonts of DIRECTORY (/usr/share/fonts/noto)";
 
 fn main() -> ExitCode {
     match run_command() {
@@ -109,6 +111,13 @@ fn run_command() -> Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        "glyphs" => {
+            let dossier = reste
+                .first()
+                .map_or("/usr/share/fonts/noto", String::as_str);
+            lettres::draw(&bac::workspace_root(), dossier.as_ref())?;
+            Ok(ExitCode::SUCCESS)
         }
         _ => bail!("{USAGE}"),
     }

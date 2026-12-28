@@ -98,8 +98,14 @@ fn a_faulty_table_costs_its_client_alone() {
     let banc = Banc::with_config("1280x800", CONFIG);
     let faute = |sujet: &mut Sujet| {
         let Sujet { file, etat } = sujet;
-        let erreur = file.roundtrip(etat).err();
-        let Some(DispatchError::Backend(WaylandError::Protocol(faute))) = erreur else {
+        // Nothing more is written: Kinesis hangs up right after the fault, and
+        // a write would tell of that instead.
+        let erreur = loop {
+            if let Err(erreur) = file.blocking_dispatch(etat) {
+                break erreur;
+            }
+        };
+        let DispatchError::Backend(WaylandError::Protocol(faute)) = erreur else {
             panic!("faute de protocole attendue, reçu {erreur:?}");
         };
         assert_eq!(faute.object_interface, "zwlr_gamma_control_v1");

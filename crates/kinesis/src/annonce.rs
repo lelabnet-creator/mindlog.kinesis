@@ -3,13 +3,14 @@
 
 use std::time::Duration;
 
-use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
+use noto_sans_mono_bitmap::RasterHeight;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Physical, Point, Transform};
 
 use crate::etat::Kinesis;
+use crate::lettres;
 
 const FOND: [u8; 3] = [0x1d, 0x12, 0x14];
 const LISERE: [u8; 3] = [0xe5, 0x48, 0x4d];
@@ -112,7 +113,7 @@ impl Annonce {
         .find(|(_, limite)| echelle < *limite)
         .map_or(RasterHeight::Size16, |(corps, _)| corps);
         let hauteur = corps.val();
-        let chasse = get_raster_width(FontWeight::Regular, corps);
+        let chasse = lettres::width(corps);
         let marge = hauteur;
         let vue_utile = usize::try_from(vue).unwrap_or(0);
         let place = vue_utile.saturating_sub(4 * marge) / chasse;
@@ -188,13 +189,7 @@ impl Toile {
         corps: RasterHeight,
         teinte: [u8; 3],
     ) {
-        let graisse = FontWeight::Regular;
-        let Some(dessin) =
-            get_raster(lettre, graisse, corps).or_else(|| get_raster('?', graisse, corps))
-        else {
-            return;
-        };
-        for (dy, ligne) in dessin.rows().enumerate() {
+        for (dy, ligne) in lettres::rows(lettre, corps).enumerate() {
             for (dx, force) in ligne.iter().enumerate() {
                 let debut = ((y + dy) * self.largeur + x + dx) * 4;
                 let Some(pixel) = self.pixels.get_mut(debut..debut + 3) else {
@@ -216,8 +211,8 @@ fn wrap(texte: &str, colonnes: usize) -> Vec<String> {
     let mut lignes = Vec::new();
     for paragraphe in texte.lines() {
         let mut ligne: Vec<char> = Vec::new();
-        for lettre in paragraphe.chars() {
-            ligne.push(if lettre == '\t' { ' ' } else { lettre });
+        for lettre in lettres::drawable(paragraphe) {
+            ligne.push(lettre);
             if ligne.len() > colonnes {
                 let coupe = ligne
                     .iter()

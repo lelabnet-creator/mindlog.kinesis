@@ -1,10 +1,9 @@
 //! The semantic zoom of the plane (ZOO-1): every step says what it shows in
 //! letters one can read, and one hundred is exactly the image of before.
 
-use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster};
-
 use super::reperes::ask;
 use super::*;
+use crate::lettres::find;
 
 const CONFIGURATION: &str = r#"
 hl.config({ input = { follow_mouse = 0 } })
@@ -20,39 +19,6 @@ fn scale(banc: &Banc, niveau: &str) {
 
 fn percent(banc: &Banc) -> i32 {
     (banc.state().recul * 100.0).round() as i32
-}
-
-/// Where this text stands on the image, letter for letter, light on dark:
-/// the middle of it.
-fn find(image: &Image, texte: &str) -> Option<(u32, u32)> {
-    let (mut encre, mut vide) = (Vec::new(), Vec::new());
-    let mut largeur = 0;
-    for lettre in texte.chars() {
-        let dessin = get_raster(lettre, FontWeight::Regular, RasterHeight::Size16)?;
-        for (y, ligne) in dessin.rows().enumerate() {
-            for (x, force) in ligne.iter().enumerate() {
-                let point = (largeur + x as u32, y as u32);
-                match force {
-                    230.. => encre.push(point),
-                    0 => vide.push(point),
-                    _ => {}
-                }
-            }
-        }
-        largeur += dessin.width() as u32;
-    }
-    let clair = |x, y| image.pixel(x, y).iter().all(|c| *c > 170);
-    let sombre = |x, y| image.pixel(x, y).iter().all(|c| *c < 120);
-    for y in 0..800 - 16 {
-        for x in 0..1280 - largeur {
-            if encre.iter().all(|(dx, dy)| clair(x + dx, y + dy))
-                && vide.iter().all(|(dx, dy)| sombre(x + dx, y + dy))
-            {
-                return Some((x + largeur / 2, y + 8));
-            }
-        }
-    }
-    None
 }
 
 #[test]
@@ -71,7 +37,7 @@ fn every_step_can_be_read_and_one_hundred_is_sharp() {
         (75, &["2"][..]),
         (50, &["2", "second", "troisieme"]),
         (25, &["1", "2", "premier", "second", "troisieme"]),
-        (10, &["1", "2", "premier", "troisi."]),
+        (10, &["1", "2", "premier", "troisi…"]),
     ] {
         scale(&banc, "\"out\"");
         assert_eq!(percent(&banc), niveau);

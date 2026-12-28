@@ -1422,6 +1422,29 @@ pause 1
 
 - [ ] Conforme
 
+### G22 · Les flèches, les tirets et les apostrophes (QUO-29)
+
+**À voir :** l'annonce en haut montre « → », « ’ », « — » et « ✓ » tels quels ;
+la seconde montre une case vide à la place du signe japonais, jamais un « ? ».
+Puis la barre de titre de la fenêtre montre elle aussi ses signes.
+
+```demo
+ouvrir ete-→-hiver-—-notes… #12343b
+dire Une annonce avec une flèche
+demander notify 1 5000 0 Alt + → : l’écran suivant — ✓
+pause 4
+dire Un signe inconnu devient une case vide
+demander notify 1 5000 0 Un signe inconnu : 日
+pause 4
+demander dismissnotify
+dire Les barres de titre montrent les mêmes signes
+regler kinesis.config({ decoration = { title_bar = { enabled = true, height = 24, text_size = 14 } } })
+pause 3
+verifier fenetres 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

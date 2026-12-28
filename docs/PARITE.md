@@ -171,7 +171,9 @@ FEN-3 du duel est refermé.
 3. **Les réglages `group.*`** ont leur effet (QUO-9), sauf `blur`, les
    familles et graisses de police, les dégradés à plusieurs couleurs et les
    `rounding_power` de la bande. **Décision : police unique (QUA-6) ; le
-   reste, écart ouvert.**
+   reste, écart ouvert.** Cette police a les lettres latines et 87 signes
+   courants (QUO-29) ; toute autre écriture y est une case vide, là où
+   Hyprland prend une police du système.
 4. **Les gestes sur la bande** (QUO-9) : molette, clic du milieu, onglet
    tiré, fenêtre lâchée sur un groupe. Écrits d'après le code d'Hyprland,
    jugés chez nous seulement : le banc ne pilote pas la souris de l'oracle.
