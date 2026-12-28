@@ -14,7 +14,7 @@ kinesis.config({
     -- cell = { 1920, 1080 }, -- taille d'un écran virtuel ; sans elle, celle de la vue
   },
   windows = {
-    layout = "dwindle", -- ou "master", "scrolling", "free"
+    layout = "dwindle", -- ou "master", "scrolling", "monocle", "free"
     border = 2,
     gaps_in = 5, -- vide autour de chaque tuile, là où elle a une voisine
     gaps_out = 20, -- vide entre les tuiles et le bord de l'écran

@@ -156,6 +156,7 @@ fn random_settings(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String
                 u8::from(d.boucle_echange)
             )
         }
+        Rangement::Monocle => "layout = \"monocle\"".into(),
         // The free plan has no oracle (DRI-1): no duel plays it.
         Rangement::Libre => unreachable!("le plan libre n'a pas de duel"),
     };
@@ -390,6 +391,7 @@ impl Duel {
                         "center",
                         "fit_into_view",
                     ],
+                    Rangement::Monocle => &["cyclenext", "cycleprev"],
                     // The free plan has no oracle (DRI-1): no duel plays it.
                     Rangement::Libre => unreachable!("le plan libre n'a pas de duel"),
                 };
@@ -622,6 +624,14 @@ fn groups_against_hyprland() {
 #[test]
 fn master_against_hyprland() {
     draws(3, |graine| duel(Rangement::Maitre, false, graine));
+}
+
+#[test]
+fn monocle_against_hyprland() {
+    // Every other one with floating and fullscreen windows.
+    draws(4, |graine| {
+        duel(Rangement::Monocle, graine % 2 == 0, graine)
+    });
 }
 
 /// Le duel du rangement défilant. Il en gagne environ la moitié aujourd'hui :

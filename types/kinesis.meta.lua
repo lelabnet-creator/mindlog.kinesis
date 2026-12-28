@@ -25,7 +25,7 @@
 
 ---@class kinesis.Windows
 ---Comment les tuiles se partagent l'écran.
----@field layout? "dwindle"|"master"|"scrolling"|"free"
+---@field layout? "dwindle"|"master"|"scrolling"|"monocle"|"free"
 ---Épaisseur de la bordure, de 0 à 255 pixels.
 ---@field border? integer
 ---Vide autour de chaque tuile, là où elle a une voisine, de 0 à 255 pixels.

@@ -712,7 +712,11 @@ impl Ecran {
         }
         let tuile = self.tuiles.tile_of(fenetre).unwrap_or_default();
         self.tuiles.close(fenetre, &self.zone, regles);
-        if etait_active && let Some(suivante) = self.tuiles.next_focus(&tuile, regles) {
+        // In `monocle` all the tiles are as close: the one seen before shows
+        // again.
+        let suivante = self.monocle_shown();
+        let suivante = suivante.or_else(|| self.tuiles.next_focus(&tuile, regles));
+        if etait_active && let Some(suivante) = suivante {
             self.focus_fort(suivante);
         }
     }
@@ -1181,6 +1185,7 @@ impl Ecran {
     }
 
     fn candidates(&self, sauf: Option<Fenetre>) -> Vec<Candidate> {
+        let seule = self.monocle_shown();
         self.recentes
             .iter()
             .enumerate()
@@ -1189,6 +1194,11 @@ impl Ecran {
             // Only the visible one of a group answers: the others are alpha
             // zero, like at Hyprland's.
             .filter(|(_, fenetre)| !self.grouped_behind(**fenetre))
+            // Nor does a tile hidden by the one `monocle` shows.
+            .filter(|(_, fenetre)| {
+                let tuile = self.occupant(**fenetre);
+                seule.is_none_or(|seule| seule == tuile || self.is_floating(tuile))
+            })
             .filter_map(|(recence, fenetre)| {
                 Some(Candidate {
                     fenetre: *fenetre,
@@ -1467,11 +1477,23 @@ impl Ecran {
         self.tuiles.tiles()
     }
 
+    /// In `monocle`, the only tile that shows: the last one that had the
+    /// keyboard.
+    fn monocle_shown(&self) -> Option<Fenetre> {
+        let Tuiles::Monocle(_) = &self.tuiles else {
+            return None;
+        };
+        let mut recentes = self.recentes.iter().rev().map(|f| self.occupant(*f));
+        recentes.find(|f| self.tuiles.tile_of(*f).is_some())
+    }
+
     /// The windows and their place, from the lowest to the highest.
     #[must_use]
     pub fn placements(&self, regles: &Regles) -> Vec<Pose> {
         let mut poses: Vec<Pose> = Vec::new();
+        let seule = self.monocle_shown();
         for (fenetre, tuile) in self.tuiles.tiles() {
+            let derriere_une_autre = seule.is_some_and(|seule| seule != fenetre);
             let boite = self.tuiles.content(regles, fenetre, &tuile, &self.zone);
             let membres = self.group_of_members(fenetre);
             if membres.is_empty() {
@@ -1479,7 +1501,8 @@ impl Ecran {
                     fenetre,
                     boite,
                     etat: Etat::Rangee,
-                    cachee: self.pleine.is_some() && !self.dessus.contains(&fenetre),
+                    cachee: derriere_une_autre
+                        || (self.pleine.is_some() && !self.dessus.contains(&fenetre)),
                     masquee: false,
                 });
             } else {
@@ -1493,6 +1516,7 @@ impl Ecran {
                         boite,
                         etat: Etat::Rangee,
                         cachee: derriere
+                            || derriere_une_autre
                             || (self.pleine.is_some() && !self.dessus.contains(&fenetre)),
                         masquee: false,
                     });

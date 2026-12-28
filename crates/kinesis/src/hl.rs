@@ -464,10 +464,11 @@ impl Action {
                         "dwindle" => Self::RangerEcran(crate::reglages::Rangement::Dwindle),
                         "master" => Self::RangerEcran(crate::reglages::Rangement::Master),
                         "scrolling" => Self::RangerEcran(crate::reglages::Rangement::Scrolling),
+                        "monocle" => Self::RangerEcran(crate::reglages::Rangement::Monocle),
                         "free" => Self::RangerEcran(crate::reglages::Rangement::Libre),
                         autre => {
                             return fault(format!(
-                                "layout : dwindle, master, scrolling ou libre est attendu ({autre})"
+                                "layout : dwindle, master, scrolling, monocle ou free est attendu ({autre})"
                             ));
                         }
                     }
@@ -1427,7 +1428,7 @@ pub fn setting_for(cle: &str, valeur: &Valeur) -> Lu<Option<(&'static str, Json)
     let tel = || Json::try_from(valeur).map_err(|erreur| Refus::Faute(format!("{cle} : {erreur}")));
     let json = match (passage, valeur) {
         (Passage::Tel, _) if *reglage == "windows.layout" => match valeur.as_text() {
-            Some("dwindle" | "master" | "scrolling" | "free") => tel()?,
+            Some("dwindle" | "master" | "scrolling" | "monocle" | "free") => tel()?,
             _ => return Err(Refus::PlusTard("PAR-1")),
         },
         (Passage::Tel, _) => tel()?,

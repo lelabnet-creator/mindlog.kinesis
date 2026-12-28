@@ -1547,6 +1547,36 @@ verifier fenetres 2
 
 - [ ] Conforme
 
+### G26 · Monocle : une fenêtre à la fois (ESSAI-8)
+
+**À voir :** une seule fenêtre se montre, à la taille de la zone. `cyclenext` et
+`cycleprev` passent à la suivante et à la précédente, en boucle. Fermer celle
+qu'on voit rend celle d'avant. Le retour aux tuiles n'en perd aucune.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+dire Monocle : seule la dernière se voit
+faire hl.dsp.layout({ name = "monocle" })
+verifier active c
+pause 1.5
+dire La suivante, en boucle
+faire hl.dsp.layout("cyclenext")
+verifier active a
+pause 1
+dire Puis la précédente
+faire hl.dsp.layout("cycleprev")
+verifier active c
+pause 1
+dire Retour aux tuiles
+faire hl.dsp.layout({ name = "dwindle" })
+verifier etat a tiled
+verifier fenetres 3
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

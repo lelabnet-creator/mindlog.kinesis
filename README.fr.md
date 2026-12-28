@@ -157,7 +157,7 @@ avec sa propre version de schéma, et être prévenu quand ils changent ;
 
 | Fonctionne, couvert par des essais | Pas encore là |
 |---|---|
-| Rangements (`dwindle`, `master`, défilant, libre), groupes, espaces spéciaux | La validation sur une vraie machine, NVIDIA surtout |
+| Rangements (`dwindle`, `master`, défilant, monocle, libre), groupes, espaces spéciaux | La validation sur une vraie machine, NVIDIA surtout |
 | Zoom, atlas, favoris de lieu, fenêtres en veille, retour de session | Un paquet |
 | Plusieurs écrans, branchement à chaud, haute densité, applications X11 | Le HDR sur un vrai écran HDR |
 | Partage d'écran, verrouillage, gestes du pavé tactile, méthodes de saisie, éclairage nocturne (`wlsunset`, `gammastep`) | |

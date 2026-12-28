@@ -371,12 +371,30 @@ fn boxes(ecran: &Ecran, regles: &Regles) -> Vec<(Fenetre, Rect)> {
         .collect()
 }
 
+/// In `monocle` every tile has the same place, and one alone shows.
+fn assert_one_at_a_time(ecran: &Ecran, regles: &Regles, quoi: &str) {
+    let mut tuiles = ecran.placements(regles);
+    tuiles.retain(|pose| pose.etat == Etat::Rangee);
+    let Some(premiere) = tuiles.first().map(|pose| pose.boite) else {
+        return;
+    };
+    assert!(tuiles.iter().all(|pose| pose.boite == premiere), "{quoi}");
+    let vues = tuiles.iter().filter(|pose| !pose.cachee).count();
+    // None when a window covers the screen.
+    let couvert = usize::from(ecran.fullscreen().is_none());
+    assert!(
+        vues == couvert || (vues == 1 && couvert == 0),
+        "{quoi} : {vues}"
+    );
+}
+
 /// What the current mode upholds: the tiles of dwindle and master cover the
 /// screen, the tape may run past its edges but stays one rectangle, and the
 /// free plan floats everything.
 fn assert_mode_upheld(ecran: &Ecran, regles: &Regles, quoi: &str) {
     match regles.rangement {
         Rangement::Defilant => assert_bande_continue(ecran, quoi),
+        Rangement::Monocle => assert_one_at_a_time(ecran, regles, quoi),
         Rangement::Libre => {
             for pose in ecran.placements(regles) {
                 assert_eq!(pose.etat, Etat::Flottante, "{quoi}");
@@ -391,7 +409,12 @@ fn assert_mode_upheld(ecran: &Ecran, regles: &Regles, quoi: &str) {
 /// back, the layout tiles again and loses nobody.
 #[test]
 fn the_free_plan_keeps_every_box() {
-    for depart in [Rangement::Dwindle, Rangement::Maitre, Rangement::Defilant] {
+    for depart in [
+        Rangement::Dwindle,
+        Rangement::Maitre,
+        Rangement::Defilant,
+        Rangement::Monocle,
+    ] {
         let regles = Regles {
             rangement: depart,
             autour: 0.0.into(),
@@ -420,7 +443,8 @@ fn the_free_plan_keeps_every_box() {
         assert_eq!(grandie.l, avant[2].1.l + 40.0);
         ecran.move_active(Sens::Gauche, &libre);
         let poussee = box_of(&ecran, &libre, 3);
-        assert!(poussee.x < grandie.x);
+        // As large as the screen in `monocle`: against the edge already.
+        assert!(poussee.x < grandie.x || depart == Rangement::Monocle);
         // A close retiles nothing: the others keep their boxes.
         let avant_close = boxes(&ecran, &libre);
         ecran.close(Fenetre(2), &libre);
@@ -512,6 +536,7 @@ fn secoue_les_modes(graine: u64) {
         Rangement::Dwindle,
         Rangement::Maitre,
         Rangement::Defilant,
+        Rangement::Monocle,
         Rangement::Libre,
     ];
     let mut ecran = Ecran::new(ZONE, Marges::default(), &regles);
@@ -586,4 +611,31 @@ fn the_free_plan_survives_the_gestures_and_the_mode_changes() {
     for graine in 1..=60 {
         secoue_les_modes(graine);
     }
+}
+
+/// `monocle`: the last focused shows alone, `cyclenext` and `cycleprev` go
+/// around, and closing it gives back the one seen before.
+#[test]
+fn monocle_shows_one_window_at_a_time() {
+    let regles = Regles {
+        rangement: Rangement::Monocle,
+        ..Regles::default()
+    };
+    let mut ecran = three_windows(&regles);
+    let vue = |ecran: &Ecran| {
+        let mut poses = ecran.placements(&regles);
+        poses.retain(|pose| !pose.cachee);
+        assert_eq!(poses.len(), 1);
+        poses[0].fenetre.0
+    };
+    assert_eq!(vue(&ecran), 3);
+    ecran.handle_message("cyclenext", &regles).unwrap();
+    assert_eq!((vue(&ecran), ecran.active()), (1, Some(Fenetre(1))));
+    ecran.handle_message("cycleprev", &regles).unwrap();
+    assert_eq!(vue(&ecran), 3);
+    ecran.focus(Fenetre(2));
+    assert_eq!(vue(&ecran), 2);
+    assert!(ecran.handle_message("togglesplit", &regles).is_err());
+    ecran.close(Fenetre(2), &regles);
+    assert_eq!((vue(&ecran), ecran.active()), (3, Some(Fenetre(3))));
 }

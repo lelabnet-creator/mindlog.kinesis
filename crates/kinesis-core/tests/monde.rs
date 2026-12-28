@@ -411,6 +411,7 @@ fn a_mode_change_keeps_every_window_and_the_pinned_one() {
         Rangement::Libre,
         Rangement::Maitre,
         Rangement::Defilant,
+        Rangement::Monocle,
         Rangement::Libre,
         Rangement::Dwindle,
     ];

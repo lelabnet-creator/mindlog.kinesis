@@ -1322,6 +1322,7 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             Some("dwindle") => Rangement::Dwindle,
             Some("master") => Rangement::Maitre,
             Some("scrolling") => Rangement::Defilant,
+            Some("monocle") => Rangement::Monocle,
             // The free plan (DRI-1), ours alone: Hyprland has no such rule.
             Some("free") => Rangement::Libre,
             Some(_) => return Err(Refus::PlusTard("PAR-1")),

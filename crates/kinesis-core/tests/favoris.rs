@@ -47,6 +47,7 @@ fn everything_comes_back_to_its_place() {
         Rangement::Dwindle,
         Rangement::Maitre,
         Rangement::Defilant,
+        Rangement::Monocle,
         Rangement::Libre,
     ] {
         let mut monde = garni(rangement);
@@ -145,6 +146,7 @@ fn nobody_is_lost_or_doubled() {
             Rangement::Dwindle,
             Rangement::Maitre,
             Rangement::Defilant,
+            Rangement::Monocle,
             Rangement::Libre,
         ] {
             let mut hasard = Hasard(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);

@@ -314,6 +314,7 @@ pub enum Rangement {
     Dwindle,
     Master,
     Scrolling,
+    Monocle,
     #[serde(rename = "free")]
     Libre,
 }
@@ -326,6 +327,7 @@ impl Reglages {
                 Rangement::Dwindle => tuiles::Rangement::Dwindle,
                 Rangement::Master => tuiles::Rangement::Maitre,
                 Rangement::Scrolling => tuiles::Rangement::Defilant,
+                Rangement::Monocle => tuiles::Rangement::Monocle,
                 Rangement::Libre => tuiles::Rangement::Libre,
             },
             bordure: fenetres.bordure.into(),
@@ -1739,7 +1741,7 @@ mod tests {
             (
                 r#"{"windows": {"layout": "grille"}}"#,
                 "windows.layout : \"grille\" ne convient pas, il faut `dwindle` ou `master` ou \
-                 `scrolling` ou `free`",
+                 `scrolling` ou `monocle` ou `free`",
             ),
             (
                 r#"{"space": {"cell": [0, 5]}}"#,

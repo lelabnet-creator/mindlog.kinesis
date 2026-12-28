@@ -1,10 +1,12 @@
-//! Tiling: `dwindle`, `master` and `scrolling`, with Hyprland's rules.
+//! Tiling: `dwindle`, `master`, `scrolling` and `monocle`, with Hyprland's
+//! rules.
 //!
 //! They share the usable area between the windows. Tiles touch: gaps and
 //! borders are removed afterwards, by [`Tuiles::content`].
 
 mod dwindle;
 mod maitre;
+mod monocle;
 mod scrolling;
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +14,7 @@ use std::fmt;
 
 pub use dwindle::{Cote, Dwindle, ReglesDwindle};
 pub use maitre::{Maitre, Orientation, ReglesMaitre, StatutNouvelle, VoisinageNouvelle};
+pub use monocle::Monocle;
 pub use scrolling::{Ajustement, Defilant, ReglesDefilant, SensBande};
 
 use crate::{Fenetre, Marges, Point, Rect, Sens};
@@ -23,6 +26,8 @@ pub enum Rangement {
     Dwindle,
     Maitre,
     Defilant,
+    /// One window at a time, the others behind it.
+    Monocle,
     /// The free plan (DRI-1): no tile, no cell — every window keeps an
     /// absolute box of its own, and nothing moves it but a gesture. The
     /// screen stands only for the frame of the view.
@@ -185,6 +190,7 @@ pub enum Tuiles {
     Dwindle(Dwindle),
     Maitre(Maitre),
     Defilant(Defilant),
+    Monocle(Monocle),
     Libre,
 }
 
@@ -201,6 +207,7 @@ impl Tuiles {
             Rangement::Dwindle => Self::Dwindle(Dwindle::default()),
             Rangement::Maitre => Self::Maitre(Maitre::default()),
             Rangement::Defilant => Self::Defilant(Defilant::default()),
+            Rangement::Monocle => Self::Monocle(Monocle::default()),
             Rangement::Libre => Self::Libre,
         }
     }
@@ -211,6 +218,7 @@ impl Tuiles {
             Self::Dwindle(_) => Rangement::Dwindle,
             Self::Maitre(_) => Rangement::Maitre,
             Self::Defilant(_) => Rangement::Defilant,
+            Self::Monocle(_) => Rangement::Monocle,
             Self::Libre => Rangement::Libre,
         }
     }
@@ -253,6 +261,7 @@ impl Tuiles {
                 &regles.defilant,
                 (regles.entre, regles.bordure),
             ),
+            Self::Monocle(m) => m.open(fenetre, zone),
             // The free plan floats the window before coming here.
             Self::Libre => {}
         }
@@ -283,6 +292,7 @@ impl Tuiles {
                 zone,
                 (&regles.defilant, (regles.entre, regles.bordure)),
             ),
+            Self::Monocle(m) => m.open(fenetre, zone),
             // The free plan floats the window before coming here.
             Self::Libre => {}
         }
@@ -293,6 +303,7 @@ impl Tuiles {
             Self::Dwindle(d) => d.close(fenetre, zone, &regles.dwindle),
             Self::Maitre(m) => m.close(fenetre, zone, &regles.maitre),
             Self::Defilant(d) => d.close(fenetre, zone, &regles.defilant),
+            Self::Monocle(m) => m.close(fenetre),
             // Nothing is tiled: a close retiles nothing.
             Self::Libre => {}
         }
@@ -305,6 +316,7 @@ impl Tuiles {
             Self::Dwindle(d) => d.replace(ancienne, nouvelle),
             Self::Maitre(m) => m.replace(ancienne, nouvelle),
             Self::Defilant(d) => d.replace(ancienne, nouvelle),
+            Self::Monocle(m) => m.replace(ancienne, nouvelle),
             Self::Libre => {}
         }
     }
@@ -315,6 +327,7 @@ impl Tuiles {
             Self::Dwindle(d) => d.redistribute(zone, &regles.dwindle),
             Self::Maitre(m) => m.redistribute(zone, &regles.maitre),
             Self::Defilant(d) => d.redistribute(zone, &regles.defilant),
+            Self::Monocle(m) => m.redistribute(zone),
             // Free boxes are absolute: a change of zone moves nothing.
             Self::Libre => {}
         }
@@ -327,6 +340,7 @@ impl Tuiles {
             Self::Dwindle(d) => d.tiles(),
             Self::Maitre(m) => m.tiles(),
             Self::Defilant(d) => d.tiles(),
+            Self::Monocle(m) => m.tiles(),
             Self::Libre => Vec::new(),
         }
     }
@@ -373,6 +387,7 @@ impl Tuiles {
             Self::Dwindle(d) => d.swap(a, b),
             Self::Maitre(m) => m.swap(a, b),
             Self::Defilant(d) => d.swap(a, b),
+            Self::Monocle(m) => m.swap(a, b),
             // The floating ones exchange their boxes on their own.
             Self::Libre => {}
         }
@@ -396,8 +411,9 @@ impl Tuiles {
                 }
             }
             Self::Defilant(d) => d.move_window(fenetre, sens, voisine, zone, &regles.defilant),
-            // A floating window goes against the edge on its own.
-            Self::Libre => {}
+            // One place for all; a floating window goes against the edge on
+            // its own.
+            Self::Monocle(_) | Self::Libre => {}
         }
     }
 
@@ -414,8 +430,9 @@ impl Tuiles {
             Self::Dwindle(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.dwindle),
             Self::Maitre(m) => m.resize(fenetre, (dx, dy), coin, zone, &regles.maitre),
             Self::Defilant(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.defilant),
-            // A floating window resizes alone, against its opposite corner.
-            Self::Libre => {}
+            // One place for all; a floating window resizes alone, against its
+            // opposite corner.
+            Self::Monocle(_) | Self::Libre => {}
         }
     }
 
@@ -443,6 +460,7 @@ impl Tuiles {
                 .map(|()| None),
             Self::Maitre(m) => m.handle_message(active, mot, arguments, zone, &regles.maitre),
             Self::Defilant(d) => d.handle_message(active, mot, arguments, zone, &regles.defilant),
+            Self::Monocle(m) => m.handle_message(active, mot),
             // The messages of the layouts speak of tiles and columns: there
             // are none on the free plan.
             Self::Libre => Err(Refus::Etat("pas de tuile en plan libre")),
