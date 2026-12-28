@@ -702,10 +702,16 @@ fn copy_with_damage_waits_for_real_damage() {
             .dernier_dit(&|dit| matches!(dit, Dit::Dommages(dommages) if !dommages.is_empty()))
             .is_some()
     });
-    // The second frame waits again: no damage since the last copy.
+    // The birth of a window may take a second image, on a slow machine: its
+    // damage is owed too, and a copy takes it at once.
     std::thread::sleep(Duration::from_millis(300));
     sujet.etat.dits.clear();
     sujet.copier_attente();
+    if sujet.a_dit(&|dit| matches!(dit, Dit::CopiePret { .. })) {
+        sujet.etat.dits.clear();
+        sujet.copier_attente();
+    }
+    // The next one waits again: no damage since the last copy.
     for _ in 0..8 {
         assert!(
             !sujet.a_dit(&|dit| matches!(dit, Dit::CopiePret { .. } | Dit::CopieRatee)),

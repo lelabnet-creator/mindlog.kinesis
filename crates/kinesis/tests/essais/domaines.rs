@@ -38,7 +38,7 @@ fn configure(changements: Vec<Declaration>, depot: Depot) -> Demande {
         motif: "essai".into(),
         changements,
         domaines: BTreeMap::from([(BUREAU.into(), depot)]),
-        delai: None,
+        ..Configurer::default()
     })
 }
 

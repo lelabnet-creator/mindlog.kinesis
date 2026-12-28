@@ -7,6 +7,7 @@ mod controle;
 mod formes;
 mod moteur;
 pub mod options;
+pub mod procedures;
 mod valeur;
 
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ pub use controle::{
 };
 pub use formes::words;
 pub use moteur::{Hote, Moteur, Pouvoir};
+pub use procedures::Procedure;
 pub use valeur::{Appel, Valeur};
 
 #[doc(hidden)]

@@ -38,6 +38,10 @@ impl Kinesis {
                 self.replay_function(*numero, &[]);
                 return Ok(());
             }
+            Action::Procedure(nom, arguments) => {
+                self.play_procedure(nom, arguments);
+                return Ok(());
+            }
             Action::Lancer(commande, regles) => {
                 let commande = ["/bin/sh", "-c", commande].map(str::to_owned);
                 return self.launch(&commande, regles.clone());

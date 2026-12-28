@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use kinesis_base::{Base, COMPOSITEUR, VALEUR, VERSION};
+use kinesis_base::{Auteur, Base, COMPOSITEUR, VALEUR, VERSION};
 use kinesis_ipc::{
     Changement, Configurer, Declaration, Demande, Depot, Espece, Evolution, Faute, Lot, Passage,
     Programme, Reponse,
@@ -25,7 +25,7 @@ use tracing::warn;
 use crate::etat::Kinesis;
 use crate::pilotage::{LIGNE_MAX, push_bytes};
 use crate::programme::{Acces, from_injection, say};
-use crate::{configuration, declarations};
+use crate::{configuration, declarations, procedures};
 
 const USAGE: &str = "\
 usage: kinesis domain list                 tells the domains of kinesis.db, and their version
@@ -178,6 +178,16 @@ pub fn tell(lot: kinesis_base::Lot) -> Lot {
     dit
 }
 
+/// Takes back the last batch of this domain, unless it would take away a
+/// procedure something calls.
+pub fn undo(base: &Base, domaine: &str, auteur: &Auteur) -> Result<Lot, String> {
+    procedures::check_undo(base, domaine)?;
+    let lot = base
+        .undo(domaine, auteur)
+        .map_err(|erreur| erreur.to_string())?;
+    Ok(tell(lot.ok_or("rien à annuler")?))
+}
+
 /// What this batch leaves in the compositor.
 pub fn declared(lot: &Lot) -> Vec<Declaration> {
     let declarer = |changement: &Changement| Declaration {
@@ -249,11 +259,7 @@ impl Kinesis {
     pub fn undo_domain(&mut self, domaine: &str) -> Result<Lot, String> {
         check_name(domaine)?;
         let base = self.base.as_ref().ok_or(declarations::SANS_BASE)?;
-        let lot = base
-            .undo(domaine, &self.writer())
-            .map_err(|erreur| erreur.to_string())?
-            .ok_or("rien à annuler")?;
-        let lot = tell(lot);
+        let lot = undo(base, domaine, &self.writer())?;
         self.take_up(&declared(&lot));
         self.announce_batch(&lot);
         Ok(lot)
@@ -494,8 +500,7 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
                     }
                 }
                 Acces::Direct(base) => {
-                    let lot = base.undo(domaine, &declarations::myself())?;
-                    tell(lot.context("rien à annuler")?)
+                    undo(&base, domaine, &declarations::myself()).map_err(anyhow::Error::msg)?
                 }
                 Acces::Absente => bail!("rien à annuler"),
             };

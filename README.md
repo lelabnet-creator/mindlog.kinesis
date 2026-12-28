@@ -135,6 +135,21 @@ kinesis config undo                              # takes the last change back
 A wrong screen setting may leave you in the dark. With `--confirm-within 15`, what
 was before comes back by itself unless you type `kinesis config confirm` in time.
 
+What moves is written in Lua, one named procedure per function. A key, an event
+or another procedure calls it by its name:
+
+```sh
+echo 'return function(n) hl.dispatch(hl.dsp.focus({ workspace = n })) end' > go.lua
+kinesis proc create go go.lua --description "Goes to a workspace"
+kinesis config set bind "SUPER + F2" '{"action": {"proc.go": 2}}'
+kinesis proc list                                # and what calls each one
+kinesis proc edit go                             # changed for all of them at once
+kinesis proc history go                          # and: kinesis proc restore go BATCH
+```
+
+A procedure that is still called does not leave, and none is written over unless
+you say so.
+
 The kinds are `setting`, `bind`, `monitor`, `window_rule`, `layer_rule`,
 `workspace_rule`, `device`, `gesture`, `env` and `exec`. Except for the settings,
 which are those of [kinesis.lua](kinesis.lua), the values take the fields of the

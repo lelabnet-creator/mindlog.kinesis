@@ -10,7 +10,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use kinesis_config::{Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Valeur, at_rest, options};
+use kinesis_config::{
+    Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Procedure, Valeur, at_rest, options,
+};
 use kinesis_ipc::{Declaration, Espece, Programme};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use smithay::reexports::calloop::channel::{self, Event};
@@ -22,6 +24,7 @@ use crate::declarations::{self, RESERVE, Traduction};
 use crate::etat::Kinesis;
 use crate::gestes::Geste;
 use crate::hl::{self, Action, Refus, RegleAppareil};
+use crate::procedures;
 use crate::raccourcis::{self, Declencheur, Modificateurs, Options, Raccourci};
 use crate::reglages::{Courbe, Feuille, Reglages};
 use crate::regles::{self, Attentes, Regles};
@@ -196,7 +199,7 @@ pub struct Minuterie {
 const LENTEUR: Duration = Duration::from_millis(8);
 
 /// The events Kinesis already announces.
-const EVENEMENTS: &[&str] = &[
+pub const EVENEMENTS: &[&str] = &[
     "hyprland.start",
     "hyprland.shutdown",
     "config.reloaded",
@@ -238,7 +241,8 @@ impl Configuration {
         let avis = std::mem::take(&mut self.avis);
         let sans_effet = std::mem::take(&mut self.sans_effet);
         for declaration in declarations {
-            if declaration.espece == Espece::Exec {
+            // Those two wait to be played: at the start, or when called.
+            if matches!(declaration.espece, Espece::Exec | Espece::Procedure) {
                 continue;
             }
             let posee = declarations::translate(declaration).and_then(|traduction| {
@@ -344,6 +348,11 @@ impl Configuration {
     pub fn launches(&self) -> Vec<Declaration> {
         let exec = |une: &&Declaration| une.espece == Espece::Exec;
         self.couverture.iter().filter(exec).cloned().collect()
+    }
+
+    /// The procedures the database declares, for the engine.
+    pub fn procedures(&self) -> Vec<Procedure> {
+        procedures::for_engine(&self.couverture)
     }
 
     fn declare_here(&mut self, appel: &Appel) -> Result<Valeur, String> {
@@ -867,6 +876,7 @@ struct Charge {
 
 impl Charge {
     fn run(
+        procedures: &[Procedure],
         interroger: impl FnMut(&Appel) -> Option<Valeur>,
         lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur>,
     ) -> Self {
@@ -877,6 +887,8 @@ impl Charge {
             configuration: Configuration::default(),
         };
         let rendu = Moteur::new(Pouvoir::Entier).and_then(|mut moteur| {
+            // A faulty one is told once in place, and does not stop the rest.
+            moteur.lay_procedures(procedures);
             let bien = lire(&mut moteur, &mut hote);
             lus = moteur.loaded_files();
             bien.map(|()| moteur)
@@ -930,13 +942,21 @@ impl Hote for Verdict {
 
 /// Plays a configuration and its functions, without touching anything on the
 /// machine.
-pub fn check_config(fichier: &Path) -> Result<Verdict> {
-    judge(|moteur, hote| moteur.run_file(fichier, hote))
+pub fn check_config(fichier: &Path, declarees: &[Declaration]) -> Result<Verdict> {
+    judge(declarees, |moteur, hote| moteur.run_file(fichier, hote))
 }
 
-/// The same, for a configuration of the database.
-pub fn check_programme(programme: &Programme) -> Result<Verdict> {
-    judge(|moteur, hote| run_programme(moteur, programme, hote))
+/// The same, for a configuration of the database: what its functions would
+/// call is told too, played or not.
+pub fn check_programme(programme: &Programme, declarees: &[Declaration]) -> Result<Verdict> {
+    let mut verdict = judge(declarees, |moteur, hote| {
+        run_programme(moteur, programme, hote)
+    })?;
+    // Met while playing it, it stopped everything there.
+    if verdict.fautes.is_empty() {
+        verdict.fautes = procedures::missing_in(programme, declarees);
+    }
+    Ok(verdict)
 }
 
 fn run_programme(
@@ -952,8 +972,12 @@ fn run_programme(
     moteur.run_sources(dossier, entree, sources, hote)
 }
 
-fn judge(lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur>) -> Result<Verdict> {
+fn judge(
+    declarees: &[Declaration],
+    lire: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<(), Erreur>,
+) -> Result<Verdict> {
     let mut moteur = Moteur::new(Pouvoir::Aucun)?;
+    moteur.lay_procedures(&procedures::for_engine(declarees));
     let mut verdict = Verdict::default();
     match lire(&mut moteur, &mut verdict) {
         Err(erreur @ Erreur::Fichier(..)) => return Err(erreur.into()),
@@ -1122,6 +1146,7 @@ pub fn watch_config(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis)
     if config_file().is_none() {
         if let Some(programme) = kinesis.kept_programme() {
             let charge = Charge::run(
+                &kinesis.configuration.procedures(),
                 |appel| kinesis.answer(appel),
                 |moteur, hote| run_programme(moteur, &programme, hote),
             );
@@ -1151,6 +1176,7 @@ pub fn watch_config(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis)
         // At start-up, we wait for it: there is nothing to show yet.
         if fichier.exists() {
             let charge = Charge::run(
+                &kinesis.configuration.procedures(),
                 |appel| kinesis.answer(appel),
                 |moteur, hote| moteur.run_file(&fichier, hote),
             );
@@ -1162,6 +1188,7 @@ pub fn watch_config(boucle: &EventLoop<'static, Kinesis>, kinesis: &mut Kinesis)
         let faute = kinesis.annonce.take();
         let fautes = std::mem::take(&mut kinesis.fautes);
         let charge = Charge::run(
+            &kinesis.configuration.procedures(),
             |appel| kinesis.answer(appel),
             |moteur, hote| moteur.run_text("kinesis.lua", LIVREE, hote),
         );
@@ -1277,11 +1304,12 @@ impl Kinesis {
             questions.send(question).ok()?;
             attente.recv().ok()?
         };
+        let procedures = self.configuration.procedures();
         let fil = std::thread::Builder::new()
             .name("configuration".into())
             .stack_size(8 << 20)
             .spawn(move || {
-                let charge = Charge::run(interroger, lire);
+                let charge = Charge::run(&procedures, interroger, lire);
                 let _ = envoi.send(Nouvelle::Finie(Box::new(charge)));
             });
         if let Err(erreur) = &fil {
@@ -1360,6 +1388,8 @@ impl Kinesis {
                 configuration.cover(&self.configuration.couverture);
                 let avant = std::mem::replace(&mut self.configuration, configuration).reglages;
                 self.moteur = Some(moteur);
+                // They may have changed since the reading began.
+                self.load_procedures();
                 // The rules of before may have left.
                 self.configuration.regles.changees = true;
                 for avis in self.sync_configuration(&avant) {
@@ -1453,6 +1483,14 @@ impl Kinesis {
 
     /// Replays a function of the configuration.
     pub fn replay_function(&mut self, fonction: u64, arguments: &[Valeur]) {
+        self.play(|moteur, hote| moteur.replay(fonction, arguments, hote));
+    }
+
+    /// Runs this in the engine, everything taking effect at once.
+    pub fn play(
+        &mut self,
+        jouer: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<Valeur, Erreur>,
+    ) {
         // Absent: a function is already running, and does not start again.
         let Some(mut moteur) = self.moteur.take() else {
             return;
@@ -1462,7 +1500,7 @@ impl Kinesis {
             kinesis: self,
             evaluation: None,
         };
-        if let Err(erreur) = moteur.replay(fonction, arguments, &mut hote) {
+        if let Err(erreur) = jouer(&mut moteur, &mut hote) {
             warn!("{erreur}");
             self.announce_fault(Some(erreur.to_string()));
         }
@@ -1474,15 +1512,20 @@ impl Kinesis {
         self.moteur = Some(moteur);
     }
 
-    /// Calls those waiting for this event.
+    /// Calls those waiting for this event: the functions of the Lua, then the
+    /// procedures in the order `kinesis proc list` tells them.
     pub fn announce_event(&mut self, evenement: &str, arguments: &[Valeur]) {
         let ecoutes = self.configuration.ecoutes.iter();
         let fonctions: Vec<_> = ecoutes
             .filter(|ecoute| ecoute.evenement == evenement)
             .map(|ecoute| ecoute.fonction)
             .collect();
+        let nommees = procedures::called_by(&self.configuration.couverture, evenement);
         for fonction in fonctions {
             self.replay_function(fonction, arguments);
+        }
+        for nom in nommees {
+            self.play_procedure(&nom, arguments);
         }
     }
 }

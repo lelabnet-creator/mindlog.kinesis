@@ -119,6 +119,54 @@ programme qui ne lit plus.
   refusé si un lot plus récent d'un autre domaine a touché aux mêmes choses, ou
   a changé de version entre-temps.
 
+## Des procédures
+
+Une procédure est une fonction Lua, seule sur sa ligne, qu'on appelle par son
+nom. C'est une déclaration comme les autres, de sorte `procedure` : mêmes lots,
+même historique, même annulation.
+
+```json
+{"configure":{"domains":{"desktop":{"version":3,"values":{}}},
+  "changes":[
+    {"kind":"procedure","name":"desktop.open","value":{
+      "description":"Va à un écran",
+      "lua":"return function(n) hl.dispatch(hl.dsp.focus({ workspace = n })) end"}},
+    {"kind":"bind","name":"SUPER + F2","value":{"action":{"proc.desktop.open":2}}}]}}
+```
+
+- **`lua`** rend une fonction. Rien n'agit avant qu'on l'appelle : un `hl.*` hors
+  de la fonction est refusé.
+- **`description`** est obligatoire.
+- **`on`**, une liste d'événements qui l'appellent : `hyprland.start`,
+  `hyprland.shutdown`, `config.reloaded`, `keybinds.submap`. Kinesis n'annonce pas
+  encore les autres au Lua, et les refuse. Pour un même événement, l'ordre est
+  celui de `kinesis proc list`.
+- **`replaces`** prend la place d'une procédure d'un autre domaine. L'originale
+  reste dessous, joignable par son nom depuis celle qui la remplace, et revient
+  quand celle-ci s'en va.
+
+**Le nom.** `open` est à l'utilisateur, `desktop.open` au domaine `desktop`, qui
+doit exister. En Lua, `proc.open` cherche dans le domaine de qui l'écrit ;
+`proc.desktop.open` et `proc.kinesis.open` vont ailleurs. Le nom se cherche à
+chaque appel : l'ordre d'écriture ne compte pas, et une procédure changée l'est
+pour tous.
+
+**Ce qui est refusé :**
+
+- écrire sur une procédure qui dit autre chose, sans `"overwrite":true` à côté de
+  `changes` ; la faute montre l'écart. Un programme qui met à jour les siennes le
+  donne toujours ;
+- retirer une procédure que quelque chose appelle encore, y compris le Lua
+  injecté ou un raccourci, sauf si le même lot change aussi qui l'appelle ;
+- appeler un nom qui n'existe pas.
+
+Un nom calculé (`proc[nom]`) échappe à cette vérification : la faute se dit à
+l'appel. Un lot jamais confirmé revient quoi qu'il arrive, même si on s'est servi
+entre-temps de ce qu'il apportait.
+
+Les 5 ms d'un rappel valent pour toute la chaîne. Une erreur dit le chemin :
+`mode → open:3: …`.
+
 ## Un Lua à soi
 
 `inject-lua`, `read-lua` et `undo-lua` prennent aussi le nom d'un domaine. Kinesis

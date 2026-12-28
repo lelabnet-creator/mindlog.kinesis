@@ -67,7 +67,7 @@ fn a_window_in_hand_crosses_the_edge() {
         let f = etat.fenetres.iter().find(|f| f.application == nom).unwrap();
         let x = f64::from(f.position.0) - etat.camera.0;
         let y = f64::from(f.position.1) - etat.camera.1;
-        (x, y, etat.en_mouvement)
+        (x, y, etat)
     };
     let crosses = |nom: &str, vers: u32| {
         banc.move_mouse(640.0, 400.0);
@@ -80,13 +80,15 @@ fn a_window_in_hand_crosses_the_edge() {
         let (x, y, ..) = place(nom);
         let mut en_route = 0;
         wait_for("la vue arrive", || {
-            let (a, b, bouge) = place(nom);
-            en_route += u32::from(bouge);
+            // The screen and the move from the same answer: between two, the
+            // view may leave, and would pass for arrived.
+            let (a, b, etat) = place(nom);
+            en_route += u32::from(etat.en_mouvement);
             assert!(
                 (a - x).abs() <= 1.0 && (b - y).abs() <= 1.0,
                 "{a}, {b} et non {x}, {y}"
             );
-            banc.state().numero == vers && !bouge
+            etat.numero == vers && !etat.en_mouvement
         });
         assert!(en_route > 3, "la vue a sauté");
         banc.move_mouse(900.0, 420.0);

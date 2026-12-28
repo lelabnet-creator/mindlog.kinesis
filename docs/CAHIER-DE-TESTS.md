@@ -1445,6 +1445,42 @@ verifier fenetres 1
 
 - [ ] Conforme
 
+### G23 · Des procédures qui s'appellent par leur nom (QUO-31)
+
+**À voir :** la même touche mène d'abord à l'écran 2, puis à l'écran 3 : la
+procédure qu'elle appelle n'a pas changé, celle que cette dernière appelle, si.
+Après un redémarrage, tout est encore là. Annuler ramène à l'écran 2.
+
+À la main, depuis un terminal du bac : `kinesis proc list` les montre avec ce qui
+les appelle, et `kinesis proc forget aller` est refusé tant que `mode` l'appelle.
+
+```demo
+ouvrir a #12343b
+dire Une touche appelle « mode », qui appelle « aller »
+declarer {"reason":"cahier","changes":[{"kind":"procedure","name":"mode","value":{"description":"Change d'écran","lua":"return function() proc.aller(2) end"}},{"kind":"procedure","name":"aller","value":{"description":"Va à un écran","lua":"return function(n) hl.dispatch(hl.dsp.focus({ workspace = n })) end"}},{"kind":"bind","name":"ALT + n","value":{"action":"proc.mode"}}]}
+touches alt+n
+verifier ecran 2
+pause 1.5
+faire hl.dsp.focus({ workspace = 1 })
+dire « aller » change : « mode » s'en sert aussitôt
+declarer {"reason":"cahier","overwrite":true,"changes":[{"kind":"procedure","name":"aller","value":{"description":"Va un écran plus loin","lua":"return function(n) hl.dispatch(hl.dsp.focus({ workspace = n + 1 })) end"}}]}
+touches alt+n
+verifier ecran 3
+pause 1.5
+dire Après un redémarrage, tout est encore là
+relancer
+touches alt+n
+verifier ecran 3
+faire hl.dsp.focus({ workspace = 1 })
+dire Annuler rend celle d'avant
+declarer
+touches alt+n
+verifier ecran 2
+pause 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

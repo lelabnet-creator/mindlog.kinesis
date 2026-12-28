@@ -354,3 +354,167 @@ fn a_fault_names_its_source() {
         "{faute}"
     );
 }
+
+fn procedure(nom: &str, texte: &str) -> kinesis_config::Procedure {
+    kinesis_config::Procedure {
+        nom: nom.into(),
+        texte: texte.into(),
+        remplace: None,
+    }
+}
+
+/// They call each other by name, in any order and across the domains, with
+/// arguments and what they give back.
+#[test]
+fn procedures_call_each_other() {
+    let mut essai = Essai::new("proc", "hl.bind('T', proc.mode)");
+    let mut toutes = vec![
+        procedure(
+            "mode",
+            "return function(n) return proc.double(n) + proc.desktop.un() end",
+        ),
+        procedure("double", "return function(n) return 2 * (n or 0) end"),
+        procedure("desktop.un", "return function() return proc.deux() - 1 end"),
+        procedure("desktop.deux", "return function() return 2 end"),
+        // It has the name of another, elsewhere.
+        procedure("deux", "return function() return 200 end"),
+    ];
+    assert!(essai.moteur.lay_procedures(&toutes).is_empty());
+    let appeler = |essai: &mut Essai, n: i64| {
+        let recus = [Valeur::Entier(n)];
+        let bureau = &mut essai.bureau;
+        essai.moteur.call_procedure("mode", &recus, bureau).unwrap()
+    };
+    assert_eq!(appeler(&mut essai, 20), Valeur::Entier(41));
+    // Changed, the one that calls it sees it, and so does a shortcut laid
+    // before.
+    essai.run().unwrap();
+    toutes[1] = procedure("double", "return function(n) return 3 * (n or 0) end");
+    assert!(essai.moteur.lay_procedures(&toutes).is_empty());
+    assert_eq!(appeler(&mut essai, 20), Valeur::Entier(61));
+    let par_touche = essai.replay(0, &[Valeur::Entier(1)]).unwrap();
+    assert_eq!(par_touche, Valeur::Entier(4));
+    // Taken away, it is said, with the way that led there.
+    toutes.remove(1);
+    essai.moteur.lay_procedures(&toutes);
+    let erreur = essai.replay(0, &[]).unwrap_err().to_string();
+    assert_eq!(erreur, "mode:1: proc.double : procédure inconnue");
+}
+
+/// What a procedure remembers outlives the change of another, and what it
+/// names without `local` does not reach the others.
+#[test]
+fn a_procedure_keeps_to_itself() {
+    let mut essai = Essai::new("proc-soi", "");
+    let compte = procedure(
+        "compte",
+        "local n = 0 return function() n = n + 1 fuite = n return n end",
+    );
+    let voir = procedure("voir", "return function() return fuite end");
+    let mut dire = |toutes: &[_], nom: &str| {
+        assert!(essai.moteur.lay_procedures(toutes).is_empty());
+        let bureau = &mut essai.bureau;
+        essai.moteur.call_procedure(nom, &[], bureau).unwrap()
+    };
+    let deux = [compte.clone(), voir];
+    assert_eq!(dire(&deux, "compte"), Valeur::Entier(1));
+    assert_eq!(dire(&deux[..1], "compte"), Valeur::Entier(2));
+    assert_eq!(dire(&deux, "voir"), Valeur::Rien);
+}
+
+/// One takes the place of another, still reaches it, and leaves it back.
+#[test]
+fn a_procedure_takes_the_place_of_another() {
+    let mut essai = Essai::new("proc-place", "");
+    let livrees = [
+        procedure("desktop.open", "return function() return 'livrée' end"),
+        procedure("desktop.bar", "return function() return proc.open() end"),
+    ];
+    let mienne = kinesis_config::Procedure {
+        remplace: Some("desktop.open".into()),
+        ..procedure(
+            "open",
+            "return function() return 'mienne, sur ' .. proc.desktop.open() end",
+        )
+    };
+    let mut dire = |toutes: &[_]| {
+        assert!(essai.moteur.lay_procedures(toutes).is_empty());
+        let bureau = &mut essai.bureau;
+        let dit = essai.moteur.call_procedure("desktop.bar", &[], bureau);
+        dit.unwrap()
+    };
+    assert_eq!(dire(&livrees), "livrée".into());
+    let toutes = [livrees[0].clone(), livrees[1].clone(), mienne];
+    assert_eq!(dire(&toutes), "mienne, sur livrée".into());
+    assert_eq!(dire(&livrees), "livrée".into());
+}
+
+/// The time is counted for the whole chain, and an error says the way.
+#[test]
+fn a_chain_of_procedures_is_bounded_as_one() {
+    let mut essai = Essai::new("proc-borne", "");
+    let toutes = [
+        procedure("a", "return function() return proc.b() end"),
+        procedure("b", "return function() return proc.a() end"),
+        procedure("tourne", "return function() while true do end end"),
+        procedure("appelle", "return function() proc.tourne() end"),
+        procedure("haut", "return function() proc.milieu() end"),
+        procedure("milieu", "return function()\n proc.bas()\nend"),
+        procedure("bas", "return function()\n\n  error('non')\nend"),
+        // Each one is short; together they are too long.
+        procedure("peu", "return function() for _ = 1, 20000 do end end"),
+        procedure(
+            "souvent",
+            "return function() while true do proc.peu() end end",
+        ),
+    ];
+    assert!(essai.moteur.lay_procedures(&toutes).is_empty());
+    let mut rater = |nom: &str| {
+        let debut = Instant::now();
+        let bureau = &mut essai.bureau;
+        let erreur = essai.moteur.call_procedure(nom, &[], bureau).unwrap_err();
+        assert!(debut.elapsed().as_millis() < 500, "{nom} : {erreur}");
+        erreur
+    };
+    assert_eq!(rater("haut").to_string(), "haut → milieu → bas:3: non");
+    for nom in ["tourne", "appelle", "souvent"] {
+        assert!(matches!(rater(nom), Erreur::Interrompue(_)), "{nom}");
+    }
+    // Without end from one to the other: cut, whatever runs out first.
+    let croisees = rater("a").to_string();
+    assert!(croisees.len() < 700, "{croisees}");
+}
+
+/// What does not read, or acts before being called, is refused by its rank,
+/// and the others live.
+#[test]
+fn a_faulty_procedure_is_told_apart() {
+    let mut essai = Essai::new("proc-faute", "");
+    for (texte, attendu) in [
+        ("return function( end", "fausse:1:"),
+        ("return 3", "« return function(…) … end » est attendu"),
+        ("", "« return function(…) … end » est attendu"),
+        (
+            "hl.dispatch(hl.dsp.window.close()) return function() end",
+            "n'agit qu'une fois appelée",
+        ),
+        ("return proc.absente", "proc.absente : procédure inconnue"),
+        ("proc.x = 1 return function() end", "kinesis proc"),
+        ("while true do end", "tourne sans fin"),
+    ] {
+        let toutes = [
+            procedure("fausse", texte),
+            procedure("bonne", "return function() return 1 end"),
+        ];
+        let fautes = essai.moteur.lay_procedures(&toutes);
+        let [(0, faute)] = &fautes[..] else {
+            panic!("{texte} : {fautes:?}");
+        };
+        assert!(faute.to_string().contains(attendu), "{texte} : {faute}");
+        let bureau = &mut essai.bureau;
+        let bonne = essai.moteur.call_procedure("bonne", &[], bureau);
+        assert_eq!(bonne.unwrap(), Valeur::Entier(1), "{texte}");
+        assert!(essai.moteur.call_procedure("fausse", &[], bureau).is_err());
+    }
+    assert!(essai.bureau.appels.is_empty(), "{:?}", essai.bureau.names());
+}

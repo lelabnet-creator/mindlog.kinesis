@@ -3,6 +3,7 @@
 //! The same translation serves the compositor and `kinesis check`: what the
 //! one applies and what the other announces cannot differ.
 
+use kinesis_config::procedures::APPEL;
 use kinesis_config::{Appel, Valeur};
 use kinesis_core::{Ancre, Plein, Sens};
 use serde_json::{Value as Json, json};
@@ -27,6 +28,8 @@ pub enum Action {
     Rien,
     /// A function of the configuration.
     Fonction(u64),
+    /// A procedure of the database, by its whole name (QUO-31).
+    Procedure(String, Vec<Valeur>),
     Naviguer(Sens),
     Aller(Lieu),
     /// Keeps, recalls or forgets the favorite of this name (DRI-4).
@@ -378,6 +381,10 @@ impl Action {
     pub fn from_value(valeur: Option<&Valeur>) -> Lu<Self> {
         match valeur {
             Some(Valeur::Fonction(numero)) => Ok(Self::Fonction(*numero)),
+            Some(Valeur::Appel(appel)) if appel.nom.starts_with(APPEL) => Ok(Self::Procedure(
+                appel.nom[APPEL.len()..].to_owned(),
+                appel.arguments.clone(),
+            )),
             Some(Valeur::Appel(appel)) if appel.nom.contains(".dsp.") => Self::parse(appel),
             _ => fault("une action est attendue, comme hl.dsp.window.close(), ou une fonction"),
         }

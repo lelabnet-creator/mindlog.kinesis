@@ -41,6 +41,7 @@ mod nettete;
 mod onglets;
 mod oracle;
 mod portail;
+mod procedures;
 mod protocoles;
 mod raccourcis;
 mod rangement;

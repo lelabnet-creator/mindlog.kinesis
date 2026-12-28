@@ -286,6 +286,8 @@ fn ensure_action(valeur: &Valeur) -> Verdict {
     match valeur {
         Valeur::Fonction(_) => Ok(()),
         Valeur::Appel(appel) if appel.nom.contains(".dsp.") => Ok(()),
+        // Written by the database alone: in Lua, it is a function.
+        Valeur::Appel(appel) if appel.nom.starts_with(crate::procedures::APPEL) => Ok(()),
         _ => fault("une action de hl.dsp ou une fonction est attendue"),
     }
 }

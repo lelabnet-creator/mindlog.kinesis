@@ -304,10 +304,14 @@ pub enum Espece {
     Env,
     /// Launched when the session starts.
     Exec,
+    /// A named function in Lua, that the shortcuts, the events and the other
+    /// ones call by its name (QUO-31): `{"description", "lua", "on",
+    /// "replaces"}`. That of a client starts with its domain: `desktop.open`.
+    Procedure,
 }
 
 impl Espece {
-    pub const TOUTES: [Self; 10] = [
+    pub const TOUTES: [Self; 11] = [
         Self::Reglage,
         Self::Bind,
         Self::Monitor,
@@ -318,6 +322,7 @@ impl Espece {
         Self::Gesture,
         Self::Env,
         Self::Exec,
+        Self::Procedure,
     ];
 
     /// The way it is written.
@@ -333,6 +338,7 @@ impl Espece {
             Self::Gesture => "gesture",
             Self::Env => "env",
             Self::Exec => "exec",
+            Self::Procedure => "procedure",
         }
     }
 
@@ -385,6 +391,14 @@ pub struct Configurer {
         skip_serializing_if = "Option::is_none"
     )]
     pub delai: Option<u32>,
+    /// Without it, a procedure that already exists and says something else is
+    /// a fault: no one writes over it unknowingly (QUO-31).
+    #[serde(
+        rename = "overwrite",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub ecraser: bool,
 }
 
 /// What a client puts in its domain. Kinesis keeps it without knowing what it

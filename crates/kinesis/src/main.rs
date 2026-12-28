@@ -48,6 +48,7 @@ mod permissions;
 mod pilotage;
 mod plantage;
 mod pointe;
+mod procedures;
 mod programme;
 mod protocoles;
 mod raccourcis;
@@ -90,6 +91,8 @@ usage: kinesis [--session | --headless WIDTHxHEIGHT[@SCALE] [--screens N]] [--ex
                       puts this Lua and its modules in kinesis.db, opens it in the editor, takes it out
        kinesis config list [KIND] | set KIND NAME VALUE | forget KIND NAME | apply FILE.json | undo | confirm
                       declares settings, shortcuts, screens, rules… in kinesis.db, without Lua
+       kinesis proc list | show NAME [BATCH] | create NAME FILE.lua | edit NAME | rename NAME NEW | forget NAME | history NAME | restore NAME BATCH
+                      named functions in Lua, that shortcuts, events and the others call by their name
        kinesis domain list | read NAME | lua NAME | history NAME [N] | apply FILE.json | undo NAME | watch NAME...
                       what other programs keep of their own in kinesis.db
        kinesis doctor
@@ -123,6 +126,7 @@ fn main() -> Result<()> {
             "check" => return run_check(arguments.next()),
             "lua" => return programme::run_command(&arguments.collect::<Vec<_>>()),
             "config" => return declarations::run_command(&arguments.collect::<Vec<_>>()),
+            "proc" => return procedures::run_command(&arguments.collect::<Vec<_>>()),
             "domain" => return domaines::run_command(&arguments.collect::<Vec<_>>()),
             "doctor" => return doctor::run(),
             "--types" => {
@@ -155,7 +159,7 @@ fn run_check(fichier: Option<String>) -> Result<()> {
     let (quoi, verdict) = match fichier.map(std::path::PathBuf::from) {
         Some(fichier) => (
             fichier.display().to_string(),
-            configuration::check_config(&fichier)?,
+            configuration::check_config(&fichier, &programme::declared_if_any())?,
         ),
         None => programme::check_current()?,
     };

@@ -572,6 +572,14 @@ function kinesis.dsp.window.anchor(anchor) end
 ---@param file string
 function kinesis.include(file) end
 
+---Les procédures de `kinesis.db` (QUO-31), par leur nom : `proc.open("kitty")`.
+---Celles d'un autre programme sont derrière le nom de son domaine :
+---`proc.desktop.open()`. Une procédure voit de même celles de son domaine par
+---leur nom court, et les tiennes par `proc.kinesis`. Changée, elle l'est pour
+---tous ceux qui l'appellent. `kinesis proc list` les montre toutes.
+---@type table<string, fun(...): any>
+proc = {}
+
 ---Change des réglages. Ceux qu'on ne nomme pas gardent leur valeur.
 ---@param settings kinesis.Settings
 function kinesis.config(settings) end

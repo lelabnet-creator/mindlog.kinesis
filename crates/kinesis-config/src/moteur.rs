@@ -12,6 +12,7 @@ use luna_core::version::LuaVersion;
 use luna_core::vm::{LuaError, Vm};
 use rustix::time::{ClockId, clock_gettime};
 
+use crate::procedures::{self, Procedure};
 use crate::valeur::{Appel, Valeur};
 use crate::{Erreur, NOMS, PRELUDE, PROPRES};
 
@@ -57,6 +58,22 @@ pub struct Moteur {
     evaluer: Value,
     /// And to put away a text of the database.
     ranger: Value,
+    /// And to name the procedures, to lay one, and to call one.
+    nommer: Value,
+    poser: Value,
+    appeler: Value,
+}
+
+/// Laying a procedure does nothing but give its function.
+struct Muet;
+
+impl Hote for Muet {
+    fn on_call(&mut self, appel: &Appel) -> Result<Valeur, String> {
+        Err(format!(
+            "{} : une procédure n'agit qu'une fois appelée, dans sa fonction",
+            appel.nom
+        ))
+    }
 }
 
 // SAFETY: `Vm` is not `Send` because of its pointers, all of which lead into
@@ -81,6 +98,9 @@ impl Moteur {
             lus: piece(2),
             evaluer: piece(3),
             ranger: piece(4),
+            nommer: piece(5),
+            poser: piece(6),
+            appeler: piece(7),
             vm,
         };
         Ok(moteur)
@@ -167,6 +187,63 @@ impl Moteur {
         Ok(from_lua(&mut self.vm, first(&rendu))
             .as_text()
             .map(str::to_owned))
+    }
+
+    /// Lays these procedures in the place of those of before; the ones that
+    /// say the same thing stay as they are, with what they remember. Returns
+    /// the faulty ones, by their rank: calling them will say it too.
+    pub fn lay_procedures(&mut self, toutes: &[Procedure]) -> Vec<(usize, Erreur)> {
+        // All the names first: they call each other in any order.
+        let nommer = self.nommer;
+        let nommees = self.with_limits(EVALUATION, &mut Muet, |vm| {
+            let debut = Value::Bool(true);
+            vm.call_value(nommer, &[debut])?;
+            for une in toutes {
+                let (domaine, court) = procedures::split_name(&une.nom);
+                let mots = [
+                    Some(&*une.nom),
+                    domaine,
+                    Some(court),
+                    une.remplace.as_deref(),
+                ];
+                let mots = mots.map(|mot| text_or_nil(vm, mot));
+                let mut recus = vec![Value::Bool(false)];
+                recus.extend(mots);
+                vm.call_value(nommer, &recus)?;
+            }
+            Ok(Vec::new())
+        });
+        if let Err(erreur) = nommees {
+            return vec![(0, erreur)];
+        }
+        let poser = self.poser;
+        let mut fautes = Vec::new();
+        for (rang, une) in toutes.iter().enumerate() {
+            let posee = self.with_limits(EVALUATION, &mut Muet, |vm| {
+                let mots = [&une.nom, &une.texte].map(|mot| Value::Str(vm.intern_str(mot)));
+                vm.call_value(poser, &mots)
+            });
+            if let Err(erreur) = posee {
+                fautes.push((rang, erreur));
+            }
+        }
+        fautes
+    }
+
+    /// Calls a procedure by its whole name.
+    pub fn call_procedure(
+        &mut self,
+        nom: &str,
+        arguments: &[Valeur],
+        hote: &mut dyn Hote,
+    ) -> Result<Valeur, Erreur> {
+        let appeler = self.appeler;
+        let rendu = self.with_limits(RAPPEL, hote, |vm| {
+            let mut recus = vec![Value::Str(vm.intern_str(nom))];
+            recus.extend(arguments.iter().map(|argument| to_lua(vm, argument)));
+            vm.call_value(appeler, &recus)
+        })?;
+        Ok(from_lua(&mut self.vm, first(&rendu)))
     }
 
     /// Releases a function that nothing will call again.
@@ -323,6 +400,10 @@ fn call_host(vm: &mut Vm, place: u32, nombre: u32) -> Result<u32, LuaError> {
 
 fn as_int(valeur: u64) -> Value {
     Value::Int(i64::try_from(valeur).unwrap_or(i64::MAX))
+}
+
+fn text_or_nil(vm: &mut Vm, texte: Option<&str>) -> Value {
+    texte.map_or(Value::Nil, |texte| Value::Str(vm.intern_str(texte)))
 }
 
 fn first(valeurs: &[Value]) -> Value {

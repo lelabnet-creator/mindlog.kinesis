@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use kinesis_base::{Auteur, Base, COMPOSITEUR};
+use kinesis_config::procedures::APPEL;
 use kinesis_config::{Appel, Controle, NOMS, Valeur};
 use kinesis_ipc::{Configurer, Declaration, Demande, Espece, Faute, Lot, Reponse};
 use regex::Regex;
@@ -24,6 +25,7 @@ use crate::configuration::Configuration;
 use crate::domaines;
 use crate::etat::Kinesis;
 use crate::hl::Refus;
+use crate::procedures;
 use crate::programme::{Acces, say};
 
 const USAGE: &str = "\
@@ -33,8 +35,9 @@ usage: kinesis config list [KIND]              tells what is declared without Lu
        kinesis config apply FILE.json          several at once, as list writes them: all, or none
        kinesis config undo                     takes the last change back
        kinesis config confirm                  keeps what waits for it
+set and apply refuse a procedure that exists and says something else: --overwrite writes over it, --keep leaves it
 set, forget and apply take --confirm-within SECONDS: without a confirm by then, what was before comes back
-KIND: setting, bind, monitor, window_rule, layer_rule, workspace_rule, device, gesture, env, exec";
+KIND: setting, bind, monitor, window_rule, layer_rule, workspace_rule, device, gesture, env, exec, procedure";
 
 /// The numbers from here on are those of the calls made for the database: the
 /// engine counts its own from 1.
@@ -97,7 +100,8 @@ fn action(declaration: &Declaration, json: &Json) -> Result<Appel, String> {
         Json::Object(champs) if champs.len() == 1 => champs.iter().next().ok_or(attendue)?,
         _ => return Err(attendue.into()),
     };
-    let connue = nom.starts_with("hl.dsp.") && NOMS.lines().any(|connu| connu == nom)
+    let connue = nom.starts_with(APPEL)
+        || nom.starts_with("hl.dsp.") && NOMS.lines().any(|connu| connu == nom)
         || nom.starts_with("kinesis.dsp.") && kinesis_config::is_own_call(nom);
     if !connue {
         return Err(format!("action inconnue : {nom}"));
@@ -145,7 +149,7 @@ pub fn translate(declaration: &Declaration) -> Result<Traduction, String> {
     // from those of the Lua.
     let nom_de_regle = format!("{ORIGINE}/{nom}");
     Ok(match espece {
-        Espece::Reglage => return Err("un réglage n'est pas un appel".into()),
+        Espece::Reglage | Espece::Procedure => return Err("ce n'est pas un appel".into()),
         Espece::Bind => {
             let Json::Object(champs) = valeur else {
                 return Err("une table est attendue : {\"action\": …}".into());
@@ -279,9 +283,15 @@ fn judge_one(declaration: &Declaration) -> Result<Vec<String>, Vec<String>> {
             .map_err(une)?;
         return Ok(Vec::new());
     }
+    if declaration.espece == Espece::Procedure {
+        return procedures::judge_one(&declaration.nom, valeur).map(|()| Vec::new());
+    }
     let traduction = translate(declaration).map_err(une)?;
+    // What a procedure does is judged with the procedures.
+    let action = traduction.action.as_ref();
+    let action = action.filter(|action| !action.nom.starts_with(APPEL));
     let mut controle = Controle::default();
-    for appel in traduction.action.iter().chain(&traduction.pose) {
+    for appel in action.into_iter().chain(&traduction.pose) {
         if let Err(faute) = controle.check(appel) {
             return Err(faute.messages);
         }
@@ -290,7 +300,7 @@ fn judge_one(declaration: &Declaration) -> Result<Vec<String>, Vec<String>> {
         Refus::Faute(message) => une(message),
         Refus::PlusTard(ticket) => une(format!("pas encore pris en charge ({ticket})")),
     };
-    if let Some(action) = &traduction.action {
+    if let Some(action) = action {
         essai.try_action(action).map_err(refus)?;
     }
     essai.lay(&traduction).map_err(refus)?;
@@ -403,6 +413,7 @@ fn keep(
         changements,
         domaines,
         delai,
+        ..
     } = voulu;
     let (mut fautes, mut remarques) = (Vec::new(), Vec::new());
     let mut sur_le_tout = |message: String| {
@@ -434,6 +445,7 @@ fn keep(
             fautes.push(held(ligne, lot));
         }
     }
+    fautes.extend(procedures::judge_batch(base, voulu, &mut remarques)?);
     if !fautes.is_empty() {
         return Err(Rejet::Fautes(fautes));
     }
@@ -620,6 +632,7 @@ impl Kinesis {
                 let mut toutes = from_base(lignes);
                 toutes.retain(|une| une.espece != Espece::Reglage);
                 self.configuration.cover(&toutes);
+                self.load_procedures();
             }
             Err(erreur) => warn!("la base est illisible : {erreur}"),
         }
@@ -654,6 +667,17 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
         delai.is_none() || matches!(mots.first(), Some(&("set" | "forget" | "apply"))),
         "{USAGE}"
     );
+    let mut dite = |option: &str| {
+        let nombre = mots.len();
+        mots.retain(|mot| *mot != option);
+        mots.len() < nombre
+    };
+    let (ecraser, garder) = (dite("--overwrite"), dite("--keep"));
+    ensure!(
+        !(ecraser && garder)
+            && (!(ecraser || garder) || matches!(mots.first(), Some(&("set" | "apply")))),
+        "{USAGE}"
+    );
     let espece = |mot: &str| {
         Espece::from_name(mot).with_context(|| format!("sorte inconnue : {mot}\n{USAGE}"))
     };
@@ -672,6 +696,8 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
                     valeur: Some(valeur),
                 }],
                 delai,
+                ecraser,
+                garder,
             )
         }
         ["forget", mot, nom] => declare(
@@ -682,6 +708,8 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
                 valeur: None,
             }],
             delai,
+            false,
+            false,
         ),
         ["apply", fichier] => {
             let texte = std::fs::read_to_string(Path::new(fichier))
@@ -689,7 +717,7 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
             let voulues = serde_json::from_str(&texte).with_context(|| {
                 format!("{fichier} : une liste de {{\"kind\", \"name\", \"value\"}} est attendue")
             })?;
-            declare(format!("apply {fichier}"), voulues, delai)
+            declare(format!("apply {fichier}"), voulues, delai, ecraser, garder)
         }
         ["confirm"] => {
             // Opened outside a session, the database took them back already.
@@ -707,8 +735,8 @@ pub fn run_command(arguments: &[String]) -> Result<()> {
                     autre => bail!("réponse inattendue : {autre:?}"),
                 },
                 Acces::Direct(base) => {
-                    let lot = base.undo(COMPOSITEUR, &myself())?;
-                    domaines::declared(&domaines::tell(lot.context("rien à annuler")?))
+                    let lot = domaines::undo(&base, COMPOSITEUR, &myself());
+                    domaines::declared(&lot.map_err(anyhow::Error::msg)?)
                 }
                 Acces::Absente => bail!("rien à annuler"),
             };
@@ -760,11 +788,27 @@ fn list(espece: Option<Espece>) -> Result<()> {
     Ok(())
 }
 
-fn declare(motif: String, changements: Vec<Declaration>, delai: Option<u32>) -> Result<()> {
+fn declare(
+    motif: String,
+    mut changements: Vec<Declaration>,
+    delai: Option<u32>,
+    ecraser: bool,
+    garder: bool,
+) -> Result<()> {
+    if garder {
+        let gardees = read(&Acces::look()?, Some(Espece::Procedure))?;
+        for nom in procedures::keep_existing(&mut changements, &gardees) {
+            say(&format!("laissée comme elle est : {nom}"));
+        }
+        if changements.is_empty() {
+            return Ok(());
+        }
+    }
     change(Configurer {
         motif,
         changements,
         delai,
+        ecraser,
         ..Configurer::default()
     })
 }

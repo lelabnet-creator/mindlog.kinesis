@@ -40,13 +40,14 @@ fn try_app(nom: &str, programme: &[&str]) {
     // come twice.
     let limite = Instant::now() + Duration::from_secs(10);
     let mut titre = ouverte.titre;
-    for lettre in BONJOUR {
-        let avant = titre.clone();
-        while titre == avant {
+    for (rang, lettre) in BONJOUR.into_iter().enumerate() {
+        // The title may also change by itself, when the application starts.
+        let attendu = &"bonjour"[..=rang];
+        while !titre.contains(attendu) {
             assert!(Instant::now() < limite, "{nom} n'a reçu que « {titre} »");
             banc.request(&Demande::Touches(vec![lettre]));
             let essai = Instant::now() + Duration::from_secs(2);
-            while titre == avant && Instant::now() < essai {
+            while !titre.contains(attendu) && Instant::now() < essai {
                 std::thread::sleep(Duration::from_millis(5));
                 titre = banc.state().fenetres[0].titre.clone();
             }

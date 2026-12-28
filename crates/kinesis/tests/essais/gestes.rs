@@ -36,7 +36,11 @@ fn end(banc: &Banc) {
 fn said(banc: &Banc) -> String {
     let fichier = banc.dossier.join("kinesis.lua.trace");
     let texte = fs::read_to_string(&fichier).unwrap_or_default();
-    let _ = fs::remove_file(&fichier);
+    // Empty, a shell has just created it and is about to write: taken away,
+    // its word would be lost.
+    if !texte.is_empty() {
+        let _ = fs::remove_file(&fichier);
+    }
     texte
 }
 

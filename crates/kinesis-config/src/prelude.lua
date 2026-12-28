@@ -1,8 +1,8 @@
 -- Donne `hl` et `kinesis` à une configuration. Chaque appel est remis à `agir`,
 -- qui répond. Reçoit aussi les noms valides, de quoi savoir si l'heure est
 -- passée, et si la configuration peut agir sur la machine. Rend de quoi rejouer
--- une fonction, l'oublier, lister les fichiers lus, évaluer un texte, et ranger
--- un texte de la base.
+-- une fonction, l'oublier, lister les fichiers lus, évaluer un texte, ranger un
+-- texte de la base, et nommer, poser et appeler les procédures.
 local noms, agir, depassee, vivant = ...
 package.cpath = ""
 
@@ -402,6 +402,90 @@ end
 debug = { traceback = debug.traceback, getinfo = debug.getinfo }
 package.loaded.debug = debug
 
+-- Les procédures de la base, par leur nom entier : `ouvrir` pour celles de
+-- l'utilisateur, `desktop.ouvrir` pour celles d'un autre programme.
+local procedures, appelantes, connus = {}, {}, {}
+-- Celle qui tient la place de chacune, quand une autre le demande.
+local tenues = {}
+local essayer, echouer, attacher = pcall, error, setmetatable
+
+-- Le chemin des appels, devant l'erreur : « mode → ouvrir:3: … ».
+local function livrer(nom, bien, ...)
+  if bien then return ... end
+  local erreur = ...
+  if type(erreur) == "string" and #erreur < 300 and erreur:sub(1, #nom + 1) ~= nom .. ":" then
+    erreur = nom .. " → " .. erreur
+  end
+  echouer(erreur, 0)
+end
+
+-- La fonction se cherche à chaque appel : changée, elle l'est pour tous.
+-- `originale` ignore celle qui tient sa place.
+local function appelante(nom, originale)
+  local cle = originale and nom .. "!" or nom
+  if not appelantes[cle] then
+    appelantes[cle] = function(...)
+      local une = procedures[not originale and tenues[nom] or nom]
+      if not une then echouer("proc." .. nom .. " : procédure inconnue", 2) end
+      if not une.fonction then echouer(une.faute or "proc." .. nom .. " : pas encore lue", 0) end
+      return livrer(une.nom, essayer(une.fonction, ...))
+    end
+  end
+  return appelantes[cle]
+end
+
+-- `proc`, tel que le voit un domaine : les siennes par leur nom court, celles
+-- des autres derrière le nom de leur domaine.
+local function vue(domaine, tenue)
+  return attacher({}, {
+    __index = function(_, nom)
+      if type(nom) == "string" then
+        local entier = domaine and domaine .. "." .. nom or nom
+        if procedures[entier] then return appelante(entier, entier == tenue) end
+        if nom == "kinesis" then return vue(nil, tenue) end
+        if connus[nom] then return vue(nom, tenue) end
+      end
+      echouer("proc." .. tostring(nom) .. " : procédure inconnue", 2)
+    end,
+    __newindex = function() echouer("une procédure s'écrit avec « kinesis proc »", 2) end,
+  })
+end
+proc = vue()
+
+local anciennes = {}
+local function nommer(debut, nom, domaine, court, remplace)
+  if debut then
+    anciennes, procedures, connus, tenues = procedures, {}, {}, {}
+    return
+  end
+  procedures[nom] = { nom = nom, domaine = domaine, remplace = remplace }
+  if domaine then connus[domaine] = true end
+  if remplace then tenues[remplace] = nom end
+end
+
+local compiler_procedure, globales = load, _G
+local function poser(nom, texte)
+  local une, ancienne = procedures[nom], anciennes[nom]
+  une.texte = texte
+  if ancienne and ancienne.fonction and ancienne.texte == texte and ancienne.remplace == une.remplace then
+    une.fonction = ancienne.fonction
+    return
+  end
+  -- Ce qu'elle nomme sans `local` reste à elle.
+  local siennes = attacher({ proc = vue(une.domaine, une.remplace) }, { __index = globales })
+  local morceau, erreur = compiler_procedure(texte, "@" .. nom, "t", siennes)
+  local bien, fonction = morceau ~= nil, erreur
+  if bien then bien, fonction = essayer(morceau) end
+  if bien and type(fonction) ~= "function" then
+    bien, fonction = false, nom .. ":1: « return function(…) … end » est attendu"
+  end
+  if not bien then
+    une.faute = fonction
+    echouer(fonction, 0)
+  end
+  une.fonction = fonction
+end
+
 local traduire, assembler, nombre = load, ligne, select
 return function(numero, ...)
   local rendu = fonctions[numero](...)
@@ -422,4 +506,6 @@ end, function(texte)
 end, function(dossier, chemin, nom, texte)
   rangees, maison_des_rangees = rangees or {}, dossier
   rangees[chemin] = { nom = nom, texte = texte }
+end, nommer, poser, function(nom, ...)
+  return figer(appelante(nom)(...), {})
 end
