@@ -256,6 +256,10 @@ impl XdgShellHandler for Kinesis {
         reply_configure(&surface);
     }
 
+    fn move_request(&mut self, surface: ToplevelSurface, _: WlSeat, serie: Serial) {
+        self.carry_for_client(surface.wl_surface(), serie);
+    }
+
     fn title_changed(&mut self, surface: ToplevelSurface) {
         self.rename(surface.wl_surface());
     }

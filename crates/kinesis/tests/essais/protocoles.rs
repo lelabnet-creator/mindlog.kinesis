@@ -865,6 +865,14 @@ impl Sujet {
         self.roundtrip();
     }
 
+    /// Asks for our window to be carried, with the last button received.
+    fn carry_window(&mut self) {
+        let Self { file, etat } = self;
+        let toplevel = etat.fenetre_toplevel.as_ref().unwrap();
+        toplevel._move(&etat.siege, etat.glisse.serie);
+        file.roundtrip(etat).unwrap();
+    }
+
     /// Draws our window again: a new image of this tint, attached and
     /// committed — one more update for the presentation feedback or the
     /// alpha to ride on.
@@ -2840,6 +2848,47 @@ fn the_frames_are_presented() {
         seconde_serie > premiere_serie,
         "le compte des images n'a pas monté"
     );
+}
+
+/// A program that draws its own title bar has its window carried by the
+/// button held in it — a pinned one too, and never without a button.
+#[test]
+fn a_program_has_its_window_carried() {
+    for epinglee in [false, true] {
+        let regle = format!(
+            "{CONFIG}\nhl.window_rule({{ match = {{ class = \"essai\" }}, float = true, pin = {epinglee} }})"
+        );
+        let banc = Banc::with_config("1280x800", &regle);
+        let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+        sujet.window("essai", 400, 300, [40, 40, 255]);
+        sujet.virtual_pointer();
+        sujet.move_pointer(640, 400);
+        wait_for("le pointeur entré", || {
+            sujet.roundtrip();
+            sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+        });
+        let [x, y, ..] = banc.place("essai");
+        // Asked without a button: nothing holds it.
+        sujet.carry_window();
+        sujet.move_pointer(660, 420);
+        sujet.move_pointer(640, 400);
+        assert_eq!(banc.place("essai")[..2], [x, y]);
+        sujet.click(272, true);
+        wait_for("le bouton reçu", || {
+            sujet.roundtrip();
+            sujet.said(&|dit| matches!(dit, Dit::Clic))
+        });
+        sujet.carry_window();
+        sujet.move_pointer(690, 370);
+        sujet.move_pointer(740, 340);
+        wait_for("la fenêtre portée", || {
+            banc.place("essai")[..2] == [x + 100, y - 60]
+        });
+        sujet.click(272, false);
+        sujet.move_pointer(600, 500);
+        sujet.roundtrip();
+        assert_eq!(banc.place("essai")[..2], [x + 100, y - 60], "lâchée");
+    }
 }
 
 /// A move of the virtual mouse reads as a relative motion on the window it

@@ -9,8 +9,9 @@ use smithay::backend::input::{AxisSource, ButtonState, InputTime, KeyState};
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, Layout, XkbConfig};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale};
+use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale, Serial};
 use smithay::wayland::input_method::InputMethodSeat;
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::text_input::TextInputSeat;
@@ -1256,6 +1257,44 @@ impl Kinesis {
             rangee: place.etat == Etat::Rangee,
             retenue: (0.0, 0.0),
             partie: seuil == 0,
+        });
+    }
+
+    /// A program has its window carried (`xdg_toplevel.move`): it draws its
+    /// own title bar. Like Hyprland, only by the button held in it.
+    pub fn carry_for_client(&mut self, surface: &WlSurface, serie: Serial) {
+        let pointeur = self.siege.get_pointer().filter(|p| p.has_grab(serie));
+        let Some(depart) = pointeur.and_then(|p| p.grab_start_data()) else {
+            return;
+        };
+        let chez_lui = depart
+            .focus
+            .is_some_and(|(vise, _)| vise.surface.id().same_client_as(&surface.id()));
+        let numero = self.by_surface(surface).map(|suivie| suivie.numero);
+        let Some(numero) = numero.filter(|_| chez_lui) else {
+            return;
+        };
+        if self.glisse.is_some() || self.prise.is_some() {
+            return;
+        }
+        self.monde.focus(numero);
+        self.arrange();
+        let place = self.active_window().and_then(|suivie| suivie.place);
+        let Some(place) = place.filter(|place| !matches!(place.etat, Etat::Pleine(_))) else {
+            return;
+        };
+        let souris = self.mouse_or_center();
+        self.impose_size();
+        self.prise = Some(FenetrePrise {
+            numero,
+            bouton: depart.button,
+            sorte: Prise::Fenetre,
+            souris,
+            coin: nearest_corner(place.boite, souris + self.mouse_view()),
+            rangee: place.etat == Etat::Rangee,
+            retenue: (0.0, 0.0),
+            // The client waited for its own threshold.
+            partie: true,
         });
     }
 
