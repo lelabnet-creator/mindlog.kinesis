@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ecran::Colis;
+use crate::ecran::{Colis, resized};
 use crate::tuiles::{Coin, Refus, Regles};
 use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, Sens};
 
@@ -1176,6 +1176,11 @@ impl Monde {
     }
 
     pub fn resize(&mut self, delta: (f64, f64), coin: Option<Coin>) {
+        let active = self.epinglee_active;
+        if let Some((_, boite)) = self.epinglees.iter_mut().find(|(f, _)| Some(*f) == active) {
+            *boite = resized(boite, delta, coin);
+            return;
+        }
         let (ecran, regles) = self.visible();
         ecran.resize(delta, coin, &regles);
     }

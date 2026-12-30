@@ -23,9 +23,10 @@ const LECTURE: Duration = Duration::from_secs(2);
 /// For a replayed function: the display is waiting. As much as Hyprland: at
 /// 5 ms, sound functions of the desktop were cut.
 const RAPPEL: Duration = Duration::from_millis(50);
-/// For what `hyprctl eval` asks: three frames, at worst, and it is the user
-/// who wanted it.
-const EVALUATION: Duration = Duration::from_millis(50);
+/// For what `hyprctl eval` asks. A desktop lays all its shortcuts in one go,
+/// while the session starts: 50 ms cut it halfway, without a word on screen.
+/// Only what spins without end holds the display this long.
+const EVALUATION: Duration = Duration::from_millis(500);
 /// Beyond it, it fills the memory.
 const MEMOIRE: usize = 256 << 20;
 /// What a replayed function may add to what is already taken.

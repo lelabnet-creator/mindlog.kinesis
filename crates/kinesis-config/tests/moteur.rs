@@ -268,6 +268,26 @@ fn we_know_where_it_was_spinning() {
     assert!(erreur.contains("kinesis.lua:4: texte de plus"), "{erreur}");
 }
 
+/// A desktop lays all its shortcuts in one `hyprctl eval`, while everything
+/// starts: cut halfway, the last ones are missing and nothing shows it. Far
+/// more than it lays, so that a slow start still fits.
+#[test]
+fn a_desktop_lays_its_shortcuts_in_one_eval() {
+    let mut essai = Essai::new("lot", "");
+    essai.run().unwrap();
+    let lot: String = (0..1000)
+        .map(|rang| {
+            format!(
+                "hl.bind('SUPER + code:{rang}', hl.dsp.exec_cmd('bureau {rang}'), {{ description = 'bureau : {rang}' }})\n"
+            )
+        })
+        .collect();
+    essai.moteur.eval(&lot, &mut essai.bureau).unwrap();
+    // Without end, it is still cut.
+    let rendu = essai.moteur.eval("while true do end", &mut essai.bureau);
+    assert!(matches!(rendu, Err(Erreur::Interrompue(_))), "{rendu:?}");
+}
+
 /// The engine built on one thread serves on another.
 #[test]
 fn it_moves_across_threads() {

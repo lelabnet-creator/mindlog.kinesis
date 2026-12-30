@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kinesis_core::tuiles::{Rangement, Regles};
+use kinesis_core::tuiles::{Coin, Rangement, Regles};
 use kinesis_core::{Ancre, Case, Fenetre, Marges, Monde, Numero, Plan, Plein, Point, Rect, Sens};
 
 const PLAN: Plan = Plan {
@@ -221,6 +221,34 @@ fn a_pinned_window_follows_the_view_and_returns_where_it_was_seen() {
     monde.toggle_pin();
     assert_eq!(monde.screen_of(Fenetre(9)), Some(2));
     assert_eq!(box_of(&monde, 9, vue), avant.translate(vue.x, vue.y));
+}
+
+/// The keyboard is on a tile: aimed at, the pinned one alone changes.
+#[test]
+fn resizing_a_pinned_window_leaves_the_tiles_alone() {
+    let mut monde = three_screens();
+    monde.goto(1);
+    let tuile = monde.active().unwrap();
+    monde.open_floating(Fenetre(9), (300.0, 200.0));
+    monde.toggle_pin();
+    monde.focus(tuile);
+    let avant = box_of(&monde, tuile.0, Point::default());
+    let epinglee = box_of(&monde, 9, Point::default());
+    for coin in [
+        None,
+        Some(Coin {
+            gauche: false,
+            haut: false,
+        }),
+    ] {
+        let visee = monde.aim_at(Fenetre(9)).unwrap();
+        monde.resize((50.0, -20.0), coin);
+        monde.restore(visee);
+    }
+    let apres = box_of(&monde, 9, Point::default());
+    assert_eq!((apres.l, apres.h), (epinglee.l + 100.0, epinglee.h - 40.0));
+    assert_eq!(box_of(&monde, tuile.0, Point::default()), avant);
+    assert_eq!(monde.active(), Some(tuile));
 }
 
 #[test]

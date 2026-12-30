@@ -475,6 +475,27 @@ fn windows_get_grabbed_by_the_mouse() {
     assert_eq!(banc.place("a")[0], x - 100);
 }
 
+/// What Panorama asks for its video, the keyboard elsewhere: the pinned window
+/// takes that size, and the tiles keep theirs.
+#[test]
+fn a_pinned_window_takes_the_size_it_is_given() {
+    let banc = Banc::with_config(
+        "1280x800",
+        r#"
+        hl.window_rule({ match = { class = "video" }, float = true, pin = true })
+        hl.bind("F1", hl.dsp.window.resize({ x = 320, y = 180, relative = false, window = "class:video" }))
+        "#,
+    );
+    let _tuiles = [banc.tile("a"), banc.tile("b")];
+    let _video = banc.window("video", (600, 400));
+    let avant = (banc.place("a"), banc.place("b"));
+    for _ in 0..3 {
+        banc.press_keys(&[59]);
+    }
+    assert_eq!(banc.place("video")[2..], [320, 180]);
+    assert_eq!((banc.place("a"), banc.place("b")), avant);
+}
+
 #[test]
 fn a_carried_tile_settles_where_you_drop_it() {
     let banc = Banc::new();

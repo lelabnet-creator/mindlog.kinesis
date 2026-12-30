@@ -13,6 +13,26 @@ use crate::{Fenetre, Marges, Point, Rect, Sens};
 /// minimum.
 const MINIMUM: f64 = 20.0;
 
+/// This floating box, grown by `dx` and `dy` pixels, pulling this corner.
+pub(crate) fn resized(boite: &Rect, (dx, dy): (f64, f64), coin: Option<Coin>) -> Rect {
+    let Some(coin) = coin else {
+        return Rect::around(boite.center(), boite.l + dx, boite.h + dy);
+    };
+    // The opposite corner does not move.
+    let tirer = |debut: f64, longueur: f64, d: f64, au_debut: bool| {
+        let voulue = (longueur + if au_debut { -d } else { d }).max(MINIMUM);
+        let debut = if au_debut {
+            debut + longueur - voulue
+        } else {
+            debut
+        };
+        (debut, voulue)
+    };
+    let (x, l) = tirer(boite.x, boite.l, dx, coin.gauche);
+    let (y, h) = tirer(boite.y, boite.h, dy, coin.haut);
+    Rect::new(x, y, l, h)
+}
+
 /// How a window covers its screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Plein {
@@ -1307,24 +1327,7 @@ impl Ecran {
             return;
         }
         if let Some(boite) = self.floating_mut(active) {
-            *boite = match coin {
-                None => Rect::around(boite.center(), boite.l + dx, boite.h + dy),
-                // The opposite corner does not move.
-                Some(coin) => {
-                    let tirer = |debut: f64, longueur: f64, d: f64, au_debut: bool| {
-                        let voulue = (longueur + if au_debut { -d } else { d }).max(MINIMUM);
-                        let debut = if au_debut {
-                            debut + longueur - voulue
-                        } else {
-                            debut
-                        };
-                        (debut, voulue)
-                    };
-                    let (x, l) = tirer(boite.x, boite.l, dx, coin.gauche);
-                    let (y, h) = tirer(boite.y, boite.h, dy, coin.haut);
-                    Rect::new(x, y, l, h)
-                }
-            };
+            *boite = resized(boite, (dx, dy), coin);
             return;
         }
         let porte = self.occupant(active);
