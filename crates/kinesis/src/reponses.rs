@@ -496,7 +496,7 @@ fn monitor_layers_text(
 }
 
 pub fn devices_text(
-    souris: &[String],
+    [souris, tactiles]: &[Vec<String>; 2],
     claviers: &[FicheClavier],
     [regles, modele, disposition, variante, choix]: &[String; 5],
     etat: &FicheDisposition,
@@ -546,12 +546,21 @@ pub fn devices_text(
                 clavier.principal,
             )
         });
+        let tactiles = tactiles.iter().enumerate().map(|(rang, nom)| {
+            format!(
+                "    {{\n        \"address\": \"{}\",\n        \"name\": {}\n    }}",
+                adresse(0x200 + rang),
+                json_string(nom)
+            )
+        });
+        let tactiles: Vec<_> = tactiles.collect();
         let (souris, claviers): (Vec<_>, Vec<_>) = (souris.collect(), claviers.collect());
         return format!(
             "{{\n\"mice\": [\n{}\n],\n\"keyboards\": [\n{}\n],\n\"tablets\": [\n\n],\n\
-             \"touch\": [\n\n],\n\"switches\": [\n\n]\n}}\n",
+             \"touch\": [\n{}\n],\n\"switches\": [\n\n]\n}}\n",
             souris.join(",\n"),
-            claviers.join(",\n")
+            claviers.join(",\n"),
+            tactiles.join(",\n")
         );
     }
     let oui = |vrai: bool| if vrai { "yes" } else { "no" };
@@ -580,7 +589,15 @@ pub fn devices_text(
             oui(clavier.principal),
         );
     }
-    dits + "\n\nTablets:\n\n\nTouch:\n\n\nSwitches:\n"
+    dits += "\n\nTablets:\n\n\nTouch:\n";
+    for (rang, nom) in tactiles.iter().enumerate() {
+        let _ = write!(
+            dits,
+            "\tTouch Device at {}:\n\t\t{nom}\n",
+            adresse(0x200 + rang).trim_start_matches("0x"),
+        );
+    }
+    dits + "\n\nSwitches:\n"
 }
 
 pub fn shortcuts_text(raccourcis: &[Raccourci], json: bool) -> String {

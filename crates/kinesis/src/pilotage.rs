@@ -22,6 +22,7 @@ use crate::declarations;
 use crate::entrees::{BOUTON_GAUCHE, Pousse};
 use crate::etat::Kinesis;
 use crate::gestes::Mouvement;
+use crate::tactile::Doigt;
 
 /// Beyond this, the line is not a request: we cut. A whole configuration in
 /// Lua holds in one.
@@ -317,6 +318,17 @@ impl Kinesis {
                 self.tablette_vers(x, y, appuyer);
                 Reponse::Fait
             }
+            Demande::Toucher { doigt, place } => {
+                self.tactile.essai = true;
+                self.serve_touch();
+                let geste = match place {
+                    None => Doigt::Leve,
+                    Some(place) if self.tactile.holds(doigt) => Doigt::Bouge(place),
+                    Some(place) => Doigt::Pose(place),
+                };
+                self.fingers(vec![(doigt, geste)]);
+                Reponse::Fait
+            }
             Demande::Molette(crans) => {
                 let trame = AxisFrame::new(InputTime::now()).source(AxisSource::Wheel);
                 let trame = trame.value(Axis::Vertical, f64::from(crans) * 15.0);
@@ -396,6 +408,7 @@ impl Kinesis {
                                 crate::peripheriques::Espece::Clavier => "keyboard".into(),
                                 crate::peripheriques::Espece::Souris => "mouse".into(),
                                 crate::peripheriques::Espece::Pave => "touchpad".into(),
+                                crate::peripheriques::Espece::Tactile => "touchscreen".into(),
                             },
                             disposition: reglages
                                 .clavier

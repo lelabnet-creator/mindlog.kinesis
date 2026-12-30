@@ -479,6 +479,14 @@ impl WaylandDndGrabHandler for Kinesis {
         let depart = siege
             .get_pointer()
             .and_then(|p| p.grab_start_data().map(|depart| (p, depart)));
+        if sorte == GrabType::Touch
+            && let Some(tactile) = siege.get_touch()
+            && let Some(depart) = tactile.grab_start_data()
+        {
+            let prise = DnDGrab::new_touch(&self.affichage, depart, source, siege);
+            tactile.set_grab(self, prise, serie);
+            return;
+        }
         match (sorte, depart) {
             (GrabType::Pointer, Some((pointeur, depart))) => {
                 let prise = DnDGrab::new_pointer(&self.affichage, depart, source, siege);

@@ -184,6 +184,8 @@ FEN-3 du duel est refermé.
 `hl.device` par appareil, dispositions par clavier qui parle, hot-plug
 inotify, pavé deux doigts + taps, gestes à deux doigts et plus
 (`hl.gesture`, QUO-4), transmis aussi au client par `pointer-gestures`.
+Écran tactile : chaque doigt va à la surface qu'il touche (`wl_touch`), et
+`input.touchdevice.*` dit quel moniteur la dalle couvre et son sens.
 Raccourcis : accords, `long_press`, `click`, `drag`, `transparent`.
 
 ### Écarts restants, avec décision
@@ -206,7 +208,13 @@ Raccourcis : accords, `long_press`, `click`, `drag`, `transparent`.
    `active_area_*`, `rotation`…) : acceptés, avis « sans effet ». **Décision :
    ils restent acceptés sans effet** — leur effet chez Hyprland passe par
    libinput, que le projet remplace ; chacun est nommé dans l'avis.
-4. **Un seul siège** : répétition et verr.num suivent le clavier qui parle.
+4. **Écran tactile.** `input.touchdevice.transform = 0` suit la rotation du
+   moniteur, là où Hyprland laisse la dalle droite. Une bande de titre, un
+   plan reculé et un menu à fermer du dehors se jouent à la souris, par le
+   premier doigt. `xdg_toplevel.move` au doigt, les gestes au bord de
+   l'écran, `output` par `hl.device` et les tablettes à stylo restent sans
+   effet. **Décision : acceptés**, à revoir à l'usage.
+5. **Un seul siège** : répétition et verr.num suivent le clavier qui parle.
    **Décision : accepté** — deux claviers simultanés à dispositions
    différentes est un cas que le banc ne peut même pas construire.
 

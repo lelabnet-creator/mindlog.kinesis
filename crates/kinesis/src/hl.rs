@@ -1328,6 +1328,21 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     ),
     ("input.touchpad.flip_x", "touchpad.flip_x", Passage::Logique),
     ("input.touchpad.flip_y", "touchpad.flip_y", Passage::Logique),
+    (
+        "input.touchdevice.enabled",
+        "touchscreen.enabled",
+        Passage::Logique,
+    ),
+    (
+        "input.touchdevice.output",
+        "touchscreen.output",
+        Passage::Tel,
+    ),
+    (
+        "input.touchdevice.transform",
+        "touchscreen.transform",
+        Passage::Tel,
+    ),
     // Kinesis draws the X11 pixels raw by default, the way Hyprland does
     // with `force_zero_scaling = true`.
     (

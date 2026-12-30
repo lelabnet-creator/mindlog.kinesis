@@ -5,6 +5,7 @@
 //! Sur demande, il laisse la place à systemd, et Kinesis tourne alors en
 //! simple utilisateur, sous logind, comme sur une vraie machine.
 
+mod dalle;
 mod pave;
 mod souris;
 
@@ -42,6 +43,13 @@ fn main() {
         if std::env::args().nth(1).as_deref() == Some("pave") {
             if let Err(erreur) = pave::play(std::env::args().skip(2)) {
                 eprintln!("amorce : pavé tactile : {erreur:#}");
+            }
+            return;
+        }
+        // The fingers of a touchscreen.
+        if std::env::args().nth(1).as_deref() == Some("dalle") {
+            if let Err(erreur) = dalle::play(std::env::args().skip(2)) {
+                eprintln!("amorce : écran tactile : {erreur:#}");
             }
             return;
         }

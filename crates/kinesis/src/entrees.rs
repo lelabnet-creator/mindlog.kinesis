@@ -481,6 +481,17 @@ impl Kinesis {
         self.pousse = None;
     }
 
+    /// The mouse goes to this place of the layout, on another output if it
+    /// is there.
+    pub fn send_pointer(&mut self, lieu: Point<f64, Logical>, temps: InputTime) {
+        let but = self.enter_layout(lieu);
+        if let Some(curseur) = &mut self.curseur {
+            curseur.position = but;
+        }
+        self.redraw();
+        self.move_pointer(but, temps);
+    }
+
     /// The mouse goes to this position of the screen. The lens of the
     /// magnifier stands (A11Y-1): the move addresses the view through it —
     /// what one sees under the pointer is what one reaches — then the move
@@ -894,43 +905,17 @@ impl Kinesis {
             && !pointeur.is_grabbed()
             && let Some(vise) = self.pick_at(pointeur.current_location())
         {
-            match vise {
-                crate::fenetres::Viser::Fenetre(dessous) => {
-                    // A click on a window is a deliberate activation: a layer
-                    // that held the keyboard gives it back.
-                    self.clavier_de_couche = None;
-                    self.monde.focus(dessous.numero);
-                    self.arrange();
-                    // On the image of a sleeping window (DRI-5), the click
-                    // starts its program again.
-                    if bouton == BOUTON_GAUCHE
-                        && self.veilleuses.iter().any(|v| v.numero == dessous.numero)
-                    {
-                        self.perform(&Action::Reveiller(Cible::Numero(dessous.numero.0)));
-                    }
-                    // A click in the title band (REN-2) is ours: it closes,
-                    // it covers, or it takes the window — and stays ours.
-                    if dessous.bande && self.geste_barre(dessous.numero, bouton) {
-                        if let Some(suivie) = self.by_number(dessous.numero) {
-                            suivie.barre_tenue = Some(bouton);
-                        }
-                        return;
-                    }
+            self.activate_aim(&vise, bouton == BOUTON_GAUCHE);
+            // A click in the title band (REN-2) is ours: it closes, it
+            // covers, or it takes the window — and stays ours.
+            if let crate::fenetres::Viser::Fenetre(dessous) = &vise
+                && dessous.bande
+                && self.geste_barre(dessous.numero, bouton)
+            {
+                if let Some(suivie) = self.by_number(dessous.numero) {
+                    suivie.barre_tenue = Some(bouton);
                 }
-                // The menu of an X11 program is its own business.
-                crate::fenetres::Viser::Menu(..) => {}
-                // An interactive layer (open panel, assistant) takes the
-                // keyboard when clicked, and keeps it: a rearrangement must
-                // not take it back from it. A mute background does not have it.
-                crate::fenetres::Viser::Couche(surface, _) => {
-                    if self.layer_wants_keyboard(&surface)
-                        && let Some(clavier) = self.siege.get_keyboard()
-                        && !clavier.is_grabbed()
-                    {
-                        self.clavier_de_couche = Some((surface.clone(), self.monde.active()));
-                        clavier.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
-                    }
-                }
+                return;
             }
         }
         let clic = ButtonEvent {
@@ -943,6 +928,39 @@ impl Kinesis {
         pointeur.frame(self);
         if enfonce {
             self.hand_pointer_back();
+        }
+    }
+
+    /// A press on this, by the mouse or a finger, gives it the keyboard.
+    pub(crate) fn activate_aim(&mut self, vise: &crate::fenetres::Viser, reveiller: bool) {
+        match vise {
+            crate::fenetres::Viser::Fenetre(dessous) => {
+                // A click on a window is a deliberate activation: a layer
+                // that held the keyboard gives it back.
+                self.clavier_de_couche = None;
+                self.monde.focus(dessous.numero);
+                self.arrange();
+                // On the image of a sleeping window (DRI-5), the click
+                // starts its program again.
+                if reveiller && self.veilleuses.iter().any(|v| v.numero == dessous.numero) {
+                    self.perform(&Action::Reveiller(Cible::Numero(dessous.numero.0)));
+                }
+            }
+            // The menu of an X11 program is its own business.
+            crate::fenetres::Viser::Menu(..) => {}
+            // An interactive layer (open panel, assistant) takes the
+            // keyboard when clicked, and keeps it: a rearrangement must
+            // not take it back from it. A mute background does not have it.
+            crate::fenetres::Viser::Couche(surface, _) => {
+                if self.layer_wants_keyboard(surface)
+                    && let Some(clavier) = self.siege.get_keyboard()
+                    && !clavier.is_grabbed()
+                {
+                    self.clavier_de_couche = Some((surface.clone(), self.monde.active()));
+                    let surface = Some(surface.clone());
+                    clavier.set_focus(self, surface, SERIAL_COUNTER.next_serial());
+                }
+            }
         }
     }
 

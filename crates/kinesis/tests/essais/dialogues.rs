@@ -76,6 +76,27 @@ fn try_dialog(nom: &str, champ: i32) {
         f.titre == "parent" && f.menus.is_empty()
     });
 
+    // The same with a finger: it opens the menu, and closes it from the
+    // window of another program.
+    let toucher = |x: i32, y: i32| {
+        let place = (
+            f64::from(x) / f64::from(VUE.0),
+            f64::from(y) / f64::from(VUE.1),
+        );
+        for place in [Some(place), None] {
+            banc.request(&Demande::Toucher { doigt: 0, place });
+        }
+    };
+    wait_for("la liste se déroule au doigt", || {
+        toucher(droite - 30, bas - 15);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        banc.state().fenetres.iter().any(avec_menu)
+    });
+    toucher(parent.position.0 / 2, parent.position.1 + 100);
+    application.window("le doigt ferme le menu", &|f| {
+        f.titre == "parent" && f.menus.is_empty()
+    });
+
     // The file chooser, centered on its parent.
     click(&banc, (parent.position.0 + 100, parent.position.1 + champ));
     banc.request(&Demande::Touches(vec![ENTREE]));

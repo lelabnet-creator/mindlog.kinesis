@@ -446,6 +446,8 @@ pub struct Kinesis {
     /// The virtual tablet of the bench (ENT-3), when a simulation has
     /// brought one in.
     pub tablette: crate::tablette::Tablette,
+    /// The fingers on the touchscreen.
+    pub tactile: crate::tactile::Tactile,
 }
 
 /// This process, then those it comes from, the nearest first.
@@ -745,6 +747,7 @@ impl Kinesis {
             _tearing: tearing,
             capture_entrees: Default::default(),
             tablette: crate::tablette::Tablette::default(),
+            tactile: crate::tactile::Tactile::default(),
             _tablettes: tablettes,
             affichage: poignee,
         };

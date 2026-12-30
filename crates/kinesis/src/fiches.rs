@@ -391,6 +391,7 @@ impl Kinesis {
         let (claviers, souris): (Vec<_>, Vec<_>) = self
             .peripheriques
             .iter()
+            .filter(|p| p.espece != crate::peripheriques::Espece::Tactile)
             .partition(|p| p.espece == crate::peripheriques::Espece::Clavier);
         let noms = |de: Vec<&crate::peripheriques::Branche>, defaut: &str| {
             if de.is_empty() {
@@ -404,6 +405,12 @@ impl Kinesis {
             principal: rang == 0,
         });
         (noms(souris, "wl_pointer"), claviers.collect())
+    }
+
+    pub fn describe_touchscreens(&self) -> Vec<String> {
+        let tactiles = self.peripheriques.iter();
+        let tactiles = tactiles.filter(|p| p.espece == crate::peripheriques::Espece::Tactile);
+        tactiles.map(|p| p.nom.clone()).collect()
     }
 
     pub fn describe_layout(&mut self) -> FicheDisposition {

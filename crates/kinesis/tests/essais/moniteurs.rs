@@ -168,6 +168,39 @@ fn two_screens_of_the_plan_stand_on_two_monitors() {
     );
 }
 
+/// The panel covers the monitor the settings name, turned with it. A finger
+/// there leaves the mouse on its own monitor.
+#[test]
+fn a_finger_touches_the_monitor_of_its_panel() {
+    let (banc, lui, _a, _b) = two_screens();
+    let active = || banc.active();
+    assert_eq!(active().as_deref(), Some("a"));
+    let souris = lui.request("cursorpos");
+    let toucher = |x: f64, y: f64| {
+        for place in [Some((x, y)), None] {
+            let demande = Demande::Toucher { doigt: 0, place };
+            assert_eq!(banc.request(&demande), Reponse::Fait);
+        }
+    };
+    let regler = |champs: &str| {
+        let lua = format!("eval hl.config({{ input = {{ touchdevice = {{ {champs} }} }} }})");
+        assert_eq!(lui.request(&lua).trim(), "ok");
+    };
+    // By default, the first monitor: its own window is there already.
+    toucher(0.5, 0.5);
+    assert_eq!(active().as_deref(), Some("a"));
+    regler("output = 'KINESIS-2'");
+    toucher(0.5, 0.5);
+    wait_for("la fenêtre du second écran", || {
+        active().as_deref() == Some("b")
+    });
+    assert_eq!(lui.request("cursorpos"), souris, "la souris a bougé");
+    // A monitor that is off is touched by nobody.
+    regler("output = 'KINESIS-9'");
+    toucher(0.5, 0.5);
+    assert_eq!(active().as_deref(), Some("b"));
+}
+
 #[test]
 fn unplugging_a_monitor_loses_no_window() {
     let (banc, lui, _a, _b) = two_screens();

@@ -220,6 +220,8 @@ impl SessionLockHandler for Kinesis {
         let lock = confirmation.ext_session_lock().clone();
         confirmation.lock();
         self.verrou_actif = Some(lock);
+        // Before the lock: the fingers leave the clients they touched.
+        self.cancel_touch();
         self.verrouille = true;
         // The interrupted gestures have no meaning under the lock.
         self.stop_repeat();

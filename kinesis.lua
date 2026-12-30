@@ -240,6 +240,11 @@ kinesis.config({
     flip_x = false,
     flip_y = false,
   },
+  touchscreen = {
+    enabled = true,
+    output = "[[Auto]]", -- le moniteur que couvre la dalle ; "HDMI-A-2" pour le nommer
+    transform = 0, -- la dalle tourne avec son moniteur ; 1 à 7, comme un moniteur
+  },
   gestures = {
     -- Les doigts qui mènent la vue, par `hl.gesture` et l'action "workspace".
     distance = 300, -- pixels d'un écran au suivant

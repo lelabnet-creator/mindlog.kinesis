@@ -34,6 +34,7 @@ use crate::gestes::{Main, Voie};
 use crate::hl::RegleAppareil;
 use crate::reglages::{Clavier, Reglages};
 use crate::session::Acces;
+use crate::tactile::Dalle;
 
 /// A wheel notch, in high-definition kernel units, and in pixels.
 const CRAN: f64 = 120.0;
@@ -57,6 +58,7 @@ pub enum Espece {
     Clavier,
     Souris,
     Pave,
+    Tactile,
 }
 
 /// The settings a device reads with: the global ones, and what its rule of
@@ -288,20 +290,25 @@ pub fn attach_device(
     let appareil = Device::from_fd(acces)?;
     let touches = appareil.supported_keys();
     let a = |touche| touches.is_some_and(|touches| touches.contains(touche));
-    // A touchscreen is not a pointer: it will have gestures of its own.
+    // The fingers on the screen itself. A drawing tablet that shows its
+    // image is direct too, and speaks through a pen: not read yet.
     let proprietes = appareil.properties();
-    if proprietes.contains(PropType::DIRECT) {
+    let direct = proprietes.contains(PropType::DIRECT);
+    let tactile = direct && a(KeyCode::BTN_TOUCH) && !a(KeyCode::BTN_TOOL_PEN);
+    if direct && !tactile {
         return Ok(None);
     }
     let boutons = a(KeyCode::BTN_LEFT);
     let clavier = a(KeyCode::KEY_A) || a(KeyCode::KEY_POWER);
-    if !boutons && !clavier {
+    if !boutons && !clavier && !tactile {
         return Ok(None);
     }
     // A finger on a pointing device: a touchpad, read like one. Its abs
     // axes say where the fingers are, not where the cursor goes.
     let pave = proprietes.contains(PropType::POINTER) && a(KeyCode::BTN_TOOL_FINGER);
-    let espece = if pave {
+    let espece = if tactile {
+        Espece::Tactile
+    } else if pave {
         Espece::Pave
     } else if boutons {
         Espece::Souris
@@ -332,7 +339,9 @@ pub fn attach_device(
     let a_slots = appareil
         .supported_absolute_axes()
         .is_some_and(|axes| axes.contains(AbsoluteAxisCode::ABS_MT_SLOT));
-    let lecture = if pave {
+    let lecture = if tactile {
+        Lecture::Dalle(Dalle::new(&appareil)?)
+    } else if pave {
         Lecture::Doigts(Doigts::new(&bornes, a_slots))
     } else if bornes[0].is_some() || bornes[1].is_some() {
         Lecture::Absolu([None; 2])
@@ -373,6 +382,10 @@ pub fn attach_device(
                     // Held keys will not tell us they are released, and a
                     // touchpad holds its drag button the same way.
                     kinesis.release_all();
+                    if matches!(peripherique.lecture, Lecture::Dalle(_)) {
+                        kinesis.cancel_touch();
+                        kinesis.serve_touch();
+                    }
                     if pave {
                         kinesis.button(BOUTON_GAUCHE, ButtonState::Released, InputTime::now());
                     }
@@ -422,6 +435,8 @@ enum Lecture {
     Absolu([Option<f64>; 2]),
     /// The fingers of a touchpad.
     Doigts(Doigts),
+    /// The fingers on the screen itself.
+    Dalle(Dalle),
 }
 
 /// A keyboard or a pointing device.
@@ -483,6 +498,10 @@ impl Peripherique {
                     && let Lecture::Doigts(doigts) = &mut self.lecture
                 {
                     doigts.toucher(valeur != 0, kinesis, reglages, temps);
+                } else if code == u32::from(KeyCode::BTN_TOUCH.code())
+                    && let Lecture::Dalle(dalle) = &mut self.lecture
+                {
+                    dalle.touched(valeur != 0);
                 } else if !(0x100..0x160).contains(&code) {
                     // The keys of this device may play no shortcut at all.
                     kinesis.use_keyboard(&reglages.clavier);
@@ -551,12 +570,16 @@ impl Peripherique {
                     }
                 }
                 (Lecture::Doigts(doigts), _) => doigts.absolu(axe, valeur),
+                (Lecture::Dalle(dalle), _) => dalle.absolute(axe, valeur),
                 _ => {}
             },
             EventSummary::Synchronization(..) => {
                 self.flush(kinesis, reglages);
                 if let Lecture::Doigts(doigts) = &mut self.lecture {
                     doigts.neufs.clear();
+                }
+                if let Lecture::Dalle(dalle) = &mut self.lecture {
+                    kinesis.fingers(dalle.frame());
                 }
             }
             _ => {}
@@ -609,12 +632,7 @@ impl Peripherique {
         )
             .into();
         if (x.is_some() || y.is_some()) && but != ici {
-            let but = kinesis.enter_layout(but);
-            if let Some(curseur) = &mut kinesis.curseur {
-                curseur.position = but;
-            }
-            kinesis.redraw();
-            kinesis.move_pointer(but, temps);
+            kinesis.send_pointer(but, temps);
         }
         let (horizontal, vertical) = std::mem::take(&mut self.defilement);
         if (horizontal, vertical) != (0.0, 0.0) {
@@ -996,7 +1014,9 @@ impl Kinesis {
         }
         if videes {
             self.release_all();
+            self.cancel_touch();
         }
+        self.serve_touch();
         for branche in &self.peripheriques {
             let regle = self
                 .configuration

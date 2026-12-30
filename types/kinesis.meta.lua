@@ -288,6 +288,16 @@
 ---@field flip_x? boolean
 ---@field flip_y? boolean
 
+---L'écran tactile.
+---@class kinesis.Touchscreen
+---@field enabled? boolean
+---Le moniteur que couvre sa dalle, par son nom ; `[[Auto]]` le trouve : celui
+---intégré à la machine, sinon le premier.
+---@field output? string
+---Comment la dalle est tournée, comme le `transform` d'un moniteur ; 0, avec
+---son moniteur.
+---@field transform? integer
+
 ---Les fenêtres X11, par Xwayland.
 ---@class kinesis.Xwayland
 ---Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, et nets.
@@ -475,6 +485,7 @@
 ---@field keyboard? kinesis.Keyboard
 ---@field mouse? kinesis.Mouse
 ---@field touchpad? kinesis.Touchpad
+---@field touchscreen? kinesis.Touchscreen
 ---@field gestures? kinesis.Gestures
 ---@field xwayland? kinesis.Xwayland
 ---@field display? kinesis.Display

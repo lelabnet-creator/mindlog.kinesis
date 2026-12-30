@@ -169,7 +169,7 @@ reads them from anywhere. The messages are in [docs/KINESIS-DB.md](docs/KINESIS-
 | Tiling (`dwindle`, `master`, scrolling, monocle, free), groups, special workspaces | Validation on real hardware, NVIDIA in particular |
 | Zoom, atlas, place favorites, sleeping windows, session restore | A package |
 | Several screens, hotplug, HiDPI, X11 applications | HDR on a real HDR screen |
-| Screen sharing, session lock, touchpad gestures, input methods, night light (`wlsunset`, `gammastep`) | |
+| Screen sharing, session lock, touchpad gestures, touchscreens, input methods, night light (`wlsunset`, `gammastep`) | |
 
 Next: an extension of the schema of `kinesis.db` for kinesis_desktop.
 

@@ -371,7 +371,9 @@ impl Kinesis {
                     .map(|valeur| {
                         valeur.map_or(String::new(), |v| v.as_text().unwrap_or("").into())
                     });
-                reponses::devices_text(&souris, &claviers, &reglages, &disposition, json)
+                let tactiles = self.describe_touchscreens();
+                let noms = [souris, tactiles];
+                reponses::devices_text(&noms, &claviers, &reglages, &disposition, json)
             }
             "binds" => reponses::shortcuts_text(&self.configuration.raccourcis, json),
             "cursorpos" => {

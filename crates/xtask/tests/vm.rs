@@ -1418,6 +1418,61 @@ fn a_touchpad_plays_the_gestures_of_the_user() {
     assert_eq!(joues(), "vue\napplis\nbureau\navis\nexpose\n");
 }
 
+/// A touchscreen of the kernel: the finger activates the window it touches,
+/// and the mouse stays where it is.
+#[test]
+fn a_touchscreen_activates_what_it_touches() {
+    let Some(machine) = session(true, false) else {
+        return;
+    };
+    let configuration = machine.exchange().join("kinesis.lua");
+    let mut lua = fs::read_to_string(&configuration).unwrap();
+    lua += "\nhl.config({ input = { follow_mouse = 0 } })\n";
+    fs::write(&configuration, lua).unwrap();
+    machine.request(&Demande::Recharger).unwrap();
+    assert_eq!(state(&machine).erreur, None);
+    for combien in 1..=2 {
+        let terminal = "kitty --config NONE -o cursor_blink_interval=0";
+        let terminal = terminal.split(' ').map(str::to_owned).collect();
+        machine.request(&Demande::Lancer(terminal)).unwrap();
+        wait_for(&machine, "un terminal de plus", || {
+            let etat = state(&machine);
+            etat.fenetres.len() == combien && !etat.en_mouvement
+        });
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let fenetres = state(&machine).fenetres;
+    let visee = fenetres.iter().find(|f| !f.active).unwrap().position;
+    let place = {
+        let f = fenetres.iter().find(|f| f.position == visee).unwrap();
+        let part = |debut: i32, taille: i32, vue: i32| (debut + taille / 2) * 10_000 / vue;
+        let x = part(f.position.0, f.taille.0, 1280);
+        format!("{x}:{}", part(f.position.1, f.taille.1, 800))
+    };
+    let commande = format!(
+        "cd /echange; /kinesis/hyprctl cursorpos > avant; \
+         /kinesis/kinesis-amorce dalle {place}; \
+         /kinesis/hyprctl cursorpos > apres; mv apres arrivee"
+    );
+    let commande = ["sh", "-c", &commande].map(str::to_owned).to_vec();
+    machine.request(&Demande::Lancer(commande)).unwrap();
+    wait_for(&machine, "la dalle est lue", || {
+        appareils(&machine)
+            .iter()
+            .any(|a| a.espece == "touchscreen")
+    });
+    wait_for(&machine, "la fenêtre touchée est active", || {
+        let etat = state(&machine);
+        etat.fenetres
+            .iter()
+            .any(|f| f.active && f.position == visee)
+    });
+    let arrivee = machine.exchange().join("arrivee");
+    wait_for(&machine, "la dalle débranchée", || arrivee.exists());
+    let lire = |nom: &str| fs::read_to_string(machine.exchange().join(nom)).unwrap();
+    assert_eq!(lire("avant"), lire("arrivee"), "la souris a bougé");
+}
+
 /// QUO-5: the mouse goes as far with Kinesis as with the libinput of the
 /// machine, for each profile, sensitivity and resolution: the same moves of
 /// a mouse of the kernel, at the same instants.

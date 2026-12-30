@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use wayland_client::globals::{GlobalList, GlobalListContents};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
-    wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -242,6 +242,20 @@ enum Dit {
     StyloAppuye,
     /// The pen left the tablet (ENT-3).
     StyloSorti,
+    /// A finger landed on the window, at this place of it.
+    DoigtPose {
+        doigt: i32,
+        x: f64,
+        y: f64,
+    },
+    DoigtBouge {
+        doigt: i32,
+        x: f64,
+        y: f64,
+    },
+    DoigtLeve(i32),
+    /// The fingers are no longer told.
+    DoigtsAnnules,
 }
 
 /// A workspace seen by ext-workspace: its handle, and the name that arrived
@@ -2181,6 +2195,9 @@ impl Dispatch<wl_seat::WlSeat, ()> for Etat {
             if capacites.contains(wl_seat::Capability::Pointer) {
                 etat.pointeur_client = Some(siege.get_pointer(poignee, ()));
             }
+            if capacites.contains(wl_seat::Capability::Touch) {
+                siege.get_touch(poignee, ());
+            }
         }
     }
 }
@@ -2229,6 +2246,29 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Etat {
             }
             _ => {}
         }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for Etat {
+    fn event(
+        etat: &mut Self,
+        _: &wl_touch::WlTouch,
+        evenement: wl_touch::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        etat.dits.push(match evenement {
+            wl_touch::Event::Down {
+                id: doigt, x, y, ..
+            } => Dit::DoigtPose { doigt, x, y },
+            wl_touch::Event::Motion {
+                id: doigt, x, y, ..
+            } => Dit::DoigtBouge { doigt, x, y },
+            wl_touch::Event::Up { id, .. } => Dit::DoigtLeve(id),
+            wl_touch::Event::Cancel => Dit::DoigtsAnnules,
+            _ => return,
+        });
     }
 }
 
@@ -3977,6 +4017,100 @@ fn the_tablet_serves_its_clients() {
         )
         .is_ok()
     );
+}
+
+/// A finger of the touchscreen, at this point of the view of the bench, or
+/// gone.
+fn touch(banc: &Banc, doigt: u32, place: Option<(f64, f64)>) {
+    let place = place.map(|(x, y)| (x / 1280.0, y / 800.0));
+    let demande = kinesis_ipc::Demande::Toucher { doigt, place };
+    assert_eq!(banc.request(&demande), kinesis_ipc::Reponse::Fait);
+}
+
+/// The fingers reach the window they land on, and stay on it out of its
+/// edges; the mouse hears nothing of them.
+#[test]
+fn the_fingers_reach_the_window_they_touch() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    wait_for("la fenêtre", || {
+        sujet.roundtrip();
+        banc.active().as_deref() == Some("essai")
+    });
+    // The seat says it has a touchscreen: the client asks for it.
+    touch(&banc, 0, None);
+    sujet.roundtrip();
+    sujet.roundtrip();
+    sujet.etat.dits.clear();
+    let [x, y, ..] = banc.place("essai").map(f64::from);
+    touch(&banc, 0, Some((x + 100.0, y + 50.0)));
+    touch(&banc, 1, Some((x + 200.0, y + 60.0)));
+    touch(&banc, 0, Some((x - 30.0, y + 50.0)));
+    touch(&banc, 0, None);
+    touch(&banc, 1, None);
+    sujet.roundtrip();
+    let arrondi = |v: &f64| v.round() as i32;
+    let dits: Vec<_> = sujet
+        .etat
+        .dits
+        .iter()
+        .filter_map(|dit| match dit {
+            Dit::DoigtPose { doigt, x, y } => Some(("pose", *doigt, arrondi(x), arrondi(y))),
+            Dit::DoigtBouge { doigt, x, y } => Some(("bouge", *doigt, arrondi(x), arrondi(y))),
+            Dit::DoigtLeve(doigt) => Some(("leve", *doigt, 0, 0)),
+            Dit::DoigtsAnnules => Some(("annule", 0, 0, 0)),
+            Dit::PointeurEntre { .. } | Dit::PointeurBouge { .. } | Dit::Clic => {
+                Some(("souris", 0, 0, 0))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        dits,
+        [
+            ("pose", 0, 100, 50),
+            ("pose", 1, 200, 60),
+            ("bouge", 0, -30, 50),
+            ("leve", 0, 0, 0),
+            ("leve", 1, 0, 0),
+        ]
+    );
+}
+
+/// The lock takes the fingers back from the window they were on.
+#[test]
+fn the_lock_takes_the_fingers_back() {
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    wait_for("la fenêtre", || {
+        sujet.roundtrip();
+        banc.active().as_deref() == Some("essai")
+    });
+    touch(&banc, 0, None);
+    sujet.roundtrip();
+    sujet.roundtrip();
+    let [x, y, ..] = banc.place("essai").map(f64::from);
+    touch(&banc, 0, Some((x + 100.0, y + 50.0)));
+    let mut verrou = Sujet::open(&banc.dossier.join("wayland-1"));
+    verrou.lock();
+    wait_for("le verrou posé", || {
+        verrou.roundtrip();
+        verrou.said(&|dit| matches!(dit, Dit::Verrouille))
+    });
+    touch(&banc, 0, None);
+    sujet.roundtrip();
+    assert!(sujet.said(&|dit| matches!(dit, Dit::DoigtsAnnules)));
+    sujet.etat.dits.clear();
+    touch(&banc, 0, Some((x + 100.0, y + 50.0)));
+    wait_for("le doigt sur le verrou", || {
+        verrou.roundtrip();
+        verrou.said(&|dit| matches!(dit, Dit::DoigtPose { .. }))
+    });
+    sujet.roundtrip();
+    assert!(!sujet.said(&|dit| matches!(dit, Dit::DoigtPose { .. })));
+    verrou.unlock();
 }
 
 /// The window under the pointer hears a pinch, the way a browser zooms its

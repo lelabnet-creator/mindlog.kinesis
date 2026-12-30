@@ -78,6 +78,15 @@ pub enum Demande {
         #[serde(rename = "leave")]
         sortir: bool,
     },
+    /// Reserved for tests: a finger of a touchscreen lands or moves at this
+    /// place, in shares of the panel, or leaves it.
+    #[serde(rename = "touch")]
+    Toucher {
+        #[serde(rename = "finger")]
+        doigt: u32,
+        #[serde(rename = "place")]
+        place: Option<(f64, f64)>,
+    },
     /// Undoes the last change a tool wrote: a setting, or a whole
     /// [`Demande::Configurer`].
     #[serde(rename = "undo")]

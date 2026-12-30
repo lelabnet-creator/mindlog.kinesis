@@ -67,6 +67,7 @@ mod surface;
 mod synchronisation;
 mod tables;
 mod tablette;
+mod tactile;
 mod tearing;
 mod veille;
 mod vie;
@@ -375,6 +376,19 @@ fn send_message(arguments: &[String]) -> Result<()> {
                 y: y.parse()?,
                 appuyer: reste.first().is_some_and(|mot| *mot == "press"),
                 sortir: reste.first().is_some_and(|mot| *mot == "leave"),
+            }
+        }
+        // Reserved for tests: a finger of a touchscreen, at "x,y" in shares
+        // of the panel, or "up".
+        ["touch", doigt, "up"] => Demande::Toucher {
+            doigt: doigt.parse()?,
+            place: None,
+        },
+        ["touch", doigt, place] => {
+            let (x, y) = place.split_once(',').context("place attendue : x,y")?;
+            Demande::Toucher {
+                doigt: doigt.parse()?,
+                place: Some((x.parse()?, y.parse()?)),
             }
         }
         ["capture", fichier] => Demande::Capture(std::path::absolute(fichier)?),

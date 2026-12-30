@@ -41,6 +41,8 @@ pub struct Reglages {
     pub souris: Souris,
     #[serde(rename = "touchpad")]
     pub pave: Pave,
+    #[serde(rename = "touchscreen")]
+    pub tactile: Tactile,
     #[serde(rename = "gestures")]
     pub gestes: Gestes,
     pub xwayland: Xwayland,
@@ -204,6 +206,22 @@ pub struct Pave {
     pub axe_x_inverse: bool,
     #[serde(rename = "flip_y")]
     pub axe_y_inverse: bool,
+}
+
+/// The touchscreen.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tactile {
+    #[serde(rename = "enabled")]
+    pub actif: bool,
+    /// The monitor its panel covers, by name; `[[Auto]]` finds it: the one
+    /// built in the machine, or the first.
+    #[serde(rename = "output")]
+    pub sortie: String,
+    /// How the panel is turned, like the `transform` of a monitor; 0, with
+    /// its monitor.
+    #[serde(rename = "transform")]
+    pub rotation: u32,
 }
 
 /// How the fingers lead the view, with a `hl.gesture` of action `workspace`
@@ -1086,6 +1104,7 @@ impl Default for Reglages {
             clavier: Clavier::default(),
             souris: Souris::default(),
             pave: Pave::default(),
+            tactile: Tactile::default(),
             gestes: Gestes::default(),
             xwayland: Xwayland::default(),
             affichage: Affichage::default(),
@@ -1134,6 +1153,16 @@ impl Default for Pave {
             tap: true,
             axe_x_inverse: false,
             axe_y_inverse: false,
+        }
+    }
+}
+
+impl Default for Tactile {
+    fn default() -> Self {
+        Self {
+            actif: true,
+            sortie: "[[Auto]]".into(),
+            rotation: 0,
         }
     }
 }
