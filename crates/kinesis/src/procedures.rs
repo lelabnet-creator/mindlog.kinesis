@@ -563,7 +563,10 @@ impl Kinesis {
 
     /// Calls a procedure by its name.
     pub fn play_procedure(&mut self, nom: &str, arguments: &[Valeur]) {
-        self.play(|moteur, hote| moteur.call_procedure(nom, arguments, hote));
+        let rendu = self.play(|moteur, hote| moteur.call_procedure(nom, arguments, hote));
+        if let Err(erreur) = rendu {
+            self.tell_failure(Some(format!("procédure {nom} (kinesis.db)")), None, &erreur);
+        }
     }
 }
 

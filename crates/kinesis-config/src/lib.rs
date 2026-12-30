@@ -16,7 +16,7 @@ pub use controle::{
     Controle, Faute, events, flat_keys, is_known_key, normalize, read_setting, settings,
 };
 pub use formes::words;
-pub use moteur::{Hote, Moteur, Pouvoir};
+pub use moteur::{Hote, Moteur, Pouvoir, RAPPEL};
 pub use procedures::Procedure;
 pub use valeur::{Appel, Valeur};
 

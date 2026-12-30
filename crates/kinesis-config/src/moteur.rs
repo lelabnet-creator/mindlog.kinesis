@@ -22,7 +22,7 @@ use crate::{Erreur, NOMS, PRELUDE, PROPRES};
 const LECTURE: Duration = Duration::from_secs(2);
 /// For a replayed function: the display is waiting. As much as Hyprland: at
 /// 5 ms, sound functions of the desktop were cut.
-const RAPPEL: Duration = Duration::from_millis(50);
+pub const RAPPEL: Duration = Duration::from_millis(50);
 /// For what `hyprctl eval` asks. A desktop lays all its shortcuts in one go,
 /// while the session starts: 50 ms cut it halfway, without a word on screen.
 /// Only what spins without end holds the display this long.
@@ -64,6 +64,8 @@ pub struct Moteur {
     nommer: Value,
     poser: Value,
     appeler: Value,
+    /// And to say where a kept function is written.
+    situer: Value,
 }
 
 /// Laying a procedure does nothing but give its function.
@@ -103,6 +105,7 @@ impl Moteur {
             nommer: piece(5),
             poser: piece(6),
             appeler: piece(7),
+            situer: piece(8),
             vm,
         };
         Ok(moteur)
@@ -246,6 +249,15 @@ impl Moteur {
             vm.call_value(appeler, &recus)
         })?;
         Ok(from_lua(&mut self.vm, first(&rendu)))
+    }
+
+    /// Where this kept function is written: its file and its line.
+    pub fn place_of(&mut self, fonction: u64) -> Option<String> {
+        self.set_limits(RAPPEL);
+        let rendu = self.vm.call_value(self.situer, &[as_int(fonction)]).ok()?;
+        from_lua(&mut self.vm, first(&rendu))
+            .as_text()
+            .map(str::to_owned)
     }
 
     /// Releases a function that nothing will call again.

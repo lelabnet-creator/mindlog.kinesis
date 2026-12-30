@@ -268,6 +268,19 @@ fn we_know_where_it_was_spinning() {
     assert!(erreur.contains("kinesis.lua:4: texte de plus"), "{erreur}");
 }
 
+/// Cut inside a call of the prelude, it is still the line of the
+/// configuration that is told.
+#[test]
+fn it_is_never_the_prelude_that_was_spinning() {
+    let texte = "hl.bind('A', function()\n while true do hl.env('A', '1') end\nend)";
+    let mut essai = Essai::new("jamais-prelude", texte);
+    essai.run().unwrap();
+    for _ in 0..5 {
+        let erreur = essai.replay(0, &[]).unwrap_err().to_string();
+        assert!(erreur.contains("kinesis.lua:2: "), "{erreur}");
+    }
+}
+
 /// A desktop lays all its shortcuts in one `hyprctl eval`, while everything
 /// starts: cut halfway, the last ones are missing and nothing shows it. Far
 /// more than it lays, so that a slow start still fits.

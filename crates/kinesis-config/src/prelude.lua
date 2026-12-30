@@ -330,8 +330,13 @@ local function veiller()
   if depassee() then
     if not serree then
       -- Le lieu de la première coupure : les suivantes sont où elles peuvent.
-      local ou = getinfo(2, "Sl")
-      local connu = ou and ou.currentline > 0
+      -- Celui de la configuration, pas de ce prélude qu'elle appelait.
+      local niveau, ou = 1, nil
+      repeat
+        niveau = niveau + 1
+        ou = getinfo(niveau, "Sl")
+      until not ou or (ou.source ~= "=prelude" and ou.currentline > 0)
+      local connu = ou ~= nil
       message = (connu and ou.short_src .. ":" .. ou.currentline .. ": " or "") .. "configuration trop longue"
       -- En dernier : le plafond de mémoire peut tomber pendant ces lignes, et
       -- le message manquerait à toutes les coupures suivantes.
@@ -495,9 +500,12 @@ end, function(numero)
 end, function()
   return lus
 end, function(texte)
+  -- Un programme peut nommer ce qu'il envoie, en première ligne : ses fautes
+  -- disent alors d'où elles viennent, et non « eval ».
+  local source = "@" .. (texte:match("^%-%- @source ([^\r\n]+)") or "eval")
   -- Une valeur, sinon des instructions.
-  local fonction, erreur = traduire("return " .. texte .. ";", "@eval", "t"), nil
-  if not fonction then fonction, erreur = traduire(texte, "@eval", "t") end
+  local fonction, erreur = traduire("return " .. texte .. ";", source, "t"), nil
+  if not fonction then fonction, erreur = traduire(texte, source, "t") end
   if not fonction then error(erreur, 0) end
   local function rendre(...)
     if nombre("#", ...) > 0 then return assembler(...) end
@@ -508,4 +516,8 @@ end, function(dossier, chemin, nom, texte)
   rangees[chemin] = { nom = nom, texte = texte }
 end, nommer, poser, function(nom, ...)
   return figer(appelante(nom)(...), {})
+end, function(numero)
+  -- Où une fonction gardée est écrite.
+  local ou = fonctions[numero] and getinfo(fonctions[numero], "S")
+  if ou and ou.source:sub(1, 1) == "@" then return ou.source:sub(2) .. ", ligne " .. ou.linedefined end
 end

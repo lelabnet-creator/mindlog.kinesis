@@ -39,7 +39,7 @@ impl Kinesis {
     /// Shows a fault, or removes the one being shown.
     pub fn announce_fault(&mut self, texte: Option<String>) {
         self.show_fault(
-            "Configuration ignorée : les derniers réglages valides restent.",
+            "Kinesis : configuration ignorée, les derniers réglages valides restent.",
             texte,
         );
     }
@@ -48,7 +48,7 @@ impl Kinesis {
     /// loading: the configuration itself stays in place.
     pub fn announce_failed_function(&mut self, texte: Option<String>) {
         self.show_fault(
-            "Une fonction de la configuration a échoué : les réglages restent en place.",
+            "Kinesis : une fonction de la configuration a échoué, les réglages restent en place.",
             texte,
         );
     }

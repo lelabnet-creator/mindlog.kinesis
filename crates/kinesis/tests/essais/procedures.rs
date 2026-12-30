@@ -130,7 +130,9 @@ fn a_key_an_event_and_the_lua_call_them() {
     maison.overwritten(vec![fautive]);
     maison.press(5);
     wait_for("la faute se dit", || match maison.ask(&Demande::Etat) {
-        Reponse::Etat(etat) => etat.erreur.is_some_and(|dit| dit == "mode → aller:2: non"),
+        Reponse::Etat(etat) => etat.erreur.is_some_and(|dit| {
+            dit == "Fichier : procédure mode (kinesis.db)\nCause : mode → aller:2: non"
+        }),
         autre => panic!("{autre:?}"),
     });
 }

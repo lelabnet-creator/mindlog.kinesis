@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use kinesis_config::{
-    Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Procedure, Valeur, at_rest, options,
+    Appel, Controle, Erreur, Hote, Moteur, Pouvoir, Procedure, RAPPEL, Valeur, at_rest, options,
 };
 use kinesis_ipc::{Declaration, Espece, Programme};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
@@ -207,6 +207,29 @@ pub const EVENEMENTS: &[&str] = &[
 ];
 
 impl Configuration {
+    /// What calls this function, as the user knows it. None: a gesture, or a
+    /// timer that has already left.
+    fn trigger_of(&self, fonction: u64) -> Option<String> {
+        let raccourci = self.raccourcis.iter().find(
+            |raccourci| matches!(raccourci.action, Action::Fonction(sienne) if sienne == fonction),
+        );
+        if let Some(raccourci) = raccourci {
+            let description = raccourci.description.as_ref();
+            let description = description.map_or(String::new(), |dit| format!(" ({dit})"));
+            return Some(format!("raccourci {}{description}", raccourci.ecrit));
+        }
+        if let Some(ecoute) = self.ecoutes.iter().find(|e| e.fonction == fonction) {
+            return Some(format!("événement {}", ecoute.evenement));
+        }
+        let minuterie = self.minuteries.iter().find(|m| m.fonction == fonction)?;
+        let delai = minuterie.delai.as_millis();
+        Some(if minuterie.repete {
+            format!("minuterie, toutes les {delai} ms")
+        } else {
+            format!("minuterie, après {delai} ms")
+        })
+    }
+
     /// Records what a call says, and answers it. Like in Hyprland, a fault is
     /// noted and the rest is read; only Lua can stop everything.
     pub fn declare(&mut self, appel: &Appel) -> Result<Valeur, String> {
@@ -1007,6 +1030,30 @@ fn summarize_faults(fautes: &[String]) -> Option<String> {
     })
 }
 
+/// What the banner says of a function that failed, one thing per line.
+fn describe_failure(lieu: Option<String>, declencheur: Option<String>, erreur: &Erreur) -> String {
+    let cause = match erreur {
+        Erreur::Interrompue(coupee) => {
+            let coupee = match coupee.trim_end_matches([':', ' ']) {
+                "" => String::new(),
+                coupee => format!(" (arrêtée à {coupee})"),
+            };
+            let borne = RAPPEL.as_millis();
+            format!("trop longue, plus de {borne} ms, ou trop de mémoire{coupee}")
+        }
+        autre => autre.to_string(),
+    };
+    [
+        ("Fichier", lieu),
+        ("Déclenchée par", declencheur),
+        ("Cause", Some(cause)),
+    ]
+    .into_iter()
+    .filter_map(|(quoi, dit)| Some(format!("{quoi} : {}", dit?)))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
 /// What the thread reading a configuration says.
 enum Nouvelle {
     /// It asks for the state of the desktop, and waits for the answer.
@@ -1484,33 +1531,52 @@ impl Kinesis {
 
     /// Replays a function of the configuration.
     pub fn replay_function(&mut self, fonction: u64, arguments: &[Valeur]) {
-        self.play(|moteur, hote| moteur.replay(fonction, arguments, hote));
+        let rendu = self.play(|moteur, hote| moteur.replay(fonction, arguments, hote));
+        if let Err(erreur) = rendu {
+            let lieu = self.moteur.as_mut().and_then(|m| m.place_of(fonction));
+            let declencheur = self.configuration.trigger_of(fonction);
+            self.tell_failure(lieu, declencheur, &erreur);
+        }
+    }
+
+    /// Tells on the screen and in the journal which function failed: where it
+    /// is written, what called it, and why.
+    pub fn tell_failure(
+        &mut self,
+        lieu: Option<String>,
+        declencheur: Option<String>,
+        erreur: &Erreur,
+    ) {
+        let texte = describe_failure(lieu, declencheur, erreur);
+        warn!(
+            "fonction de la configuration en échec : {}",
+            texte.replace('\n', " ; ")
+        );
+        self.announce_failed_function(Some(texte));
     }
 
     /// Runs this in the engine, everything taking effect at once.
     pub fn play(
         &mut self,
         jouer: impl FnOnce(&mut Moteur, &mut dyn Hote) -> Result<Valeur, Erreur>,
-    ) {
+    ) -> Result<(), Erreur> {
         // Absent: a function is already running, and does not start again.
         let Some(mut moteur) = self.moteur.take() else {
-            return;
+            return Ok(());
         };
         let depart = Instant::now();
         let mut hote = Vivant {
             kinesis: self,
             evaluation: None,
         };
-        if let Err(erreur) = jouer(&mut moteur, &mut hote) {
-            warn!("{erreur}");
-            self.announce_failed_function(Some(erreur.to_string()));
-        }
+        let rendu = jouer(&mut moteur, &mut hote);
         // A command it waits for is not cut: we say it, at least.
         let duree = depart.elapsed();
         if duree > LENTEUR {
             warn!("une fonction de la configuration a retenu l'affichage {duree:?}");
         }
         self.moteur = Some(moteur);
+        rendu.map(drop)
     }
 
     /// Calls those waiting for this event: the functions of the Lua, then the

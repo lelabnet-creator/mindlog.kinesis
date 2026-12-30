@@ -217,10 +217,31 @@ fn an_endless_shortcut_is_cut_and_tells_where() {
     banc.press_keys(&[59]);
     wait_for("la boucle est dite", || {
         let erreur = banc.state().erreur;
-        erreur.is_some_and(|erreur| erreur.contains(":2: la configuration tourne sans fin"))
+        erreur.is_some_and(|dit| {
+            dit.contains("kinesis.lua, ligne 1\nDéclenchée par : raccourci F1\n")
+                && dit.contains("Cause : trop longue")
+                && dit.contains("kinesis.lua:2)")
+        })
     });
     banc.press_keys(&[60]);
     wait_for("les autres raccourcis vivent", || banc.place("a") != avant);
+}
+
+/// What a program lays by `hyprctl eval` tells its name, not « eval », and
+/// what called it.
+#[test]
+fn a_failing_function_tells_its_program_and_what_called_it() {
+    let banc = Banc::new();
+    let texte = "-- @source lecteur.lua (Panorama)\nhl.timer(function()\n error('non')\nend, { timeout = 20, type = 'repeat' })";
+    assert_eq!(request(&banc, &format!("eval {texte}")), "ok");
+    wait_for("la faute est située", || {
+        banc.state().erreur.as_deref()
+            == Some(
+                "Fichier : lecteur.lua (Panorama), ligne 2\n\
+                 Déclenchée par : minuterie, toutes les 20 ms\n\
+                 Cause : lecteur.lua (Panorama):3: non",
+            )
+    });
 }
 
 /// Kinesis's own file reads the configuration of Hyprland, then says what is
