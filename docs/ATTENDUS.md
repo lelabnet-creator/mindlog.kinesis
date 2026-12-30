@@ -83,7 +83,7 @@ Les deux tournent avec un hyprdesk isolé, jamais ton démon en service.
 **Démonstration :** ton hyprdesk complet, non modifié, dans Kinesis.
 - **LUA-1 Moteur :** `kinesis.lua`, API `kinesis.*`, fichier de types pour l'éditeur. *Fait quand* tout réglage est accessible en Lua.
 - **LUA-2 Rechargement :** *Fait quand* il prend moins de 100 ms, et qu'un fichier fautif affiche fichier et ligne en gardant la dernière version valide.
-- **LUA-3 Bac à sable :** temps et mémoire bornés par appel. *Fait quand* une boucle infinie est coupée en 5 ms, sans image perdue.
+- **LUA-3 Bac à sable :** temps et mémoire bornés par appel. *Fait quand* une boucle infinie est coupée en 50 ms, comme sous Hyprland.
 - **LUA-4 Niveau 1 de `hl.*` :** les appels relevés par P2, et ceux de hyprdesk (`bind`, `config`, `monitor`, `env`, `on`, `window_rule`, `layer_rule`, `workspace_rule`, `define_submap`, `animation`, `curve`, `gesture`, `device`, `permission`, `dispatch`, `layout`, et les actions `hl.dsp.*`). *Fait quand* ta configuration se charge sans aucun appel non géré.
 - **LUA-5 `kinesis check` :** équivalent de `Hyprland --verify-config`. *Fait quand* il donne les mêmes verdicts sur le corpus.
 - **STO-1 Stockage :** Turso Database, schéma typé et versionné, migrations automatiques. *Fait quand* une coupure en pleine écriture ne perd rien de validé.

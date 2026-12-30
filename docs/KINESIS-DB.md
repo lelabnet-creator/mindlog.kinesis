@@ -164,7 +164,7 @@ Un nom calculé (`proc[nom]`) échappe à cette vérification : la faute se dit 
 l'appel. Un lot jamais confirmé revient quoi qu'il arrive, même si on s'est servi
 entre-temps de ce qu'il apportait.
 
-Les 5 ms d'un rappel valent pour toute la chaîne. Une erreur dit le chemin :
+Les 50 ms d'un rappel valent pour toute la chaîne. Une erreur dit le chemin :
 `mode → open:3: …`.
 
 ## Un Lua à soi

@@ -20,8 +20,9 @@ use crate::{Erreur, NOMS, PRELUDE, PROPRES};
 /// milliseconds. These durations are processor time: a loaded machine does not
 /// make a sound configuration fail.
 const LECTURE: Duration = Duration::from_secs(2);
-/// For a replayed function: the display is waiting.
-const RAPPEL: Duration = Duration::from_millis(5);
+/// For a replayed function: the display is waiting. As much as Hyprland: at
+/// 5 ms, sound functions of the desktop were cut.
+const RAPPEL: Duration = Duration::from_millis(50);
 /// For what `hyprctl eval` asks: three frames, at worst, and it is the user
 /// who wanted it.
 const EVALUATION: Duration = Duration::from_millis(50);

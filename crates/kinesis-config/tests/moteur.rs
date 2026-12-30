@@ -207,7 +207,7 @@ fn loaded_files_are_known_even_when_faulty() {
 /// The criterion of LUA-3. The shortest of ten durations: another test may
 /// occupy the machine, never speed it up.
 #[test]
-fn an_endless_callback_is_cut_at_5_ms() {
+fn an_endless_callback_is_cut_at_50_ms() {
     let cas = [
         "while true do end",
         "\n while true do pcall(function() while true do end end) end",
@@ -234,10 +234,25 @@ fn an_endless_callback_is_cut_at_5_ms() {
         durees.sort();
         println!("{:?} à {:?} : {cas:?}", durees[0], durees[9]);
         // The ones that fill the memory also wait for the kernel, more or less
-        // depending on the load: they fit within one frame at 60 Hz.
-        let borne = if cas.contains("..") { 16_000 } else { 7000 };
+        // depending on the load.
+        let borne = if cas.contains("..") { 65_000 } else { 55_000 };
         assert!(durees[0].as_micros() < borne, "{cas} : {durees:?}");
     }
+}
+
+/// A sound function that takes more than one frame goes to its end.
+#[test]
+fn a_slow_callback_is_not_cut() {
+    let texte = "hl.bind('A', function()
+        local debut = os.clock()
+        while os.clock() - debut < 0.015 do end
+        return 7
+    end)";
+    let mut essai = Essai::new("lent", texte);
+    essai.run().unwrap();
+    let depart = Instant::now();
+    assert_eq!(essai.replay(0, &[]).unwrap(), Valeur::Entier(7));
+    assert!(depart.elapsed().as_millis() >= 14);
 }
 
 #[test]

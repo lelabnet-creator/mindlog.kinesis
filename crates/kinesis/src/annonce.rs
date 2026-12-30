@@ -38,8 +38,24 @@ pub struct Annonce {
 impl Kinesis {
     /// Shows a fault, or removes the one being shown.
     pub fn announce_fault(&mut self, texte: Option<String>) {
+        self.show_fault(
+            "Configuration ignorée : les derniers réglages valides restent.",
+            texte,
+        );
+    }
+
+    /// Shows the fault of a function of the configuration, played after
+    /// loading: the configuration itself stays in place.
+    pub fn announce_failed_function(&mut self, texte: Option<String>) {
+        self.show_fault(
+            "Une fonction de la configuration a échoué : les réglages restent en place.",
+            texte,
+        );
+    }
+
+    fn show_fault(&mut self, titre: &'static str, texte: Option<String>) {
         self.annonce = texte.map(|texte| Annonce {
-            titre: Some("Configuration ignorée : les derniers réglages valides restent."),
+            titre: Some(titre),
             texte,
             teintes: [TITRE, LISERE],
             dessin: None,

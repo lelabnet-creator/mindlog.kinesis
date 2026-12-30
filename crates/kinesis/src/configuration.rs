@@ -1074,7 +1074,8 @@ impl Hote for Vivant<'_> {
             warn!("{avis}");
         }
         if !fautes.is_empty() {
-            self.kinesis.announce_fault(summarize_faults(&fautes));
+            self.kinesis
+                .announce_failed_function(summarize_faults(&fautes));
         }
         reponse
     }
@@ -1502,7 +1503,7 @@ impl Kinesis {
         };
         if let Err(erreur) = jouer(&mut moteur, &mut hote) {
             warn!("{erreur}");
-            self.announce_fault(Some(erreur.to_string()));
+            self.announce_failed_function(Some(erreur.to_string()));
         }
         // A command it waits for is not cut: we say it, at least.
         let duree = depart.elapsed();
