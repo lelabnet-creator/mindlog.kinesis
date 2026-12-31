@@ -74,8 +74,12 @@ pub struct Hote {
     configuree: bool,
     /// An image left and is not on screen yet.
     trame: bool,
-    /// The keyboard just arrived: its locks remain to be taken up.
-    arrivee: bool,
+    /// The keyboard just arrived, with these keys held: they and its locks
+    /// remain to be taken up.
+    arrivee: Option<Vec<Keycode>>,
+    /// The modifiers that were already held then. Their release plays
+    /// nothing: their press was for another window.
+    reprises: Vec<Keycode>,
     tampons: Vec<Tampon>,
 }
 
@@ -139,7 +143,8 @@ impl Hote {
             format: FORMAT,
             configuree: false,
             trame: false,
-            arrivee: false,
+            arrivee: None,
+            reprises: Vec::new(),
             tampons: Vec::new(),
         })
     }
@@ -500,27 +505,46 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Kinesis {
                 };
                 // XKB numbers keys from 8 up.
                 let code = Keycode::new(key.saturating_add(8));
-                kinesis.press_key(code, etat, InputTime::from_millis(time), true);
+                let temps = InputTime::from_millis(time);
+                let reprise = kinesis.surface.host().and_then(|hote| {
+                    let rang = hote.reprises.iter().position(|tenue| *tenue == code)?;
+                    Some(hote.reprises.swap_remove(rang))
+                });
+                if reprise.is_some() && etat == KeyState::Released {
+                    kinesis.let_go_modifier(code, temps);
+                } else {
+                    kinesis.press_key(code, etat, temps, true);
+                }
             }
-            wl_keyboard::Event::Enter { .. } => {
+            wl_keyboard::Event::Enter { keys, .. } => {
                 if let Some(hote) = kinesis.surface.host() {
-                    hote.arrivee = true;
+                    let (codes, _) = keys.as_chunks::<4>();
+                    let codes = codes.iter().map(|code| u32::from_ne_bytes(*code));
+                    hote.arrivee = Some(
+                        codes
+                            .map(|code| Keycode::new(code.saturating_add(8)))
+                            .collect(),
+                    );
                 }
             }
             wl_keyboard::Event::Modifiers {
                 mods_locked, group, ..
             } => {
-                let arrivee = kinesis
-                    .surface
-                    .host()
-                    .is_some_and(|hote| std::mem::take(&mut hote.arrivee));
-                if arrivee && let Some(clavier) = kinesis.siege.get_keyboard() {
-                    clavier.with_xkb_state(kinesis, |mut etat| {
-                        etat.set_modifier_mask(0, 0, mods_locked, group);
-                    });
+                let arrivee = kinesis.surface.host().and_then(|hote| hote.arrivee.take());
+                if let Some(tenues) = arrivee {
+                    let reprises = kinesis.take_up_keyboard(tenues, mods_locked, group);
+                    if let Some(hote) = kinesis.surface.host() {
+                        hote.reprises = reprises;
+                    }
                 }
             }
-            wl_keyboard::Event::Leave { .. } => kinesis.release_all(),
+            wl_keyboard::Event::Leave { .. } => {
+                if let Some(hote) = kinesis.surface.host() {
+                    hote.arrivee = None;
+                    hote.reprises.clear();
+                }
+                kinesis.release_all();
+            }
             _ => {}
         }
     }

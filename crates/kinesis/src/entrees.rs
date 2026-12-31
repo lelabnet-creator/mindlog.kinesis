@@ -80,6 +80,28 @@ fn console_number(symbole: Keysym, modificateurs: Modificateurs) -> Option<u32> 
     (numero < 12 && modificateurs.lead_to_console()).then_some(numero + 1)
 }
 
+/// A modifier that lasts as long as its key is down. The locks are left out:
+/// the host says them apart.
+fn holds_while_down(symbole: Keysym) -> bool {
+    matches!(
+        symbole,
+        Keysym::Shift_L
+            | Keysym::Shift_R
+            | Keysym::Control_L
+            | Keysym::Control_R
+            | Keysym::Alt_L
+            | Keysym::Alt_R
+            | Keysym::Meta_L
+            | Keysym::Meta_R
+            | Keysym::Super_L
+            | Keysym::Super_R
+            | Keysym::Hyper_L
+            | Keysym::Hyper_R
+            | Keysym::ISO_Level3_Shift
+            | Keysym::ISO_Level5_Shift
+    )
+}
+
 impl Kinesis {
     /// Plays a shortcut as if it came from the keyboard.
     pub fn play_keys(&mut self, touches: &[u32]) {
@@ -450,6 +472,53 @@ impl Kinesis {
         clavier.map_or_else(Modificateurs::default, |clavier| {
             Modificateurs::from(&clavier.modifier_state())
         })
+    }
+
+    /// The keyboard of the host arrives, with these keys held and these
+    /// locks. The modifiers among the keys count from now on, for the
+    /// shortcuts, the drags and the client: one may hold ALT, then reach
+    /// Kinesis. They were pressed for another window, and play nothing.
+    /// Returns the ones taken up.
+    pub fn take_up_keyboard(
+        &mut self,
+        tenues: Vec<Keycode>,
+        verrous: u32,
+        groupe: u32,
+    ) -> Vec<Keycode> {
+        let Some(clavier) = self.siege.get_keyboard() else {
+            return Vec::new();
+        };
+        let modificateurs: Vec<_> = clavier.with_xkb_state(self, |xkb| {
+            let Ok(xkb) = xkb.xkb().lock() else {
+                return Vec::new();
+            };
+            let tient = |code: &Keycode| {
+                let symboles = xkb.raw_syms_for_key_in_layout(*code, Layout(0));
+                symboles
+                    .first()
+                    .is_some_and(|symbole| holds_while_down(*symbole))
+            };
+            tenues.iter().copied().filter(tient).collect()
+        });
+        for code in &modificateurs {
+            self.forward_key(*code, KeyState::Pressed, InputTime::now(), true);
+        }
+        let enfonces = clavier.modifier_state().serialized.depressed;
+        clavier.with_xkb_state(self, |mut etat| {
+            // Through nothing first: the client hears of the modifiers only
+            // when the mask changes.
+            etat.set_modifier_mask(0, 0, verrous, groupe);
+            etat.set_modifier_mask(enfonces, 0, verrous, groupe);
+        });
+        modificateurs
+    }
+
+    /// Releases a modifier [`Self::take_up_keyboard`] took up: the client
+    /// follows, no shortcut plays.
+    pub fn let_go_modifier(&mut self, code: Keycode, temps: InputTime) {
+        self.note_activity();
+        self.stop_repeat();
+        self.forward_key(code, KeyState::Released, temps, false);
     }
 
     /// Releases every key: the keyboard went elsewhere.

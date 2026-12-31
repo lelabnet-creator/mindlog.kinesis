@@ -1,6 +1,6 @@
 # Mesures de référence (P5)
 
-Mesuré le 2026-12-26 20:40:27 UTC, par `cargo xtask mesures` — rejouable à l'identique : la
+Mesuré le 2026-12-29 07:07:48 UTC, par `cargo xtask measure` — rejouable à l'identique : la
 commande réécrit ce fichier entier.
 
 La machine d'essai : QEMU q35 sur KVM, quatre processeurs du poste, 2 Gio,
@@ -76,10 +76,10 @@ même dégât coûte la même composition.
 |---|---:|---:|---|
 | temps d'image, sous charge | 16.0 ms | 13.0 ms | Kinesis bat |
 | images perdues, par fenêtre de 6 s | 26.0  | 0.0  | Kinesis bat |
-| latence frappe→écran, borne haute | 17.0 ms | 16.0 ms | égal |
+| latence frappe→écran, borne haute | 17.0 ms | 19.0 ms | égal |
 | CPU au repos | 0.0 % | 0.0 % | égal |
-| mémoire au repos, PSS | 224.0 Mio | 151.3 Mio | Kinesis bat |
-| démarrage, première image | 9.4 s | 4.0 s | Kinesis bat |
+| mémoire au repos, PSS | 214.1 Mio | 157.4 Mio | Kinesis bat |
+| démarrage, première image | 11.5 s | 4.4 s | Kinesis bat |
 
 Le verdict : égal à la tolérance près (10 % ; 25 % pour la latence, dont
 la granularité de QMP écrase la précision), « Kinesis bat » quand il
@@ -92,17 +92,17 @@ Les trois échantillons de chaque chiffre, dans l'ordre pris :
 | | Hyprland | Kinesis |
 |---|---|---|
 | temps d'image (ms) | 16.0 / 16.0 / 16.0 | 13.0 / 13.0 / 13.0 |
-| images perdues (par fenêtre de 6 s) | 27.0 / 26.0 / 7.0 | 0.0 / 0.0 / 0.0 |
-| latence (ms) | 33.0 / 17.0 / 16.0 | 16.0 / 16.0 / 18.0 |
+| images perdues (par fenêtre de 6 s) | 26.0 / 26.0 / 7.0 | 0.0 / 0.0 / 1.0 |
+| latence (ms) | 17.0 / 17.0 / 17.0 | 21.0 / 19.0 / 18.0 |
 | CPU au repos (%) | 0.0 / 0.0 / 0.0 | 0.5 / 0.0 / 0.0 |
-| mémoire au repos (ko) | 229409.0 / 229408.0 / 229409.0 | 154956.0 / 154958.0 / 154954.0 |
-| CPU sous charge (%) | 0.0 / 0.0 / 0.0 | 0.0 / 0.0 / 0.0 |
-| mémoire sous charge (ko) | 217358.0 / 217358.0 / 217358.0 | 170940.0 / 170939.0 / 170939.0 |
-| démarrage (s) | 9.4 / 9.4 / 9.6 | 4.0 / 4.0 / 4.0 |
-| images de l'IPC de Kinesis (images/s) | — | 78.7 |
+| mémoire au repos (ko) | 219271.0 / 219274.0 / 219266.0 | 161134.0 / 161133.0 / 161135.0 |
+| CPU sous charge (%) | 1.0 / 0.0 / 0.0 | 0.0 / 0.0 / 0.0 |
+| mémoire sous charge (ko) | 212346.0 / 212346.0 / 212346.0 | 187371.0 / 187371.0 / 187371.0 |
+| démarrage (s) | 19.8 / 11.2 / 11.5 | 4.4 / 4.4 / 4.6 |
+| images de l'IPC de Kinesis (images/s) | — | 78.5 |
 
 
-- compteur d'images de Kinesis, sous la charge : 78.7 images/s — la corroboration
+- compteur d'images de Kinesis, sous la charge : 78.5 images/s — la corroboration
 du compteur client.
 - compteur d'images gelé au repos (QUA-1) : côté Kinesis NON gelé ; côté
 Hyprland, rien à lire.

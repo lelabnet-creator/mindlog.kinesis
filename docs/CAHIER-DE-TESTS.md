@@ -1516,18 +1516,25 @@ verifier recul 100
 **À voir :** en plan libre, `Alt` + glisser promène la vue, et elle reste là où
 la main la laisse. Une fenêtre s'ouvre devant les yeux. Activer une fenêtre hors
 champ la ramène dans la vue. Aller à l'écran où l'on est déjà recentre tout, et
-les tuiles aussi.
+les tuiles aussi. La scène finit en plan libre, pour essayer à la main ; avec
+les tuiles, la vue revient toujours à sa case. Deux gestes : `Alt` + glisser
+mène **la vue**, toutes les fenêtres avec elle ; `Alt` + `Maj` + glisser porte
+**une fenêtre**. Deux fenêtres qui se touchent font une grappe (E3) : elles
+partent ensemble, sauf si l'on éloigne l'une de l'autre. Kinesis en fenêtre ne
+voit jamais `Super` + glisser : la session hôte le prend pour elle.
 
 ```demo
 ouvrir a #12343b
 faire hl.dsp.layout({ name = "free" })
 retenir
+verifier reponse eval error("x=" .. hl.get_window("class:a").at.x) => x=22
 dire La vue part, et ne revient pas
 promener -500 -300
 promener -500 -300
 promener -500 -300
-verifier places
 pause 1.5
+verifier places
+verifier reponse eval error("x=" .. hl.get_window("class:a").at.x) => x=-
 dire Une fenêtre s'ouvre là où l'on regarde
 ouvrir b #3b1f2b
 verifier active b
@@ -1535,14 +1542,30 @@ pause 1.5
 dire Activer la première la ramène dans la vue
 faire hl.dsp.focus({ window = "class:a" })
 verifier active a
+verifier reponse eval error("x=" .. hl.get_window("class:a").at.x) => !x=-
 pause 1.5
 dire Aller à l'écran 1 recentre la vue
 faire hl.dsp.focus({ workspace = 1 })
-verifier ecran 1
+verifier reponse eval error("x=" .. hl.get_window("class:a").at.x) => x=22
 pause 1.5
+dire Avec les tuiles, la vue revient à sa case
 faire hl.dsp.layout({ name = "dwindle" })
 verifier etat a tiled
 verifier fenetres 2
+pause 1.5
+faire hl.dsp.layout({ name = "free" })
+dire Écartées, une fenêtre se porte seule
+faire hl.dsp.focus({ window = "class:b" })
+faire hl.dsp.window.resize({ x = 320, y = 220 })
+faire hl.dsp.window.move({ x = 90, y = 110 })
+faire hl.dsp.focus({ window = "class:a" })
+faire hl.dsp.window.resize({ x = 320, y = 220 })
+faire hl.dsp.window.move({ x = 640, y = 320 })
+glisser a 60 -80
+verifier reponse eval error("a=" .. hl.get_window("class:a").at.x) => a=700
+verifier reponse eval error("b=" .. hl.get_window("class:b").at.x) => b=90
+pause 1
+dire À toi : Alt glisse la vue, Alt + Maj une fenêtre
 ```
 
 - [ ] Conforme

@@ -29,6 +29,7 @@ mod feuilles;
 mod gestes;
 mod grappes;
 mod groupes;
+mod hote;
 mod hyprctl;
 mod hyprctlbinaire;
 mod hyprdesk;
