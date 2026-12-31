@@ -633,6 +633,9 @@ impl Kinesis {
                 warn!("écran débranché : {erreur:#}");
             }
         }
+        // A cable that drops and comes back while its screen is dark — some
+        // monitors do it as they fall asleep — does not light it.
+        self.apply_output_power();
         self.follow_modes();
     }
 

@@ -939,6 +939,28 @@ fn an_output_at_rest_sleeps_and_a_key_wakes_it() {
         dit("écran réveillé") == 2
     });
     assert_eq!(mismatches(&machine), 0);
+
+    // The action of Hyprland does the same (`hl.dsp.dpms`), the way hypridle
+    // asks for it, and a key brings the light back.
+    fs::write(
+        machine.exchange().join("eteindre.sh"),
+        "sleep 1\n/kinesis/hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n",
+    )
+    .unwrap();
+    open_terminal(&machine);
+    type_text(&machine, "sh /echange/eteindre.sh\n");
+    wait_for(&machine, "l'extinction par l'action", || {
+        dit("écran en veille") == 3
+    });
+    let images = state(&machine).images;
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(state(&machine).images, images);
+    for enfoncee in [true, false] {
+        machine.press_key("spc", enfoncee).unwrap();
+    }
+    wait_for(&machine, "le réveil par la frappe", || {
+        dit("écran réveillé") == 3
+    });
 }
 
 /// Ends the line the shell is reading: the file of `cat` is complete.

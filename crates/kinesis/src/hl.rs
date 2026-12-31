@@ -26,6 +26,8 @@ pub type Lu<T> = Result<T, Refus>;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Rien,
+    /// Lights this monitor or puts it out; all of them without one.
+    Allumer(Bascule, Option<Moniteur>),
     /// A function of the configuration.
     Fonction(u64),
     /// A procedure of the database, by its whole name (QUO-31).
@@ -463,6 +465,10 @@ impl Action {
         Ok(match nom {
             "no_op" => Self::Rien,
             "exit" => Self::Quitter,
+            "dpms" => Self::Allumer(
+                toggle(premier),
+                premier.field("monitor").map(Moniteur::parse).transpose()?,
+            ),
             "reload_config" => Self::Recharger,
             "exec_cmd" | "exec_raw" => Self::Lancer(
                 texte()?,
@@ -757,7 +763,6 @@ const ACTIONS: &[(&str, &str)] = &[
     ("group", "PAR-1"),
     ("window", "PAR-1"),
     ("cursor", "ENT-1"),
-    ("dpms", "AFF-1"),
     ("global", "ENT-3"),
     ("pass", "ENT-3"),
     ("send", "ENT-3"),

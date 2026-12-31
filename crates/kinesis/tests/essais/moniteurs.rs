@@ -3,7 +3,7 @@
 //! rotations are said by `hyprctl monitors` and really rendered.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -680,6 +680,50 @@ fn pinned_at(lui: &Instance, classe: &str) -> ([i64; 2], i64, i64) {
 
 fn dispatch(lui: &Instance, quoi: &str) {
     assert_eq!(lui.request(&format!("dispatch {quoi}")), "ok", "{quoi}");
+}
+
+/// `hl.dsp.dpms` puts the screens out and lights them, one or all, and
+/// `hyprctl monitors` says so. An input lights them again, but not the one put
+/// out by its name while another one is lit.
+#[test]
+fn the_screens_are_put_out_and_lit() {
+    let banc = Banc::with_config_and_screens("1280x800", 2, "");
+    let lui = Instance::from_bench(&banc);
+    let allumes = || -> Vec<bool> {
+        let moniteurs = lui.monitors();
+        let moniteurs = moniteurs.iter();
+        moniteurs.map(|m| m["dpmsStatus"] == true).collect()
+    };
+    let dpms = |quoi: &str| dispatch(&lui, &format!("hl.dsp.dpms({{ {quoi} }})"));
+    assert_eq!(allumes(), [true, true]);
+    let evenements = UnixStream::connect(lui.0.join(".socket2.sock")).unwrap();
+    evenements.set_read_timeout(Some(PATIENCE)).unwrap();
+    let mut evenements = std::io::BufReader::new(evenements).lines();
+    let mut annonce = || {
+        let mut dits = evenements.by_ref().map(Result::unwrap);
+        dits.find(|ligne| ligne.starts_with("dpms>>")).unwrap()
+    };
+    dpms("action = 'disable'");
+    assert_eq!(allumes(), [false, false]);
+    assert_eq!(annonce(), "dpms>>KINESIS-1,0");
+    assert_eq!(annonce(), "dpms>>KINESIS-2,0");
+    dpms("action = 'enable'");
+    assert_eq!(allumes(), [true, true]);
+    assert_eq!(annonce(), "dpms>>KINESIS-1,1");
+    dpms("action = 'disable'");
+    banc.press_keys(&[30]);
+    assert_eq!(allumes(), [true, true], "la frappe rallume");
+    dpms("action = 'disable', monitor = 'KINESIS-2'");
+    banc.press_keys(&[30]);
+    banc.move_mouse(200.0, 200.0);
+    assert_eq!(allumes(), [true, false], "éteint par son nom, il le reste");
+    dpms("action = 'toggle', monitor = 'KINESIS-1'");
+    assert_eq!(allumes(), [false, false]);
+    banc.press_keys(&[30]);
+    assert_eq!(allumes(), [true, true], "jamais tous noirs sans retour");
+    let reponse = lui.request("dispatch hl.dsp.dpms({ action = 'disable', monitor = 'ABSENT' })");
+    assert_ne!(reponse, "ok");
+    assert_eq!(allumes(), [true, true]);
 }
 
 /// Two monitors, the second one lower and standing under the first: the touch

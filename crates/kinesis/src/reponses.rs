@@ -357,7 +357,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
     "scale": {},
     "transform": {},
     "focused": {},
-    "dpmsStatus": true,
+    "dpmsStatus": {},
     "vrr": false,
     "solitary": "0",
     "solitaryBlockedBy": null,
@@ -393,6 +393,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
             m.echelle,
             m.transform,
             m.focused,
+            !m.eteint,
             m.desactive,
             json_string(&m.miroir),
             json_list(modes),
@@ -404,7 +405,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
         "Monitor {} (ID {id}):\n\t{l}x{h}@{:.5} at {x}x{y}\n\tdescription: {}\n\tmake: {}\n\t\
          model: {}\n\tphysical size (mm): {large}x{haut}\n\tserial: {}\n\t\
          active workspace: {} ({})\n\tspecial workspace: {} ({})\n\treserved: 0 0 0 0\n\t\
-         scale: {}\n\ttransform: {}\n\tfocused: {}\n\tdpmsStatus: 1\n\tvrr: false\n\t\
+         scale: {}\n\ttransform: {}\n\tfocused: {}\n\tdpmsStatus: {}\n\tvrr: false\n\t\
          solitary: 0\n\tsolitaryBlockedBy: null\n\tactivelyTearing: false\n\t\
          tearingBlockedBy: next frame is not torn,user settings,not supported by monitor,\
          missing candidate\n\tdirectScanoutTo: 0\n\t\
@@ -427,6 +428,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
         m.echelle,
         m.transform,
         oui(m.focused),
+        u8::from(!m.eteint),
         m.desactive,
         m.miroir,
         modes.collect::<String>(),

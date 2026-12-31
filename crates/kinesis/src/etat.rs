@@ -797,26 +797,6 @@ impl Kinesis {
         self.render_if_ready();
     }
 
-    /// Brings the screens back from the `output-power` standby: the first
-    /// input event, or a client asking for the light, lands here, and the
-    /// next image turns the CRTCs on again.
-    pub fn wake_screen(&mut self) {
-        let ecrans = self.surface.card().map(crate::ecran::Carte::screens_mut);
-        let mut reveil = false;
-        for (ecran, une) in ecrans.unwrap_or_default().iter_mut().zip(&self.sorties) {
-            if ecran.in_standby() {
-                ecran.end_standby();
-                self.veilles.modes.remove(&une.nom());
-                reveil = true;
-            }
-        }
-        if !reveil {
-            return;
-        }
-        info!("écran réveillé");
-        self.restart_image();
-    }
-
     /// Takes the screen back after a machine sleep whose return notice was
     /// lost: on a real machine, logind tells of the wake, and the first
     /// input event must find a live session even when the notice drowned

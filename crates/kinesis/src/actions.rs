@@ -128,6 +128,11 @@ impl Kinesis {
                 self.boucle.insert_idle(Self::reload);
                 return Ok(());
             }
+            Action::Allumer(voulu, moniteur) => {
+                let vise = moniteur.as_ref().map(|un| self.output_of_monitor(un));
+                self.set_power(*voulu, vise.transpose()?);
+                return Ok(());
+            }
             Action::Quitter => {
                 self.arret.stop();
                 return Ok(());

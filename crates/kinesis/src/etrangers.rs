@@ -38,6 +38,11 @@ use crate::etat::Kinesis;
 #[derive(Default)]
 pub struct Veilles {
     pub modes: BTreeMap<String, zwlr_output_power_v1::Mode>,
+    /// The screens put out by their name: an input leaves them dark, as long
+    /// as another one is lit.
+    pub tenues: BTreeSet<String>,
+    /// Those told dark to the listeners of the events.
+    dites: BTreeSet<String>,
 }
 
 /// The data of the global of the standby manager.
@@ -114,6 +119,7 @@ impl Dispatch2<zwlr_output_power_v1::ZwlrOutputPowerV1, Kinesis> for Veille {
                     WEnum::Unknown(_) => return,
                 };
                 etat.veilles.modes.insert(self.sortie.clone(), mode);
+                etat.veilles.tenues.remove(&self.sortie);
                 etat.apply_output_power();
                 veille.mode(mode);
             }
@@ -128,10 +134,11 @@ impl Kinesis {
     /// brings an image back — like any input event does. Without a real screen (the
     /// sandbox, the tests in memory), the modes are only remembered.
     pub fn apply_output_power(&mut self) {
+        self.tell_output_power();
         let mut reveil = false;
         for rang in 0..self.sorties.len() {
             let nom = self.sorties[rang].nom();
-            let off = self.veilles.modes.get(&nom) == Some(&zwlr_output_power_v1::Mode::Off);
+            let off = self.is_put_out(&nom);
             let Some(ecran) = self.surface.screen(rang) else {
                 return;
             };
@@ -151,6 +158,78 @@ impl Kinesis {
         if reveil {
             self.restart_image();
         }
+    }
+
+    /// Tells the screens put out or lit since the last time: `dpms>>DP-1,0`.
+    /// Ours — Hyprland says nothing, and a desktop would have to ask again and
+    /// again to know that nobody sees it.
+    fn tell_output_power(&mut self) {
+        let noms: Vec<_> = self
+            .sorties
+            .iter()
+            .map(crate::sortie::Sortie::nom)
+            .collect();
+        for nom in noms {
+            let eteinte = self.is_put_out(&nom);
+            if eteinte == self.veilles.dites.contains(&nom) {
+                continue;
+            }
+            self.emit_event("dpms", &format!("{nom},{}", u8::from(!eteinte)));
+            if eteinte {
+                self.veilles.dites.insert(nom);
+            } else {
+                self.veilles.dites.remove(&nom);
+            }
+        }
+    }
+
+    /// True while this screen is asked to stay dark.
+    pub fn is_put_out(&self, nom: &str) -> bool {
+        self.veilles.modes.get(nom) == Some(&zwlr_output_power_v1::Mode::Off)
+    }
+
+    /// Puts these screens out or lights them (`hl.dsp.dpms`): the one of this
+    /// rank, or all of them.
+    pub fn set_power(&mut self, voulu: crate::hl::Bascule, rang: Option<usize>) {
+        for (sien, une) in self.sorties.iter().enumerate() {
+            let nom = une.nom();
+            if rang.is_some_and(|rang| rang != sien) || !voulu.should_change(!self.is_put_out(&nom))
+            {
+                continue;
+            }
+            if self.veilles.modes.remove(&nom) == Some(zwlr_output_power_v1::Mode::Off) {
+                self.veilles.tenues.remove(&nom);
+                continue;
+            }
+            if rang.is_some() {
+                self.veilles.tenues.insert(nom.clone());
+            }
+            let off = zwlr_output_power_v1::Mode::Off;
+            self.veilles.modes.insert(nom, off);
+        }
+        self.apply_output_power();
+    }
+
+    /// Brings the screens back from their standby: the first input event lands
+    /// here, and the next image turns the CRTCs on again. Those put out by
+    /// their name stay dark, unless nothing would be left to see.
+    pub fn wake_screen(&mut self) {
+        let noms: Vec<_> = self
+            .sorties
+            .iter()
+            .map(crate::sortie::Sortie::nom)
+            .collect();
+        let eteintes = noms.iter().filter(|nom| self.is_put_out(nom)).count();
+        if eteintes == 0 {
+            return;
+        }
+        for nom in noms {
+            if eteintes == self.sorties.len() || !self.veilles.tenues.contains(&nom) {
+                self.veilles.modes.remove(&nom);
+                self.veilles.tenues.remove(&nom);
+            }
+        }
+        self.apply_output_power();
     }
 
     /// Plays what a client of the `output-power` protocol would ask: the

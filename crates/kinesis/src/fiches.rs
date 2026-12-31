@@ -102,6 +102,8 @@ pub struct FicheMoniteur {
     pub univers: Option<kinesis_core::univers::Univers>,
     /// True when its rule keeps it dark (AFF-2).
     pub desactive: bool,
+    /// True while it is put out (`hl.dsp.dpms`).
+    pub eteint: bool,
     pub modes: Vec<String>,
     pub nature: &'static str,
 }
@@ -318,6 +320,7 @@ impl Kinesis {
                     univers: self.monde.universe_of(une.numero).map(|(.., u)| u),
                     focused: id == self.focused_output(),
                     desactive: false,
+                    eteint: self.is_put_out(&une.nom()),
                     modes: une
                         .poignee
                         .modes()
@@ -395,6 +398,7 @@ impl Kinesis {
             miroir: regle.miroir.clone().unwrap_or_else(|| "none".into()),
             focused: false,
             desactive: regle.desactive.unwrap_or(false),
+            eteint: false,
             modes,
             nature: self.surface.backend_name(),
         }
@@ -728,7 +732,7 @@ impl Kinesis {
             ("transform", i64::from(fiche.transform).into()),
             ("focused", fiche.focused.into()),
             ("enabled", true.into()),
-            ("dpms_status", true.into()),
+            ("dpms_status", (!fiche.eteint).into()),
             ("vrr_active", false.into()),
             ("is_mirror", false.into()),
         ])
