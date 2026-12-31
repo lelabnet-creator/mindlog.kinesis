@@ -100,14 +100,17 @@ impl Kinesis {
     }
 
     /// The laid-out layers, with their level (0 background to 3 above
-    /// everything) and their place on the screen of this output.
+    /// everything) and their place on the screen of this output. From the
+    /// front to the back, the order of the render: the highest level first,
+    /// and the latest come first within a level — the one the pointer finds.
     pub fn layers_of(&self, rang: usize) -> Vec<CoucheMontree> {
         let une = &self.sorties[rang];
         let carte = layer_map_for_output(&une.poignee);
         let animations = &self.configuration.reglages.animations;
         let (vue, maintenant) = (une.vue(), std::time::Instant::now());
-        carte
+        let mut montrees: Vec<_> = carte
             .layers()
+            .rev()
             .filter_map(|couche| {
                 let place = carte.layer_geometry(couche)?;
                 let surface = couche.wl_surface();
@@ -125,7 +128,9 @@ impl Kinesis {
                     flou: self.configuration.regles.layer_blur(couche.namespace()),
                 })
             })
-            .collect()
+            .collect();
+        montrees.sort_by_key(|montree| std::cmp::Reverse(montree.niveau));
+        montrees
     }
 
     /// What `hyprctl layers` tells: namespace, level and place of each.

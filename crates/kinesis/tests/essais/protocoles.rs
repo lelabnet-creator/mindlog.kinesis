@@ -642,6 +642,12 @@ impl Sujet {
         self.add_layer(hauteur, teinte, None);
     }
 
+    /// A layer of this level that reserves nothing and pays no heed to what
+    /// the others reserve: several of them pile up at the same place.
+    fn stacked_layer(&mut self, niveau: zwlr_layer_shell_v1::Layer, hauteur: u32, teinte: [u8; 3]) {
+        self.lay_layer(niveau, -1, hauteur, teinte, None);
+    }
+
     /// The same, with the keyboard on demand: a click must give it the
     /// keyboard.
     fn on_demand_layer(&mut self, hauteur: u32, teinte: [u8; 3]) {
@@ -659,13 +665,25 @@ impl Sujet {
         teinte: [u8; 3],
         clavier: Option<zwlr_layer_surface_v1::KeyboardInteractivity>,
     ) {
+        let niveau = zwlr_layer_shell_v1::Layer::Top;
+        self.lay_layer(niveau, hauteur as i32, hauteur, teinte, clavier);
+    }
+
+    fn lay_layer(
+        &mut self,
+        niveau: zwlr_layer_shell_v1::Layer,
+        reserve: i32,
+        hauteur: u32,
+        teinte: [u8; 3],
+        clavier: Option<zwlr_layer_surface_v1::KeyboardInteractivity>,
+    ) {
         let Self { file, etat } = self;
         let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 = etat.bind_global(1..=4);
         let surface = etat.compositeur.create_surface(&etat.poignee, ());
         let couche = manager.get_layer_surface(
             &surface,
             Some(&etat.sortie),
-            zwlr_layer_shell_v1::Layer::Top,
+            niveau,
             "essai".into(),
             &etat.poignee,
             (),
@@ -673,7 +691,7 @@ impl Sujet {
         use zwlr_layer_surface_v1::Anchor;
         couche.set_anchor(Anchor::Top.union(Anchor::Left).union(Anchor::Right));
         couche.set_size(0, hauteur);
-        couche.set_exclusive_zone(hauteur as i32);
+        couche.set_exclusive_zone(reserve);
         if let Some(clavier) = clavier {
             couche.set_keyboard_interactivity(clavier);
         }
@@ -685,10 +703,10 @@ impl Sujet {
         couche.ack_configure(serie);
         // It shows itself: a flat fill of the wanted tint.
         let (fichier, taille, _) = flat_fill(1280, hauteur, teinte);
-        let reserve: wl_shm_pool::WlShmPool =
+        let bassin: wl_shm_pool::WlShmPool =
             etat.shm
                 .create_pool(fichier.as_fd(), taille as i32, &etat.poignee, ());
-        let tampon: wl_buffer::WlBuffer = reserve.create_buffer(
+        let tampon: wl_buffer::WlBuffer = bassin.create_buffer(
             0,
             1280,
             hauteur as i32,
@@ -2651,6 +2669,36 @@ fn a_layer_sits_and_draws() {
         [255, 40, 40],
         "la couche couvre plus que sa place"
     );
+}
+
+/// The layers stand by level, whatever the order they came in: a background
+/// never covers a *bottom* layer. Within a level, the latest is in front.
+#[test]
+fn layers_stand_by_level_then_by_age() {
+    use zwlr_layer_shell_v1::Layer;
+    const FOND: [u8; 3] = [40, 40, 255];
+    const BAS: [u8; 3] = [255, 40, 40];
+    const RECENTE: [u8; 3] = [40, 255, 40];
+    let banc = Banc::with_config("1280x800", CONFIG);
+    let ouvrir = |niveau, hauteur, teinte| {
+        let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+        sujet.stacked_layer(niveau, hauteur, teinte);
+        sujet
+    };
+    let montre = |y, teinte| banc.capture().pixel(10, y) == teinte;
+    // The background comes first, the way a desktop lays its wallpaper.
+    let _fond = ouvrir(Layer::Background, 300, FOND);
+    wait_for("le fond", || montre(250, FOND));
+    let _bas = ouvrir(Layer::Bottom, 200, BAS);
+    wait_for("la couche basse devant le fond", || montre(150, BAS));
+    // Another background, come last, still stays behind the bottom layer.
+    let _second = ouvrir(Layer::Background, 400, FOND);
+    wait_for("le second fond", || montre(350, FOND));
+    assert!(montre(150, BAS), "un fond couvre la couche basse");
+    // Same level: the latest is in front.
+    let _recente = ouvrir(Layer::Bottom, 100, RECENTE);
+    wait_for("la plus récente devant", || montre(50, RECENTE));
+    assert!(montre(150, BAS), "la couche basse reste sous elle");
 }
 
 /// A layer stays on the view: the mouse finds it on every screen of the
