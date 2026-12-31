@@ -119,7 +119,10 @@ impl CompositorHandler for Kinesis {
         // What a commit moves — a window that opens, a layer that takes its
         // room — asks for its images by itself.
         if montree && shows(surface) {
-            self.redraw_on(self.outputs_showing(surface));
+            match self.outputs_showing(surface) {
+                0 => self.wait_for_hidden(),
+                sorties => self.redraw_on(sorties),
+            }
         } else {
             self.redraw();
         }
@@ -127,15 +130,10 @@ impl CompositorHandler for Kinesis {
 }
 
 impl Kinesis {
-    /// The outputs whose image this surface is part of, one bit each; all of
-    /// them when nothing says which.
+    /// The outputs whose image this surface is part of, one bit each: none
+    /// when nobody sees it, all of them when nothing says which.
     fn outputs_showing(&self, surface: &WlSurface) -> u32 {
         const TOUTES: u32 = u32::MAX;
-        // Another view of the plane: a window may show anywhere on it.
-        let ailleurs = |rang| self.stepped_back(rang).is_some();
-        if self.verrouille || self.zoom.actif() || (0..self.sorties.len()).any(ailleurs) {
-            return TOUTES;
-        }
         let mut racine = surface.clone();
         while let Some(parent) = get_parent(&racine) {
             racine = parent;
@@ -146,7 +144,18 @@ impl Kinesis {
         }
         let menu = self.menus.find_popup(&racine);
         let porteuse = menu.and_then(|menu| find_popup_root_surface(&menu).ok());
-        if let Some(rang) = self.layer_output(porteuse.as_ref().unwrap_or(&racine)) {
+        let porteuse = porteuse.as_ref().unwrap_or(&racine);
+        let couche = self.layer_output(porteuse);
+        let cachee = |une| self.is_hidden(une);
+        if self.by_surface(porteuse).is_some_and(cachee) || (couche.is_some() && self.verrouille) {
+            return 0;
+        }
+        // Another view of the plane: a window may show anywhere on it.
+        let ailleurs = |rang| self.stepped_back(rang).is_some();
+        if self.verrouille || self.zoom.actif() || (0..self.sorties.len()).any(ailleurs) {
+            return TOUTES;
+        }
+        if let Some(rang) = couche {
             return 1 << rang;
         }
         // A menu goes beyond its window, and so does one on its way.

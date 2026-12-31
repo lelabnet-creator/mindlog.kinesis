@@ -133,6 +133,15 @@ impl Captures {
         }
     }
 
+    /// True while a client is given the images of this window.
+    pub fn shares_window(&self, numero: Numero) -> bool {
+        self.partages.iter().any(|partage| {
+            let source = partage.session.source();
+            let vise = source.user_data().get::<SourceFenetre>();
+            vise.is_some_and(|vise| vise.numero == numero.0)
+        })
+    }
+
     /// What died with a client leaves: the sessions, and the copies of the
     /// frames that are no more.
     pub fn cleanup(&mut self) {

@@ -28,6 +28,7 @@ use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
 use smithay::backend::renderer::{
     Bind, Color32F, ExportMem, Offscreen, Renderer as _, TextureFilter,
 };
+use smithay::desktop::PopupManager;
 use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{Space, Window};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -549,11 +550,19 @@ impl Kinesis {
             let etat = self.client_compositor_state(&client);
             etat.blocker_cleared(self, &affichage);
         }
-        // A client follows the rhythm of its own screen.
+        // A client follows the rhythm of its own screen. One that nobody sees
+        // draws for nothing: it goes on, but once a second.
+        let mut caches = false;
         for &rang in rangs {
+            let leur_tour = self.rendus[rang].tour_des_caches;
             let poignee = self.sorties[rang].poignee.clone();
             for fenetre in self.espace.elements() {
                 if self.rank_shown(fenetre).is_some_and(|sien| sien != rang) {
+                    continue;
+                }
+                let suivie = self.fenetres.iter().find(|une| une.fenetre == *fenetre);
+                if !leur_tour && suivie.is_some_and(|une| self.is_hidden(une)) {
+                    caches = true;
                     continue;
                 }
                 fenetre.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
@@ -563,6 +572,11 @@ impl Kinesis {
         }
         for &rang in rangs {
             let poignee = self.sorties[rang].poignee.clone();
+            let leur_tour = std::mem::take(&mut self.rendus[rang].tour_des_caches);
+            if self.verrouille && !leur_tour {
+                caches = true;
+                continue;
+            }
             for couche in smithay::desktop::layer_map_for_output(&poignee).layers() {
                 couche.send_frame(&poignee, temps, Some(Duration::ZERO), |_, _| {
                     Some(poignee.clone())
@@ -580,6 +594,9 @@ impl Kinesis {
             send_frames_surface_tree(&surface, &poignee, temps, Some(Duration::ZERO), |_, _| {
                 Some(poignee.clone())
             });
+        }
+        if caches {
+            self.wait_for_hidden();
         }
         if a_delivrer {
             self.redraw_on(rangs.iter().fold(0, |bits, rang| bits | 1 << rang));
@@ -600,6 +617,53 @@ impl Kinesis {
         }
         self.publish_view();
         Ok(())
+    }
+
+    /// True for a window no image shows: under the lock or a full screen, or
+    /// out of all the views. Not when in doubt: one on its way, another view
+    /// of the plane, a menu that goes beyond, or a client that records it.
+    pub(crate) fn is_hidden(&self, suivie: &Suivie) -> bool {
+        let Some(place) = suivie
+            .place
+            .filter(|_| !self.captures.shares_window(suivie.numero))
+        else {
+            return false;
+        };
+        if self.verrouille || place.cachee || place.masquee {
+            return true;
+        }
+        let ailleurs = |rang| self.stepped_back(rang).is_some();
+        let menu = |surface: &WlSurface| PopupManager::popups_for_surface(surface).next().is_some();
+        if suivie.en_route
+            || self.zoom.actif()
+            || (0..self.sorties.len()).any(ailleurs)
+            || suivie.surface().is_some_and(|surface| menu(&surface))
+        {
+            return false;
+        }
+        (0..self.sorties.len()).all(|rang| {
+            let une = &self.sorties[rang];
+            let boite = crate::direct::rect_ecran(&place, self.camera_of(rang), une.echelle());
+            !boite.overlaps(Rectangle::from_size(une.vue_pixels()))
+        })
+    }
+
+    /// Gives their turn to the clients nobody sees, in a second: without any,
+    /// some would stop for good.
+    pub(crate) fn wait_for_hidden(&mut self) {
+        if std::mem::replace(&mut self.caches_attendus, true) {
+            return;
+        }
+        let minuterie = Timer::from_duration(Duration::from_secs(1));
+        let posee = self.boucle.insert_source(minuterie, |_, (), kinesis| {
+            kinesis.caches_attendus = false;
+            for rendus in &mut kinesis.rendus {
+                rendus.tour_des_caches = true;
+            }
+            kinesis.redraw();
+            TimeoutAction::Drop
+        });
+        self.caches_attendus = posee.is_ok();
     }
 
     /// The time between two scans of this output.
@@ -792,8 +856,10 @@ impl Kinesis {
         self.serie_presentation = serie;
         let mut delivres: Vec<smithay::reexports::wayland_server::Client> = Vec::new();
         for (rang, surface) in self.presented_surfaces() {
-            // The others wait for the scan of their own screen.
-            if !rangs.contains(&rang) {
+            // The others wait for the scan of their own screen, or for the
+            // turn of those nobody sees.
+            let cachee = |une| self.is_hidden(une) && !self.rendus[rang].tour_des_caches;
+            if !rangs.contains(&rang) || self.by_surface(&surface).is_some_and(cachee) {
                 continue;
             }
             let sortie = &self.sorties[rang].poignee;

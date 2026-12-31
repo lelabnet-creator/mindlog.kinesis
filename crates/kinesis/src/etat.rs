@@ -118,6 +118,8 @@ pub struct FenetrePrise {
 /// display read in a client's own buffer, without Kinesis drawing (AFF-4).
 #[derive(Default)]
 pub struct SortieRendus {
+    /// The clients nobody sees have their turn at the next image.
+    pub tour_des_caches: bool,
     /// When the clients it shows were last told to draw their next image.
     pub rappel: Option<Instant>,
     /// Its next image is asked for already, at a later time.
@@ -348,6 +350,8 @@ pub struct Kinesis {
     /// The session lock, laid down by its client.
     pub verrou: SessionLockManagerState,
     pub verrouille: bool,
+    /// The turn of the clients nobody sees is asked for already.
+    pub caches_attendus: bool,
     /// The lock object of the client that holds the session, while it lives.
     /// None while locked means its client is gone: the session stays locked
     /// (black, no input), until a new client takes the lock over.
@@ -709,6 +713,7 @@ impl Kinesis {
             inhibiteurs: HashSet::new(),
             verrou,
             verrouille: false,
+            caches_attendus: false,
             verrou_actif: None,
             surfaces_verrou: Vec::new(),
             etrangers,

@@ -330,6 +330,41 @@ fn a_still_glass_costs_nothing() {
     assert_eq!(images[0], 0, "le verre se redessine seul : {images:?}");
 }
 
+/// A window nobody sees draws for nothing: it has its turn once a second, and
+/// its rhythm back as soon as it shows.
+#[test]
+fn a_window_nobody_sees_draws_once_a_second() {
+    let base = include_str!("../../../../../kinesis.lua");
+    let aller = "hl.bind('SUPER + F1', hl.dsp.focus({ workspace = 2 }))\n\
+                 hl.bind('SUPER + F2', hl.dsp.focus({ workspace = 1 }))";
+    let banc = Banc::with_config("1280x800", &format!("{base}\n{aller}\n"));
+    let fenetre = banc.tile("a");
+    fenetre.animer();
+    let tours = |attente: u64| {
+        std::thread::sleep(Duration::from_millis(attente));
+        fenetre.images_vues(Duration::from_secs(2)).len()
+    };
+    assert!(tours(300) > 40, "la fenêtre visible n'a pas son rythme");
+    banc.press_keys(&[125, 59]);
+    let ailleurs = tours(800);
+    assert!(
+        (1..=3).contains(&ailleurs),
+        "sur un autre espace : {ailleurs}"
+    );
+    banc.press_keys(&[125, 60]);
+    assert!(tours(800) > 40, "revenue, elle n'a pas repris son rythme");
+
+    let mut verrou = Sujet::open(&banc.dossier.join("wayland-1"));
+    verrou.lock();
+    let dessous = tours(300);
+    assert!((1..=3).contains(&dessous), "sous le verrou : {dessous}");
+    verrou.unlock();
+    assert!(
+        tours(300) > 40,
+        "déverrouillée, elle n'a pas repris son rythme"
+    );
+}
+
 /// Every image drawn where it changed is the one a whole drawing gives:
 /// under the glass, through translucent windows with corners, shadows and
 /// bands, while they move, change size, open and leave.
