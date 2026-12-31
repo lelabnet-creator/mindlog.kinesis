@@ -16,6 +16,7 @@ mod geometrie;
 mod grappes;
 mod monde;
 pub mod tuiles;
+pub mod univers;
 mod voisinage;
 
 pub use cases::{Case, Plan};

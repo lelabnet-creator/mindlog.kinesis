@@ -1486,9 +1486,14 @@ impl Kinesis {
         // The rules of the monitors too (AFF-2): each output reads its own.
         self.apply_monitor_rules();
         if std::mem::take(&mut self.configuration.regles.changees) {
+            self.apply_universes();
             for lieu in self.configuration.regles.persistent().collect::<Vec<_>>() {
                 let numero = self.screen_number(&lieu);
-                self.monde.prepare(numero);
+                // A monitor that counts its screens has them all, and no more.
+                let bloc = kinesis_core::univers::split(numero).map(|(bloc, _)| bloc);
+                if bloc.is_none_or(|bloc| self.monde.universe(bloc).is_none()) {
+                    self.monde.prepare(numero);
+                }
             }
             self.arrange();
         }

@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use kinesis_core::univers::Forme;
 use kinesis_core::{Ancre, Case, Etat, Fenetre, Point as PointDuPlan, Rect};
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -287,7 +288,7 @@ impl Kinesis {
         let ecran = self.monde.screen(numero);
         let couvert = ecran.is_some_and(|ecran| ecran.fullscreen().is_some());
         match self.sorties[rang].derive {
-            Some((sur, derive)) if sur == numero && !couvert && self.free_screen(numero) => derive,
+            Some((sur, derive)) if sur == numero && !couvert && self.view_roams(numero) => derive,
             _ => PointDuPlan::default(),
         }
     }
@@ -296,6 +297,13 @@ impl Kinesis {
     pub fn drift_on(&self, numero: u32) -> PointDuPlan {
         let rang = (0..self.sorties.len()).find(|rang| self.screen_on(*rang) == numero);
         rang.map_or_else(PointDuPlan::default, |rang| self.drift_of(rang))
+    }
+
+    /// True where the view stops anywhere: over the free plan, and in a free
+    /// universe whatever the layout.
+    fn view_roams(&self, numero: u32) -> bool {
+        let univers = self.monde.universe_of(numero);
+        self.free_screen(numero) || univers.is_some_and(|(.., u)| u.forme == Forme::Libre)
     }
 
     /// Leaves the view of this output there, on the free plan. It belongs to
@@ -309,7 +317,7 @@ impl Kinesis {
             autres.all(|r| self.screen_on(r) != *autre)
         });
         let numero = autre.unwrap_or(ici);
-        if !self.free_screen(ici) || !self.free_screen(numero) {
+        if !self.view_roams(ici) || !self.view_roams(numero) {
             return false;
         }
         self.monde.goto(numero);

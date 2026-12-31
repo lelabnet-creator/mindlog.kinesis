@@ -1321,6 +1321,7 @@ impl Kinesis {
             nouvelle = true;
         }
         self.follow_active_screen();
+        self.unroll_globes();
         self.forget_drifts();
         if nouvelle {
             self.show_active();

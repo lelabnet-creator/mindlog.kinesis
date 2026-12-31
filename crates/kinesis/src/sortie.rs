@@ -227,6 +227,12 @@ impl Kinesis {
     /// The output a hidden screen waits on. An empty one waits nowhere:
     /// Hyprland would have destroyed it.
     fn home_of(&self, numero: u32) -> Option<u32> {
+        // A screen counted by a monitor that is there is nowhere else.
+        if let Some(nom) = self.monde.monitor_of(numero)
+            && let Some(une) = self.sorties.iter().find(|une| une.nom() == nom)
+        {
+            return Some(une.rang);
+        }
         let occupe = self.monde.occupants_of(numero) > 0;
         self.foyers.get(&numero).copied().filter(|_| occupe)
     }
@@ -371,7 +377,8 @@ impl Kinesis {
         self.foyers
             .extend(siens.into_iter().map(|numero| (numero, rang)));
         self.remeasure();
-        Ok(numero)
+        self.apply_universes();
+        Ok(self.sorties[position].numero)
     }
 
     /// The first rank no output has.

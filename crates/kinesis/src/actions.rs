@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use kinesis_core::univers::{AU_PLUS, join};
 use kinesis_core::{Ancre, Etat, Fenetre as Numero, Plein, Rect, Sens};
 use rustix::process::{Pid, Signal, getpid, kill_process};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -117,26 +118,9 @@ impl Kinesis {
             }
             Action::Renumeroter(lieu, voulu) => {
                 let numero = self.existing_screen(lieu)?;
-                if !self.monde.renumber(numero, *voulu) {
+                if !self.renumber_screen(numero, *voulu) {
                     bail!("l'écran {voulu} existe déjà");
                 }
-                for vu in [&mut self.precedent, &mut self.dernier] {
-                    if *vu == numero {
-                        *vu = *voulu;
-                    }
-                }
-                for une in &mut self.sorties {
-                    if une.numero == numero {
-                        une.numero = *voulu;
-                    }
-                }
-                let foyer = self.foyers.remove(&numero);
-                self.foyers.extend(foyer.map(|foyer| (*voulu, foyer)));
-                self.connus.remove(&numero);
-                self.connus.insert(*voulu);
-                let nom = self.noms.remove(&numero);
-                self.noms.extend(nom.map(|nom| (*voulu, nom)));
-                self.renumber_favorite(numero, *voulu);
             }
             // Not now: this gesture may come from the configuration it is
             // about to replace.
@@ -177,6 +161,12 @@ impl Kinesis {
                     }
                 }
             }
+            Action::AllerACote { sens, emporter } => {
+                self.cache_special_dit();
+                if !self.monde.go_beside(*sens, *emporter) {
+                    bail!("rien de ce côté");
+                }
+            }
             Action::AllerMoniteur(moniteur) => {
                 let rang = self.output_of_monitor(moniteur)?;
                 if rang != self.focused_output() {
@@ -190,11 +180,20 @@ impl Kinesis {
                     None => self.monde.active_screen(),
                 };
                 let rang = self.output_of_monitor(moniteur)?;
-                self.move_screen_to_output(numero, rang);
+                if !self.hand_over(numero, rang) {
+                    self.move_screen_to_output(numero, rang);
+                }
             }
             Action::EchangerMoniteurs(un, autre) => {
                 let (un, autre) = (self.output_of_monitor(un)?, self.output_of_monitor(autre)?);
-                self.swap_outputs(un, autre);
+                let (a, b) = (self.sorties[un].numero, self.sorties[autre].numero);
+                let siens = [a, b].map(|n| self.monde.universe_of(n).is_some());
+                if siens.contains(&true) {
+                    // Each keeps its numbers: what they hold changes hands.
+                    self.monde.exchange(a, b);
+                } else {
+                    self.swap_outputs(un, autre);
+                }
             }
             Action::Activer(cible) => {
                 if let Some(fenetre) = self.target_window(cible)? {
@@ -617,6 +616,57 @@ impl Kinesis {
         Ok(())
     }
 
+    /// Gives a screen another number, everywhere it is told by it. False: a
+    /// screen has it already.
+    pub fn renumber_screen(&mut self, numero: u32, voulu: u32) -> bool {
+        if !self.monde.renumber(numero, voulu) {
+            return false;
+        }
+        for vu in [&mut self.precedent, &mut self.dernier] {
+            if *vu == numero {
+                *vu = voulu;
+            }
+        }
+        for une in &mut self.sorties {
+            if une.numero == numero {
+                une.numero = voulu;
+            }
+        }
+        let foyer = self.foyers.remove(&numero);
+        self.foyers.extend(foyer.map(|foyer| (voulu, foyer)));
+        self.connus.remove(&numero);
+        self.connus.insert(voulu);
+        let nom = self.noms.remove(&numero);
+        self.noms.extend(nom.map(|nom| (voulu, nom)));
+        self.renumber_favorite(numero, voulu);
+        true
+    }
+
+    /// Between monitors that count their own screens, a screen does not move:
+    /// its windows do, to the first empty one there. False when neither does.
+    fn hand_over(&mut self, numero: u32, vers: usize) -> bool {
+        let montre = self.sorties[vers].numero;
+        let la_bas = self.monde.universe_of(montre);
+        if la_bas.is_none() && self.monde.universe_of(numero).is_none() {
+            return false;
+        }
+        if self.output_for(numero) == vers {
+            return true;
+        }
+        let vide = |n: &u32| self.monde.occupants_of(*n) == 0;
+        let siens = la_bas
+            .into_iter()
+            .flat_map(|(bloc, _, univers)| (0..univers.count()).map(move |rang| join(bloc, rang)));
+        let accueil = std::iter::once(montre).chain(siens).find(vide);
+        let accueil = accueil.unwrap_or(montre);
+        let suivre = self.monde.active_screen() == numero;
+        self.monde.evacuate_screen(numero, accueil);
+        if suivre {
+            self.monde.goto(accueil);
+        }
+        true
+    }
+
     fn active_place(&self) -> Option<Place> {
         self.active_window()?.place
     }
@@ -829,15 +879,35 @@ impl Kinesis {
                 return donnes.map(|(numero, _)| *numero).or_else(regle);
             }
             Lieu::Numero(numero) => *numero,
+            Lieu::Sur(moniteur, rang) => {
+                let bloc = self.monde.known_block(moniteur);
+                let univers = bloc.and_then(|bloc| self.monde.universe(bloc));
+                match (bloc, univers) {
+                    // Past the last one, the last one: a rule keeps its window
+                    // on the monitor it names.
+                    (Some(bloc), Some(univers)) => join(bloc, (*rang).min(univers.count()) - 1),
+                    _ => *rang,
+                }
+            }
+            Lieu::Local(rang) => self.local_screen(*rang).unwrap_or(*rang),
             // A name has no next: its neighbors stand in for it.
             Lieu::Relatif(ecart) if actif >= NOMMES => {
                 return self.find_screen(&Lieu::Occupe(*ecart));
             }
-            Lieu::Relatif(ecart) => relatif(*ecart),
+            Lieu::Relatif(ecart) => self
+                .further_screen(*ecart)
+                .unwrap_or_else(|| relatif(*ecart)),
             Lieu::Occupe(ecart) => {
                 let ecrans = self.monde.screens();
+                // A monitor that counts its own screens stays among them, and
+                // those it keeps for a monitor that left.
+                let sien = self
+                    .monde
+                    .universe_of(actif)
+                    .map(|_| self.output_for(actif));
                 let occupes: Vec<_> = ecrans
                     .filter(|(numero, _, ecran)| *numero == actif || !ecran.is_empty())
+                    .filter(|(n, ..)| sien.is_none_or(|sien| self.output_for(*n) == sien))
                     .map(|(numero, ..)| numero)
                     .collect();
                 let ici = occupes.iter().position(|n| *n == actif).unwrap_or(0);
@@ -846,6 +916,11 @@ impl Kinesis {
                 occupes[usize::try_from(rang).unwrap_or(0)]
             }
             Lieu::Precedent => self.precedent,
+            Lieu::Vide if self.monde.universe_of(actif).is_some() => {
+                let siens = (1..=AU_PLUS).map_while(|rang| self.local_screen(rang));
+                let vide = |n: &u32| self.monde.screen(*n).is_none_or(|e| e.is_empty());
+                siens.into_iter().find(vide).unwrap_or(actif)
+            }
             Lieu::Vide => (1..)
                 .find(|numero| {
                     self.monde

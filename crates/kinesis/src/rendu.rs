@@ -216,7 +216,7 @@ impl Kinesis {
         let reglages = &self.configuration.reglages;
         let (teintes, parallaxe) = (&reglages.fond, reglages.parallax());
         let recul = self.stepped_back(rang);
-        let (vue, echelle) = recul.map_or((vue, echelle), |recul| (recul.vue, recul.echelle));
+        let (vue, echelle) = recul.map_or((vue, echelle), |recul| recul.fond);
         let une = &self.sorties[rang];
         self.fond[rang].follow(vue, une.vue(), echelle, plan, teintes, parallaxe);
     }
@@ -1172,9 +1172,15 @@ impl Scene<'_> {
         recul: &crate::recul::VueReculee,
         elements: &mut Vec<Element>,
     ) {
-        elements.extend(recul.labels(moteur, self.echelle));
-        let taille = self.plein.size;
-        let plan = recul.flatten(moteur, taille, self.echelle, |moteur, vue, echelle| {
+        let ecran = (self.plein.size, self.echelle);
+        let globe = recul.globe.as_ref();
+        // On a globe, all of it goes flat into one image, then on the ball.
+        let mut a_plat = Vec::new();
+        // The flat image counts in pixels: a scale would stretch the texts.
+        let (taille, echelle) = globe.map_or(ecran, |globe| (globe.size(), 1.0));
+        let textes = globe.map_or(self.echelle, |globe| globe.textes);
+        a_plat.extend(recul.labels(moteur, textes));
+        let plan = recul.flatten(moteur, taille, echelle, |moteur, vue, echelle| {
             let scene = Scene {
                 departs: self.departs.clone(),
                 annonce: None,
@@ -1208,8 +1214,14 @@ impl Scene<'_> {
             });
             pieces
         });
-        elements.extend(plan);
-        elements.extend(recul.cards());
+        a_plat.extend(plan);
+        a_plat.extend(recul.cards());
+        match (globe, self.habillage) {
+            (Some(globe), Some(habillage)) => {
+                elements.extend(globe.roll(moteur, &habillage.globe, &a_plat, ecran.0, ecran.1));
+            }
+            _ => elements.extend(a_plat),
+        }
     }
 
     /// The menus that fade out.

@@ -28,7 +28,7 @@ pub const NOMS: &str = include_str!("noms.txt");
 /// drives its magnifier by `cursor.zoom_factor` and a pinch gesture, and
 /// knows no dispatcher for it — they stay out of `NOMS`, whose every name
 /// the duel of the verdicts plays against the real Hyprland.
-const PROPRES: &str = "kinesis.config\nkinesis.get_config\nkinesis.dsp.pan\nkinesis.dsp.zoom_in\nkinesis.dsp.zoom_out\nkinesis.dsp.scale\nkinesis.dsp.atlas\nkinesis.dsp.release_pointer\nkinesis.dsp.bookmark.save\nkinesis.dsp.bookmark.go\nkinesis.dsp.bookmark.forget\nkinesis.dsp.window.sleep\nkinesis.dsp.window.wake\nkinesis.dsp.window.anchor";
+const PROPRES: &str = "kinesis.config\nkinesis.get_config\nkinesis.dsp.pan\nkinesis.dsp.zoom_in\nkinesis.dsp.zoom_out\nkinesis.dsp.scale\nkinesis.dsp.atlas\nkinesis.dsp.release_pointer\nkinesis.dsp.bookmark.save\nkinesis.dsp.bookmark.go\nkinesis.dsp.bookmark.forget\nkinesis.dsp.window.sleep\nkinesis.dsp.window.wake\nkinesis.dsp.window.anchor\nkinesis.dsp.workspace.beside";
 
 /// Is this one of the functions Kinesis adds?
 pub fn is_own_call(nom: &str) -> bool {

@@ -31,6 +31,9 @@ monitoring above. You find an application because you remember where it is.
   gives way to titles, then to a map of everything.
 - **The atlas** (`Alt + A` in the sandbox) shows every screen at once, in live
   thumbnails. Drag a window from one to another.
+- **Each monitor has its own universe:** a row, a grid, an endless plane, or a
+  globe you can walk around, with its own number of screens counted from 1:
+  `hl.workspace_rule({ workspace = "m[DP-1]", universe = "globe", workspaces = 6 })`.
 - **Motion is one setting:** calm, lively or cinema. Typing never waits for an
   animation, and a window at rest is perfectly sharp.
 

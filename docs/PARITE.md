@@ -341,6 +341,19 @@ Un ajout à nous, sans équivalent dans Hyprland. Écarts connus :
    elle rejoint l'écran où on la pose. Une flottante posée sur un autre écran
    s'y centre. **Décision : à revoir à l'usage** (QUO-15).
 
+## Un univers par moniteur
+
+Un ajout à nous : `hl.workspace_rule` prend `universe`, `workspaces` et `columns`
+pour un moniteur (`m[DP-4]`, ou `m[*]` pour tous). Sans cette règle, rien ne
+change. Écarts connus, une fois la règle posée :
+
+1. **Chaque moniteur compte ses écrans à partir de 1.** Le raccourci `ALT + 3`
+   mène au troisième du moniteur actif, là où Hyprland va à l'écran 3 où qu'il
+   soit. Le numéro que lisent les programmes reste unique (101, 102… sur le
+   deuxième moniteur), et `localId` donne l'autre. **Décision : accepté.**
+2. **Un écran au-delà du nombre voulu se ferme**, ses fenêtres rejoignent le
+   dernier. **Décision : accepté.**
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,

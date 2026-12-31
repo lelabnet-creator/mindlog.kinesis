@@ -1622,6 +1622,41 @@ pause 2
 
 - [ ] Conforme
 
+### G28 · Un univers par moniteur
+
+**À voir :** six écrans en grille, trois par ligne : à droite de l'écran 1 vient
+le 2, au-dessous du 2 le 5. Puis les mêmes sur un globe : à gauche du 4 on arrive
+au 6. L'atlas montre alors une boule, l'écran actif devant.
+
+À la main : `Alt + A` ouvre l'atlas ; un clic sur un écran de la boule y mène.
+
+```demo
+regler hl.workspace_rule({ workspace = "m[*]", universe = "grid", workspaces = 6, columns = 3 })
+ouvrir a #12343b
+dire À droite, puis au-dessous
+faire kinesis.dsp.workspace.beside({ direction = "right" })
+verifier ecran 2
+pause 1
+faire kinesis.dsp.workspace.beside({ direction = "down" })
+verifier ecran 5
+ouvrir b #3b1f2b
+pause 1
+dire Un globe : on en fait le tour
+regler hl.workspace_rule({ workspace = "m[*]", universe = "globe", workspaces = 6, columns = 3 })
+faire kinesis.dsp.workspace.beside({ direction = "left" })
+verifier ecran 4
+pause 1
+faire kinesis.dsp.workspace.beside({ direction = "left" })
+verifier ecran 6
+pause 1
+faire kinesis.dsp.atlas()
+pause 4
+faire kinesis.dsp.atlas()
+verifier ecran 6
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

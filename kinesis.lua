@@ -360,6 +360,12 @@ kinesis.bind(mod .. " + code:19", dsp.scale(100))
 -- souris vers un autre écran, ou vers une place libre.
 kinesis.bind(mod .. " + A", dsp.atlas())
 
+-- Un univers par moniteur : `row` (côte à côte), `grid`, `pan` (plan sans
+-- bords) ou `globe` (on en fait le tour), et son nombre d'écrans. Chaque
+-- moniteur compte les siens à partir de 1.
+-- hl.workspace_rule({ workspace = "m[*]", universe = "grid", workspaces = 6, columns = 3 })
+-- kinesis.bind(mod .. " + CTRL + right", dsp.workspace.beside({ direction = "right" }))
+
 -- Un programme retient la souris (un jeu, une machine virtuelle) : la
 -- libérer. Un clic dans sa fenêtre la lui rend (QUO-11).
 kinesis.bind(mod .. " + Escape", dsp.release_pointer())

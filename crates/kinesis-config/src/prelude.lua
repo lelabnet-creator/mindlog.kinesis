@@ -187,6 +187,7 @@ hl, kinesis = espaces.hl, espaces.kinesis
 setmetatable(kinesis, { __index = hl })
 setmetatable(kinesis.dsp, { __index = hl.dsp })
 setmetatable(kinesis.dsp.window, { __index = hl.dsp.window })
+setmetatable(kinesis.dsp.workspace, { __index = hl.dsp.workspace })
 
 -- Une fonction se joue tout de suite : ses appels suivent celui-ci. Son erreur
 -- n'arrête pas la configuration.

@@ -184,6 +184,10 @@ pub struct VueReculee {
     trame: Vec<Rectangle<i32, Physical>>,
     presence: f32,
     etiquettes: Vec<Etiquette>,
+    /// The corner and the scale the background is drawn from.
+    pub fond: (Point<i32, Physical>, f64),
+    /// The ball these screens are rolled on.
+    pub globe: Option<crate::globe::Globe>,
 }
 
 impl Kinesis {
@@ -195,9 +199,17 @@ impl Kinesis {
         self.recul.niveau.position / CENT
     }
 
+    /// How open the atlas is, from 0 to 1.
+    pub fn atlas_weight(&self) -> f64 {
+        self.recul.poids.position / PLEIN
+    }
+
     /// How far the middle of what shows is from the one of the view: the
-    /// atlas looks at all the screens.
+    /// atlas looks at all the screens. A globe turns under the view instead.
     fn atlas_shift(&self, rang: usize) -> Point<f64, Logical> {
+        if self.globe_of(rang).is_some() {
+            return Point::default();
+        }
         let vue = self.sorties[rang].vue().to_f64();
         let milieu = self.view_of(rang) + vue.downscale(2.0).to_point();
         (self.recul.centre - milieu).upscale(self.recul.poids.position / PLEIN)
@@ -212,6 +224,10 @@ impl Kinesis {
             return ecran;
         }
         let vue = self.sorties[rang].vue().to_f64();
+        if let Some(boule) = self.ball_of(rang) {
+            let milieu = vue.downscale(2.0).to_point();
+            return milieu + boule.to_plane(ecran - milieu);
+        }
         let decalage = if facteur < 1.0 {
             self.atlas_shift(rang)
         } else {
@@ -229,6 +245,10 @@ impl Kinesis {
             return sur_vue;
         }
         let vue = self.sorties[rang].vue().to_f64();
+        if let Some(boule) = self.ball_of(rang) {
+            let milieu = vue.downscale(2.0).to_point();
+            return milieu + boule.to_glass(sur_vue - milieu);
+        }
         (sur_vue - offset(facteur, vue, sur_vue) - self.atlas_shift(rang)).upscale(facteur)
     }
 
@@ -266,7 +286,15 @@ impl Kinesis {
     /// Fits all the screens in this output, with half a cell around: the
     /// free places are places to drop a window on.
     fn open_atlas(&mut self, rang: usize) {
-        let boites = self.screen_boxes().into_iter().map(|(.., boite)| boite);
+        if let Some(niveau) = self.globe_level(rang) {
+            let vue = self.sorties[rang].vue().to_f64();
+            let milieu = self.view_of(rang) + vue.downscale(2.0).to_point();
+            self.aim_level((niveau * CENT).clamp(5.0, 50.0), Some(milieu));
+            // The ball shows every side: each screen on its own.
+            self.arrange();
+            return;
+        }
+        let boites = self.screen_boxes(rang).into_iter().map(|(.., boite)| boite);
         let Some(tout) = boites.reduce(Rectangle::merge) else {
             return;
         };
@@ -335,6 +363,7 @@ impl Kinesis {
         if self.plane_factor(self.mouse_output()) >= TITRES {
             return false;
         }
+        let point = self.around(self.mouse_output(), point);
         let visee = self.beneath(point).map(|dessous| dessous.numero);
         if visee.is_none() && self.screen_at(point).is_none() {
             return false;
@@ -372,6 +401,7 @@ impl Kinesis {
     /// one.
     pub fn carry_on_plane(&mut self, point: Point<f64, Logical>) -> bool {
         let facteur = self.plane_factor(self.mouse_output());
+        let point = self.around(self.mouse_output(), point);
         let seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse).max(4.0);
         let Some(porte) = &mut self.recul.porte else {
             return false;
@@ -439,11 +469,15 @@ impl Kinesis {
         }
     }
 
-    /// The screens of the plane, and the box each one shows.
-    fn screen_boxes(&self) -> Vec<(u32, Case, Rectangle<f64, Logical>)> {
+    /// The screens of the plane this output steps back from, and the box each
+    /// one shows: those of its universe, or those that have none.
+    fn screen_boxes(&self, rang: usize) -> Vec<(u32, Case, Rectangle<f64, Logical>)> {
         let plan = self.monde.plan();
+        let bloc = |numero| self.monde.universe_of(numero).map(|(bloc, ..)| bloc);
+        let sien = bloc(self.screen_on(rang));
         self.monde
             .screens()
+            .filter(|(numero, ..)| bloc(*numero) == sien)
             .map(|(numero, case, _)| {
                 let vue = self.view_size_of(numero).to_f64();
                 let coin = plan.frame_of(case, vue.into());
@@ -454,7 +488,7 @@ impl Kinesis {
 
     /// The screen that holds this point of the plane.
     fn screen_at(&self, point: Point<f64, Logical>) -> Option<Case> {
-        let boites = self.screen_boxes();
+        let boites = self.screen_boxes(self.mouse_output());
         let (_, case, _) = boites
             .into_iter()
             .find(|(.., boite)| boite.contains(point))?;
@@ -468,7 +502,8 @@ impl Kinesis {
             return None;
         }
         let une = &self.sorties[rang];
-        let echelle = une.echelle() * facteur;
+        let globe = self.globe_view(rang);
+        let echelle = globe.map_or(une.echelle() * facteur, |globe| globe.echelle);
         let souris = if rang == self.mouse_output() {
             self.mouse_or_center()
         } else {
@@ -478,6 +513,10 @@ impl Kinesis {
         if facteur < 1.0 {
             coin += self.atlas_shift(rang);
         }
+        // The background does not roll with the screens.
+        let echelle_fond = une.echelle() * facteur;
+        let fond = (coin.to_physical(echelle_fond).to_i32_round(), echelle_fond);
+        coin = globe.map_or(coin, |globe| globe.plat.loc);
         let porte = self.recul.porte.filter(|porte| porte.partie);
         let portee = porte.map(|porte| {
             let chemin = porte.ici - porte.depart;
@@ -496,10 +535,10 @@ impl Kinesis {
         let mut trame = Vec::new();
         if facteur < 1.0 {
             let plan = self.monde.plan();
-            let montre = une.vue().to_f64().downscale(facteur);
-            let ecran: Size<i32, Physical> =
-                une.vue().to_f64().to_physical_precise_round(une.echelle());
-            let trait_ = (une.echelle().round() as i32).max(1);
+            let montre = globe.map_or(une.vue().to_f64().downscale(facteur), |g| g.plat.size);
+            let ecran: Size<i32, Physical> = montre.to_physical_precise_round(echelle);
+            let textes = globe.map_or(une.echelle(), |globe| globe.textes);
+            let trait_ = (textes.round() as i32).max(1);
             for x in grid_lines(coin.x, montre.w, plan.largeur, plan.ecart) {
                 let x = ((x - coin.x) * echelle).round() as i32;
                 trame.push(Rectangle::new((x, 0).into(), (trait_, ecran.h).into()));
@@ -508,7 +547,7 @@ impl Kinesis {
                 let y = ((y - coin.y) * echelle).round() as i32;
                 trame.push(Rectangle::new((0, y).into(), (ecran.w, trait_).into()));
             }
-            let ligne = (f64::from(TEXTE) * une.echelle()) as i32 + 2 * MARGE;
+            let ligne = (f64::from(TEXTE) * textes) as i32 + 2 * MARGE;
             // The lit card says where the window in the hand would land.
             let vise = porte.map(|porte| self.cell_under(porte.ici));
             let actif = self.monde.active_screen();
@@ -518,11 +557,11 @@ impl Kinesis {
                 let libre = Rectangle::new((coin.x, coin.y).into(), vue);
                 cartes.push((a_l_ecran(libre), true));
             }
-            for (numero, case, boite) in self.screen_boxes() {
+            for (numero, case, boite) in self.screen_boxes(rang) {
                 let carte = a_l_ecran(boite);
                 let nom = self.screen_name(numero);
                 etiquettes.push(Etiquette {
-                    texte: nom.map_or_else(|| numero.to_string(), str::to_owned),
+                    texte: nom.map_or_else(|| self.local_name(numero), str::to_owned),
                     // Just inside its top: the gap between two screens is
                     // too thin for it.
                     milieu: (carte.loc.x + carte.size.w / 2, carte.loc.y + ligne / 2).into(),
@@ -571,6 +610,8 @@ impl Kinesis {
             portee,
             cartes,
             trame,
+            globe,
+            fond,
             presence: ((1.0 - facteur) / (1.0 - TRAME_PLEINE)).clamp(0.0, 1.0) as f32,
             etiquettes,
         })
@@ -640,7 +681,7 @@ impl VueReculee {
         echelle_ecran: f64,
         pieces: impl FnOnce(&mut GlesRenderer, Point<i32, Physical>, f64) -> Vec<Element>,
     ) -> Option<Element> {
-        let fois = if self.echelle < 0.5 && taille.w <= 4096 {
+        let fois = if self.globe.is_none() && self.echelle < 0.5 && taille.w <= 4096 {
             2
         } else {
             1

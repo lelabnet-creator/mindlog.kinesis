@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use kinesis_config::Valeur;
 use kinesis_core::tuiles::{Orientation, Rangement, Regles as Reglage};
+use kinesis_core::univers::{AU_PLUS, Forme, Univers};
 use kinesis_core::{Ancre, Marges, Plein};
 use regex::Regex;
 use serde_json::Value as Json;
@@ -582,6 +583,11 @@ enum EffetEcran {
     /// When it is created and empty.
     Lancer(String),
     Nommer(String),
+    /// The universe of a monitor: how its screens stand, how many, and in how
+    /// many columns.
+    Univers(Forme),
+    Compter(u32),
+    Colonnes(u32),
 }
 
 /// The color mode a screen runs at (AFF-6): the values of Hyprland's
@@ -993,13 +999,38 @@ impl Regles {
                 | EffetEcran::DixBits(_)
                 | EffetEcran::Garder(_)
                 | EffetEcran::Lancer(_)
-                | EffetEcran::Nommer(_) => {}
+                | EffetEcran::Nommer(_)
+                | EffetEcran::Univers(_)
+                | EffetEcran::Compter(_)
+                | EffetEcran::Colonnes(_) => {}
             }
         }
         if nu {
             reglage.bordure = 0.0;
         }
         reglage
+    }
+
+    /// The universe the rules give this monitor: those written for the whole
+    /// of it, `m[DP-4]`, over those of every monitor, `m[*]`. None if they say
+    /// neither how its screens stand nor how many it has.
+    pub fn universe_of(&self, moniteur: &str) -> Option<Univers> {
+        let siennes = ["*", moniteur].into_iter().flat_map(|voulu| {
+            self.ecrans.iter().filter(move |regle| {
+                regle.actif
+                    && matches!(&regle.selecteur.0[..], [Condition::Moniteur(nom)] if nom == voulu)
+            })
+        });
+        let (mut univers, mut dit) = (Univers::default(), false);
+        for (_, effet) in siennes.flat_map(|regle| &regle.effets) {
+            match effet {
+                EffetEcran::Univers(forme) => (univers.forme, dit) = (*forme, true),
+                EffetEcran::Compter(nombre) => (univers.nombre, dit) = (*nombre, true),
+                EffetEcran::Colonnes(colonnes) => univers.colonnes = Some(*colonnes),
+                _ => {}
+            }
+        }
+        dit.then_some(univers)
     }
 
     /// What must be launched in this screen we just created.
@@ -1364,6 +1395,23 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
             }));
         }
         "persistent" => EffetEcran::Garder(oui()?),
+        // The universe of a monitor, ours alone.
+        "universe" => match valeur.as_text().and_then(Forme::from_name) {
+            Some(forme) => EffetEcran::Univers(forme),
+            None => return fault("row, grid, pan ou globe est attendu"),
+        },
+        "workspaces" | "columns" => match nombre(valeur) {
+            Some(combien) if (1.0..=f64::from(AU_PLUS)).contains(&combien) => {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let combien = combien as u32;
+                if nom == "columns" {
+                    EffetEcran::Colonnes(combien)
+                } else {
+                    EffetEcran::Compter(combien)
+                }
+            }
+            _ => return fault(format!("un nombre de 1 à {AU_PLUS} est attendu")),
+        },
         // The variable refresh rate of the screen (AFF-5): 0 off, 1 always,
         // 2 on a fullscreen window, 3 the same for game or video content.
         // -1 is Hyprland's “unset”: without a rule of our own, the global

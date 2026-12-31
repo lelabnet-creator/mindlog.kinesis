@@ -536,6 +536,14 @@ function kinesis.dsp.scale(level) end
 ---@return HL.Dispatcher
 function kinesis.dsp.atlas() end
 
+kinesis.dsp.workspace = hl.dsp.workspace
+
+---Va à l'écran voisin dans l'univers du moniteur, ou y porte la fenêtre
+---active. Sur un globe, on en fait le tour ; ailleurs, le bord arrête.
+---@param options { direction: "left"|"right"|"up"|"down", with_window?: boolean }
+---@return HL.Dispatcher
+function kinesis.dsp.workspace.beside(options) end
+
 ---Libère la souris du programme qui la retient, un jeu ou une machine
 ---virtuelle (QUO-11). Un clic dans sa fenêtre la lui rend.
 ---@return HL.Dispatcher

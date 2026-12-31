@@ -817,6 +817,9 @@ impl Kinesis {
     /// The screens on both sides: the one before, and the one after, which
     /// may not exist yet.
     fn walk_ends(&self, depuis: Numero) -> [Option<Numero>; 2] {
+        if self.monde.universe_of(depuis).is_some() {
+            return [Sens::Gauche, Sens::Droite].map(|sens| self.monde.beside(sens));
+        }
         let gestes = &self.configuration.reglages.gestes;
         let voisin = |ecart: i32| {
             let lieu = if gestes.tous_les_numeros {
@@ -874,6 +877,12 @@ impl Kinesis {
             self.arrange();
             return;
         };
+        let sens = if balade.delta < 0.0 {
+            Sens::Gauche
+        } else {
+            Sens::Droite
+        };
+        self.monde.approach(but, Some(sens));
         let rang = self.focused_output();
         let taille = self.sorties[rang].vue().to_f64();
         let plan = self.monde.plan();

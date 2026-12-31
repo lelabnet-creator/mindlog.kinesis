@@ -63,6 +63,8 @@ pub struct FicheEcran {
     pub derniere: Option<(String, String)>,
     pub permanent: bool,
     pub rangement: &'static str,
+    /// Its rank on its monitor, from 1, when that one counts its screens.
+    pub local: Option<u32>,
 }
 
 impl FicheEcran {
@@ -96,6 +98,8 @@ pub struct FicheMoniteur {
     /// The output mirrored, if it shows the same screen as another one.
     pub miroir: String,
     pub focused: bool,
+    /// How its screens stand, when it counts its own.
+    pub univers: Option<kinesis_core::univers::Univers>,
     /// True when its rule keeps it dark (AFF-2).
     pub desactive: bool,
     pub modes: Vec<String>,
@@ -208,7 +212,9 @@ impl Kinesis {
             derniere: derniere.map(|f| (Cible::address(f.numero.0), f.names().1)),
             // A favorite is a place one goes back to: empty, it stays listed.
             permanent: permanents.any(|lieu| self.find_screen(&lieu) == Some(numero))
-                || self.favoris.values().any(|f| f.lieu.numero == numero),
+                || self.favoris.values().any(|f| f.lieu.numero == numero)
+                || self.monde.universe_of(numero).is_some(),
+            local: self.monde.universe_of(numero).map(|(_, rang, _)| rang + 1),
             rangement: match self.monde.rules_for(numero).rangement {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
@@ -238,6 +244,7 @@ impl Kinesis {
                 .map_or(0, |(_, comment)| fullscreen_level(Etat::Pleine(comment))),
             derniere: derniere.map(|f| (Cible::address(f.numero.0), f.names().1)),
             permanent: false,
+            local: None,
             rangement: match self.monde.rules_for(numero).rangement {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
@@ -308,6 +315,7 @@ impl Kinesis {
                     transform: crate::sortie::write_transform(une.transform()),
                     actif: self.describe_screen(une.numero),
                     miroir,
+                    univers: self.monde.universe_of(une.numero).map(|(.., u)| u),
                     focused: id == self.focused_output(),
                     desactive: false,
                     modes: une
@@ -358,6 +366,7 @@ impl Kinesis {
         FicheMoniteur {
             id,
             nom: regle.nom.clone(),
+            univers: None,
             special: None,
             description: "configuré par la configuration, écran absent".into(),
             fabricant: "Kinesis".into(),
@@ -380,6 +389,7 @@ impl Kinesis {
                 plein: 0,
                 derniere: None,
                 permanent: false,
+                local: None,
                 rangement,
             },
             miroir: regle.miroir.clone().unwrap_or_else(|| "none".into()),

@@ -160,6 +160,11 @@ pub enum Action {
     Reculer(crate::recul::Pas),
     /// All the screens at once, or back to the active one (ZOO-2).
     Atlas,
+    /// To the screen beside, empty or not, with the active window or alone.
+    AllerACote {
+        sens: Sens,
+        emporter: bool,
+    },
     /// The mouse goes free of the program that holds it (QUO-11).
     LibererSouris,
     Recharger,
@@ -208,6 +213,11 @@ pub enum Lieu {
     Relatif(i32),
     /// So many screens further, among those that have a window.
     Occupe(i32),
+    /// The one of this rank on the monitor that has the focus, from 1:
+    /// Hyprland's `r~3`.
+    Local(u32),
+    /// The one of this rank on that monitor: `DP-4~3`, ours.
+    Sur(String, u32),
     Precedent,
     /// The first one without a window.
     Vide,
@@ -355,6 +365,14 @@ impl Lieu {
         if let Some(ecart) = texte.strip_prefix('r').and_then(ecart) {
             return Ok(Self::Relatif(ecart));
         }
+        if let Some((moniteur, rang)) = texte.rsplit_once('~')
+            && let Ok(rang @ 1..) = rang.parse()
+        {
+            return Ok(match moniteur {
+                "r" | "m" => Self::Local(rang),
+                nom => Self::Sur(nom.to_owned(), rang),
+            });
+        }
         match texte.parse() {
             Ok(numero) if (1..regles::NOMMES).contains(&numero) => Ok(Self::Numero(numero)),
             Ok(_) => fault(format!("workspace : « {texte} » n'est pas un numéro")),
@@ -491,6 +509,15 @@ impl Action {
             "zoom_in" => Self::Zoom(true),
             "zoom_out" => Self::Zoom(false),
             "atlas" => Self::Atlas,
+            // `kinesis.dsp.workspace.beside({ direction = "left" })`: the step
+            // from a screen to the next one in its universe.
+            "workspace.beside" => match direction(premier)? {
+                Some(sens) => Self::AllerACote {
+                    sens,
+                    emporter: is_true(premier, "with_window") == Some(true),
+                },
+                None => return fault("direction : left, right, up ou down est attendu"),
+            },
             "scale" => Self::Reculer(match premier {
                 Valeur::Texte(sens) if sens == "in" => crate::recul::Pas::Plus,
                 Valeur::Texte(sens) if sens == "out" => crate::recul::Pas::Moins,

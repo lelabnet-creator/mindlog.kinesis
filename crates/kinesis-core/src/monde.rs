@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ecran::{Colis, resized};
 use crate::tuiles::{Coin, Refus, Regles};
+use crate::univers::{self, Forme, Univers};
 use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, Sens};
 
 /// The number of a virtual screen, the workspace number for Hyprland.
@@ -122,6 +123,13 @@ pub struct Monde {
     /// take, when it is not the whole cell and the bars of all (QUO-23).
     #[serde(skip)]
     cadres: BTreeMap<Numero, (Rect, Marges)>,
+    /// The block of numbers each monitor has, by its name: it finds its
+    /// screens again when it comes back.
+    #[serde(default)]
+    blocs: BTreeMap<String, u32>,
+    /// The universe of each block that has one.
+    #[serde(default)]
+    univers: BTreeMap<u32, Univers>,
 }
 
 impl Monde {
@@ -143,6 +151,8 @@ impl Monde {
             muettes: BTreeSet::new(),
             epinglee_active: None,
             cadres: BTreeMap::new(),
+            blocs: BTreeMap::new(),
+            univers: BTreeMap::new(),
         };
         monde.place_screen(1, Case::default());
         monde
@@ -455,6 +465,7 @@ impl Monde {
     /// the active one, in the first free cell.
     pub fn goto(&mut self, numero: Numero) {
         self.prepare(numero);
+        self.approach(numero, None);
         self.actif = numero;
         let avant = self.epinglee_active.take();
         if self.active().is_none() {
@@ -479,12 +490,240 @@ impl Monde {
     #[must_use]
     pub fn cell_for(&self, numero: Numero) -> Case {
         self.cell_of(numero).unwrap_or_else(|| {
-            let mut case = self.cell_of(self.actif).unwrap_or_default();
+            // In a universe, its place is known; taken, it goes beside.
+            let sienne = self.universe_of(numero).map(|(bloc, rang, univers)| {
+                let ici = univers::split(self.actif).filter(|(autre, _)| *autre == bloc);
+                match (univers.forme, ici, self.cell_of(self.actif)) {
+                    (Forme::Globe, Some((_, depuis)), Some(case)) => {
+                        univers.nearest(rang, depuis, case)
+                    }
+                    _ => univers.cell_in(bloc, rang),
+                }
+            });
+            let mut case = sienne.or(self.cell_of(self.actif)).unwrap_or_default();
             while self.screen_at(case).is_some() {
                 case = case.offset(1, 0);
             }
             case
         })
+    }
+
+    /// The block of numbers of this monitor: its own, or the first free one.
+    pub fn block_of(&mut self, moniteur: &str) -> u32 {
+        if let Some(bloc) = self.blocs.get(moniteur) {
+            return *bloc;
+        }
+        let pris: BTreeSet<_> = self.blocs.values().copied().collect();
+        let bloc = (0..).find(|bloc| !pris.contains(bloc)).unwrap_or_default();
+        self.blocs.insert(moniteur.to_owned(), bloc);
+        bloc
+    }
+
+    /// The block this monitor already has.
+    #[must_use]
+    pub fn known_block(&self, moniteur: &str) -> Option<u32> {
+        self.blocs.get(moniteur).copied()
+    }
+
+    /// The monitor this screen is counted by, there or not.
+    #[must_use]
+    pub fn monitor_of(&self, numero: Numero) -> Option<&str> {
+        let (bloc, ..) = self.universe_of(numero)?;
+        let mut blocs = self.blocs.iter();
+        blocs
+            .find(|(_, le_sien)| **le_sien == bloc)
+            .map(|(nom, _)| nom.as_str())
+    }
+
+    /// The universe this screen is in, the block of it and its rank there.
+    #[must_use]
+    pub fn universe_of(&self, numero: Numero) -> Option<(u32, u32, Univers)> {
+        let (bloc, rang) = univers::split(numero)?;
+        let univers = self.univers.get(&bloc)?;
+        (rang < univers.count()).then_some((bloc, rang, *univers))
+    }
+
+    /// The universe of this block.
+    #[must_use]
+    pub fn universe(&self, bloc: u32) -> Option<Univers> {
+        self.univers.get(&bloc).copied()
+    }
+
+    /// Gives a block its universe, or takes it away. Its screens all exist
+    /// from then on, each in its cell; those over the count are left to
+    /// [`Self::surplus`]. True when something changed.
+    pub fn set_universe(&mut self, bloc: u32, univers: Option<Univers>) -> bool {
+        let Some(mut univers) = univers else {
+            return self.univers.remove(&bloc).is_some();
+        };
+        univers.nombre = univers.count();
+        let avant = self.univers.insert(bloc, univers);
+        let siens = (0..).zip((0..univers.count()).map(|rang| univers::join(bloc, rang)));
+        // Rows and grids stand where they are told. A free universe is the
+        // work of its user, and a globe is unrolled around the view: their
+        // cells only change with the shape, or for a screen come from
+        // elsewhere.
+        let bouge = match (univers.forme, avant) {
+            (_, None) | (Forme::Ligne | Forme::Grille, _) => true,
+            (Forme::Libre, Some(_)) => false,
+            (Forme::Globe, Some(avant)) => {
+                avant.forme != Forme::Globe
+                    || (avant.columns(), avant.rows()) != (univers.columns(), univers.rows())
+            }
+        };
+        let mut change = avant != Some(univers);
+        let mut manquants = Vec::new();
+        for (rang, numero) in siens {
+            let Some(lieu) = self.lieux.get_mut(&numero) else {
+                manquants.push(numero);
+                continue;
+            };
+            let case = univers.cell_in(bloc, rang);
+            if (bouge || !univers::in_band(bloc, lieu.case)) && lieu.case != case {
+                lieu.case = case;
+                change = true;
+            }
+        }
+        change |= !manquants.is_empty();
+        for numero in manquants {
+            self.prepare(numero);
+        }
+        change
+    }
+
+    /// The screens of this block over the count of its universe.
+    #[must_use]
+    pub fn surplus(&self, bloc: u32) -> Vec<Numero> {
+        let Some(univers) = self.univers.get(&bloc) else {
+            return Vec::new();
+        };
+        let dernier = univers::join(bloc, univers.count() - 1);
+        let siens = self.lieux.range(dernier + 1..univers::join(bloc + 1, 0));
+        siens.map(|(numero, _)| *numero).collect()
+    }
+
+    /// On the globe, brings a screen to the side one goes to it by, or to the
+    /// closest one: the view never crosses the whole plan to come around.
+    pub fn approach(&mut self, numero: Numero, sens: Option<Sens>) {
+        let Some((bloc, rang, univers)) = self.universe_of(numero) else {
+            return;
+        };
+        let ici = univers::split(self.actif).filter(|(autre, _)| *autre == bloc);
+        let (Some((_, depuis)), Some(case)) = (ici, self.cell_of(self.actif)) else {
+            return;
+        };
+        if univers.forme != Forme::Globe || rang == depuis {
+            return;
+        }
+        let par_la = sens.and_then(|sens| {
+            let (autre, pas) = univers.beside(depuis, sens)?;
+            let (dc, dl) = univers::step(sens);
+            (autre == rang).then(|| case.offset(dc * pas, dl * pas))
+        });
+        let case = par_la.unwrap_or_else(|| univers.nearest(rang, depuis, case));
+        if let Some(lieu) = self.lieux.get_mut(&numero) {
+            lieu.case = case;
+        }
+    }
+
+    /// Unrolls every globe around the screen one is on there: each other one
+    /// stands on its closest side. `montres` are the screens the monitors
+    /// show.
+    pub fn unroll(&mut self, montres: &[Numero]) {
+        for montre in montres {
+            let Some((bloc, depuis, univers)) = self.universe_of(*montre) else {
+                continue;
+            };
+            let Some(case) = self
+                .cell_of(*montre)
+                .filter(|_| univers.forme == Forme::Globe)
+            else {
+                continue;
+            };
+            for rang in (0..univers.count()).filter(|rang| *rang != depuis) {
+                if let Some(lieu) = self.lieux.get_mut(&univers::join(bloc, rang)) {
+                    lieu.case = univers.nearest(rang, depuis, case);
+                }
+            }
+        }
+    }
+
+    /// The screen beside the active one, empty or not. Where the screens
+    /// stand anywhere, the closest in this direction.
+    #[must_use]
+    pub fn beside(&self, sens: Sens) -> Option<Numero> {
+        match self.universe_of(self.actif) {
+            Some((bloc, rang, univers)) if univers.forme != Forme::Libre => univers
+                .beside(rang, sens)
+                .map(|(rang, _)| univers::join(bloc, rang)),
+            _ => self.closest(sens, true),
+        }
+    }
+
+    /// Goes to the screen beside, with the active window or without it. On a
+    /// free universe, a new screen opens where there is none. False: there is
+    /// nowhere to go.
+    pub fn go_beside(&mut self, sens: Sens, emporter: bool) -> bool {
+        let vers = match self.beside(sens) {
+            Some(vers) => vers,
+            None => match self.open_beside(sens) {
+                Some(vers) => vers,
+                None => return false,
+            },
+        };
+        let tenue = self.active().filter(|f| emporter && !self.is_pinned(*f));
+        if emporter && tenue.is_none() {
+            return false;
+        }
+        self.approach(vers, Some(sens));
+        if let Some(fenetre) = tenue {
+            self.carry(fenetre, vers, None);
+            self.actif = vers;
+            self.focus(fenetre);
+        } else {
+            let case = self.cell_of(vers);
+            self.goto(vers);
+            // It came by this side, even when the other is as close.
+            if let (Some(case), Some(lieu)) = (case, self.lieux.get_mut(&vers)) {
+                lieu.case = case;
+            }
+        }
+        true
+    }
+
+    /// One more screen in a free universe, beside the active one. An empty
+    /// one opens none: one would leave a trail of them.
+    fn open_beside(&mut self, sens: Sens) -> Option<Numero> {
+        let (_, _, univers) = self.universe_of(self.actif)?;
+        let vide = self.screen(self.actif).is_none_or(Ecran::is_empty);
+        if univers.forme != Forme::Libre || vide {
+            return None;
+        }
+        let (dc, dl) = univers::step(sens);
+        self.create(self.cell_of(self.actif)?.offset(dc, dl))
+    }
+
+    /// Exchanges what two screens hold: each keeps its number and its cell.
+    pub fn exchange(&mut self, un: Numero, autre: Numero) {
+        self.prepare(un);
+        self.prepare(autre);
+        if un == autre {
+            return;
+        }
+        let (Some(mut a), Some(mut b)) = (self.lieux.remove(&un), self.lieux.remove(&autre)) else {
+            return;
+        };
+        std::mem::swap(&mut a.ecran, &mut b.ecran);
+        self.lieux.insert(un, a);
+        self.lieux.insert(autre, b);
+        for special in self.speciaux.values_mut() {
+            if special.moniteur == un {
+                special.moniteur = autre;
+            } else if special.moniteur == autre {
+                special.moniteur = un;
+            }
+        }
+        self.relayout_all();
     }
 
     /// The active screen, to be found again as it is.
@@ -679,13 +918,56 @@ impl Monde {
         if self.screen_at(case).is_some() {
             return None;
         }
-        let numero = (1..).find(|numero| !self.lieux.contains_key(numero))?;
+        let Some((bloc, _, univers)) = self.universe_of(self.actif) else {
+            let numero = (1..).find(|numero| !self.lieux.contains_key(numero))?;
+            self.place_screen(numero, case);
+            return Some(numero);
+        };
+        // Only a free universe grows: the others have as many as asked.
+        if univers.forme != Forme::Libre || univers.count() == univers::AU_PLUS {
+            return None;
+        }
+        let numero = univers::join(bloc, univers.count());
+        if self.lieux.contains_key(&numero) {
+            return None;
+        }
+        let plus = univers.count() + 1;
+        self.univers.entry(bloc).and_modify(|u| u.nombre = plus);
         self.place_screen(numero, case);
         Some(numero)
     }
 
     /// Goes to the screen of this cell, and creates it if the cell is free.
+    /// In a universe that does not grow, goes to the closest one.
     pub fn visit(&mut self, case: Case) {
+        if let Some((bloc, depuis, univers)) = self.universe_of(self.actif)
+            && self.screen_at(case).is_none()
+        {
+            // Past the edge of a globe is the other side of it.
+            let ici = self.cell_of(self.actif).unwrap_or_default();
+            if univers.forme == Forme::Globe
+                && let Some(rang) = univers.across(depuis, ici, case)
+            {
+                self.goto(univers::join(bloc, rang));
+                if let Some(lieu) = self.lieux.get_mut(&self.actif) {
+                    lieu.case = case;
+                }
+                return;
+            }
+            let ecart = |autre: Case| {
+                let (dc, dl) = (autre.colonne - case.colonne, autre.ligne - case.ligne);
+                i64::from(dc).pow(2) + i64::from(dl).pow(2)
+            };
+            let siens = self.screens().filter(|(n, ..)| {
+                self.universe_of(*n)
+                    .is_some_and(|(autre, ..)| autre == bloc)
+            });
+            let proche = siens.min_by_key(|(_, autre, _)| ecart(*autre));
+            if let Some(numero) = proche.map(|(numero, ..)| numero) {
+                self.goto(numero);
+            }
+            return;
+        }
         if let Some(numero) = self.screen_at(case).or_else(|| self.create(case)) {
             self.goto(numero);
         }
@@ -744,7 +1026,32 @@ impl Monde {
     /// its number.
     #[must_use]
     pub fn neighbor_screen(&self, sens: Sens) -> Option<Numero> {
+        let Some((bloc, rang, univers)) = self.universe_of(self.actif) else {
+            return self.closest(sens, false);
+        };
+        if univers.forme != Forme::Globe {
+            return self.closest(sens, false);
+        }
+        let (mut ici, mut vus) = (rang, 0);
+        while vus < univers.count() {
+            ici = univers.beside(ici, sens)?.0;
+            vus += 1;
+            let numero = univers::join(bloc, ici);
+            if ici == rang {
+                return None;
+            }
+            if self.screen(numero).is_some_and(|ecran| !ecran.is_empty()) {
+                return Some(numero);
+            }
+        }
+        None
+    }
+
+    /// The closest screen in this direction, among those of the same monitor
+    /// when it has a universe.
+    fn closest(&self, sens: Sens, vides: bool) -> Option<Numero> {
         let ici = self.cell_of(self.actif)?;
+        let bloc = self.universe_of(self.actif).map(|(bloc, ..)| bloc);
         let mesurer = |case: Case| {
             let dc = i64::from(case.colonne) - i64::from(ici.colonne);
             let dl = i64::from(case.ligne) - i64::from(ici.ligne);
@@ -757,7 +1064,8 @@ impl Monde {
             (avance > 0).then_some((travers.abs(), avance, travers))
         };
         self.screens()
-            .filter(|e| !e.2.is_empty())
+            .filter(|e| vides || !e.2.is_empty())
+            .filter(|e| self.universe_of(e.0).map(|(autre, ..)| autre) == bloc)
             .filter_map(|(numero, case, _)| Some((mesurer(case)?, numero)))
             .min()
             .map(|(_, numero)| numero)
@@ -854,6 +1162,7 @@ impl Monde {
             return;
         }
         if let Some(numero) = self.screen_of(fenetre) {
+            self.approach(numero, None);
             self.actif = numero;
             let ecran = self.current().0;
             ecran.focus_dispatch(fenetre);
@@ -908,6 +1217,7 @@ impl Monde {
         if let Some(voisine) = ecran.neighbor(sens) {
             ecran.focus_dispatch(voisine);
         } else if let Some(voisin) = self.neighbor_screen(sens) {
+            self.approach(voisin, Some(sens));
             self.actif = voisin;
             let ecran = self.current().0;
             if let Some(premiere) = ecran.entry_window(sens) {
@@ -935,6 +1245,7 @@ impl Monde {
                 let seuil = ecran.entry_point(sens);
                 let flotte = ecran.is_floating(active);
                 self.carry(active, voisin, Some(seuil));
+                self.approach(voisin, Some(sens));
                 self.actif = voisin;
                 if flotte {
                     // It enters by the edge it just crossed.

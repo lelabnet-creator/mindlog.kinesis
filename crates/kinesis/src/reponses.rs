@@ -163,6 +163,10 @@ pub fn screen_text(e: &FicheEcran, json: bool) -> String {
             .numero
             .map_or(String::new(), |n| format!("\n    \"id\": {n},"));
         let genre = if e.special { "special" } else { "normal" };
+        // Ours alone, and only where a monitor counts its own screens.
+        let local = e
+            .local
+            .map_or(String::new(), |rang| format!(",\n    \"localId\": {rang}"));
         return format!(
             r#"{{
     "address": {},{numero}
@@ -175,7 +179,7 @@ pub fn screen_text(e: &FicheEcran, json: bool) -> String {
     "lastwindow": "{adresse}",
     "lastwindowtitle": {},
     "ispersistent": {},
-    "tiledLayout": "{}"
+    "tiledLayout": "{}"{local}
 }}"#,
             json_string(&e.address()),
             json_string(&e.nom),
@@ -316,6 +320,14 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
     let oui = |vrai: bool| if vrai { "yes" } else { "no" };
     if json {
         let modes = m.modes.iter().map(|mode| json_string(mode));
+        let univers = m.univers.map_or(String::new(), |u| {
+            format!(
+                ",\n    \"universe\": {{ \"shape\": \"{}\", \"workspaces\": {}, \"columns\": {} }}",
+                u.forme.name(),
+                u.count(),
+                u.columns()
+            )
+        });
         let special = match &m.special {
             Some(nom) => format!(
                 r#"{{ "address": {}, "type": "special", "name": {} }}"#,
@@ -369,7 +381,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
         "chroma": false,
         "bt2020": false,
         "vrrCapable": false
-    }}
+    }}{univers}
 }}"#,
             json_string(&m.nom),
             json_string(&m.description),

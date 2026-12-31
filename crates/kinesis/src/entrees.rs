@@ -373,7 +373,9 @@ impl Kinesis {
                     self.grab(*prise, bouton);
                     true
                 }
-                _ => self.perform(&action),
+                _ => self
+                    .localize(&action)
+                    .is_some_and(|action| self.perform(&action)),
             };
             retenue |= !options.transmet && (reussie || !options.avale_si_reussi);
             if let Some(retour) = retour {
@@ -395,7 +397,9 @@ impl Kinesis {
         let source = Timer::from_duration(attente);
         let jeton = self.boucle.insert_source(source, move |_, (), kinesis| {
             for action in &actions {
-                kinesis.perform(action);
+                if let Some(action) = kinesis.localize(action) {
+                    kinesis.perform(&action);
+                }
             }
             TimeoutAction::ToDuration(periode)
         });

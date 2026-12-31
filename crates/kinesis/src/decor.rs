@@ -104,6 +104,8 @@ pub struct Habillage {
     pub bord: GlesPixelProgram,
     /// The cut of the corners, over the texture of a window's contents.
     pub decoupe: GlesTexProgram,
+    /// The ball of a globe, over the flat image of its screens.
+    pub globe: GlesTexProgram,
     /// The blur behind the translucent windows (REN-1).
     pub flou: crate::flou::Passe,
     /// The title band of a window, and its buttons (REN-2).
@@ -186,6 +188,20 @@ impl Habillage {
                 ],
             )
             .context("shader des coins")?;
+        let globe = moteur
+            .compile_custom_texture_shader(
+                include_str!("../shaders/globe.frag"),
+                &[
+                    UniformName::new("ecran", UniformType::_2f),
+                    UniformName::new("rayon", UniformType::_1f),
+                    UniformName::new("poids", UniformType::_1f),
+                    UniformName::new("courbe", UniformType::_1f),
+                    UniformName::new("regard", UniformType::_2f),
+                    UniformName::new("etendue", UniformType::_2f),
+                    UniformName::new("boucle", UniformType::_2f),
+                ],
+            )
+            .context("shader du globe")?;
         let flou = crate::flou::Passe::new(moteur).context("shaders du flou")?;
         let bande = moteur
             .compile_custom_pixel_shader(
@@ -218,6 +234,7 @@ impl Habillage {
             ombre,
             bord,
             decoupe,
+            globe,
             flou,
             bande,
             repere,
