@@ -501,7 +501,7 @@ impl Kinesis {
     }
 
     /// True while a program holds the mouse.
-    fn pointer_held(&self) -> bool {
+    pub(crate) fn pointer_held(&self) -> bool {
         let Some(pointeur) = self.siege.get_pointer() else {
             return false;
         };

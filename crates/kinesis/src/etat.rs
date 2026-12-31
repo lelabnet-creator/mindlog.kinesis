@@ -363,9 +363,9 @@ pub struct Kinesis {
     /// What these layers reserve on the edges of the view, the last time it
     /// was measured: if it changes, the windows move aside.
     pub reserve: Marges,
-    /// The layer that holds the keyboard after a click on it, and the active
-    /// window at that moment: a rearrangement must not take it back from it,
-    /// only a deliberate activation from elsewhere can.
+    /// The layer that holds the keyboard since it showed or was clicked, and
+    /// the active window at that moment: a rearrangement must not take it
+    /// back from it, only a deliberate activation from elsewhere can.
     pub clavier_de_couche: Option<(WlSurface, Option<kinesis_core::Fenetre>)>,
     /// The standby states asked for, screen by screen.
     pub veilles: crate::etrangers::Veilles,

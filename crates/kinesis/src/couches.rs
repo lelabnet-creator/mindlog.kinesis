@@ -78,6 +78,16 @@ impl Kinesis {
         self.redraw();
     }
 
+    /// A layer has just shown its first image: if it accepts the keyboard, it
+    /// takes it, the way Hyprland gives it (`CLayerSurface::onMap`) — a
+    /// password card reads what is typed without a click first. Not while a
+    /// program holds the mouse: a game keeps its keys.
+    pub fn layer_shown(&mut self, surface: &WlSurface) {
+        if !self.verrouille && !self.pointer_held() && self.layer_wants_keyboard(surface) {
+            self.clavier_de_couche = Some((surface.clone(), self.monde.active()));
+        }
+    }
+
     /// Puts the layers in accord with what the clients asked. A layer that
     /// arrives or leaves may want, or give back, the keyboard; and if its
     /// exclusive zones change, the windows move aside on their own.
@@ -149,8 +159,8 @@ impl Kinesis {
     }
 
     /// The surface of a layer that demands the keyboard (interactive
-    /// exclusive), if there is one. An *on demand* layer only has it after a
-    /// click.
+    /// exclusive), if there is one. An *on demand* layer has it when it shows
+    /// or when it is clicked, until a window is activated.
     pub fn keyboard_layer(&self) -> Option<WlSurface> {
         // The one of the monitor that has the focus first.
         let actif = self.focused_output();

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use kinesis_banc::{Fenetre, Oracle, Taille};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::shell::client::{
@@ -685,6 +685,60 @@ fn layers_come_and_go_like_hyprland() {
     });
 }
 
+/// The level says who covers whom, whatever the order of arrival; within a
+/// level, the last one laid covers the others. A panel over the whole screen
+/// must not hide the password card that opens after it.
+#[test]
+fn layers_stack_like_hyprland() {
+    use zwlr_layer_shell_v1::Layer;
+    const FEUILLE: [u8; 3] = [0x20, 0x60, 0xc0];
+    const BANDE: [u8; 3] = [0x20, 0xa0, 0x40];
+    both(|cote| {
+        let mut client = Client::open(&cote.socket());
+        let mut lay = |niveau, taille, teinte| {
+            client.lay_layer("couche-muette", niveau, taille, teinte, false);
+        };
+        lay(Layer::Bottom, (1280, 800), FEUILLE);
+        lay(Layer::Background, (1280, 800), TEINTE);
+        let vue = cote.settled().pixel(640, 400);
+        assert_eq!(vue, FEUILLE, "{} : le fond couvre le bas", cote.nom);
+        lay(Layer::Top, (1280, 800), FEUILLE);
+        lay(Layer::Overlay, (400, 300), TEINTE);
+        lay(Layer::Top, (1280, 500), BANDE);
+        let image = cote.settled();
+        for (quoi, (x, y), teinte) in [
+            ("la carte, au-dessus de tout", (640, 400), TEINTE),
+            ("la dernière de son niveau", (100, 400), BANDE),
+            ("la première, où rien ne la couvre", (100, 700), FEUILLE),
+        ] {
+            assert_eq!(image.pixel(x, y), teinte, "{} : {quoi}", cote.nom);
+        }
+    });
+}
+
+/// A layer that accepts the keyboard has it as soon as it shows, without a
+/// click: what is typed for a password card must not go to the window behind.
+/// It gives it back when it leaves.
+#[test]
+fn a_layer_takes_the_keyboard_like_hyprland() {
+    use zwlr_layer_shell_v1::Layer;
+    both(|cote| {
+        let mut fenetre = Client::open(&cote.socket());
+        fenetre.show_window();
+        fenetre.wait_keyboard(true, cote.nom);
+        let mut muette = Client::open(&cote.socket());
+        muette.lay_layer("couche-muette", Layer::Overlay, (100, 100), TEINTE, false);
+        let mut carte = Client::open(&cote.socket());
+        carte.lay_layer("couche-muette", Layer::Overlay, (400, 300), TEINTE, true);
+        carte.wait_keyboard(true, cote.nom);
+        fenetre.wait_keyboard(false, cote.nom);
+        muette.file.roundtrip(&mut muette.objets).unwrap();
+        assert!(!muette.objets.clavier, "{} : la muette l'a eu", cote.nom);
+        carte.hide(false);
+        fenetre.wait_keyboard(true, cote.nom);
+    });
+}
+
 /// `fadePopupsIn` and `fadePopupsOut`: a menu, out of its window.
 #[test]
 fn menus_fade_like_hyprland() {
@@ -769,6 +823,8 @@ struct Objets {
     barre: Option<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1>,
     menu: Option<(xdg_popup::XdgPopup, xdg_surface::XdgSurface)>,
     configuree: bool,
+    /// True while one of our surfaces holds the keyboard.
+    clavier: bool,
 }
 
 impl Client {
@@ -776,6 +832,8 @@ impl Client {
         let connexion = Connection::from_socket(UnixStream::connect(socket).unwrap()).unwrap();
         let (globales, file) = registry_queue_init::<Objets>(&connexion).unwrap();
         let poignee = file.handle();
+        let siege: wl_seat::WlSeat = globales.bind(&poignee, 1..=5, ()).unwrap();
+        siege.get_keyboard(&poignee, ());
         let objets = Objets {
             compositeur: globales.bind(&poignee, 4..=6, ()).unwrap(),
             shm: globales.bind(&poignee, 1..=1, ()).unwrap(),
@@ -786,6 +844,7 @@ impl Client {
             barre: None,
             menu: None,
             configuree: false,
+            clavier: false,
             poignee,
         };
         Self { file, objets }
@@ -841,6 +900,45 @@ impl Client {
         couche.set_exclusive_zone(-1);
         self.objets.barre = Some(couche);
         self.show(surface, (1280, 100), TEINTE);
+    }
+
+    /// A layer of this level and size: over the whole width from the top, or
+    /// in the middle of the screen when it is narrower.
+    fn lay_layer(
+        &mut self,
+        espace: &str,
+        niveau: zwlr_layer_shell_v1::Layer,
+        (l, h): (i32, i32),
+        teinte: [u8; 3],
+        clavier: bool,
+    ) {
+        use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+        let Objets {
+            poignee,
+            coquille,
+            compositeur,
+            ..
+        } = &self.objets;
+        let surface = compositeur.create_surface(poignee, ());
+        let couche = coquille.get_layer_surface(&surface, None, niveau, espace.into(), poignee, ());
+        if l == 1280 {
+            couche.set_anchor(Anchor::Top);
+        }
+        couche.set_size(l as u32, h as u32);
+        couche.set_exclusive_zone(-1);
+        if clavier {
+            couche.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        }
+        self.objets.barre = Some(couche);
+        self.show(surface, (l, h), teinte);
+    }
+
+    /// Waits until our surfaces hold the keyboard, or no longer do.
+    fn wait_keyboard(&mut self, voulu: bool, nom: &str) {
+        wait_for(&format!("{nom} : clavier tenu = {voulu}"), || {
+            self.file.roundtrip(&mut self.objets).unwrap();
+            self.objets.clavier == voulu
+        });
     }
 
     fn show_window(&mut self) {
@@ -944,6 +1042,23 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Objets {
     }
 }
 
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Objets {
+    fn event(
+        objets: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        evenement: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match evenement {
+            wl_keyboard::Event::Enter { .. } => objets.clavier = true,
+            wl_keyboard::Event::Leave { .. } => objets.clavier = false,
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Objets {
     fn event(
         _: &mut Self,
@@ -960,6 +1075,7 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Objets {
 }
 
 delegate_noop!(Objets: ignore wl_compositor::WlCompositor);
+delegate_noop!(Objets: ignore wl_seat::WlSeat);
 delegate_noop!(Objets: ignore wl_surface::WlSurface);
 delegate_noop!(Objets: ignore wl_shm::WlShm);
 delegate_noop!(Objets: ignore wl_shm_pool::WlShmPool);

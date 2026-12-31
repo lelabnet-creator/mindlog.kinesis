@@ -6,7 +6,7 @@
 use kinesis_core::Plein;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::ImportDma;
-use smithay::backend::renderer::utils::on_commit_buffer_handler;
+use smithay::backend::renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state};
 use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, find_popup_root_surface,
     get_popup_toplevel_coords,
@@ -85,7 +85,14 @@ impl CompositorHandler for Kinesis {
         if retiree {
             self.keep_last_image(surface);
         }
+        let shows = |surface: &WlSurface| {
+            with_renderer_surface_state(surface, |etat| etat.buffer().is_some()).unwrap_or_default()
+        };
+        let montree = shows(surface);
         on_commit_buffer_handler::<Self>(surface);
+        if !montree && shows(surface) {
+            self.layer_shown(surface);
+        }
         if !is_sync_subsurface(surface) {
             let mut racine = surface.clone();
             while let Some(parent) = get_parent(&racine) {
