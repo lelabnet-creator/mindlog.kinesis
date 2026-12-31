@@ -106,7 +106,7 @@ pub fn marks(
     let rayon = if arrondis > 0 { arrondis + bord } else { 0 };
     let demi = [boite.size.w as f32 / 2.0, boite.size.h as f32 / 2.0];
     // `portee` is as far as the mark goes from the window.
-    let quad = |couleur: reglages::Couleur, alpha: f32, trait_: [f32; 3], portee: f32| {
+    let quad = |quoi, couleur: reglages::Couleur, alpha: f32, trait_: [f32; 3], portee: f32| {
         let [ecart, epaisseur, longueur] = trait_;
         let marge = portee.ceil() as i32;
         let place = Rectangle::new(
@@ -131,7 +131,8 @@ pub fn marks(
             Uniform::new("couleur", couleur.0),
         ];
         let morceaux = place.subtract_rect(dedans);
-        Quad::new(programme.clone(), place, morceaux, alpha, uniforms)
+        let a_qui = (suivie.numero.0, quoi, 0);
+        Quad::new(a_qui, programme.clone(), place, morceaux, alpha, uniforms)
     };
     let mut marques = Vec::new();
     if let Some(part) = vus.crochets {
@@ -139,17 +140,19 @@ pub fn marks(
         let alpha = (part / 0.1).min((1.0 - part) / 0.35).clamp(0.0, 1.0);
         let longueur = (24.0 * fois).min(demi[0] / 2.0).min(demi[1] / 2.0);
         let trait_ = [ecart, 3.0 * fois, longueur];
-        marques.push(quad(decor.reperes.couleur, alpha, trait_, 22.0 * fois));
+        let couleur = decor.reperes.couleur;
+        marques.push(quad("crochets", couleur, alpha, trait_, 22.0 * fois));
     }
     if let Some(part) = vus.onde {
         let ecart = 48.0 * slow_down(part) * fois;
         let alpha = 0.8 * (1.0 - part);
         let trait_ = [ecart, 3.0 * fois, 0.0];
-        marques.push(quad(decor.reperes.couleur, alpha, trait_, 52.0 * fois));
+        let couleur = decor.reperes.couleur;
+        marques.push(quad("onde", couleur, alpha, trait_, 52.0 * fois));
     }
     if let Some(force) = vus.lueur {
         let couleur = decor.reperes.couleur_lueur;
-        marques.push(quad(couleur, force, [0.0; 3], 28.0 * fois));
+        marques.push(quad("lueur", couleur, force, [0.0; 3], 28.0 * fois));
     }
     marques
 }

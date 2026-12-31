@@ -492,7 +492,7 @@ impl Kinesis {
         let moteur = self.surface.renderer();
         let habillage = self.habillage.as_ref();
         let pieces = crate::decor::window_pieces(
-            moteur, habillage, decor, suivie, place, &membres, vue, echelle,
+            moteur, habillage, None, decor, suivie, place, &membres, vue, echelle,
         );
         let Some(image) = paint(moteur, &pieces, taille, echelle) else {
             return;

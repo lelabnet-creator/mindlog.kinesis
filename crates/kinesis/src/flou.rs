@@ -14,23 +14,31 @@
 //! it is the scene of what stands behind the window, drawn again — the
 //! background shader, the layers under the windows, and the windows below —
 //! which is what the backdrop scope of Hyprland captures. The chain lives
-//! in two textures the size of the view, kept from one image to the next
-//! and resized when the view changes; the pass that ends with the blurred
-//! view hands its texture over as a rendering piece, and the slot refills
-//! at the next image. Where Hyprland copies its framebuffer, Kinesis draws
-//! its scene once more: more vertex work for the same pixels, and the
-//! honest cost of the piecewise architecture — measured by the essais.
+//! in two textures the size of the view, shared by all the blurs of the
+//! views of this size.
+//!
+//! The blurred view itself is kept ([`Vue`]), the size of its box. What
+//! stands behind is followed like an output is: as long as nothing of it
+//! changes, nothing is drawn, and the bar of a still desktop costs nothing.
+//! When something changes, the chain runs again over what the change reaches
+//! alone.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::gles::element::TextureShaderElement;
+use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::backend::renderer::gles::ffi;
 use smithay::backend::renderer::gles::{
     GlesError, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType,
 };
-use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer};
+use smithay::backend::renderer::utils::draw_render_elements;
+use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer, Texture as _};
+use smithay::reexports::wayland_server::backend::ObjectId;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
+use crate::memoire::{Lieu, Suite, Toile};
 use crate::reglages;
 use crate::rendu::Element;
 
@@ -49,8 +57,41 @@ pub struct Passe {
     pub fin: GlesTexProgram,
     /// What keeps the blurred view where a layer is opaque enough.
     pub masque: GlesTexProgram,
-    /// The two textures of the ping-pong, the size of the view.
-    tampons: std::cell::RefCell<Tampons>,
+    /// The two textures of the ping-pong, for each size of view.
+    tampons: RefCell<HashMap<(i32, i32), [GlesTexture; 2]>>,
+    /// The blurred views, kept from one image to the next.
+    vues: RefCell<HashMap<(Dessus, Lieu), Vue>>,
+}
+
+/// What a blurred view stands under.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Dessus {
+    Fenetre(u64),
+    Couche(ObjectId),
+}
+
+/// What a blurred view was made of, beside what stands behind it.
+#[derive(Debug, Clone, PartialEq)]
+struct Regard {
+    boite: Rectangle<i32, Physical>,
+    plein: Size<i32, Physical>,
+    echelle: f64,
+    flou: reglages::Flou,
+    seuil: Option<f32>,
+}
+
+/// The blurred view under one window or one layer.
+struct Vue {
+    regard: Regard,
+    /// What stands behind, followed over the whole view.
+    derriere: OutputDamageTracker,
+    /// The end of the chain, the size of the box.
+    floue: GlesTexture,
+    /// The layer alone, and the blurred view where it is opaque enough.
+    masque: Option<(Toile, GlesTexture)>,
+    suite: Suite,
+    /// How many images of its output did without it.
+    absences: u32,
 }
 
 impl Passe {
@@ -99,97 +140,291 @@ impl Passe {
             monte,
             descende,
             fin,
-            tampons: std::cell::RefCell::default(),
+            tampons: RefCell::default(),
+            vues: RefCell::default(),
         })
     }
+
+    /// Forgets the views that no longer show, and the textures of the chain
+    /// once none is left.
+    pub fn tidy(&self, reste: impl Fn(&Lieu, &mut u32) -> bool) {
+        let mut vues = self.vues.borrow_mut();
+        vues.retain(|(_, lieu), vue| reste(lieu, &mut vue.absences));
+        let mut tampons = self.tampons.borrow_mut();
+        tampons.retain(|&(l, h), _| {
+            vues.values()
+                .any(|vue| (vue.regard.plein.w, vue.regard.plein.h) == (l, h))
+        });
+    }
 }
 
-/// The textures of the chain, kept from one image to the next: allocated at
-/// the size of the view, and resized when the view changes.
-#[derive(Default)]
-struct Tampons {
-    taille: Option<Size<i32, Buffer>>,
-    jeu: [Option<GlesTexture>; 2],
-    /// The layer whose opacity cuts the blurred view.
-    couche: Option<GlesTexture>,
-}
-
-impl Tampons {
-    /// The two textures of the chain, taken out of their slots: the passes
-    /// own them while they run, and the caller puts back the one that does
-    /// not become the blurred view. None, the allocation refused.
-    fn textures(
-        &mut self,
-        taille: Size<i32, Buffer>,
-        moteur: &mut GlesRenderer,
-    ) -> Option<(GlesTexture, GlesTexture)> {
-        if self.taille != Some(taille) {
-            self.jeu = [None, None];
-            self.couche = None;
-            self.taille = Some(taille);
-        }
-        for creneau in &mut self.jeu {
-            if creneau.is_none() {
-                let tampon: GlesTexture = match moteur.create_buffer(Fourcc::Abgr8888, taille) {
-                    Ok(tampon) => tampon,
-                    Err(_) => continue,
-                };
-                // The passes read twice and half as large a zone as they
-                // write: the coordinates leave 0..1, and must clamp instead
-                // of repeating — the default of a bare texture — or the way
-                // up would read the other side of the view.
-                let nom = tampon.tex_id();
-                let note = moteur.with_context(|gl| {
-                    #[allow(unsafe_code)]
-                    unsafe {
-                        gl.BindTexture(ffi::TEXTURE_2D, nom);
-                        gl.TexParameteri(
-                            ffi::TEXTURE_2D,
-                            ffi::TEXTURE_WRAP_S,
-                            ffi::CLAMP_TO_EDGE as i32,
-                        );
-                        gl.TexParameteri(
-                            ffi::TEXTURE_2D,
-                            ffi::TEXTURE_WRAP_T,
-                            ffi::CLAMP_TO_EDGE as i32,
-                        );
-                        gl.BindTexture(ffi::TEXTURE_2D, 0);
-                    }
-                });
-                if note.is_err() {
-                    continue;
+/// The two textures of a chain, the size of the view.
+fn chain_textures(moteur: &mut GlesRenderer, taille: (i32, i32)) -> Option<[GlesTexture; 2]> {
+    let mut texture = || {
+        let tampon: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, taille.into()).ok()?;
+        // The passes read twice and half as large a zone as they write: the
+        // coordinates leave 0..1, and must clamp instead of repeating — the
+        // default of a bare texture — or the way up would read the other
+        // side of the view.
+        let nom = tampon.tex_id();
+        let note = moteur.with_context(|gl| {
+            #[allow(unsafe_code)]
+            unsafe {
+                gl.BindTexture(ffi::TEXTURE_2D, nom);
+                for sens in [ffi::TEXTURE_WRAP_S, ffi::TEXTURE_WRAP_T] {
+                    gl.TexParameteri(ffi::TEXTURE_2D, sens, ffi::CLAMP_TO_EDGE as i32);
                 }
-                *creneau = Some(tampon);
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
             }
+        });
+        note.ok().map(|()| tampon)
+    };
+    Some([texture()?, texture()?])
+}
+
+impl Vue {
+    fn new(moteur: &mut GlesRenderer, regard: Regard) -> Option<Self> {
+        let taille = regard.boite.size;
+        let mut texture = || {
+            moteur
+                .create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())
+                .ok()
+        };
+        let floue = texture()?;
+        let masque = match regard.seuil {
+            Some(_) => {
+                let visible = texture()?;
+                Some((Toile::new(moteur, taille, regard.echelle)?, visible))
+            }
+            None => None,
+        };
+        Some(Self {
+            derriere: OutputDamageTracker::new(regard.plein, regard.echelle, Transform::Normal),
+            regard,
+            floue,
+            masque,
+            suite: Suite::new(),
+            absences: 0,
+        })
+    }
+
+    /// The texture that shows.
+    fn texture(&self) -> &GlesTexture {
+        self.masque
+            .as_ref()
+            .map_or(&self.floue, |(_, visible)| visible)
+    }
+
+    /// Follows what stands behind, and the layer over it. Nothing is drawn
+    /// where nothing changed.
+    fn follow(
+        &mut self,
+        moteur: &mut GlesRenderer,
+        passe: &Passe,
+        derriere: &[Element],
+        couche: &[Element],
+    ) -> Option<()> {
+        let boite = self.regard.boite;
+        let portee = reach(&self.regard.flou);
+        let (degats, _) = self.derriere.damage_output(1, derriere).ok()?;
+        // Each change blurs its light as far as the chain reaches.
+        let atteinte = degats
+            .into_iter()
+            .flatten()
+            .filter_map(|change| widened(*change, portee).intersection(boite))
+            .reduce(Rectangle::merge)
+            .filter(|zone| !zone.is_empty());
+        if let Some(zone) = atteinte {
+            self.blur(moteur, passe, derriere, zone, portee)?;
         }
-        Some((self.jeu[0].take()?, self.jeu[1].take()?))
+        let atteinte = atteinte.map(|zone| Rectangle::new(zone.loc - boite.loc, zone.size));
+        let (Some((toile, visible)), Some(seuil)) = (&mut self.masque, self.regard.seuil) else {
+            self.suite.repainted(atteinte);
+            return Some(());
+        };
+        let couche: Vec<_> = couche
+            .iter()
+            .map(|piece| {
+                let vers = Point::from((-boite.loc.x, -boite.loc.y));
+                RelocateRenderElement::from_element(piece, vers, Relocate::Relative)
+            })
+            .collect();
+        let mut places = toile.paint(moteur, &couche)?;
+        places.extend(atteinte);
+        if places.is_empty() {
+            return Some(());
+        }
+        let nom = toile.texture.tex_id();
+        moteur
+            .with_context(|gl| {
+                // The second unit holds the layer; Smithay draws from the
+                // first one, and never touches this one.
+                #[allow(unsafe_code)]
+                unsafe {
+                    gl.ActiveTexture(ffi::TEXTURE1);
+                    gl.BindTexture(ffi::TEXTURE_2D, nom);
+                    // Without mipmaps, the default filter would read an
+                    // opaque black everywhere.
+                    for filtre in [ffi::TEXTURE_MIN_FILTER, ffi::TEXTURE_MAG_FILTER] {
+                        gl.TexParameteri(ffi::TEXTURE_2D, filtre, ffi::NEAREST as i32);
+                    }
+                    gl.ActiveTexture(ffi::TEXTURE0);
+                }
+            })
+            .ok()?;
+        // One blend after the other over the same pixel would count twice.
+        let places = Rectangle::subtract_rects_many(
+            [Rectangle::from_size(boite.size)],
+            Rectangle::subtract_rects_many([Rectangle::from_size(boite.size)], places),
+        );
+        draw_texture(
+            moteur,
+            &self.floue,
+            visible,
+            boite.size,
+            &passe.masque,
+            &[Uniform::new("couche", 1), Uniform::new("seuil", seuil)],
+            &places,
+        )?;
+        self.suite.repainted(places);
+        Some(())
+    }
+
+    /// Runs the chain again for this zone of the view.
+    fn blur(
+        &mut self,
+        moteur: &mut GlesRenderer,
+        passe: &Passe,
+        derriere: &[Element],
+        voulue: Rectangle<i32, Physical>,
+        portee: i32,
+    ) -> Option<()> {
+        let Regard {
+            boite,
+            plein,
+            echelle,
+            flou,
+            ..
+        } = &self.regard;
+        let tout = Rectangle::from_size(*plein);
+        // The chain processes the reach of all its passes around the zone, so
+        // the pixels beside it read ones written this very image.
+        let zone = widened(voulue, portee).intersection(tout)?;
+        let mut tampons = passe.tampons.borrow_mut();
+        let cle = (plein.w, plein.h);
+        let textures = match tampons.entry(cle) {
+            std::collections::hash_map::Entry::Occupied(place) => place.into_mut(),
+            std::collections::hash_map::Entry::Vacant(place) => {
+                place.insert(chain_textures(moteur, cle)?)
+            }
+        };
+        let mut courant = 0usize;
+        // What stands behind, this very image, under the same view. The first
+        // pass reads a little around the zone it is given.
+        {
+            let lue = widened(zone, 2 * flou.taille.max(1) as i32 + 2).intersection(tout)?;
+            let mut liee = moteur.bind(&mut textures[courant]).ok()?;
+            let mut image = moteur.render(&mut liee, *plein, Transform::Normal).ok()?;
+            image.clear(VIDE.into(), &[lue]).ok()?;
+            draw_render_elements::<GlesRenderer, _, _>(&mut image, *echelle, derriere, &[lue])
+                .ok()?;
+            let _ = image.finish().ok()?;
+        }
+        let mut suivante = |programme: &GlesTexProgram, uniforms: &[Uniform<'_>], places: &[_]| {
+            let [premier, second] = &mut *textures;
+            let (entree, sortie) = if courant == 0 {
+                (&*premier, second)
+            } else {
+                (&*second, premier)
+            };
+            courant = 1 - courant;
+            draw_texture(moteur, entree, sortie, *plein, programme, uniforms, places)
+        };
+
+        // The prepare: the contrast, and the brightness above one. Identity
+        // otherwise — like Hyprland, whose pass then changes nothing.
+        if flou.contraste != 1.0 || flou.luminosite > 1.0 {
+            let uniforms = [
+                Uniform::new("contraste", flou.contraste),
+                Uniform::new("luminosite", flou.luminosite),
+            ];
+            suivante(&passe.prepare, &uniforms, &[zone])?;
+        }
+        // The way up: each pass reads twice as large a zone, and writes half
+        // as large a one — the damage follows, the way Hyprland scales its
+        // own per pass.
+        let passes = flou.passes.clamp(1, PASSES_MAX);
+        let rayon = flou.taille as f32;
+        let (largeur, hauteur) = (plein.w as f32, plein.h as f32);
+        for i in 1..=passes {
+            let demi_pixel = [0.5 / (largeur / 2.0), 0.5 / (hauteur / 2.0)];
+            let uniforms = [
+                Uniform::new("rayon", rayon),
+                Uniform::new("demi_pixel", demi_pixel),
+                Uniform::new("passes", passes as i32),
+                Uniform::new("vibrance", flou.vibrance),
+                Uniform::new("vibrance_sombre", flou.vibrance_sombre),
+            ];
+            suivante(&passe.monte, &uniforms, &[ecaille(&zone, i)])?;
+        }
+        // The way down: each pass reads half as large a zone, and writes one
+        // twice as large, until the whole zone holds the blurred view again.
+        for i in (0..passes).rev() {
+            let demi_pixel = [0.5 / (largeur * 2.0), 0.5 / (hauteur * 2.0)];
+            let uniforms = [
+                Uniform::new("rayon", rayon),
+                Uniform::new("demi_pixel", demi_pixel),
+            ];
+            suivante(&passe.descende, &uniforms, &[ecaille(&zone, i)])?;
+        }
+        // The finish: the noise, and the brightness under one. It draws what
+        // was asked alone, like the last pass of Hyprland.
+        if flou.bruit != 0.0 || flou.luminosite < 1.0 {
+            let uniforms = [
+                Uniform::new("bruit", flou.bruit),
+                Uniform::new("luminosite", flou.luminosite),
+            ];
+            suivante(&passe.fin, &uniforms, &[voulue])?;
+        }
+        // Out of the chain, into the texture of the box.
+        let vers = Rectangle::new(voulue.loc - boite.loc, voulue.size);
+        let mut liee = moteur.bind(&mut self.floue).ok()?;
+        let taille = boite.size;
+        let mut image = moteur.render(&mut liee, taille, Transform::Normal).ok()?;
+        image.clear(Color32F::TRANSPARENT, &[vers]).ok()?;
+        image
+            .render_texture_from_to(
+                &textures[courant],
+                Rectangle::<f64, Buffer>::new(
+                    (f64::from(voulue.loc.x), f64::from(voulue.loc.y)).into(),
+                    (f64::from(voulue.size.w), f64::from(voulue.size.h)).into(),
+                ),
+                vers,
+                &[Rectangle::from_size(vers.size)],
+                &[],
+                Transform::Normal,
+                1.0,
+                None,
+                &[],
+            )
+            .ok()?;
+        let _ = image.finish().ok()?;
+        Some(())
     }
 }
 
-impl Tampons {
-    /// The layer alone over nothing, the size of the view: its opacity is
-    /// what the mask reads.
-    fn layer_texture(
-        &mut self,
-        taille: Size<i32, Physical>,
-        echelle: f64,
-        elements: &[Element],
-        moteur: &mut GlesRenderer,
-    ) -> Option<GlesTexture> {
-        let mut texture = match self.couche.take() {
-            Some(texture) => texture,
-            None => moteur
-                .create_buffer(Fourcc::Abgr8888, Size::from((taille.w, taille.h)))
-                .ok()?,
-        };
-        {
-            let mut liee = moteur.bind(&mut texture).ok()?;
-            OutputDamageTracker::new(taille, echelle, Transform::Normal)
-                .render_output(moteur, &mut liee, 0, elements, Color32F::TRANSPARENT)
-                .ok()?;
-        }
-        Some(texture)
-    }
+/// How far a pixel spreads through all the passes: the
+/// `dualKawaseDamageRadius` of Hyprland.
+fn reach(flou: &reglages::Flou) -> i32 {
+    let passes = flou.passes.clamp(1, PASSES_MAX);
+    2 * flou.taille.max(1) as i32 * ((1i32 << passes) - 1) + flou.taille as i32 + 1
+}
+
+fn widened(rect: Rectangle<i32, Physical>, marge: i32) -> Rectangle<i32, Physical> {
+    Rectangle::new(
+        rect.loc - Point::from((marge, marge)),
+        rect.size + Size::from((2 * marge, 2 * marge)),
+    )
 }
 
 /// The blurred view for under one translucent window: the piece that draws
@@ -197,6 +432,8 @@ impl Tampons {
 /// opaque, or the chain could not run — the window then shows the plain
 /// view through it, the way an unblurred one does.
 ///
+/// `dessus` says what it stands under, and where: its view is kept for the
+/// next image. Without it, the view is made for this image alone.
 /// `derriere` is what stands behind the windows on this view — the
 /// background, and the layers under them — as the pieces the main pass
 /// would draw. `boite` is the box of the window in pixels of the view, and
@@ -210,6 +447,7 @@ impl Tampons {
 pub(crate) fn piece(
     moteur: &mut GlesRenderer,
     passe: &Passe,
+    dessus: Option<(Dessus, Lieu)>,
     flou: &reglages::Flou,
     (decoupe, rayon, puissance): (&GlesTexProgram, f32, f32),
     derriere: &[Element],
@@ -222,218 +460,53 @@ pub(crate) fn piece(
     if !flou.actif || alpha <= 0.0 {
         return None;
     }
-    let passes = flou.passes.clamp(1, PASSES_MAX);
-    // How far the blur reaches beyond the box: the reach of all the passes
-    // (the `dualKawaseDamageRadius` of Hyprland), which the chain processes
-    // so the pixels beside the box read ones written this very image.
-    let portee = 2 * flou.taille.max(1) as i32 * ((1i32 << passes) - 1) + flou.taille as i32 + 1;
-    let taille_vue = Size::from((plein.w, plein.h));
-    let tout = Rectangle::from_size(taille_vue);
-    let zone = Rectangle::new(
-        boite.loc - Point::from((portee, portee)),
-        boite.size + Size::from((2 * portee, 2 * portee)),
-    )
-    .intersection(tout)?;
-    if zone.size.w < 1 || zone.size.h < 1 {
+    let vue = boite.intersection(Rectangle::from_size(plein))?;
+    if vue.is_empty() {
         return None;
     }
-
-    let mut tampons = passe.tampons.borrow_mut();
-    let (premier, second) = tampons.textures(Size::from((plein.w, plein.h)), moteur)?;
-    let mut textures = [Some(premier), Some(second)];
-    let mut courant = 0usize;
-    let couche = match masque {
-        Some((elements, seuil)) => {
-            let couche = tampons.layer_texture(taille_vue, echelle, elements, moteur)?;
-            Some((couche, seuil))
-        }
-        None => None,
+    let regard = Regard {
+        boite: vue,
+        plein,
+        echelle,
+        flou: flou.clone(),
+        seuil: masque.map(|(_, seuil)| seuil),
     };
-    let resultat = (|| {
-        // What stands behind, this very image, under the same view: the
-        // whole of it, since the chain reads the zone and its neighbourhood.
-        {
-            let cible = textures[courant].as_mut()?;
-            let mut liee = moteur.bind(cible).ok()?;
-            let mut suivi = OutputDamageTracker::new(taille_vue, echelle, Transform::Normal);
-            suivi
-                .render_output(moteur, &mut liee, 0, derriere, VIDE)
-                .ok()?;
-        }
-
-        // The prepare: the contrast, and the brightness above one. Identity
-        // otherwise — like Hyprland, whose pass then changes nothing.
-        if flou.contraste != 1.0 || flou.luminosite > 1.0 {
-            passe_chaine(
-                moteur,
-                &mut textures,
-                &mut courant,
-                &passe.prepare,
-                &[
-                    Uniform::new("contraste", flou.contraste),
-                    Uniform::new("luminosite", flou.luminosite),
-                ],
-                &[zone],
-                taille_vue,
-            )?;
-        }
-
-        // The way up: each pass reads twice as large a zone, and writes half
-        // as large a one — the damage follows, the way Hyprland scales its
-        // own per pass.
-        let rayon = flou.taille as f32;
-        for i in 1..=passes {
-            let demi_pixel = [
-                0.5 / (taille_vue.w as f32 / 2.0),
-                0.5 / (taille_vue.h as f32 / 2.0),
-            ];
-            passe_chaine(
-                moteur,
-                &mut textures,
-                &mut courant,
-                &passe.monte,
-                &[
-                    Uniform::new("rayon", rayon),
-                    Uniform::new("demi_pixel", demi_pixel),
-                    Uniform::new("passes", passes as i32),
-                    Uniform::new("vibrance", flou.vibrance),
-                    Uniform::new("vibrance_sombre", flou.vibrance_sombre),
-                ],
-                &ecaille(&zone, i),
-                taille_vue,
-            )?;
-        }
-
-        // The way down: each pass reads half as large a zone, and writes one
-        // twice as large, until the whole zone holds the blurred view again.
-        for i in (0..passes).rev() {
-            let demi_pixel = [
-                0.5 / (taille_vue.w as f32 * 2.0),
-                0.5 / (taille_vue.h as f32 * 2.0),
-            ];
-            passe_chaine(
-                moteur,
-                &mut textures,
-                &mut courant,
-                &passe.descende,
-                &[
-                    Uniform::new("rayon", rayon),
-                    Uniform::new("demi_pixel", demi_pixel),
-                ],
-                &ecaille(&zone, i),
-                taille_vue,
-            )?;
-        }
-
-        // The finish: the noise, and the brightness under one. It draws the
-        // box alone, like the last pass of Hyprland.
-        if flou.bruit != 0.0 || flou.luminosite < 1.0 {
-            passe_chaine(
-                moteur,
-                &mut textures,
-                &mut courant,
-                &passe.fin,
-                &[
-                    Uniform::new("bruit", flou.bruit),
-                    Uniform::new("luminosite", flou.luminosite),
-                ],
-                &[boite.intersection(tout)?],
-                taille_vue,
-            )?;
-        }
-        if let Some((couche, seuil)) = &couche {
-            let nom = couche.tex_id();
-            moteur
-                .with_context(|gl| {
-                    // The second unit holds the layer; Smithay draws from
-                    // the first one, and never touches this one.
-                    #[allow(unsafe_code)]
-                    unsafe {
-                        gl.ActiveTexture(ffi::TEXTURE1);
-                        gl.BindTexture(ffi::TEXTURE_2D, nom);
-                        // Without mipmaps, the default filter would read an
-                        // opaque black everywhere.
-                        for filtre in [ffi::TEXTURE_MIN_FILTER, ffi::TEXTURE_MAG_FILTER] {
-                            gl.TexParameteri(ffi::TEXTURE_2D, filtre, ffi::NEAREST as i32);
-                        }
-                        gl.ActiveTexture(ffi::TEXTURE0);
-                    }
-                })
-                .ok()?;
-            passe_chaine(
-                moteur,
-                &mut textures,
-                &mut courant,
-                &passe.masque,
-                &[Uniform::new("couche", 1), Uniform::new("seuil", *seuil)],
-                &[boite.intersection(tout)?],
-                taille_vue,
-            )?;
-        }
-        Some(())
-    })()
-    .is_some();
-
-    if let Some((couche, _)) = couche {
-        tampons.couche = Some(couche);
-    }
-    if !resultat {
-        // Nothing of the chain shows: the textures go back, and the next
-        // image starts from them again.
-        tampons.jeu = [textures[courant].take(), textures[1 - courant].take()];
-        return None;
-    }
-    // The blurred view leaves in its texture: the piece owns it, the slot
-    // refills at the next image.
-    let rendu = textures[courant].take();
-    tampons.jeu = [textures[1 - courant].take(), None];
-    let texture = rendu?;
-    // The box of the window, from the blurred view: read where it stands,
-    // drawn where it stands, at the scale one — `src` carries pixels, like
-    // the cut of the corners does, and `size` the true logical size.
-    let rendu =
-        smithay::backend::renderer::element::texture::TextureRenderElement::from_texture_with_damage(
-            smithay::backend::renderer::element::Id::new(),
-            moteur.context_id(),
-            boite.loc.to_f64(),
-            texture,
-            1,
-            Transform::Normal,
-            Some(alpha),
-            Some(Rectangle::<f64, smithay::utils::Logical>::new(
-                boite.loc.to_f64().to_logical(1.0),
-                Size::<f64, smithay::utils::Logical>::from((boite.size.w as f64, boite.size.h as f64)),
-            )),
-            Some(Size::from((
-                (f64::from(boite.size.w) / echelle).round() as i32,
-                (f64::from(boite.size.h) / echelle).round() as i32,
-            ))),
-            None,
-            smithay::backend::renderer::utils::DamageSnapshot::empty(),
-            smithay::backend::renderer::element::Kind::Unspecified,
-        );
-    if rayon < 1.0 {
-        return Some(Element::Flou(rendu));
-    }
-    Some(Element::Decore(TextureShaderElement::new(
-        rendu,
-        decoupe.clone(),
-        vec![
+    let gardee = dessus
+        .as_ref()
+        .and_then(|cle| passe.vues.borrow_mut().remove(cle));
+    let mut une = match gardee.filter(|une| une.regard == regard) {
+        Some(une) => une,
+        None => Vue::new(moteur, regard)?,
+    };
+    // Failed halfway, it is worth nothing: the next image starts over.
+    let couche = masque.map_or(&[][..], |(couche, _)| couche);
+    une.follow(moteur, passe, derriere, couche)?;
+    let coin = boite.loc - vue.loc;
+    let decoupe = (rayon >= 1.0).then(|| {
+        let uniforms = vec![
             Uniform::new("taille", [boite.size.w as f32, boite.size.h as f32]),
-            Uniform::new("texture_taille", [plein.w as f32, plein.h as f32]),
-            Uniform::new("origine", [boite.loc.x as f32, boite.loc.y as f32]),
+            Uniform::new("texture_taille", [vue.size.w as f32, vue.size.h as f32]),
+            Uniform::new("origine", [coin.x as f32, coin.y as f32]),
             Uniform::new("rayon", rayon),
             Uniform::new("puissance", puissance.clamp(1.0, 10.0)),
-        ],
-    )))
+        ];
+        (decoupe.clone(), uniforms)
+    });
+    let texture = une.texture().clone();
+    let piece = une.suite.show(&texture, vue, alpha, decoupe, Vec::new());
+    if let Some(cle) = dessus {
+        une.absences = 0;
+        passe.vues.borrow_mut().insert(cle, une);
+    }
+    Some(Element::Calque(piece))
 }
 
 /// The region of a pass: the zone shrunk by the pass of its rank, about the
 /// origin of the view — the reads of the pass never leave what its
 /// neighbors wrote.
-fn ecaille(zone: &Rectangle<i32, Physical>, rang: u32) -> Vec<Rectangle<i32, Physical>> {
+fn ecaille(zone: &Rectangle<i32, Physical>, rang: u32) -> Rectangle<i32, Physical> {
     let fois = 1.0 / (1u32 << rang) as f64;
-    vec![Rectangle::new(
+    Rectangle::new(
         Point::new(
             (f64::from(zone.loc.x) * fois).floor() as i32,
             (f64::from(zone.loc.y) * fois).floor() as i32,
@@ -442,52 +515,33 @@ fn ecaille(zone: &Rectangle<i32, Physical>, rang: u32) -> Vec<Rectangle<i32, Phy
             (f64::from(zone.size.w) * fois).ceil() as i32,
             (f64::from(zone.size.h) * fois).ceil() as i32,
         )),
-    )]
+    )
 }
 
-/// One pass of the chain: `entree` drawn by `programme` into the other
-/// texture, over `degats` — the region this pass writes, the way Hyprland
+/// One pass: `entree` drawn by `programme` into another texture of the same
+/// size, over `places` — the region this pass writes, the way Hyprland
 /// scissors each pass to its own scaled damage. The image ends before the
 /// next pass binds the other texture.
-#[allow(clippy::too_many_arguments)]
-fn passe_chaine(
+fn draw_texture(
     moteur: &mut GlesRenderer,
-    textures: &mut [Option<GlesTexture>; 2],
-    courant: &mut usize,
+    entree: &GlesTexture,
+    sortie: &mut GlesTexture,
+    taille: Size<i32, Physical>,
     programme: &GlesTexProgram,
     uniforms: &[Uniform<'_>],
-    degats: &[Rectangle<i32, Physical>],
-    taille_vue: Size<i32, Physical>,
+    places: &[Rectangle<i32, Physical>],
 ) -> Option<()> {
-    let autre = 1 - *courant;
-    let (gauche, droite) = textures.split_at_mut(1);
-    let (entree, sortie) = if *courant == 0 {
-        match (gauche[0].as_ref(), droite[0].as_mut()) {
-            (Some(entree), Some(sortie)) => (entree, sortie),
-            _ => return None,
-        }
-    } else {
-        match (droite[0].as_ref(), gauche[0].as_mut()) {
-            (Some(entree), Some(sortie)) => (entree, sortie),
-            _ => return None,
-        }
-    };
     let mut liee = moteur.bind(sortie).ok()?;
-    let mut image = moteur
-        .render(&mut liee, taille_vue, Transform::Normal)
-        .ok()?;
+    let mut image = moteur.render(&mut liee, taille, Transform::Normal).ok()?;
     // The pass blends over what it writes on: nothing must stay there of the
     // pass before, where this one writes a hole.
-    image.clear(Color32F::TRANSPARENT, degats).ok()?;
+    image.clear(Color32F::TRANSPARENT, places).ok()?;
     image
         .render_texture_from_to(
             entree,
-            Rectangle::from_size(Size::<f64, Buffer>::from((
-                taille_vue.w as f64,
-                taille_vue.h as f64,
-            ))),
-            Rectangle::from_size(taille_vue),
-            degats,
+            Rectangle::from_size(entree.size().to_f64()),
+            Rectangle::from_size(taille),
+            places,
             &[],
             Transform::Normal,
             1.0,
@@ -498,7 +552,6 @@ fn passe_chaine(
     // The image ends here: the fence it returns is dropped — the next pass
     // binds the other texture, and the driver keeps the order.
     let _ = image.finish().ok()?;
-    *courant = autre;
     Some(())
 }
 

@@ -679,7 +679,12 @@ impl VueReculee {
         moteur: &mut GlesRenderer,
         taille: Size<i32, Physical>,
         echelle_ecran: f64,
-        pieces: impl FnOnce(&mut GlesRenderer, Point<i32, Physical>, f64) -> Vec<Element>,
+        pieces: impl FnOnce(
+            &mut GlesRenderer,
+            Point<i32, Physical>,
+            Size<i32, Physical>,
+            f64,
+        ) -> Vec<Element>,
     ) -> Option<Element> {
         let fois = if self.globe.is_none() && self.echelle < 0.5 && taille.w <= 4096 {
             2
@@ -687,8 +692,8 @@ impl VueReculee {
             1
         };
         let (vue, echelle) = (self.vue.upscale(fois), self.echelle * f64::from(fois));
-        let pieces = pieces(moteur, vue, echelle);
         let grande = taille.upscale(fois);
+        let pieces = pieces(moteur, vue, grande, echelle);
         let texture = paint(moteur, &pieces, grande, echelle)?;
         Some(Element::Flou(
             TextureRenderElement::from_texture_with_damage(

@@ -118,6 +118,10 @@ pub struct FenetrePrise {
 /// display read in a client's own buffer, without Kinesis drawing (AFF-4).
 #[derive(Default)]
 pub struct SortieRendus {
+    /// When the clients it shows were last told to draw their next image.
+    pub rappel: Option<Instant>,
+    /// Its next image is asked for already, at a later time.
+    pub plus_tard: bool,
     pub composees: u64,
     pub directs: u64,
     /// True when, at the last frame, one fullscreen window stood as the
@@ -768,6 +772,11 @@ impl Kinesis {
     /// Asks for an image. Without a call, nothing is rendered.
     pub fn redraw(&self) {
         self.surface.request_redraw();
+    }
+
+    /// Asks for an image of these outputs alone, one bit each, by rank.
+    pub fn redraw_on(&self, sorties: u32) {
+        self.surface.request_redraw_on(sorties);
     }
 
     /// Restarts whole-image rendering, after a time the screen went dark:

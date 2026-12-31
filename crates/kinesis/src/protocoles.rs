@@ -116,7 +116,53 @@ impl CompositorHandler for Kinesis {
         }
         self.initial_configure(surface);
         self.tell_candidates();
-        self.redraw();
+        // What a commit moves — a window that opens, a layer that takes its
+        // room — asks for its images by itself.
+        if montree && shows(surface) {
+            self.redraw_on(self.outputs_showing(surface));
+        } else {
+            self.redraw();
+        }
+    }
+}
+
+impl Kinesis {
+    /// The outputs whose image this surface is part of, one bit each; all of
+    /// them when nothing says which.
+    fn outputs_showing(&self, surface: &WlSurface) -> u32 {
+        const TOUTES: u32 = u32::MAX;
+        // Another view of the plane: a window may show anywhere on it.
+        let ailleurs = |rang| self.stepped_back(rang).is_some();
+        if self.verrouille || self.zoom.actif() || (0..self.sorties.len()).any(ailleurs) {
+            return TOUTES;
+        }
+        let mut racine = surface.clone();
+        while let Some(parent) = get_parent(&racine) {
+            racine = parent;
+        }
+        let image = self.curseur.as_ref().map(|curseur| &curseur.image);
+        if matches!(image, Some(CursorImageStatus::Surface(sienne)) if *sienne == racine) {
+            return 1 << self.mouse_output();
+        }
+        let menu = self.menus.find_popup(&racine);
+        let porteuse = menu.and_then(|menu| find_popup_root_surface(&menu).ok());
+        if let Some(rang) = self.layer_output(porteuse.as_ref().unwrap_or(&racine)) {
+            return 1 << rang;
+        }
+        // A menu goes beyond its window, and so does one on its way.
+        let suivie = self.by_surface(&racine).filter(|une| !une.en_route);
+        let Some((suivie, place)) = suivie.and_then(|une| Some((une, une.place?))) else {
+            return TOUTES;
+        };
+        let sienne = self.window_output(suivie.numero);
+        (0..self.sorties.len())
+            .filter(|&rang| {
+                let une = &self.sorties[rang];
+                let vue = Rectangle::from_size(une.vue_pixels());
+                let boite = crate::direct::rect_ecran(&place, self.camera_of(rang), une.echelle());
+                rang == sienne || boite.overlaps(vue)
+            })
+            .fold(0, |bits, rang| bits | 1u32.unbounded_shl(rang as u32))
     }
 }
 

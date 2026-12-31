@@ -71,10 +71,26 @@ enum Cible {
     Fenetre(Box<Hote>),
     /// One texture per output, in the order of the outputs.
     Memoire {
-        textures: Vec<GlesTexture>,
+        textures: Vec<Memoire>,
         taille: Size<i32, Physical>,
         echelle: f64,
     },
+}
+
+/// The image of an output in memory.
+struct Memoire {
+    texture: GlesTexture,
+    /// It holds the last image drawn.
+    tenue: bool,
+}
+
+impl Memoire {
+    fn new(texture: GlesTexture) -> Self {
+        Self {
+            texture,
+            tenue: false,
+        }
+    }
 }
 
 impl Surface {
@@ -103,7 +119,7 @@ impl Surface {
         let mut moteur = create_renderer(None)?;
         let texture = texture(&mut moteur, FORMAT, taille)?;
         let cible = Cible::Memoire {
-            textures: vec![texture],
+            textures: vec![Memoire::new(texture)],
             taille,
             echelle,
         };
@@ -217,7 +233,7 @@ impl Surface {
     pub fn add_memory_texture(&mut self, taille: Size<i32, Physical>) -> Result<()> {
         if let Cible::Memoire { textures, .. } = &mut self.cible {
             let texture = texture(&mut self.moteur, FORMAT, taille)?;
-            textures.push(texture);
+            textures.push(Memoire::new(texture));
         }
         Ok(())
     }
@@ -270,7 +286,14 @@ impl Surface {
 
     /// Asks for an image of every output.
     pub fn request_redraw(&self) {
-        if self.voulues.replace(u32::MAX) != u32::MAX {
+        self.request_redraw_on(u32::MAX);
+    }
+
+    /// Asks for an image of these outputs alone, one bit each, by rank.
+    pub fn request_redraw_on(&self, sorties: u32) {
+        let avant = self.voulues.get();
+        if avant | sorties != avant {
+            self.voulues.set(avant | sorties);
             self.reveil.ping();
         }
     }
@@ -283,12 +306,13 @@ impl Surface {
         }
     }
 
-    /// Draws and shows the image of this output. Drawing returns `None` if
-    /// nothing changed. True if an image left.
+    /// Draws and shows the image of this output. Drawing is told how old the
+    /// image it draws over is — one for the last, none for one it knows
+    /// nothing of — and returns `None` if nothing changed. True if an image left.
     pub fn draw(
         &mut self,
         rang: usize,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
+        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         match &mut self.cible {
             Cible::Carte(carte) => match carte.screens_mut().get_mut(rang) {
@@ -297,11 +321,14 @@ impl Surface {
             },
             Cible::Fenetre(hote) => hote.draw(&mut self.moteur, dessin),
             Cible::Memoire { textures, .. } => {
-                let texture = textures
+                let image = textures
                     .get_mut(rang)
                     .ok_or_else(|| anyhow::anyhow!("pas d'image pour la sortie {rang}"))?;
-                let mut tampon = self.moteur.bind(texture)?;
-                Ok(dessin(&mut self.moteur, &mut tampon)?.is_some())
+                let tenue = std::mem::take(&mut image.tenue);
+                let mut tampon = self.moteur.bind(&mut image.texture)?;
+                let fini = dessin(&mut self.moteur, &mut tampon, usize::from(tenue))?;
+                image.tenue = tenue || fini.is_some();
+                Ok(fini.is_some())
             }
         }
     }

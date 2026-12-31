@@ -364,18 +364,24 @@ impl Teinte {
         &mut self,
         moteur: &mut GlesRenderer,
         cible: &mut GlesTarget<'_>,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
+        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<Option<SyncPoint>> {
         let taille = Size::<i32, Physical>::from((cible.size().w, cible.size().h));
         let format = cible.format().unwrap_or(FORMAT);
-        let image = match self.image.take() {
-            Some(image) if image.size() == cible.size() && image.format() == Some(format) => image,
-            _ => texture(moteur, format, taille)?,
+        let gardee = self
+            .image
+            .take()
+            .filter(|image| image.size() == cible.size() && image.format() == Some(format));
+        // Drawn for every image: the last one is there.
+        let age = usize::from(gardee.is_some());
+        let image = match gardee {
+            Some(image) => image,
+            None => texture(moteur, format, taille)?,
         };
         let image = self.image.insert(image);
         let change = {
             let mut avant = moteur.bind(image)?;
-            dessin(moteur, &mut avant)?.is_some()
+            dessin(moteur, &mut avant, age)?.is_some()
         };
         if !change {
             return Ok(None);
@@ -459,7 +465,7 @@ mod tests {
                 let mut ecran: GlesTexture = moteur.create_buffer(FORMAT, (8, 4).into()).unwrap();
                 let mut cible = moteur.bind(&mut ecran).unwrap();
                 teinte
-                    .through(&mut moteur, &mut cible, |moteur, cible| {
+                    .through(&mut moteur, &mut cible, |moteur, cible, _| {
                         let tout = Rectangle::from_size((8, 4).into());
                         let mut trame = moteur.render(cible, tout.size, Transform::Normal)?;
                         trame.clear(Color32F::new(part, part, part, 1.0), &[tout])?;
@@ -493,7 +499,7 @@ mod tests {
         let mut ecran: GlesTexture = moteur.create_buffer(FORMAT, (4, 2).into()).unwrap();
         let mut cible = moteur.bind(&mut ecran).unwrap();
         teinte
-            .through(&mut moteur, &mut cible, |moteur, cible| {
+            .through(&mut moteur, &mut cible, |moteur, cible, _| {
                 let mut trame = moteur.render(cible, (4, 2).into(), Transform::Normal)?;
                 let tout = Rectangle::from_size((4, 2).into());
                 trame.clear(Color32F::new(0.0, 0.0, 1.0, 1.0), &[tout])?;

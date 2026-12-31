@@ -81,6 +81,8 @@ pub struct Hote {
     /// nothing: their press was for another window.
     reprises: Vec<Keycode>,
     tampons: Vec<Tampon>,
+    /// How many images were drawn: what says how old the one of a buffer is.
+    dessinees: u64,
 }
 
 struct Souris {
@@ -94,6 +96,8 @@ struct Tampon {
     texture: GlesTexture,
     objet: wl_buffer::WlBuffer,
     libre: bool,
+    /// Which of the images it holds, if it holds one whole.
+    tenue: Option<u64>,
 }
 
 impl Drop for Tampon {
@@ -146,6 +150,7 @@ impl Hote {
             arrivee: None,
             reprises: Vec::new(),
             tampons: Vec::new(),
+            dessinees: 0,
         })
     }
 
@@ -182,10 +187,11 @@ impl Hote {
     pub fn draw(
         &mut self,
         moteur: &mut GlesRenderer,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
+        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         let taille = self.size();
-        let rang = match self.tampons.iter().position(|tampon| tampon.libre) {
+        let libres = (0..self.tampons.len()).filter(|&rang| self.tampons[rang].libre);
+        let rang = match libres.max_by_key(|&rang| self.tampons[rang].tenue) {
             Some(rang) => rang,
             None => {
                 self.tampons.push(self.create_buffer(moteur, taille)?);
@@ -193,13 +199,19 @@ impl Hote {
             }
         };
         let tampon = &mut self.tampons[rang];
+        // A drawing that fails leaves a buffer nobody can tell anything of.
+        let tenue = tampon.tenue.take();
+        let age = tenue.map_or(0, |tenue| self.dessinees - tenue + 1);
         let fini = {
             let mut cible = moteur.bind(&mut tampon.texture)?;
-            dessin(moteur, &mut cible)?
+            dessin(moteur, &mut cible, age as usize)?
         };
         let Some(fini) = fini else {
+            tampon.tenue = tenue;
             return Ok(false);
         };
+        self.dessinees += 1;
+        tampon.tenue = Some(self.dessinees);
         // Nothing tells the host when the card is done drawing: wait for it,
         // or it would show an incomplete image.
         fini.wait()?;
@@ -247,6 +259,7 @@ impl Hote {
             texture,
             objet,
             libre: true,
+            tenue: None,
         })
     }
 

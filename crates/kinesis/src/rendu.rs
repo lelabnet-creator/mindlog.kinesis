@@ -2,8 +2,10 @@
 
 use std::fs::File;
 use std::io::BufWriter;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use kinesis_core::{Fenetre as Numero, Plan};
@@ -28,6 +30,7 @@ use smithay::backend::renderer::{
 };
 use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{Space, Window};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -41,6 +44,8 @@ use crate::couches::CoucheMontree;
 use crate::departs::{Depart, Plan as PlanDepart, paint, surface_veil};
 use crate::etat::Kinesis;
 use crate::fenetres::{Place, Suivie, visible_windows};
+use crate::flou::Dessus;
+use crate::memoire::{self, Lieu, Usage};
 use crate::regles::Cm;
 use crate::veille::Veilleuse;
 use crate::{curseur, reglages};
@@ -104,6 +109,8 @@ smithay::backend::renderer::element::render_elements! {
     /// A texture drawn as it is: the blurred view under a translucent
     /// window, or the whole of a window while it opens (REN-1).
     Flou=TextureRenderElement<GlesTexture>,
+    /// A texture kept from one image to the next.
+    Calque=crate::memoire::Calque,
     Curseur=curseur::Element,
     Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
@@ -238,6 +245,8 @@ impl Kinesis {
         // The damage of each output, for the captures waiting on it.
         let mut dommages: Vec<Option<Vec<Rectangle<i32, Physical>>>> =
             vec![None; self.sorties.len()];
+        // The outputs an image left for, one bit each.
+        let mut partis = 0u32;
 
         for &rang in rangs {
             self.frame_output(rang);
@@ -326,6 +335,7 @@ impl Kinesis {
                 match ecran.flip_direct(&partage.dmabuf, partage.garder.clone(), dechirure) {
                     Ok(async_flip) => {
                         direct = true;
+                        partis |= 1 << rang;
                         self.rendus[rang].directs += 1;
                         // The frame left from the client's buffer, torn or
                         // not: the decision of the instant is what the
@@ -348,8 +358,6 @@ impl Kinesis {
             // flip is the decision alone, the bench has no display engine
             // to ask the rhythm of.
             self.rendus[rang].dechirure = dechirure && self.surface.en_memoire();
-            // The whole image every time: the real session (DRM) will hold
-            // the age of its buffers.
             let scene = Scene {
                 espace: &self.espace,
                 fenetres: &self.fenetres,
@@ -360,6 +368,10 @@ impl Kinesis {
                     .filter(|d| d.shows_on(self.sorties[rang].rang))
                     .collect(),
                 fond: &self.fond[rang],
+                lieu: Lieu {
+                    sortie: self.sorties[rang].rang,
+                    usage: Usage::Ecran,
+                },
                 habillage: self.habillage.as_ref(),
                 decor: recul
                     .as_ref()
@@ -386,11 +398,12 @@ impl Kinesis {
             // honest analogue of the direct path is presenting the window's
             // own image as the whole output, without composing the scene.
             let present = candidat.is_some() && self.surface.en_memoire() && !zoome;
+            let transform = self.sorties[rang].transform();
             let numero = candidat.as_ref().map(|c| c.numero);
             let place_direct = candidat.as_ref().map(|c| c.place);
             let suivi = &mut self.sorties[rang].degats;
             let curseur = &mut self.curseur;
-            let mut peindre = |moteur: &mut GlesRenderer, tampon: &mut GlesTarget<'_>| {
+            let mut peindre = |moteur: &mut GlesRenderer, tampon: &mut GlesTarget<'_>, age| {
                 let elements = match (
                     present,
                     numero.and_then(|numero| self.fenetres.iter().find(|f| f.numero == numero)),
@@ -440,19 +453,40 @@ impl Kinesis {
                     moteur.downscale_filter(TextureFilter::Nearest)?;
                 }
                 let rendu = suivi
-                    .render_output(moteur, tampon, 0, &elements, VIDE)
+                    .render_output(moteur, tampon, age, &elements, VIDE)
                     .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
                 if loupe {
                     moteur.upscale_filter(TextureFilter::Linear)?;
                     moteur.downscale_filter(TextureFilter::Linear)?;
                 }
                 dommages[rang] = rendu.damage.cloned();
-                Ok(rendu.damage.is_some().then_some(rendu.sync))
+                let fini = rendu.damage.is_some().then_some(rendu.sync);
+                if let Some(dossier) = checked_images()
+                    && let Some(habillage) = scene.habillage
+                    && !present
+                    && !loupe
+                {
+                    habillage.without_memory(|| {
+                        let mut neufs = scene.elements(moteur);
+                        if sous_souris && let Some(curseur) = curseur.as_mut() {
+                            let dessus = curseur.elements(moteur, echelle)?;
+                            neufs.splice(0..0, dessus.into_iter().map(Element::from));
+                        }
+                        check_image(
+                            moteur,
+                            tampon,
+                            &neufs,
+                            (taille_vue, echelle, transform),
+                            dossier,
+                        )
+                    })?;
+                }
+                Ok(fini)
             };
             let teinte = self.rendus[rang].teinte.as_mut();
-            let change = self.surface.draw(rang, |moteur, tampon| match teinte {
+            let change = self.surface.draw(rang, |moteur, tampon, age| match teinte {
                 Some(teinte) => teinte.through(moteur, tampon, peindre),
-                None => peindre(moteur, tampon),
+                None => peindre(moteur, tampon, age),
             });
             // A screen that fails does not take the others with it.
             let change = match change {
@@ -463,6 +497,7 @@ impl Kinesis {
                 }
             };
             if change {
+                partis |= 1 << rang;
                 if present {
                     self.rendus[rang].directs += 1;
                 } else {
@@ -475,10 +510,15 @@ impl Kinesis {
                         let avant = ecran.curseur_montre();
                         ecran.note_curseur(signature);
                         if candidat.is_some() && signature != avant {
-                            self.redraw();
+                            self.redraw_on(1 << rang);
                         }
                     }
                 }
+            }
+        }
+        if let Some(habillage) = &self.habillage {
+            for &rang in rangs {
+                habillage.tidy(self.sorties[rang].rang);
             }
         }
         // A capture waiting for damage is served by the very image that
@@ -489,6 +529,15 @@ impl Kinesis {
             }
         }
 
+        // Only a scan sets the rhythm of an image that left. An output that had
+        // nothing to show has none: its clients wait for the time of one, or
+        // two that answer each other would run without end.
+        let rangs: Vec<usize> = rangs
+            .iter()
+            .copied()
+            .filter(|&rang| self.has_its_turn(rang, partis & 1 << rang != 0))
+            .collect();
+        let rangs = &rangs[..];
         let temps = self.demarrage.elapsed();
         // PRO-3: the committing clients learn what their frame became. An
         // update that was held for a fifo barrier or a commit timestamp and
@@ -525,19 +574,80 @@ impl Kinesis {
         // So does the candidate window.
         let verrou = self.surfaces_verrou.iter().filter(|s| s.alive());
         let candidats = self.candidates().map(|(surface, _)| surface);
-        for surface in verrou.map(|s| s.wl_surface().clone()).chain(candidats) {
+        let surfaces = verrou.map(|s| s.wl_surface().clone()).chain(candidats);
+        for surface in surfaces.filter(|_| !rangs.is_empty()) {
             let poignee = self.sorties[0].poignee.clone();
             send_frames_surface_tree(&surface, &poignee, temps, Some(Duration::ZERO), |_, _| {
                 Some(poignee.clone())
             });
         }
-        if en_route || a_delivrer {
-            self.redraw();
-        } else {
+        if a_delivrer {
+            self.redraw_on(rangs.iter().fold(0, |bits, rang| bits | 1 << rang));
+        }
+        if en_route {
+            // What moves asks for one image a scan; where it does not show,
+            // for one look at the time of a scan.
+            for rang in 0..self.sorties.len().min(32) {
+                if partis & 1 << rang != 0 || self.surface.en_memoire() {
+                    self.redraw_on(1 << rang);
+                } else {
+                    self.redraw_later(rang, self.scan_time(rang));
+                }
+            }
+        }
+        if !en_route && !a_delivrer {
             self.refresh_pointer_focus();
         }
         self.publish_view();
         Ok(())
+    }
+
+    /// The time between two scans of this output.
+    fn scan_time(&self, rang: usize) -> Duration {
+        let cadence = f64::from(self.surface.refresh_rate(rang).max(1000));
+        Duration::from_secs_f64(1000.0 / cadence)
+    }
+
+    /// True if the clients of this output may draw their next image: one left
+    /// for the screen, or the time of a scan went by without any. Otherwise it
+    /// comes back at that time.
+    fn has_its_turn(&mut self, rang: usize, partie: bool) -> bool {
+        let maintenant = Instant::now();
+        let rappel = &mut self.rendus[rang].rappel;
+        let ecoule = rappel.map(|avant| maintenant - avant);
+        let duree = self.scan_time(rang);
+        // In memory, the timer of the images is the scan.
+        let reste = ecoule.and_then(|ecoule| duree.mul_f32(0.9).checked_sub(ecoule));
+        match reste.filter(|_| !partie && !self.surface.en_memoire()) {
+            Some(reste) => {
+                self.redraw_later(rang, reste);
+                false
+            }
+            None => {
+                self.rendus[rang].rappel = Some(maintenant);
+                true
+            }
+        }
+    }
+
+    /// Asks for an image of this output, in this time. One wait at a time.
+    fn redraw_later(&mut self, rang: usize, attente: Duration) {
+        if std::mem::replace(&mut self.rendus[rang].plus_tard, true) {
+            return;
+        }
+        let sortie = self.sorties[rang].rang;
+        let minuterie = Timer::from_duration(attente);
+        let posee = self.boucle.insert_source(minuterie, move |_, (), kinesis| {
+            if let Some(rang) = kinesis.sorties.iter().position(|une| une.rang == sortie) {
+                kinesis.rendus[rang].plus_tard = false;
+                kinesis.redraw_on(1 << rang);
+            }
+            TimeoutAction::Drop
+        });
+        if posee.is_err() {
+            self.rendus[rang].plus_tard = false;
+            self.redraw_on(1 << rang);
+        }
     }
 
     /// The variable refresh rate the decision asks of this screen (AFF-5),
@@ -1007,6 +1117,8 @@ pub(crate) struct Scene<'a> {
     /// What is on its way out (QUO-10).
     departs: Vec<&'a Depart>,
     fond: &'a Fond,
+    /// Where what it draws apart is kept.
+    lieu: Lieu,
     /// The programs of the decor, and its settings (REN-1). None, the
     /// programs refused to compile: the plain path for every window.
     habillage: Option<&'a crate::decor::Habillage>,
@@ -1066,6 +1178,10 @@ impl<'a> Scene<'a> {
                 .filter(|depart| depart.shows_on(sortie))
                 .collect(),
             fond,
+            lieu: Lieu {
+                sortie,
+                usage: Usage::Capture,
+            },
             habillage,
             decor,
             recul,
@@ -1103,7 +1219,7 @@ impl Scene<'_> {
                 ));
             }
             elements.push(Element::from(SolidColorRenderElement::new(
-                Id::new(),
+                memoire::identity((0, "verrou", 0), Vec::new()),
                 self.plein,
                 CommitCounter::default(),
                 NOIR,
@@ -1180,7 +1296,7 @@ impl Scene<'_> {
         let (taille, echelle) = globe.map_or(ecran, |globe| (globe.size(), 1.0));
         let textes = globe.map_or(self.echelle, |globe| globe.textes);
         a_plat.extend(recul.labels(moteur, textes));
-        let plan = recul.flatten(moteur, taille, echelle, |moteur, vue, echelle| {
+        let plan = recul.flatten(moteur, taille, echelle, |moteur, vue, grande, echelle| {
             let scene = Scene {
                 departs: self.departs.clone(),
                 annonce: None,
@@ -1188,6 +1304,11 @@ impl Scene<'_> {
                 couches: Vec::new(),
                 candidats: None,
                 surface_verrou: None,
+                lieu: Lieu {
+                    usage: Usage::Recul,
+                    ..self.lieu
+                },
+                plein: Rectangle::from_size(grande),
                 vue,
                 echelle,
                 ..*self
@@ -1248,7 +1369,8 @@ impl Scene<'_> {
                 let masque = vec![depart.element(moteur, self.vue, self.echelle, 1.0)];
                 let boite = depart.frame(self.echelle);
                 let alpha = depart.alpha;
-                elements.extend(self.blur_behind(moteur, 0, haute, flou, boite, masque, alpha));
+                elements
+                    .extend(self.blur_behind(moteur, None, 0, haute, flou, boite, masque, alpha));
             }
         }
         for (rang, montree) in self.couches.iter().enumerate() {
@@ -1340,7 +1462,7 @@ impl Scene<'_> {
             boite.loc -= self.vue;
             // The blur lingers a little, the way Hyprland holds it.
             let alpha = depart.alpha.sqrt();
-            elements.extend(self.flou_sous(moteur, etat, boite, dessous, alpha));
+            elements.extend(self.flou_sous(moteur, None, etat, boite, dessous, alpha));
         }
     }
 
@@ -1410,7 +1532,17 @@ impl Scene<'_> {
         }
         let haute = montree.niveau >= 2;
         let voile = montree.voile;
-        self.blur_behind(moteur, rang + 1, haute, montree.flou, boite, masque, voile)
+        let dessus = Dessus::Couche(montree.couche.wl_surface().id());
+        self.blur_behind(
+            moteur,
+            Some(dessus),
+            rang + 1,
+            haute,
+            montree.flou,
+            boite,
+            masque,
+            voile,
+        )
     }
 
     /// What stands behind a layer, blurred, at this box: the layers from the
@@ -1419,6 +1551,7 @@ impl Scene<'_> {
     fn blur_behind(
         &self,
         moteur: &mut GlesRenderer,
+        dessus: Option<Dessus>,
         apres: usize,
         haute: bool,
         sienne: crate::regles::FlouCouche,
@@ -1456,6 +1589,7 @@ impl Scene<'_> {
         crate::flou::piece(
             moteur,
             &habillage.flou,
+            dessus.zip(habillage.kept(self.lieu)),
             flou,
             (&habillage.decoupe, 0.0, 2.0),
             &derriere,
@@ -1510,8 +1644,10 @@ impl Scene<'_> {
             } else {
                 suivie.opacite
             };
-            if let Some(couvert) = self.flou_sous(moteur, place.etat, boite, dessous, alpha)
-                && !pieces.is_empty()
+            let dessus = Some(Dessus::Fenetre(suivie.numero.0));
+            if !pieces.is_empty()
+                && let Some(couvert) =
+                    self.flou_sous(moteur, dessus, place.etat, boite, dessous, alpha)
             {
                 // The shadow, drawn last in the list, stands first in the
                 // draw: the blur goes in front of it, behind the rest.
@@ -1557,9 +1693,25 @@ impl Scene<'_> {
         suivie: &Suivie,
         place: Place,
     ) -> Vec<Element> {
+        // The plane is larger than the view: a window out of it, its shadow
+        // included, costs nothing.
+        let mut boite = crate::decor::boite_dessinee(&place, self.echelle);
+        boite.loc -= self.vue;
+        let ombre = &self.decor.ombre;
+        let decalage = ombre.decalage[0].abs().max(ombre.decalage[1].abs());
+        let loin = f64::from(ombre.portee as i32 + decalage + suivie.bord + 2);
+        let grandie = f64::from((ombre.echelle - 1.0).max(0.0)) / 2.0;
+        let marge = |cote: i32| (loin * self.echelle + f64::from(cote) * grandie).ceil() as i32;
+        let (large, haute) = (marge(boite.size.w), marge(boite.size.h));
+        boite.loc -= Point::from((large, haute));
+        boite.size += Size::from((2 * large, 2 * haute));
+        if !boite.overlaps(self.plein) {
+            return Vec::new();
+        }
         crate::decor::window_pieces(
             moteur,
             self.habillage,
+            Some(self.lieu),
             self.decor,
             suivie,
             place,
@@ -1577,6 +1729,7 @@ impl Scene<'_> {
     fn flou_sous(
         &self,
         moteur: &mut GlesRenderer,
+        dessus: Option<Dessus>,
         etat: kinesis_core::Etat,
         boite: Rectangle<i32, Physical>,
         dessous: &[(&Suivie, Place)],
@@ -1611,6 +1764,7 @@ impl Scene<'_> {
         crate::flou::piece(
             moteur,
             &habillage.flou,
+            dessus.zip(habillage.kept(self.lieu)),
             flou,
             (
                 &habillage.decoupe,
@@ -1677,6 +1831,72 @@ pub(crate) fn rendre_capture(
     if loupe {
         moteur.upscale_filter(TextureFilter::Linear)?;
         moteur.downscale_filter(TextureFilter::Linear)?;
+    }
+    Ok(())
+}
+
+/// Where the images that differ from a whole redraw are written, when the
+/// `KINESIS_VERIFIER_IMAGES` of the tests asks for the comparison.
+fn checked_images() -> Option<&'static Path> {
+    static DOSSIER: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+        let dossier = PathBuf::from(std::env::var_os("KINESIS_VERIFIER_IMAGES")?);
+        info!(dossier = %dossier.display(), "images comparées à leur dessin entier");
+        Some(dossier)
+    });
+    DOSSIER.as_deref()
+}
+
+/// Compares an image drawn where it changed with the same one drawn whole,
+/// from nothing kept. A difference is a place that changed and was not told:
+/// both images are written down.
+fn check_image(
+    moteur: &mut GlesRenderer,
+    partielle: &mut GlesTarget<'_>,
+    elements: &[Element],
+    (vue, echelle, transform): (Size<i32, Physical>, f64, Transform),
+    dossier: &Path,
+) -> Result<()> {
+    /// A fade goes on between the two drawings.
+    const ECART: u8 = 12;
+    let panneau = transform.transform_size(vue);
+    let entier = Rectangle::from_size((panneau.w, panneau.h).into());
+    let copie = moteur.copy_framebuffer(partielle, entier, Fourcc::Abgr8888)?;
+    let partielle = moteur.map_texture(&copie)?.to_vec();
+    let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, entier.size)?;
+    let entiere = {
+        let mut cible = moteur.bind(&mut texture)?;
+        OutputDamageTracker::new(panneau, echelle, transform)
+            .render_output(moteur, &mut cible, 0, elements, VIDE)
+            .map_err(|erreur| anyhow!("rendu : {erreur}"))?;
+        let copie = moteur.copy_framebuffer(&cible, entier, Fourcc::Abgr8888)?;
+        moteur.map_texture(&copie)?.to_vec()
+    };
+    let paires = partielle
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(entiere.as_chunks::<4>().0);
+    let faux: Vec<_> = paires
+        .enumerate()
+        .filter(|(_, (a, b))| (0..3).any(|c| a[c].abs_diff(b[c]) > ECART))
+        .map(|(rang, _)| (rang as i32 % panneau.w, rang as i32 / panneau.w))
+        .collect();
+    let Some(premier) = faux.first() else {
+        return Ok(());
+    };
+    static RANG: AtomicU32 = AtomicU32::new(0);
+    let rang = RANG.fetch_add(1, Ordering::Relaxed);
+    error!(
+        rang,
+        pixels = faux.len(),
+        ?premier,
+        "image partielle fausse"
+    );
+    if rang < 20 {
+        let nom = |sorte| dossier.join(format!("{}-{rang}-{sorte}.png", std::process::id()));
+        let (l, h) = (panneau.w as u32, panneau.h as u32);
+        write_png(&nom("partielle"), l, h, partielle)?;
+        write_png(&nom("entiere"), l, h, entiere)?;
     }
     Ok(())
 }

@@ -548,14 +548,19 @@ impl Kinesis {
         let avant = self.souris_sur;
         let but = self.end_of_push(depart, pousse.ecart);
         if but != depart || self.souris_sur != avant {
+            let quittee = self.sorties.iter().position(|une| une.rang == avant);
             if let Some(curseur) = &mut self.curseur {
                 curseur.position = but;
             }
-            self.redraw();
+            self.redraw_on(1 << self.mouse_output() | quittee.map_or(0, |rang| 1 << rang));
         }
+        let active = self.monde.active();
         self.pousse = Some(pousse);
         self.move_pointer(but, temps);
         self.pousse = None;
+        if self.monde.active() != active {
+            self.redraw();
+        }
     }
 
     /// The mouse goes to this place of the layout, on another output if it

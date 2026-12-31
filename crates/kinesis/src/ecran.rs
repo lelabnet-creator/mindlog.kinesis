@@ -55,6 +55,11 @@ pub struct Ecran {
     /// asynchronous flip of AFF-5 reads.
     connecteur: connector::Handle,
     tampons: Vec<Tampon>,
+    /// How many images were composed for this screen: what says how old the
+    /// one of a buffer is.
+    composees: u64,
+    /// The screen waits itself for the card to be done drawing.
+    barriere: bool,
     /// The image on screen, and the one waiting for the next scan.
     montree: Option<EnVol>,
     en_vol: Option<EnVol>,
@@ -133,6 +138,8 @@ impl TableCarte {
 struct Tampon {
     texture: GlesTexture,
     image: Image,
+    /// Which of the composed images it holds, if it holds one whole.
+    tenue: Option<u64>,
 }
 
 enum Image {
@@ -366,6 +373,7 @@ impl Ecran {
     ) -> Result<Self> {
         let connecteur = branche.handle();
         let surface = peripherique.create_surface(crtc, mode, &[connecteur])?;
+        let atomique = !surface.is_legacy();
         let acces = peripherique.device_fd().clone();
         let (largeur, hauteur) = mode.size();
         // The asynchronous page flips (AFF-5): the atomic commit the screen
@@ -403,6 +411,8 @@ impl Ecran {
             mode,
             connecteur,
             tampons: Vec::new(),
+            composees: 0,
+            barriere: atomique,
             montree: None,
             en_vol: None,
             montre: None,
@@ -585,7 +595,7 @@ impl Ecran {
     pub fn draw(
         &mut self,
         moteur: &mut GlesRenderer,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>) -> Result<Option<SyncPoint>>,
+        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         if self.tampons.is_empty() {
             for _ in 0..TAMPONS {
@@ -606,23 +616,36 @@ impl Ecran {
             self.montree.as_ref().and_then(EnVol::composee),
             self.en_vol.as_ref().and_then(EnVol::composee),
         ];
+        // The most recent of the free ones: the least to draw again.
         let rang = (0..self.tampons.len())
-            .find(|&rang| !pris.contains(&Some(rang)))
+            .filter(|&rang| !pris.contains(&Some(rang)))
+            .max_by_key(|&rang| self.tampons[rang].tenue)
             .context("aucune image libre")?;
         let taille = self.size();
         let tampon = &mut self.tampons[rang];
-        {
+        // One for the image just before this one. A drawing that fails leaves
+        // a buffer nobody can tell anything of.
+        let tenue = tampon.tenue.take();
+        let age = tenue.map_or(0, |tenue| self.composees - tenue + 1);
+        let fini = {
             let mut cible = moteur.bind(&mut tampon.texture)?;
-            let Some(fini) = dessin(moteur, &mut cible)? else {
+            let Some(fini) = dessin(moteur, &mut cible, age as usize)? else {
+                tampon.tenue = tenue;
                 return Ok(false);
             };
-            fini.wait()?;
+            self.composees += 1;
+            tampon.tenue = Some(self.composees);
             if let Image::Copiee { memoire, .. } = &tampon.image {
+                fini.wait()?;
                 copy_to_memory(moteur, &cible, memoire, &self.surface, taille)?;
             }
+            fini
+        };
+        let image = tampon.image.framebuffer();
+        if !self.flip_when_drawn(image, &fini) {
+            fini.wait()?;
+            self.flip([plane_state(&self.surface, image, taille)])?;
         }
-        let plan = plane_state(&self.surface, tampon.image.framebuffer(), taille);
-        self.flip([plan])?;
         self.en_vol = Some(EnVol::Composee(rang));
         Ok(true)
     }
@@ -848,6 +871,34 @@ impl Ecran {
         self.montre = signature;
     }
 
+    /// Hands over an image the card still draws, with the fence that says when
+    /// it is done: the screen waits for it, and Kinesis goes on serving its
+    /// clients meanwhile. False, the caller waits and flips by itself.
+    fn flip_when_drawn(&mut self, image: framebuffer::Handle, fini: &SyncPoint) -> bool {
+        if !self.barriere || self.surface.commit_pending() {
+            return false;
+        }
+        // Drawn already, or no fence to give.
+        let Some(barriere) = fini.export() else {
+            return false;
+        };
+        let mut plan = plane_state(&self.surface, image, self.size());
+        if let Some(config) = &mut plan.config {
+            config.fence = Some(barriere.as_fd());
+        }
+        match self.surface.page_flip([plan], true) {
+            Ok(()) => true,
+            Err(erreur) => {
+                info!(
+                    nom = self.fiche.nom,
+                    "barrière refusée par l'écran : {erreur}"
+                );
+                self.barriere = false;
+                false
+            }
+        }
+    }
+
     /// The atomic commit that carries these plane states, with the notice
     /// of its scan.
     fn flip(&mut self, plans: [PlaneState<'static>; 1]) -> Result<()> {
@@ -897,6 +948,7 @@ impl Ecran {
         Ok(Tampon {
             texture: texture(moteur, FORMAT, taille)?,
             image: self.copied_buffer(taille)?,
+            tenue: None,
         })
     }
 
@@ -946,6 +998,7 @@ impl Ecran {
         Ok(Tampon {
             texture,
             image: Image::Partagee(partagee),
+            tenue: None,
         })
     }
 
@@ -963,11 +1016,11 @@ impl Ecran {
 }
 
 /// What the screen shows: this image, whole.
-fn plane_state(
+fn plane_state<'a>(
     surface: &DrmSurface,
     tampon: framebuffer::Handle,
     taille: Size<i32, Physical>,
-) -> PlaneState<'static> {
+) -> PlaneState<'a> {
     PlaneState {
         handle: surface.plane(),
         config: Some(PlaneConfig {

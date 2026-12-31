@@ -298,3 +298,95 @@ fn a_layer_rule_needs_no_lua() {
     let oubliee = nettete(&banc);
     assert!((oubliee - nue).abs() < 0.05, "{oubliee} contre {nue}");
 }
+
+/// How many images each screen composes during this time.
+fn composed(banc: &Banc, duree: Duration) -> Vec<u64> {
+    let compte = || -> Vec<u64> {
+        let rendus = banc.state().rendus;
+        rendus.iter().map(|une| une.composees).collect()
+    };
+    let avant = compte();
+    std::thread::sleep(duree);
+    let apres = compte();
+    apres.iter().zip(avant).map(|(b, a)| b - a).collect()
+}
+
+/// The glass of one screen, while a window draws on the other: nothing
+/// changes behind it, nothing is drawn for it.
+#[test]
+fn a_still_glass_costs_nothing() {
+    let base = include_str!("../../../../../kinesis.lua");
+    let aller = "hl.bind('SUPER + F1', hl.dsp.focus({ monitor = 'KINESIS-2' }))";
+    let configuration = format!("{base}\n{HYPRDESK}\n{aller}\n");
+    let banc = Banc::with_config_and_screens("1280x800", 2, &configuration);
+    let mut verre = Sujet::open(&banc.dossier.join("wayland-1"));
+    lay_glass(&mut verre, "hyprdesk-bar");
+    banc.press_keys(&[125, 59]);
+    let fenetre = banc.tile("ailleurs");
+    fenetre.animer();
+    std::thread::sleep(Duration::from_millis(500));
+    let images = composed(&banc, Duration::from_millis(500));
+    assert!(images[1] >= 10, "la fenêtre ne dessine pas : {images:?}");
+    assert_eq!(images[0], 0, "le verre se redessine seul : {images:?}");
+}
+
+/// Every image drawn where it changed is the one a whole drawing gives:
+/// under the glass, through translucent windows with corners, shadows and
+/// bands, while they move, change size, open and leave.
+#[test]
+fn an_image_drawn_in_part_is_the_whole_one() {
+    let banc = Banc::with_environment(&[], |dossier| {
+        let base = include_str!("../../../../../kinesis.lua")
+            .replace(
+                "    active_opacity = 1.0, --",
+                "    active_opacity = 0.7, --",
+            )
+            .replace("enabled = false, -- barres", "enabled = true, -- barres");
+        let regles = "hl.window_rule({ match = { class = 'flotte' }, float = true, \
+                      size = { 400, 300 }, move = { 500, 300 } })\n\
+                      hl.config({ animations = { enabled = false } })";
+        let configuration = format!("{base}\n{HYPRDESK}\n{regles}\n");
+        std::fs::write(dossier.join("kinesis.lua"), configuration).unwrap();
+        let verifiees = dossier.join("verifiees");
+        std::fs::create_dir(&verifiees).unwrap();
+        let verifiees = verifiees.to_str().unwrap().to_owned();
+        vec![("KINESIS_VERIFIER_IMAGES".into(), verifiees)]
+    });
+    let mut verre = Sujet::open(&banc.dossier.join("wayland-1"));
+    lay_glass(&mut verre, "hyprdesk-bar");
+    let socket = banc.dossier.join("wayland-1");
+    let motif = Fenetre::open_patterned(&socket, "motif", Taille::Suivie(400, 300)).unwrap();
+    motif.animer();
+    let flotte = banc.tile("flotte");
+    let avant = banc.place("flotte");
+    // By its band, from under the screen up under the glass, then back.
+    let (x, y) = (f64::from(avant[0] + 60), f64::from(avant[1] - 6));
+    banc.move_mouse(x, y);
+    banc.button(0x110, true);
+    let trajet = (0..40).chain((10..40).rev());
+    for pas in trajet.map(f64::from) {
+        banc.move_mouse(x - 11.0 * pas, y - 7.0 * pas);
+        std::thread::sleep(Duration::from_millis(17));
+    }
+    banc.button(0x110, false);
+    assert_ne!(banc.place("flotte"), avant, "la fenêtre n'a pas bougé");
+    let autre = banc.tile("b");
+    autre.animer();
+    std::thread::sleep(Duration::from_millis(200));
+    drop(flotte);
+    std::thread::sleep(Duration::from_millis(200));
+    drop(verre);
+    std::thread::sleep(Duration::from_millis(200));
+    let journal = banc.journal();
+    assert!(journal.contains("images comparées"), "rien n'a été comparé");
+    let fausses: Vec<_> = journal
+        .lines()
+        .filter(|l| l.contains("image partielle fausse"))
+        .collect();
+    assert!(
+        fausses.is_empty(),
+        "{} fausses : {:#?}",
+        fausses.len(),
+        &fausses[..1]
+    );
+}

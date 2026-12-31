@@ -69,29 +69,30 @@
 //! `text_size` of the title band (REN-2), for the want of a font of
 //! ours under 10 pixels.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
 use anyhow::{Context, Result};
 use noto_sans_mono_bitmap::RasterHeight;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::Color32F;
-use smithay::backend::renderer::Renderer as _;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
-use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id, Kind, RenderElement};
-use smithay::backend::renderer::gles::element::TextureShaderElement;
 use smithay::backend::renderer::gles::{
     GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform, UniformName,
     UniformType,
 };
-use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::utils::user_data::UserDataMap;
-use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::direct;
 use crate::fenetres::{Place, Suivie};
 use crate::lettres;
+use crate::memoire::{self, Lieu, Proprietaire, Toile};
 use crate::reglages;
 use crate::rendu::Element as Piece;
 use kinesis_core::{Etat, Plein};
@@ -112,6 +113,11 @@ pub struct Habillage {
     pub bande: GlesPixelProgram,
     /// The marks around a window (VIV-2).
     pub repere: GlesPixelProgram,
+    /// The contents of the windows drawn apart, kept from one image to the
+    /// next.
+    contenus: RefCell<HashMap<(u64, Lieu), Toile>>,
+    /// Nothing is read from what is kept, nor kept.
+    oublieux: Cell<bool>,
 }
 
 /// Hyprland clamps its powers like this, and its rounding grows with the
@@ -238,7 +244,31 @@ impl Habillage {
             flou,
             bande,
             repere,
+            contenus: RefCell::default(),
+            oublieux: Cell::new(false),
         })
+    }
+
+    /// Draws as if nothing had been drawn before: what the images made of kept
+    /// pieces are compared to.
+    pub fn without_memory<T>(&self, dessin: impl FnOnce() -> T) -> T {
+        self.oublieux.set(true);
+        let fait = dessin();
+        self.oublieux.set(false);
+        fait
+    }
+
+    /// The place to keep something for, unless nothing is to be kept.
+    pub fn kept(&self, lieu: Lieu) -> Option<Lieu> {
+        (!self.oublieux.get()).then_some(lieu)
+    }
+
+    /// This output has its image: what no longer shows on it leaves the card.
+    pub fn tidy(&self, sortie: u32) {
+        let reste = |lieu: &Lieu, absences: &mut u32| lieu.sortie != sortie || lieu.wait(absences);
+        let mut contenus = self.contenus.borrow_mut();
+        contenus.retain(|(_, lieu), toile| reste(lieu, &mut toile.absences));
+        self.flou.tidy(reste);
     }
 }
 
@@ -262,15 +292,18 @@ pub struct Quad {
 
 impl Quad {
     pub fn new(
+        a: Proprietaire,
         programme: GlesPixelProgram,
         place: Rectangle<i32, Physical>,
         morceaux: Vec<Rectangle<i32, Physical>>,
         alpha: f32,
         uniforms: Vec<Uniform<'static>>,
     ) -> Self {
+        let mut nombres = memoire::numbers(&uniforms);
+        nombres.extend(memoire::places(&morceaux, place.loc));
         Self {
             programme,
-            id: Id::new(),
+            id: memoire::identity(a, nombres),
             version: CommitCounter::default(),
             place,
             morceaux,
@@ -371,6 +404,7 @@ fn habillee(suivie: &Suivie, place: &Place, decor: &reglages::Decor) -> bool {
 pub(crate) fn window_pieces(
     moteur: &mut GlesRenderer,
     habillage: Option<&Habillage>,
+    lieu: Option<Lieu>,
     decor: &reglages::Decor,
     suivie: &Suivie,
     place: Place,
@@ -379,7 +413,7 @@ pub(crate) fn window_pieces(
     echelle: f64,
 ) -> Vec<Piece> {
     let habillees = fenetre_decoree(
-        moteur, habillage, decor, suivie, place, membres, vue, echelle,
+        moteur, habillage, lieu, decor, suivie, place, membres, vue, echelle,
     );
     habillees.unwrap_or_else(|| {
         // The band over the contents: the painter follows the list
@@ -587,6 +621,7 @@ pub(crate) fn rang_lache(
 /// A flat rectangle of the strip, its two ends rounded or not.
 fn aplat(
     moteur: &mut GlesRenderer,
+    a_qui: Proprietaire,
     place: Rectangle<i32, Physical>,
     reglages::CouleurAlpha([r, v, b, a]): reglages::CouleurAlpha,
     opacite: f32,
@@ -599,14 +634,51 @@ fn aplat(
     }
     let rayon = rayon.min(l / 2).min(h / 2);
     if rayon <= 0 || !(gauche || droite) {
-        return Some(Piece::from(SolidColorRenderElement::new(
-            Id::new(),
-            place,
-            CommitCounter::default(),
-            Color32F::new(r * a, v * a, b * a, a) * opacite,
-            Kind::Unspecified,
-        )));
+        let couleur = Color32F::new(r * a, v * a, b * a, a) * opacite;
+        return Some(Piece::from(plain(a_qui, place, couleur)));
     }
+    let nombres = [l, h, rayon, gauche.into(), droite.into()].map(|nombre| nombre as u32);
+    let nombres = nombres.into_iter().chain([r, v, b, a].map(f32::to_bits));
+    let (dessin, _) = memoire::drawing(a_qui, nombres.collect(), || {
+        let dessin = rounded_plate((l, h), [r, v, b, a], rayon, [gauche, droite]);
+        Some((dessin, Point::default()))
+    })?;
+    MemoryRenderBufferRenderElement::from_buffer(
+        moteur,
+        place.loc.to_f64(),
+        &dessin,
+        Some(opacite),
+        None,
+        None,
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(Piece::Annonce)
+}
+
+/// A flat rectangle of this color, of the same identity as long as it has it.
+fn plain(
+    a: Proprietaire,
+    place: Rectangle<i32, Physical>,
+    couleur: Color32F,
+) -> SolidColorRenderElement {
+    let nombres = couleur.components().map(f32::to_bits).to_vec();
+    SolidColorRenderElement::new(
+        memoire::identity(a, nombres),
+        place,
+        CommitCounter::default(),
+        couleur,
+        Kind::Unspecified,
+    )
+}
+
+/// The image of a flat rectangle with rounded ends.
+fn rounded_plate(
+    (l, h): (i32, i32),
+    [r, v, b, a]: [f32; 4],
+    rayon: i32,
+    [gauche, droite]: [bool; 2],
+) -> MemoryRenderBuffer {
     // How much of this pixel the arc of its corner covers.
     let part = |x: i32, y: i32| {
         let dx = if gauche && x < rayon {
@@ -633,25 +705,14 @@ fn aplat(
             pixels.extend([r * a, v * a, b * a, a].map(|c| (c * 255.0).round() as u8));
         }
     }
-    let dessin = MemoryRenderBuffer::from_slice(
+    MemoryRenderBuffer::from_slice(
         &pixels,
         Fourcc::Abgr8888,
         (l, h),
         1,
         Transform::Normal,
         None,
-    );
-    MemoryRenderBufferRenderElement::from_buffer(
-        moteur,
-        place.loc.to_f64(),
-        &dessin,
-        Some(opacite),
-        None,
-        None,
-        Kind::Unspecified,
     )
-    .ok()
-    .map(Piece::Annonce)
 }
 
 /// The pieces of the strip of tabs of a grouped window (REN-2 bis), as the
@@ -686,41 +747,60 @@ pub(crate) fn pieces_onglets(
         // Centered in its cell, and cut at the width it has.
         let marge = pixels(f64::from(reglage.marge_texte));
         let reglages::CouleurAlpha([r, v, b, alpha]) = couleurs(rang).1;
-        if let Some((dessin, lieu_titre)) = texte_bande(
-            &membre.names().1,
-            [r, v, b],
-            u32::from(reglage.taille_texte),
-            titre.size.w - 2 * marge,
-            titre.size.h,
-            echelle,
-        ) && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-            moteur,
-            (lieu
-                + titre.loc
-                + lieu_titre
-                + Point::from((marge, -pixels(f64::from(reglage.decalage_texte)))))
-            .to_f64(),
-            &dessin,
-            Some(suivie.opacite * alpha),
-            None,
-            None,
-            Kind::Unspecified,
-        ) {
+        let nom = membre.names().1;
+        let corps = u32::from(reglage.taille_texte);
+        let (largeur, hauteur) = (titre.size.w - 2 * marge, titre.size.h);
+        let mut nombres = vec![corps, largeur as u32, hauteur as u32];
+        nombres.extend([r, v, b, echelle as f32].map(f32::to_bits));
+        nombres.extend(nom.chars().map(u32::from));
+        let titre_dessine = memoire::drawing((suivie.numero.0, "onglet", rang), nombres, || {
+            texte_bande(&nom, [r, v, b], corps, largeur, hauteur, echelle)
+        });
+        if let Some((dessin, lieu_titre)) = titre_dessine
+            && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+                moteur,
+                (lieu
+                    + titre.loc
+                    + lieu_titre
+                    + Point::from((marge, -pixels(f64::from(reglage.decalage_texte)))))
+                .to_f64(),
+                &dessin,
+                Some(suivie.opacite * alpha),
+                None,
+                None,
+                Kind::Unspecified,
+            )
+        {
             pieces.push(Piece::Annonce(element));
         }
     }
     let derniere = bande.cellules.len() - 1;
     for (rang, [_, titre, trait_]) in bande.cellules.iter().enumerate() {
         let couleur = couleurs(rang).0;
-        let mut poser = |part: &Rectangle<i32, Physical>, rayon: u8, aux_bouts: bool| {
+        let mut poser = |quoi, part: &Rectangle<i32, Physical>, rayon: u8, aux_bouts: bool| {
             let bouts = [!aux_bouts || rang == 0, !aux_bouts || rang == derniere];
             let part = Rectangle::new(lieu + part.loc, part.size);
             let rayon = i32::from(rayon);
-            pieces.extend(aplat(moteur, part, couleur, suivie.opacite, rayon, bouts));
+            let a_qui = (suivie.numero.0, quoi, rang);
+            pieces.extend(aplat(
+                moteur,
+                a_qui,
+                part,
+                couleur,
+                suivie.opacite,
+                rayon,
+                bouts,
+            ));
         };
-        poser(trait_, reglage.arrondis, reglage.arrondis_aux_bouts);
+        poser(
+            "trait",
+            trait_,
+            reglage.arrondis,
+            reglage.arrondis_aux_bouts,
+        );
         if reglage.fonds {
             poser(
+                "fond d'onglet",
                 titre,
                 reglage.arrondis_fonds,
                 reglage.arrondis_fonds_aux_bouts,
@@ -797,30 +877,55 @@ pub(crate) fn pieces_barre(
         let pas = (f64::from(decor.barre.marge_boutons) * echelle).round() as i32;
         let nombre = bande.boutons.len() as i32;
         let boutons_total = pas * (nombre + 1) + nombre * cote;
-        if let Some((dessin, lieu_titre)) = titre_barre(
-            &suivie.names().1,
-            &decor.barre,
-            decor.barre.couleur_texte.0,
-            bande.place.size.w,
-            bande.place.size.h,
-            boutons_total,
-            echelle,
-        ) && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-            moteur,
-            (lieu + lieu_titre).to_f64(),
-            &dessin,
-            Some(suivie.opacite),
-            None,
-            None,
-            Kind::Unspecified,
-        ) {
+        let (nom, barre) = (suivie.names().1, &decor.barre);
+        let (largeur, hauteur) = (bande.place.size.w, bande.place.size.h);
+        let mut nombres = vec![
+            largeur as u32,
+            hauteur as u32,
+            boutons_total as u32,
+            barre.marge,
+            barre.taille_texte,
+            barre.alignement as u32,
+            barre.cote_boutons as u32,
+            (echelle as f32).to_bits(),
+        ];
+        nombres.extend(barre.couleur_texte.0.map(f32::to_bits));
+        nombres.extend(nom.chars().map(u32::from));
+        let titre = memoire::drawing((suivie.numero.0, "titre", 0), nombres, || {
+            let teinte = barre.couleur_texte.0;
+            titre_barre(
+                &nom,
+                barre,
+                teinte,
+                largeur,
+                hauteur,
+                boutons_total,
+                echelle,
+            )
+        });
+        if let Some((dessin, lieu_titre)) = titre
+            && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+                moteur,
+                (lieu + lieu_titre).to_f64(),
+                &dessin,
+                Some(suivie.opacite),
+                None,
+                None,
+                Kind::Unspecified,
+            )
+        {
             pieces.push(Piece::Annonce(element));
         }
     }
     // The buttons, each one with its glyph.
     let cote = ((f64::from(decor.barre.taille_bouton) * echelle).round() as i32).max(1);
-    for (bouton, place_bouton) in &bande.boutons {
-        if let Some(dessin) = bouton_barre(*bouton, cote, &decor.barre)
+    for (rang, (bouton, place_bouton)) in bande.boutons.iter().enumerate() {
+        let mut nombres = vec![*bouton as u32, cote as u32, decor.barre.allure as u32];
+        nombres.extend(decor.barre.couleur_texte.0.map(f32::to_bits));
+        let dessin = memoire::drawing((suivie.numero.0, "bouton", rang), nombres, || {
+            Some((bouton_barre(*bouton, cote, &decor.barre)?, Point::default()))
+        });
+        if let Some((dessin, _)) = dessin
             && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
                 moteur,
                 (lieu + place_bouton.loc).to_f64(),
@@ -847,6 +952,7 @@ pub(crate) fn pieces_barre(
                 Uniform::new("couleur", [fr, fg_, fb]),
             ];
             pieces.push(Piece::Ombre(Quad::new(
+                (suivie.numero.0, "bande", 0),
                 habillage.bande.clone(),
                 place_bande,
                 vec![place_bande],
@@ -858,13 +964,9 @@ pub(crate) fn pieces_barre(
             // No programs of the decor: a square band, the plain color. The
             // contents themselves went to the plain path as well, so the
             // square corners cover exactly what stands under them.
-            pieces.push(Piece::from(SolidColorRenderElement::new(
-                Id::new(),
-                place_bande,
-                CommitCounter::default(),
-                Color32F::new(fr, fg_, fb, fa) * suivie.opacite,
-                Kind::Unspecified,
-            )));
+            let couleur = Color32F::new(fr, fg_, fb, fa) * suivie.opacite;
+            let a_qui = (suivie.numero.0, "bande", 0);
+            pieces.push(Piece::from(plain(a_qui, place_bande, couleur)));
         }
     }
     pieces
@@ -1128,6 +1230,7 @@ pub(crate) fn texte_bande(
 pub(crate) fn fenetre_decoree(
     moteur: &mut GlesRenderer,
     habillage: Option<&Habillage>,
+    lieu: Option<Lieu>,
     decor: &reglages::Decor,
     suivie: &Suivie,
     place: Place,
@@ -1183,6 +1286,7 @@ pub(crate) fn fenetre_decoree(
             let teinte = suivie.teinte_ombre;
             (teinte.0[3] > 0.001).then(|| {
                 ombre(
+                    suivie.numero.0,
                     &habillage.ombre,
                     decor,
                     teinte,
@@ -1221,8 +1325,10 @@ pub(crate) fn fenetre_decoree(
         let source = suivie.drawn_size(place.boite.size);
         let source: Size<i32, Physical> = source.to_physical_precise_round(fois);
         let pieces = direct::fenetre_elements_sous(moteur, suivie, but, coin_but, echelle, false);
+        let a_qui = (suivie.numero.0, lieu);
         elements.push(contenu_coupe(
-            moteur, habillage, &pieces, source, &boite, au_dessus, arrondis, puissance, echelle,
+            moteur, habillage, a_qui, &pieces, source, &boite, au_dessus, arrondis, puissance,
+            echelle,
         )?);
     } else {
         // Corners square: the plain pieces, at their place on the view. The
@@ -1260,6 +1366,7 @@ pub(crate) fn fenetre_decoree(
 /// rest along the arcs of the corners.
 #[allow(clippy::too_many_arguments)]
 fn ombre(
+    numero: u64,
     programme: &GlesPixelProgram,
     decor: &reglages::Decor,
     teinte: reglages::CouleurAlpha,
@@ -1328,7 +1435,15 @@ fn ombre(
         )),
     );
     let morceaux = place.subtract_rect(dedans);
-    let mut quad = Quad::new(programme.clone(), place, morceaux, a * opacite, uniforms);
+    let a_qui = (numero, "ombre", 0);
+    let mut quad = Quad::new(
+        a_qui,
+        programme.clone(),
+        place,
+        morceaux,
+        a * opacite,
+        uniforms,
+    );
     quad.portee = true;
     quad
 }
@@ -1341,6 +1456,7 @@ fn ombre(
 fn contenu_coupe(
     moteur: &mut GlesRenderer,
     habillage: &Habillage,
+    (numero, lieu): (u64, Option<Lieu>),
     pieces: &[Piece],
     source: Size<i32, Physical>,
     boite: &Rectangle<i32, Physical>,
@@ -1351,42 +1467,76 @@ fn contenu_coupe(
 ) -> Option<Piece> {
     let taille: Size<i32, Physical> = Size::from((boite.size.w.max(1), boite.size.h.max(1)));
     let source: Size<i32, Physical> = Size::from((source.w.max(1), source.h.max(1)));
-    let texture = crate::departs::paint(moteur, pieces, source, echelle)?;
-    let rendu = TextureRenderElement::from_texture_with_damage(
-        Id::new(),
-        moteur.context_id(),
-        boite.loc.to_f64(),
-        texture,
-        1,
-        Transform::Normal,
-        None,
-        Some(Rectangle::<f64, Logical>::from_size(
-            Size::<f64, Logical>::from((source.w as f64, source.h as f64)),
-        )),
-        Some(Size::from((
-            (f64::from(taille.w) / echelle).round() as i32,
-            (f64::from(taille.h) / echelle).round() as i32,
-        ))),
-        None,
-        DamageSnapshot::empty(),
-        Kind::Unspecified,
-    );
-    if arrondis <= 0 {
-        return Some(Piece::Flou(rendu));
-    }
-    let element = TextureShaderElement::new(
-        rendu,
-        habillage.decoupe.clone(),
-        vec![
+    // The texture of the last image, repainted where the window drew: a
+    // letter typed costs a letter, not the window.
+    let lieu = lieu.and_then(|lieu| habillage.kept(lieu));
+    let mut contenus = habillage.contenus.borrow_mut();
+    let gardee = lieu.and_then(|lieu| contenus.remove(&(numero, lieu)));
+    let mut toile = match gardee.filter(|toile| toile.fits(source, echelle)) {
+        Some(toile) => toile,
+        None => Toile::new(moteur, source, echelle)?,
+    };
+    toile.paint(moteur, pieces)?;
+    let decoupe = (arrondis > 0).then(|| {
+        let uniforms = vec![
             // The bottom of a box that begins with the band.
             Uniform::new("taille", [taille.w as f32, (taille.h + au_dessus) as f32]),
             Uniform::new("texture_taille", [taille.w as f32, taille.h as f32]),
             Uniform::new("origine", [0.0, -au_dessus as f32]),
             Uniform::new("rayon", arrondis.max(0) as f32),
             Uniform::new("puissance", puissance),
-        ],
-    );
-    Some(Piece::Decore(element))
+        ];
+        (habillage.decoupe.clone(), uniforms)
+    });
+    let opaques = if source == taille {
+        opaque_inside(pieces, taille, au_dessus, arrondis.max(0), echelle)
+    } else {
+        Vec::new()
+    };
+    let place = Rectangle::new(boite.loc, taille);
+    let piece = toile
+        .suite
+        .show(&toile.texture, place, 1.0, decoupe, opaques);
+    if let Some(lieu) = lieu {
+        toile.absences = 0;
+        contenus.insert((numero, lieu), toile);
+    }
+    Some(Piece::Calque(piece))
+}
+
+/// What these contents hide of everything behind them: what their client says
+/// opaque, less the bands the corners are cut from.
+fn opaque_inside(
+    pieces: &[Piece],
+    taille: Size<i32, Physical>,
+    au_dessus: i32,
+    arrondis: i32,
+    echelle: f64,
+) -> Vec<Rectangle<i32, Physical>> {
+    use smithay::backend::renderer::element::Element as _;
+    // The cut softens its edge on one pixel.
+    let bas = if arrondis > 0 { arrondis + 1 } else { 0 };
+    let haut = (bas - au_dessus).max(0);
+    let entre = (taille.w - 2 * bas).max(0);
+    let croix = [
+        Rectangle::new(
+            (0, haut).into(),
+            (taille.w, (taille.h - haut - bas).max(0)).into(),
+        ),
+        Rectangle::new((bas, 0).into(), (entre, haut).into()),
+        Rectangle::new((bas, taille.h - bas).into(), (entre, bas).into()),
+    ];
+    let fois = Scale::from(echelle);
+    let mut opaques = Vec::new();
+    for piece in pieces.iter().filter(|piece| piece.alpha() >= 1.0) {
+        let coin = piece.geometry(fois).loc;
+        for region in piece.opaque_regions(fois) {
+            let region = Rectangle::new(region.loc + coin, region.size);
+            let dedans = croix.iter().filter_map(|part| part.intersection(region));
+            opaques.extend(dedans.filter(|part| !part.is_empty()));
+        }
+    }
+    opaques
 }
 
 /// The border ring of a window with corners: between the box of the contents
@@ -1442,6 +1592,7 @@ fn anneau(
         }
     }
     Piece::Ombre(Quad::new(
+        (suivie.numero.0, "anneau", 0),
         programme.clone(),
         place,
         vec![place],
