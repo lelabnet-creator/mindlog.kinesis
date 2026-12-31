@@ -781,6 +781,21 @@ const REGLAGES: &[(&str, &str, Passage)] = &[
     ("general.border_size", "windows.border", Passage::Tel),
     ("general.layout", "windows.layout", Passage::Tel),
     (
+        "general.resize_on_border",
+        "windows.resize_on_border",
+        Passage::Logique,
+    ),
+    (
+        "general.extend_border_grab_area",
+        "windows.border_grab_area",
+        Passage::Tel,
+    ),
+    (
+        "general.hover_icon_on_border",
+        "windows.border_cursor",
+        Passage::Logique,
+    ),
+    (
         "general.col.active_border",
         "windows.active",
         Passage::Degrade,

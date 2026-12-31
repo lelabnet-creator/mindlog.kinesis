@@ -16,6 +16,7 @@ use smithay::input::pointer::{CursorImageStatus, Focus};
 use smithay::input::tablet::TabletSeatHandler;
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{ContentHint, ContentPurpose};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::{Client as ClientWayland, Resource};
@@ -257,7 +258,24 @@ impl XdgShellHandler for Kinesis {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _: WlSeat, serie: Serial) {
-        self.carry_for_client(surface.wl_surface(), serie);
+        self.carry_for_client(surface.wl_surface(), serie, None);
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _: WlSeat,
+        serie: Serial,
+        bords: xdg_toplevel::ResizeEdge,
+    ) {
+        use xdg_toplevel::ResizeEdge as Bord;
+        let bords = crate::fenetres::Bords {
+            gauche: matches!(bords, Bord::Left | Bord::TopLeft | Bord::BottomLeft),
+            droite: matches!(bords, Bord::Right | Bord::TopRight | Bord::BottomRight),
+            haut: matches!(bords, Bord::Top | Bord::TopLeft | Bord::TopRight),
+            bas: matches!(bords, Bord::Bottom | Bord::BottomLeft | Bord::BottomRight),
+        };
+        self.carry_for_client(surface.wl_surface(), serie, Some(bords));
     }
 
     fn title_changed(&mut self, surface: ToplevelSurface) {

@@ -905,6 +905,15 @@ impl Sujet {
         file.roundtrip(etat).unwrap();
     }
 
+    /// Asks the compositor to resize our window by its right edge.
+    fn pull_window(&mut self) {
+        let Self { file, etat } = self;
+        let toplevel = etat.fenetre_toplevel.as_ref().unwrap();
+        let bord = xdg_toplevel::ResizeEdge::Right;
+        toplevel.resize(&etat.siege, etat.glisse.serie, bord);
+        file.roundtrip(etat).unwrap();
+    }
+
     /// Draws our window again: a new image of this tint, attached and
     /// committed — one more update for the presentation feedback or the
     /// alpha to ride on.
@@ -2977,6 +2986,38 @@ fn a_program_has_its_window_carried() {
         sujet.roundtrip();
         assert_eq!(banc.place("essai")[..2], [x + 100, y - 60], "lâchée");
     }
+}
+
+/// A program that draws its own frame has its window resized by it
+/// (`xdg_toplevel.resize`): the edge it names, one way only.
+#[test]
+fn a_program_has_its_window_resized() {
+    let regle =
+        format!("{CONFIG}\nhl.window_rule({{ match = {{ class = \"essai\" }}, float = true }})");
+    let banc = Banc::with_config("1280x800", &regle);
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    sujet.virtual_pointer();
+    sujet.move_pointer(640, 400);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    let [x, y, l, h] = banc.place("essai");
+    sujet.click(272, true);
+    wait_for("le bouton reçu", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Clic))
+    });
+    sujet.pull_window();
+    sujet.move_pointer(690, 450);
+    wait_for("la fenêtre élargie", || {
+        banc.place("essai") == [x, y, l + 50, h]
+    });
+    sujet.click(272, false);
+    sujet.move_pointer(600, 500);
+    sujet.roundtrip();
+    assert_eq!(banc.place("essai"), [x, y, l + 50, h], "lâchée");
 }
 
 /// A move of the virtual mouse reads as a relative motion on the window it

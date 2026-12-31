@@ -1577,6 +1577,28 @@ verifier fenetres 3
 
 - [ ] Conforme
 
+### G27 · Barres à la Windows et à la macOS, bords à tirer (ESSAI-12)
+
+**À voir :** des signes à droite et le titre à gauche, puis des feux à gauche et
+le titre au milieu ; la bande ne cache rien de la fenêtre. À la main : passer
+sur un bord ou un coin d'une fenêtre, la flèche le dit, et le tirer change la
+taille.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+retenir
+dire Des signes à droite, le titre à gauche
+regler kinesis.config({ windows = { resize_on_border = true }, decoration = { title_bar = { enabled = true, height = 34, button_style = "symbol", button_size = 32, title_align = "left", buttons = { "close", "maximize", "minimize" }, minimize_command = "true" } } })
+verifier bouge a
+pause 2
+dire Des feux à gauche, le titre au milieu
+regler kinesis.config({ decoration = { title_bar = { button_style = "lights", buttons_side = "left", button_size = 14, title_align = "center" } } })
+pause 2
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

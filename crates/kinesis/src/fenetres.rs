@@ -17,6 +17,7 @@ use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::utils::{CommitCounter, with_renderer_surface_state};
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::{Space, Window, WindowSurfaceType, layer_map_for_output};
+use smithay::input::pointer::CursorIcon;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -232,13 +233,13 @@ fn adjusted_box(boite: &Rect, commune: f64, bord: f64, pseudo: Option<(f64, f64)
 }
 
 /// The height of the title bar a window in this state carries (REN-2). None
-/// on a full screen — Hyprland leaves it the whole screen — and none in a
-/// group: the band of a group is its strip of tabs ([`hauteur_onglets`],
+/// on a full screen — Hyprland leaves it the whole screen —, none when a rule
+/// refuses it (`no_title_bar`), and none in a group: the band of a group is its strip of tabs ([`hauteur_onglets`],
 /// REN-2 bis). A band taller than its window asks for nothing:
 /// [`boite_sous_barre`], at the placing, keeps at least a pixel to the
 /// client, and the band is simply not drawn then.
-pub fn hauteur_barre(barre: &crate::reglages::Barre, etat: Etat, groupee: bool) -> u32 {
-    if !barre.actif || barre.hauteur == 0 || groupee || etat == Etat::Pleine(Plein::Entier) {
+pub fn hauteur_barre(barre: &crate::reglages::Barre, etat: Etat, refusee: bool) -> u32 {
+    if !barre.actif || barre.hauteur == 0 || refusee || etat == Etat::Pleine(Plein::Entier) {
         return 0;
     }
     barre.hauteur
@@ -906,7 +907,7 @@ impl Kinesis {
                     let barre = hauteur_barre(
                         &self.configuration.reglages.decor.barre,
                         Etat::Pleine(plein),
-                        false,
+                        jugement.sans_barre,
                     );
                     (
                         Etat::Pleine(plein),
@@ -925,7 +926,7 @@ impl Kinesis {
                     let barre = hauteur_barre(
                         &self.configuration.reglages.decor.barre,
                         Etat::Rangee,
-                        false,
+                        jugement.sans_barre,
                     );
                     (
                         Etat::Rangee,
@@ -1477,7 +1478,11 @@ impl Kinesis {
             let membres = self.monde.group_of_anywhere(pose.fenetre);
             let groupee = !membres.is_empty();
             let barre = if membres.is_empty() {
-                hauteur_barre(&self.configuration.reglages.decor.barre, pose.etat, false)
+                hauteur_barre(
+                    &self.configuration.reglages.decor.barre,
+                    pose.etat,
+                    suivie.jugement.sans_barre,
+                )
             } else {
                 hauteur_onglets(&groupes.bande, membres.len(), pose.etat)
             };
@@ -1777,6 +1782,52 @@ impl Kinesis {
         })
     }
 
+    /// The edge of a window this point of the plane takes, to resize it
+    /// (`windows.resize_on_border`): its border and a little around, never
+    /// what a window shows. A floating window lends its edges over the ones
+    /// below; between tiles, the first one answers.
+    pub fn edge_beneath(&self, point: Point<f64, Logical>) -> Option<(Numero, Bords)> {
+        let reglages = &self.configuration.reglages;
+        if !reglages.fenetres.bords_tirables || self.verrouille {
+            return None;
+        }
+        // The bar, a panel or a menu over the edge keeps its clicks.
+        if self.bar_beneath(point).is_some() || self.menu_beneath(point).is_some() {
+            return None;
+        }
+        let portee = f64::from(reglages.fenetres.portee_des_bords);
+        let arrondis = f64::from(crate::decor::rayon_contenu(&reglages.decor, 1.0));
+        let mut tuile = None;
+        for (suivie, place) in self.visible_windows() {
+            let mut boite = place.boite.to_f64();
+            let relatif = point - (boite.loc - suivie.fenetre.geometry().loc.to_f64());
+            let menu = WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE;
+            if suivie.fenetre.surface_under(relatif, menu).is_some() {
+                return None;
+            }
+            // The band and the window under it have their edges together.
+            boite.loc.y -= f64::from(place.barre);
+            boite.size.h += f64::from(place.barre);
+            let coupe = self.corner_at(suivie, &place, point) != Coin::Aucun;
+            if boite.contains(point) && !coupe {
+                return None;
+            }
+            if matches!(place.etat, Etat::Pleine(_)) {
+                continue;
+            }
+            let bord = f64::from(suivie.bord);
+            let coin = arrondis + bord + COIN_DES_BORDS;
+            let Some(bords) = Bords::at(boite, point, bord + portee, coin) else {
+                continue;
+            };
+            if place.etat == Etat::Flottante {
+                return Some((suivie.numero, bords));
+            }
+            tuile.get_or_insert((suivie.numero, bords));
+        }
+        tuile
+    }
+
     /// What the round corners of this window leave at this point (QUO-11).
     fn corner_at(&self, suivie: &Suivie, place: &Place, point: Point<f64, Logical>) -> Coin {
         let decor = &self.configuration.reglages.decor;
@@ -1888,6 +1939,85 @@ enum Coin {
     Coupe,
 }
 
+/// How far from a corner an edge pulls both ways, past the rounding and the
+/// border: the ten pixels of Hyprland.
+const COIN_DES_BORDS: f64 = 10.0;
+
+/// The edges of a window a hand holds: one, or the two of a corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bords {
+    pub gauche: bool,
+    pub droite: bool,
+    pub haut: bool,
+    pub bas: bool,
+}
+
+impl Bords {
+    /// The edges of this box a point takes, from this far outside, and this
+    /// close to a corner. None: it is too far.
+    fn at(
+        boite: Rectangle<f64, Logical>,
+        point: Point<f64, Logical>,
+        portee: f64,
+        coin: f64,
+    ) -> Option<Self> {
+        let (gauche, haut) = (boite.loc.x, boite.loc.y);
+        let (droite, bas) = (gauche + boite.size.w, haut + boite.size.h);
+        let dedans = point.x >= gauche - portee
+            && point.x < droite + portee
+            && point.y >= haut - portee
+            && point.y < bas + portee;
+        if !dedans {
+            return None;
+        }
+        // On a window smaller than its corners, the closest side wins.
+        let coin_x = coin.min(boite.size.w / 2.0);
+        let coin_y = coin.min(boite.size.h / 2.0);
+        let sur_le_cote = point.x < gauche || point.x >= droite;
+        let sur_le_bout = point.y < haut || point.y >= bas;
+        // In the arc of a round corner, a point stands inside of the box.
+        let arc = !sur_le_cote && !sur_le_bout;
+        let marge = |tenu: bool, coin: f64| if tenu || arc { coin } else { 0.0 };
+        let (x, y) = (marge(sur_le_bout, coin_x), marge(sur_le_cote, coin_y));
+        Some(Self {
+            gauche: point.x < gauche + x,
+            droite: point.x >= droite - x,
+            haut: point.y < haut + y,
+            bas: point.y >= bas - y,
+        })
+    }
+
+    /// The cursor that says where these edges go.
+    pub fn cursor(self) -> CursorIcon {
+        match (self.gauche, self.droite, self.haut, self.bas) {
+            (true, _, true, _) => CursorIcon::NwResize,
+            (_, true, true, _) => CursorIcon::NeResize,
+            (true, _, _, true) => CursorIcon::SwResize,
+            (_, true, _, true) => CursorIcon::SeResize,
+            (true, ..) => CursorIcon::WResize,
+            (_, true, ..) => CursorIcon::EResize,
+            (_, _, true, _) => CursorIcon::NResize,
+            _ => CursorIcon::SResize,
+        }
+    }
+
+    /// The corner that moves, and the part of the mouse that counts on each
+    /// axis.
+    pub fn pull(self) -> (kinesis_core::tuiles::Coin, (f64, f64)) {
+        let part = |bouge: bool| if bouge { 1.0 } else { 0.0 };
+        (
+            kinesis_core::tuiles::Coin {
+                gauche: self.gauche,
+                haut: self.haut,
+            },
+            (
+                part(self.gauche || self.droite),
+                part(self.haut || self.bas),
+            ),
+        )
+    }
+}
+
 /// What lies under a point.
 pub struct Dessous {
     pub numero: Numero,
@@ -1895,4 +2025,30 @@ pub struct Dessous {
     /// The title band of the window (REN-2): the point is on the band, not
     /// on the client nor on one of its menus.
     pub bande: bool,
+}
+
+#[cfg(test)]
+mod essais_des_bords {
+    use super::*;
+
+    fn at(x: f64, y: f64) -> Option<Bords> {
+        let boite = Rectangle::new((100.0, 100.0).into(), (400.0, 300.0).into());
+        Bords::at(boite, (x, y).into(), 17.0, 12.0)
+    }
+
+    #[test]
+    fn an_edge_pulls_one_way_a_corner_both() {
+        let curseur = |x, y| at(x, y).map(Bords::cursor);
+        assert_eq!(curseur(95.0, 250.0), Some(CursorIcon::WResize));
+        assert_eq!(curseur(505.0, 250.0), Some(CursorIcon::EResize));
+        assert_eq!(curseur(300.0, 95.0), Some(CursorIcon::NResize));
+        assert_eq!(curseur(300.0, 405.0), Some(CursorIcon::SResize));
+        assert_eq!(curseur(95.0, 95.0), Some(CursorIcon::NwResize));
+        assert_eq!(curseur(505.0, 395.0), Some(CursorIcon::SeResize));
+        assert_eq!(curseur(105.0, 405.0), Some(CursorIcon::SwResize));
+        assert_eq!(curseur(495.0, 95.0), Some(CursorIcon::NeResize));
+        assert_eq!(curseur(80.0, 250.0), None);
+        assert_eq!(at(505.0, 250.0).unwrap().pull().1, (1.0, 0.0));
+        assert_eq!(at(505.0, 405.0).unwrap().pull().1, (1.0, 1.0));
+    }
 }

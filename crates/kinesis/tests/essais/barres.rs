@@ -168,16 +168,8 @@ fn la_bande_se_rend_et_le_client_commence_dessous() {
     // The client begins under the band: its own rim stands at the first
     // pixels the band lets through, its field follows.
     let haut_client = b[1] + HAUTEUR;
-    // The band reaches over the client by the border of everyone: the rim
-    // shows through it there.
-    let sur_lice = voile(LICE);
-    let vu = image.pixel(100, (haut_client + 1) as u32);
-    assert!(
-        proche(vu, sur_lice, 14),
-        "le haut du client montre {vu:?}, la bande sur la lice promet {sur_lice:?}"
-    );
-    // The rim, out from under the band.
-    let lice_y = haut_client + 2 + 1;
+    // The band hides nothing of the client: the rim is there at once.
+    let lice_y = haut_client;
     let vu = image.pixel(100, lice_y as u32);
     assert!(
         proche(vu, LICE, 8),
@@ -391,4 +383,205 @@ fn la_bande_d_une_tuilee_se_rend() {
         proche(vu, CLIENT, 8),
         "le champ de la tuilée en {champ_y} montre {vu:?}, {CLIENT:?} attendu"
     );
+}
+
+/// The bench with these settings laid over the ones of the bars.
+fn banc_regle(suite: &str) -> Banc {
+    let base = include_str!("../../../../kinesis.lua").replace(
+        "-- Les raccourcis.",
+        "hl.window_rule({ match = { class = \"essai-barre\" }, float = true, \
+         size = { 400, 300 }, move = { 80, 60 } })\n\n-- Les raccourcis.",
+    );
+    Banc::with_config("1280x800", &format!("{base}\n{suite}"))
+}
+
+/// Pulled by an edge, a window grows one way only; by a corner, both. The
+/// client hears nothing of it, and the title band counts as the window.
+#[test]
+fn an_edge_resizes_the_window() {
+    let banc = banc_regle(
+        "hl.config({ general = { resize_on_border = true } })\n\
+         kinesis.config({ decoration = { title_bar = { enabled = true } } })",
+    );
+    let _fenetre = fenetre(&banc);
+    let tirer = |de: (i32, i32), a: (i32, i32)| {
+        banc.move_mouse(f64::from(de.0), f64::from(de.1));
+        banc.button(0x110, true);
+        banc.move_mouse(f64::from(a.0), f64::from(a.1));
+        banc.button(0x110, false);
+        banc.place("essai-barre")
+    };
+    let [x, y, l, h] = banc.place("essai-barre");
+    let (droite, bas) = (x + l, y + h);
+    // The right edge: down as well, only the width follows.
+    let vu = tirer((droite + 6, y + 100), (droite + 56, y + 140));
+    assert_eq!(vu, [x, y, l + 50, h], "bord droit");
+    // The bottom right corner.
+    let vu = tirer((droite + 56, bas + 6), (droite + 76, bas + 36));
+    assert_eq!(vu, [x, y, l + 70, h + 30], "coin bas droit");
+    // The left edge: the right one stays where it is.
+    let vu = tirer((x - 6, y + 100), (x - 26, y + 100));
+    assert_eq!(vu, [x - 20, y, l + 90, h + 30], "bord gauche");
+    // The top edge stands over the band.
+    let vu = tirer((x + 100, y - HAUTEUR - 6), (x + 100, y - HAUTEUR - 16));
+    assert_eq!(vu, [x - 20, y - 10, l + 90, h + 40], "bord haut");
+    // Too far, it is the desktop.
+    let vu = tirer((droite + 120, y + 100), (droite + 160, y + 100));
+    assert_eq!(vu, [x - 20, y - 10, l + 90, h + 40], "hors de portée");
+}
+
+/// Hyprland leaves the edges alone unless told otherwise: so do we.
+#[test]
+fn the_edges_hold_unless_asked() {
+    let banc = banc_regle("kinesis.config({ decoration = { title_bar = { enabled = true } } })");
+    let _fenetre = fenetre(&banc);
+    let avant = banc.place("essai-barre");
+    let (x, y) = (
+        f64::from(avant[0] + avant[2] + 6),
+        f64::from(avant[1] + 100),
+    );
+    banc.move_mouse(x, y);
+    banc.button(0x110, true);
+    banc.move_mouse(x + 50.0, y);
+    banc.button(0x110, false);
+    assert_eq!(banc.place("essai-barre"), avant);
+}
+
+/// The bar of macOS: the buttons at the left, minimizing runs what the
+/// desktop gave, and the green one takes the whole screen.
+#[test]
+fn the_buttons_stand_at_the_left() {
+    let temoin = std::env::temp_dir().join(format!("kinesis-reduire-{}", std::process::id()));
+    let _ = std::fs::remove_file(&temoin);
+    let banc = banc_regle(&format!(
+        "kinesis.config({{ decoration = {{ title_bar = {{ enabled = true, \
+         buttons = {{ 'close', 'minimize', 'fullscreen' }}, buttons_side = 'left', \
+         button_style = 'lights', minimize_command = 'touch {}' }} }} }})",
+        temoin.display()
+    ));
+    let _fenetre = fenetre(&banc);
+    let b = bande(banc.place("essai-barre"));
+    let gauche = |rang: i32| {
+        let x = b[0] + MARGE + rang * (COTE + PAS);
+        [x, b[1] + (HAUTEUR - COTE) / 2, COTE, COTE]
+    };
+    let image = banc.capture();
+    garder(&image);
+    for (rang, couleur) in [[0xff, 0x5f, 0x57], [0xfe, 0xbc, 0x2e], [0x28, 0xc8, 0x40]]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            contient(&image, gauche(rang as i32), couleur, 12),
+            "le feu {rang} ne se voit pas"
+        );
+    }
+    let (x, y) = centre(gauche(1));
+    clic(&banc, x, y);
+    wait_for("la commande de réduction lancée", || temoin.exists());
+    let _ = std::fs::remove_file(&temoin);
+    let (x, y) = centre(gauche(2));
+    clic(&banc, x, y);
+    wait_for("la fenêtre en plein écran", || {
+        banc.state().fenetres.iter().any(|f| {
+            f.application == "essai-barre" && f.etat == kinesis_ipc::EtatFenetre::PleinEcran
+        })
+    });
+}
+
+/// `no_title_bar` takes the band away from the windows a tag names, and
+/// gives it back: how the desktop keeps the bars to its own screens.
+#[test]
+fn a_rule_takes_the_band_away() {
+    let banc = banc_regle(
+        "kinesis.config({ decoration = { title_bar = { enabled = true } } })\n\
+         hl.window_rule({ match = { tag = 'nue' }, no_title_bar = true })",
+    );
+    let _fenetre = fenetre(&banc);
+    let hauteur = |voulue: i32| {
+        wait_for("la hauteur du client", || {
+            banc.place("essai-barre")[3] == voulue
+        });
+    };
+    let etiqueter = |mot: &str| {
+        let dit = crate::configuration::request(
+            &banc,
+            &format!("dispatch hl.dsp.window.tag({{ tag = '{mot}' }})"),
+        );
+        assert_eq!(dit.trim(), "ok");
+    };
+    hauteur(300 - HAUTEUR);
+    etiqueter("+nue");
+    hauteur(300);
+    etiqueter("-nue");
+    hauteur(300 - HAUTEUR);
+}
+
+/// With round corners, the band has the ones of the top: it does not reach
+/// down over the client, which keeps its first pixels up to its own corners.
+#[test]
+fn the_band_hides_nothing_of_a_round_window() {
+    let banc = banc_regle(
+        "kinesis.config({ decoration = { rounding = 12, \
+         title_bar = { enabled = true, background_color = '#333333ff' } } })",
+    );
+    let _fenetre = fenetre(&banc);
+    let place = banc.place("essai-barre");
+    let image = banc.capture();
+    garder(&image);
+    let (gauche, haut) = (place[0], place[1]);
+    let droite = gauche + place[2] - 1;
+    for x in [gauche + 1, gauche + 200, droite - 1] {
+        let vu = image.pixel(x as u32, haut as u32);
+        assert!(proche(vu, LICE, 8), "le client en {x} montre {vu:?}");
+        let vu = image.pixel(x as u32, (haut - 1) as u32);
+        assert!(proche(vu, FOND_BARRE, 8), "la bande en {x} montre {vu:?}");
+    }
+    // The corners of the window stay round: at the top, at the bottom.
+    for y in [haut - HAUTEUR, haut + place[3] - 1] {
+        let vu = image.pixel(gauche as u32, y as u32);
+        assert!(
+            !proche(vu, FOND_BARRE, 8) && !proche(vu, LICE, 8),
+            "le coin en {y} montre {vu:?}"
+        );
+    }
+}
+
+/// The desktop lays its own bar while it wants one, and gives back the
+/// settings of before: a whole group read by `kinesis.get_config` goes back in
+/// through `kinesis.config`.
+#[test]
+fn a_bar_is_laid_then_given_back() {
+    let banc = banc_regle("");
+    let _fenetre = Fenetre::open(
+        &banc.dossier.join("wayland-1"),
+        "essai-barre",
+        Taille::Bornee(400, 300),
+    )
+    .unwrap();
+    let hauteur = |voulue: i32| {
+        wait_for("la hauteur du client", || {
+            banc.state()
+                .fenetres
+                .iter()
+                .any(|f| f.application == "essai-barre" && f.taille == (LARGEUR, voulue))
+        });
+    };
+    let evaluer = |lua: &str| {
+        let dit = crate::configuration::request(&banc, &format!("eval {lua}"));
+        assert_eq!(dit.trim(), "ok");
+    };
+    hauteur(300);
+    evaluer(
+        "avant = kinesis.get_config('decoration.title_bar') \
+         assert(avant.button_style == 'disc') \
+         kinesis.config({ decoration = { title_bar = { enabled = true, height = 34, \
+         button_style = 'symbol', title_align = 'left', button_size = 32, \
+         buttons = { 'close', 'maximize', 'minimize' }, minimize_command = 'true' } } })",
+    );
+    hauteur(300 - 34);
+    garder(&banc.capture());
+    evaluer("kinesis.config({ decoration = { title_bar = avant } })");
+    hauteur(300);
+    evaluer("assert(kinesis.get_config('decoration.title_bar.height') == 15)");
 }

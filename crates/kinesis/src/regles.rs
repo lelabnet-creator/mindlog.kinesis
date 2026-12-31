@@ -65,6 +65,8 @@ pub enum Effet {
     Animer(String),
     /// Nothing of it moves nor fades.
     SansAnimation(bool),
+    /// `no_title_bar`: no title band over it, whatever the settings say.
+    SansBarre(bool),
 }
 
 /// What a `group` windowrule asks of a window.
@@ -122,6 +124,8 @@ pub struct Jugement {
     /// See [`Effet::Animer`] and [`Effet::SansAnimation`].
     pub animation: Option<String>,
     pub sans_animation: bool,
+    /// See [`Effet::SansBarre`].
+    pub sans_barre: bool,
 }
 
 impl Jugement {
@@ -130,6 +134,7 @@ impl Jugement {
             Effet::Flotter(oui) => self.flotte = Some(oui),
             Effet::Animer(style) => self.animation = Some(style),
             Effet::SansAnimation(oui) => self.sans_animation = oui,
+            Effet::SansBarre(oui) => self.sans_barre = oui,
             Effet::Couvrir(oui) => self.couvre = oui,
             Effet::Maximiser(oui) => self.maximise = oui,
             Effet::EtatPlein(montre, dit) => self.etat_plein = Some((montre, dit)),
@@ -1109,6 +1114,8 @@ fn parse_effect(nom: &str, valeur: &Valeur) -> Lu<Option<Effet>> {
         },
         "center" => Effet::Centrer(oui()?),
         "no_anim" => Effet::SansAnimation(oui()?),
+        // Ours alone: the `no_bar` of hyprbars.
+        "no_title_bar" => Effet::SansBarre(oui()?),
         "animation" => Effet::Animer(texte()?.to_owned()),
         "pseudo" => Effet::Pseudo(oui()?),
         "no_initial_focus" => Effet::SansActivation(oui()?),

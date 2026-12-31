@@ -37,6 +37,12 @@
 ---@field snap? integer
 ---Une fenêtre qui demande le clavier le reçoit ; faux, elle devient urgente.
 ---@field focus_on_request? boolean
+---Tirer le bord d'une fenêtre à la souris la redimensionne.
+---@field resize_on_border? boolean
+---Jusqu'où autour du bord on le prend, de 0 à 255 pixels logiques.
+---@field border_grab_area? integer
+---Le curseur dit de quel côté le bord se tire.
+---@field border_cursor? boolean
 ---Bordure de la fenêtre active.
 ---@field active? kinesis.Gradient
 ---Bordure des autres.
@@ -382,8 +388,14 @@
 ---@field enabled? boolean
 ---Hauteur de la bande, en pixels logiques.
 ---@field height? integer
----Les boutons, alignés depuis le bord droit : `close`, `maximize`.
----@field buttons? string[]
+---Les boutons, alignés depuis leur bord.
+---@field buttons? ("close"|"maximize"|"fullscreen"|"minimize")[]
+---Leur bord.
+---@field buttons_side? "left"|"right"
+---Une pastille et son signe, le signe seul, ou les feux de macOS.
+---@field button_style? "disc"|"symbol"|"lights"
+---Ce que lance le bouton `minimize` ; vide, il n'est pas montré.
+---@field minimize_command? string
 ---Couleur de fond de la bande ; l'alpha parle (`#rrggbbaa`).
 ---@field background_color? string
 ---Couleur du texte du titre.
@@ -392,6 +404,8 @@
 ---@field text_size? integer
 ---Faux, la bande ne porte pas le titre de la fenêtre.
 ---@field title? boolean
+---Où se tient le titre.
+---@field title_align? "left"|"center"
 ---Côté d'un bouton, en pixels logiques.
 ---@field button_size? integer
 ---Marge aux deux bouts de la bande.

@@ -26,6 +26,9 @@ kinesis.config({
     -- Une fenêtre qui demande le clavier le reçoit ; faux, elle devient
     -- seulement urgente, comme avec `misc.focus_on_activate` d'Hyprland.
     focus_on_request = false,
+    resize_on_border = false, -- tirer le bord d'une fenêtre la redimensionne
+    border_grab_area = 15, -- jusqu'où autour du bord on le prend (pixels logiques)
+    border_cursor = true, -- le curseur dit de quel côté le bord se tire
     active = "#73edc2",
     inactive = "#2a3134",
   },
@@ -164,11 +167,15 @@ kinesis.config({
     title_bar = {
       enabled = false, -- barres de titre au-dessus des fenêtres, comme hyprbars (REN-2)
       height = 15, -- en pixels logiques
-      buttons = { "close", "maximize" }, -- alignés depuis le bord droit
+      buttons = { "close", "maximize" }, -- ou "fullscreen", "minimize", alignés depuis leur bord
+      buttons_side = "right", -- leur bord ; ou "left"
+      button_style = "disc", -- pastille et signe ; "symbol" : le signe seul ; "lights" : feux de macOS
+      minimize_command = "", -- ce que lance "minimize" ; vide, le bouton n'est pas montré
       background_color = "#33333388", -- de la bande ; l'alpha parle
       text_color = "#ffffff",
       text_size = 10, -- du titre, en pixels logiques
       title = true, -- la bande porte le titre de la fenêtre
+      title_align = "center", -- ou "left"
       button_size = 10, -- côté d'un bouton, en pixels logiques
       padding = 7, -- aux deux bouts de la bande
       button_padding = 5, -- entre deux boutons

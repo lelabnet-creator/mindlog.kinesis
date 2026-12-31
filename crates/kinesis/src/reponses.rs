@@ -825,6 +825,7 @@ pub fn property_text(suivie: &Suivie, nom: &str, json: bool) -> String {
         "no_focus" => jugement.sans_clavier.to_string(),
         "no_follow_mouse" => jugement.sans_survol.to_string(),
         "no_initial_focus" => jugement.sans_activation.to_string(),
+        "no_title_bar" => jugement.sans_barre.to_string(),
         "pseudo" => suivie.pseudo.is_some().to_string(),
         "no_anim" | "no_blur" | "no_shadow" | "no_dim" => "true".into(),
         _ => return "prop not found".into(),

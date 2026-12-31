@@ -319,6 +319,18 @@ pub struct Fenetres {
     /// urgent: Hyprland's `misc.focus_on_activate`.
     #[serde(rename = "focus_on_request")]
     pub clavier_sur_demande: bool,
+    /// The edges of a window are pulled with the left button, to resize it:
+    /// Hyprland's `general.resize_on_border`.
+    #[serde(rename = "resize_on_border")]
+    pub bords_tirables: bool,
+    /// How far around the border it is still taken, in logical pixels
+    /// (`general.extend_border_grab_area`).
+    #[serde(rename = "border_grab_area")]
+    pub portee_des_bords: u8,
+    /// The cursor shows which way the edge goes
+    /// (`general.hover_icon_on_border`).
+    #[serde(rename = "border_cursor")]
+    pub curseur_des_bords: bool,
     pub active: Degrade,
     pub inactive: Degrade,
 }
@@ -701,17 +713,75 @@ pub struct Barre {
     /// The padding between two buttons (`bar_button_padding`).
     #[serde(rename = "button_padding")]
     pub marge_boutons: u32,
+    /// The edge the buttons line up from (`bar_buttons_alignment`).
+    #[serde(rename = "buttons_side")]
+    pub cote_boutons: CoteBarre,
+    /// How the buttons are drawn.
+    #[serde(rename = "button_style")]
+    pub allure: AllureBoutons,
+    /// Where the title stands (`bar_text_align`).
+    #[serde(rename = "title_align")]
+    pub alignement: AlignementTitre,
+    /// What the `minimize` button runs: Kinesis has no place of its own for
+    /// a window put away, the desktop has one. Empty, the button is not shown.
+    #[serde(rename = "minimize_command")]
+    pub commande_reduire: String,
+}
+
+impl Barre {
+    /// The buttons that do something, in their order.
+    pub fn boutons_utiles(&self) -> impl Iterator<Item = BoutonBarre> {
+        let sans_reduire = self.commande_reduire.trim().is_empty();
+        let boutons = self.boutons.iter().copied();
+        boutons.filter(move |bouton| *bouton != BoutonBarre::Reduire || !sans_reduire)
+    }
+}
+
+/// An end of the title bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum CoteBarre {
+    #[serde(rename = "left")]
+    Gauche,
+    #[serde(rename = "right")]
+    Droite,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum AlignementTitre {
+    #[serde(rename = "left")]
+    Gauche,
+    #[serde(rename = "center")]
+    Centre,
+}
+
+/// The look of the buttons of a title bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum AllureBoutons {
+    /// A colored disc carrying its sign: the example of hyprbars.
+    #[serde(rename = "disc")]
+    Disque,
+    /// The sign alone, in the color of the title: Windows.
+    #[serde(rename = "symbol")]
+    Signe,
+    /// Red, yellow and green lights: macOS.
+    #[serde(rename = "lights")]
+    Feux,
 }
 
 /// A button of a title bar. The two of hyprbars' own example: closing the
-/// window, and covering its screen maximized.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+/// window, and covering its screen maximized — then the ones a desktop adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BoutonBarre {
     #[serde(rename = "close")]
     Fermer,
     #[serde(rename = "maximize")]
     Maximiser,
+    #[serde(rename = "fullscreen")]
+    PleinEcran,
+    /// Runs [`Barre::commande_reduire`].
+    #[serde(rename = "minimize")]
+    Reduire,
 }
 
 /// The shadow of a window, the way Hyprland draws it.
@@ -1312,6 +1382,9 @@ impl Default for Fenetres {
             autour: 20,
             aimant: 8,
             clavier_sur_demande: false,
+            bords_tirables: false,
+            portee_des_bords: 15,
+            curseur_des_bords: true,
             active: CouleurAlpha::argb(0xff, 0x73, 0xed, 0xc2).into(),
             inactive: CouleurAlpha::argb(0xff, 0x2a, 0x31, 0x34).into(),
         }
@@ -1396,6 +1469,10 @@ impl Default for Barre {
             taille_bouton: 10,
             marge: 7,
             marge_boutons: 5,
+            cote_boutons: CoteBarre::Droite,
+            allure: AllureBoutons::Disque,
+            alignement: AlignementTitre::Centre,
+            commande_reduire: String::new(),
         }
     }
 }

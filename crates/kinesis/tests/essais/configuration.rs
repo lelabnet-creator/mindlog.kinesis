@@ -277,7 +277,7 @@ fn it_includes_the_configuration_of_hyprland() {
     assert!(is_red(&banc));
 }
 
-fn request(banc: &Banc, demande: &str) -> String {
+pub fn request(banc: &Banc, demande: &str) -> String {
     use std::io::{Read, Write};
     let mut instances = fs::read_dir(banc.dossier.join("hypr")).unwrap().flatten();
     let mut flux = instances

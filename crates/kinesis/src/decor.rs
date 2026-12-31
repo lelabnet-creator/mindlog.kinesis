@@ -41,11 +41,10 @@
 //!   is not part of it;
 //! - the blur of a translucent band (`bar_blur`), the weight and the font
 //!   of the title (`bar_text_weight`, `bar_text_font`: the bitmap font of
-//!   the session is the only one there is), the alignment of the title and
-//!   of the buttons (`bar_text_align`, `bar_buttons_alignment`: centered,
-//!   right), the hover states of the buttons (`icon_on_hover`,
-//!   `buttons_on_hover`), custom buttons (`hyprbars.add_button`), the
-//!   window rules of hyprbars (`no_bar`, `bar_color`, `title_color`) and
+//!   the session is the only one there is), the hover states of the buttons
+//!   (`icon_on_hover`, `buttons_on_hover`), custom buttons
+//!   (`hyprbars.add_button`), the window rules of hyprbars (`bar_color`,
+//!   `title_color`; `no_bar` is our `no_title_bar`) and
 //!   `bar_precedence_over_border`: none of these are taken;
 //! - the glyphs of the buttons are drawn by us — a cross, a square — the
 //!   bitmap font carrying none of the glyphs hyprbars lets its buttons
@@ -408,6 +407,8 @@ pub(crate) struct Bande {
     /// The padding between the buttons, in pixels of the screen: the click
     /// of a button takes it in as well, the way hyprbars takes its own.
     pub marge_boutons: i32,
+    /// The end of the band the buttons line up from.
+    pub cote_boutons: reglages::CoteBarre,
 }
 
 /// The band of a window, from its place and the settings. None when the
@@ -429,11 +430,12 @@ pub(crate) fn bande_de(place: &Place, barre: &reglages::Barre, echelle: f64) -> 
         place,
         boutons: boutons_barre(barre, hauteur, boite.size.w, echelle),
         marge_boutons: (f64::from(barre.marge_boutons) * echelle).round() as i32,
+        cote_boutons: barre.cote_boutons,
     })
 }
 
-/// Where each button stands, counted from the right edge of the band the
-/// way hyprbars lays its own out (renderBarButtons): the first one at the
+/// Where each button stands, counted from the edge of the band the settings
+/// say — the right one at first —, the way hyprbars lays its own out (renderBarButtons): the first one at the
 /// padding, the next ones after their own square and the padding between
 /// the buttons, all held to the middle of the band.
 fn boutons_barre(
@@ -447,15 +449,18 @@ fn boutons_barre(
     let marge = (f64::from(barre.marge) * echelle).round() as i32;
     let mut decalage = marge;
     barre
-        .boutons
-        .iter()
+        .boutons_utiles()
         .map(|bouton| {
+            let x = match barre.cote_boutons {
+                reglages::CoteBarre::Droite => largeur - decalage - cote,
+                reglages::CoteBarre::Gauche => decalage,
+            };
             let place = Rectangle::new(
-                Point::from((largeur - decalage - cote, (hauteur - cote) / 2)),
+                Point::from((x, (hauteur - cote) / 2)),
                 Size::from((cote, cote)),
             );
             decalage += cote + pas;
-            (*bouton, place)
+            (bouton, place)
         })
         .collect()
 }
@@ -472,8 +477,12 @@ pub(crate) fn bouton_sous(
         .boutons
         .iter()
         .find(|(_, place)| {
+            let avant = match bande.cote_boutons {
+                reglages::CoteBarre::Droite => bande.marge_boutons,
+                reglages::CoteBarre::Gauche => 0,
+            };
             let frappe = Rectangle::new(
-                place.loc - Point::from((bande.marge_boutons, 0)),
+                place.loc - Point::from((avant, 0)),
                 place.size + Size::from((bande.marge_boutons, 0)),
             );
             frappe.contains(relatif)
@@ -738,9 +747,9 @@ pub(crate) fn rayon_contenu(decor: &reglages::Decor, echelle: f64) -> i32 {
 /// The pieces of a title band (REN-2): the band itself, its title and its
 /// buttons, at their place on the view. They come first in the list of a
 /// window: the painter walks the list backwards, so they end up over the
-/// contents — the band must cover the arcs the corners of the contents cut
-/// at their top (REN-1), the way the bar of hyprbars stretches down over
-/// the top of its own window.
+/// contents. The band stops where the client begins: with a band, the two
+/// have their corners together, and the top of the contents is not cut
+/// ([`contenu_coupe`]) — hyprbars keeps its bar off the window as well.
 pub(crate) fn pieces_barre(
     moteur: &mut GlesRenderer,
     habillage: Option<&Habillage>,
@@ -756,13 +765,7 @@ pub(crate) fn pieces_barre(
     let lieu = bande.place.loc - vue;
     let mut pieces = Vec::new();
     let arrondis = rayon_contenu(decor, echelle);
-    let bord = (f64::from(suivie.bord) * echelle).round() as i32;
-    // The radius of the outside of the window: the rounding, plus the
-    // border — the one hyprbars holds its bar at. The band reaches down
-    // over the client by exactly it, far enough to cover the arcs the
-    // contents cut.
-    let rayon_dehors = (arrondis + bord).max(0);
-    let haut = bande.place.size.h + rayon_dehors;
+    let haut = bande.place.size.h;
     let [fr, fg_, fb, fa] = decor.barre.couleur_fond.0;
     let place_bande = Rectangle::new(lieu, Size::from((bande.place.size.w, haut)));
     // The list of a scene goes from the closest to the farthest and the
@@ -771,9 +774,8 @@ pub(crate) fn pieces_barre(
     // contents but under its own glyphs.
     let cote = ((f64::from(decor.barre.taille_bouton) * echelle).round() as i32).max(1);
     // The title, held between the paddings and the buttons of both sides,
-    // centered in what is left, the way hyprbars holds its own
-    // (renderBarTitle). The alignment of hyprbars (`bar_text_align`) is not
-    // taken: centered, like its default.
+    // centered in what is left or held at its left, the way hyprbars holds
+    // its own (renderBarTitle, `bar_text_align`).
     if decor.barre.texte {
         let pas = (f64::from(decor.barre.marge_boutons) * echelle).round() as i32;
         let nombre = bande.boutons.len() as i32;
@@ -798,11 +800,10 @@ pub(crate) fn pieces_barre(
             pieces.push(Piece::Annonce(element));
         }
     }
-    // The buttons, from the right edge, each one a filled circle carrying
-    // its glyph.
+    // The buttons, each one with its glyph.
     let cote = ((f64::from(decor.barre.taille_bouton) * echelle).round() as i32).max(1);
     for (bouton, place_bouton) in &bande.boutons {
-        if let Some(dessin) = bouton_barre(*bouton, cote)
+        if let Some(dessin) = bouton_barre(*bouton, cote, &decor.barre)
             && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
                 moteur,
                 (lieu + place_bouton.loc).to_f64(),
@@ -823,7 +824,7 @@ pub(crate) fn pieces_barre(
                 .clamp(*PUISSANCE_ARRONDIS.start(), *PUISSANCE_ARRONDIS.end());
             let uniforms = vec![
                 Uniform::new("taille", [place_bande.size.w as f32, haut as f32]),
-                Uniform::new("rayon", rayon_dehors as f32),
+                Uniform::new("rayon", arrondis as f32),
                 Uniform::new("puissance", puissance),
                 Uniform::new("coins_bas", 0.0f32),
                 Uniform::new("couleur", [fr, fg_, fb]),
@@ -855,10 +856,25 @@ pub(crate) fn pieces_barre(
 /// The background of a button of the band, and the color of its glyph: the
 /// two buttons of the example of hyprbars, and the rule it reads the color
 /// of the glyph with (renderBarButtonsText).
-fn teinte_bouton(bouton: reglages::BoutonBarre) -> ([f32; 3], [f32; 3]) {
+/// Lights have the colors of macOS, and a dark sign.
+fn teinte_bouton(
+    bouton: reglages::BoutonBarre,
+    allure: reglages::AllureBoutons,
+) -> ([f32; 3], [f32; 3]) {
+    use reglages::BoutonBarre as B;
+    let rgb = |r: u8, g: u8, b: u8| [r, g, b].map(|c| f32::from(c) / 255.0);
+    if allure == reglages::AllureBoutons::Feux {
+        let fond = match bouton {
+            B::Fermer => rgb(0xff, 0x5f, 0x57),
+            B::Reduire => rgb(0xfe, 0xbc, 0x2e),
+            B::Maximiser | B::PleinEcran => rgb(0x28, 0xc8, 0x40),
+        };
+        return (fond, fond.map(|c| c * 0.4));
+    }
     let fond = match bouton {
-        reglages::BoutonBarre::Fermer => [1.0, 0.25, 0.25], // rgb(ff4040)
-        reglages::BoutonBarre::Maximiser => [0.93, 0.93, 0.07], // rgb(eeee11)
+        B::Fermer => [1.0, 0.25, 0.25],                     // rgb(ff4040)
+        B::Maximiser | B::PleinEcran => [0.93, 0.93, 0.07], // rgb(eeee11)
+        B::Reduire => rgb(0x40, 0xa0, 0xff),
     };
     // Under a dark button the glyph is white, over a light one it is black.
     let clair = fond.iter().sum::<f32>() < 1.0;
@@ -874,21 +890,47 @@ fn entre(loin: f32, pres: f32, distance: f32) -> f32 {
 
 /// The image of one button: a filled circle, the way hyprbars fills its own
 /// (round of half the button, power two), carrying the glyph of its gesture
-/// — a cross for closing, a square for covering — since the bitmap font
-/// carries none of the glyphs hyprbars lets its buttons show.
-fn bouton_barre(bouton: reglages::BoutonBarre, cote: i32) -> Option<MemoryRenderBuffer> {
+/// — a cross for closing, a square for covering, a line for putting away —
+/// since the bitmap font carries none of the glyphs hyprbars lets its buttons
+/// show. The style of the settings may leave the sign alone, without its
+/// circle.
+fn bouton_barre(
+    bouton: reglages::BoutonBarre,
+    cote: i32,
+    barre: &reglages::Barre,
+) -> Option<MemoryRenderBuffer> {
     if cote <= 0 {
         return None;
     }
-    let (fond, glyph) = teinte_bouton(bouton);
+    let seul = barre.allure == reglages::AllureBoutons::Signe;
+    let (fond, glyph) = if seul {
+        ([0.0; 3], barre.couleur_texte.0)
+    } else {
+        teinte_bouton(bouton, barre.allure)
+    };
     let (largeur, hauteur) = (cote as usize, cote as usize);
     let centre = (largeur as f32 - 1.0) / 2.0;
     let bord_cercle = largeur as f32 / 2.0;
-    let epaisseur = (largeur as f32 / 5.0).max(1.0);
+    // Alone, the sign is thin, and small in the square the click takes.
+    let epaisseur = match barre.allure {
+        reglages::AllureBoutons::Disque => largeur as f32 / 5.0,
+        reglages::AllureBoutons::Feux => largeur as f32 / 9.0,
+        reglages::AllureBoutons::Signe => largeur as f32 / 26.0,
+    }
+    .max(1.0);
     // The glyph stays clear of the edge of the circle, at the scale of the
     // icon of hyprbars (0.62 of the button).
-    const PORTION: f32 = 0.62;
-    let demi = bord_cercle * PORTION;
+    let portion = match barre.allure {
+        reglages::AllureBoutons::Disque => 0.62,
+        reglages::AllureBoutons::Feux => 0.5,
+        reglages::AllureBoutons::Signe => 0.32,
+    };
+    let demi = bord_cercle * portion;
+    // A line through the center, along the first axis.
+    let trait_ = |le_long: f32, travers: f32| {
+        (demi + 0.5 - le_long.abs()).clamp(0.0, 1.0)
+            * (epaisseur / 2.0 + 0.5 - travers.abs()).clamp(0.0, 1.0)
+    };
     let mut pixels = Vec::with_capacity(largeur * hauteur * 4);
     for y in 0..hauteur {
         for x in 0..largeur {
@@ -906,16 +948,22 @@ fn bouton_barre(bouton: reglages::BoutonBarre, cote: i32) -> Option<MemoryRender
                     // A square outline, of this half side and thickness.
                     entre(demi + 0.5, demi - epaisseur - 0.5, dx.abs().max(dy.abs()))
                 }
+                reglages::BoutonBarre::Reduire => trait_(dx, dy),
+                reglages::BoutonBarre::PleinEcran => trait_(dx, dy).max(trait_(dy, dx)),
             }
             .clamp(0.0, 1.0);
             // The glyph over the circle, premultiplied.
-            let a = cercle;
-            let pixel = [
-                (glyph[0] * forme + fond[0] * (1.0 - forme)) * a,
-                (glyph[1] * forme + fond[1] * (1.0 - forme)) * a,
-                (glyph[2] * forme + fond[2] * (1.0 - forme)) * a,
-                a,
-            ];
+            let pixel = if seul {
+                [glyph[0] * forme, glyph[1] * forme, glyph[2] * forme, forme]
+            } else {
+                let a = cercle;
+                [
+                    (glyph[0] * forme + fond[0] * (1.0 - forme)) * a,
+                    (glyph[1] * forme + fond[1] * (1.0 - forme)) * a,
+                    (glyph[2] * forme + fond[2] * (1.0 - forme)) * a,
+                    a,
+                ]
+            };
             pixels.extend_from_slice(&[
                 (pixel[0] * 255.0) as u8,
                 (pixel[1] * 255.0) as u8,
@@ -949,6 +997,17 @@ fn titre_barre(
     echelle: f64,
 ) -> Option<(MemoryRenderBuffer, Point<i32, Physical>)> {
     let marge = ((f64::from(barre.marge) * echelle).round() as i32).max(0);
+    if barre.alignement == reglages::AlignementTitre::Gauche {
+        // At the left of what the buttons leave, on their side only.
+        let avant = match barre.cote_boutons {
+            reglages::CoteBarre::Gauche => boutons_total,
+            reglages::CoteBarre::Droite => 0,
+        };
+        let libre = largeur - 2 * marge - boutons_total;
+        let (dessin, lieu) =
+            texte_bande(titre, teinte, barre.taille_texte, libre, hauteur, echelle)?;
+        return Some((dessin, Point::from((marge + avant, lieu.y))));
+    }
     // The width the text may take: the band, less the paddings and the
     // buttons of both sides. The title keeps clear of them; the offset
     // comes back to the caller's band.
@@ -1119,10 +1178,14 @@ pub(crate) fn fenetre_decoree(
             })
         })
         .flatten();
-    // The band first: the painter follows the list backwards, so it ends up
-    // over the contents and covers the arcs their corners cut (REN-2). The
-    // strip of tabs paints no background (REN-2 bis): the arcs show, as
-    // they do at the oracle.
+    // The title band has the top corners of the window, not the contents
+    // under it (REN-2). The strip of tabs paints no background (REN-2 bis):
+    // the arcs show, as they do at the oracle.
+    let au_dessus = if suivie.onglets.membres.is_empty() {
+        bande_pixels(place.barre, echelle)
+    } else {
+        0
+    };
     let mut elements = pieces_bande(
         moteur,
         Some(habillage),
@@ -1142,7 +1205,7 @@ pub(crate) fn fenetre_decoree(
         let source: Size<i32, Physical> = source.to_physical_precise_round(fois);
         let pieces = direct::fenetre_elements_sous(moteur, suivie, but, coin_but, echelle, false);
         elements.push(contenu_coupe(
-            moteur, habillage, &pieces, source, &boite, arrondis, puissance, echelle,
+            moteur, habillage, &pieces, source, &boite, au_dessus, arrondis, puissance, echelle,
         )?);
     } else {
         // Corners square: the plain pieces, at their place on the view. The
@@ -1255,7 +1318,8 @@ fn ombre(
 
 /// The contents of a window, rendered apart into a texture and handed back
 /// with the corners cut: the piece that draws them. `source` is the size they
-/// were built at, from the corner of the texture; `boite`, where they go.
+/// were built at, from the corner of the texture; `boite`, where they go;
+/// `au_dessus`, the height of the band whose top has the corners instead.
 #[allow(clippy::too_many_arguments)]
 fn contenu_coupe(
     moteur: &mut GlesRenderer,
@@ -1263,6 +1327,7 @@ fn contenu_coupe(
     pieces: &[Piece],
     source: Size<i32, Physical>,
     boite: &Rectangle<i32, Physical>,
+    au_dessus: i32,
     arrondis: i32,
     puissance: f32,
     echelle: f64,
@@ -1296,9 +1361,10 @@ fn contenu_coupe(
         rendu,
         habillage.decoupe.clone(),
         vec![
-            Uniform::new("taille", [taille.w as f32, taille.h as f32]),
+            // The bottom of a box that begins with the band.
+            Uniform::new("taille", [taille.w as f32, (taille.h + au_dessus) as f32]),
             Uniform::new("texture_taille", [taille.w as f32, taille.h as f32]),
-            Uniform::new("origine", [0.0, 0.0]),
+            Uniform::new("origine", [0.0, -au_dessus as f32]),
             Uniform::new("rayon", arrondis.max(0) as f32),
             Uniform::new("puissance", puissance),
         ],

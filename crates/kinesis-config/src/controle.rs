@@ -14,7 +14,7 @@ const CLES: &str = include_str!("cles.txt");
 /// Each field of the rules, the monitors and the devices.
 const CHAMPS: &str = include_str!("champs.txt");
 /// The fields Hyprland does not know: ours alone (DRI-7).
-const CHAMPS_PROPRES: &str = "hl.window_rule.anchor texte";
+const CHAMPS_PROPRES: &str = "hl.window_rule.anchor texte\nhl.window_rule.no_title_bar logique";
 /// Each action: how many arguments, and what the first one is. A `?` allows
 /// leaving it out, a `!` makes a field mandatory.
 const ACTIONS: &str = include_str!("actions.txt");

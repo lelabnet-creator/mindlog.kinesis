@@ -322,6 +322,7 @@ impl Kinesis {
                 gauche: souris.x + self.mouse_view().x < milieu.x,
                 haut: souris.y + self.mouse_view().y < milieu.y,
             },
+            axes: (1.0, 1.0),
             rangee: place.etat == kinesis_core::Etat::Rangee,
             retenue: (0.0, 0.0),
             // The client asked for it: it is a drag already.

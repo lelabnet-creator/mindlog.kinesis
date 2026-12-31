@@ -1,6 +1,5 @@
 // La bande de titre d'une fenêtre (REN-2) : un rectangle plein dont les
-// coins du haut suivent l'arc du dehors de la fenêtre, comme la barre de
-// hyprbars (renderRect avec l'arrondi de la fenêtre majoré du bord). Les
+// coins du haut suivent l'arrondi de la fenêtre, au ras de son trait. Les
 // coins du bas se courbent aussi quand le carré posé est un bouton.
 precision highp float;
 
@@ -22,9 +21,11 @@ void main() {
     // au-delà du centre de l'arc, sur chaque axe.
     vec2 coin = abs(pixel - taille * 0.5) - (taille * 0.5 - vec2(rayon));
     // Les coins du haut suivent toujours ; ceux du bas seulement quand le
-    // carré est un bouton, jamais au milieu d'une fenêtre.
-    bool courbe = coin.x > 0.0 && coin.y > 0.0
-        && (pixel.y < taille.y * 0.5 || coins_bas > 0.5);
+    // carré est un bouton, jamais au milieu d'une fenêtre. L'arc peut
+    // descendre plus bas que la bande : le client le continue.
+    if (coins_bas < 0.5)
+        coin.y = rayon - pixel.y;
+    bool courbe = coin.x > 0.0 && coin.y > 0.0;
 
     float a = alpha;
     if (courbe) {

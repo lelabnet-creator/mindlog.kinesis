@@ -6,8 +6,11 @@ use kinesis_core::Etat;
 use kinesis_core::Plein;
 use kinesis_core::tuiles::Coin;
 use smithay::backend::input::{AxisSource, ButtonState, InputTime, KeyState};
+use smithay::input::SeatHandler;
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, Layout, XkbConfig};
-use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
+use smithay::input::pointer::{
+    AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, RelativeMotionEvent,
+};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -17,6 +20,7 @@ use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_cons
 use smithay::wayland::text_input::TextInputSeat;
 
 use crate::etat::{FenetrePrise, Glisse, Kinesis};
+use crate::fenetres::Bords;
 use crate::hl::{Action, Bascule, Cible, Prise};
 use crate::raccourcis::{Cran, Frappe, Modificateurs, Touche};
 use crate::reglages::Clavier;
@@ -727,7 +731,16 @@ impl Kinesis {
             pointeur.frame(self);
             return;
         }
-        let vise = self.pick_at(cible);
+        // An edge one can pull belongs to nobody else: neither the window
+        // below nor the desktop hears of the mouse there.
+        let bord = (garde == Garde::Libre && !pointeur.is_grabbed())
+            .then(|| self.edge_beneath(cible))
+            .flatten()
+            .map(|(_, bords)| bords);
+        let vise = match bord {
+            Some(_) => None,
+            None => self.pick_at(cible),
+        };
         // Stepped back, the mouse flies over screens nobody asked to go to.
         let de_pres = self.plane_factor(self.mouse_output()) >= 1.0;
         if self.configuration.reglages.souris.suivre
@@ -782,7 +795,20 @@ impl Kinesis {
             time: temps,
         };
         let vise = self.pointed_at(focus.clone());
+        // Before the move: the surface it enters lays its own cursor.
+        if bord.is_none() && std::mem::take(&mut self.sur_un_bord) {
+            let siege = self.siege.clone();
+            self.cursor_image(&siege, CursorImageStatus::default_named());
+        }
         pointeur.motion(self, vise, &mouvement);
+        // After it: the surface it left gave the cursor back.
+        if let Some(bords) = bord
+            && self.configuration.reglages.fenetres.curseur_des_bords
+        {
+            self.sur_un_bord = true;
+            let siege = self.siege.clone();
+            self.cursor_image(&siege, CursorImageStatus::Named(bords.cursor()));
+        }
         pointeur.frame(self);
         // A constraint whose region now holds the pointer wakes up: it was
         // waiting for the pointer to come to it.
@@ -805,7 +831,11 @@ impl Kinesis {
             return;
         }
         let position = souris + self.mouse_view();
-        let dessous = match self.pick_at(position) {
+        let vise = match self.edge_beneath(position) {
+            Some(_) => None,
+            None => self.pick_at(position),
+        };
+        let dessous = match vise {
             Some(
                 crate::fenetres::Viser::Couche(surface, _)
                 | crate::fenetres::Viser::Menu(surface, _),
@@ -892,6 +922,13 @@ impl Kinesis {
             return;
         }
         if avale {
+            return;
+        }
+        if enfonce
+            && bouton == BOUTON_GAUCHE
+            && !pointeur.is_grabbed()
+            && self.pull_edge(pointeur.current_location(), bouton)
+        {
             return;
         }
         if enfonce
@@ -1029,7 +1066,24 @@ impl Kinesis {
                 crate::reglages::BoutonBarre::Fermer => {
                     self.perform(&Action::Fermer(Cible::Numero(numero.0)));
                 }
-                crate::reglages::BoutonBarre::Maximiser => self.couvre_barre(numero),
+                crate::reglages::BoutonBarre::Maximiser => {
+                    self.couvre_barre(numero, Plein::Maximise);
+                }
+                crate::reglages::BoutonBarre::PleinEcran => {
+                    self.couvre_barre(numero, Plein::Entier);
+                }
+                crate::reglages::BoutonBarre::Reduire => {
+                    // It speaks of the active window: the click just made
+                    // this one so.
+                    let commande = self
+                        .configuration
+                        .reglages
+                        .decor
+                        .barre
+                        .commande_reduire
+                        .clone();
+                    self.perform(&Action::Lancer(commande, Vec::new()));
+                }
             }
             return true;
         }
@@ -1047,7 +1101,7 @@ impl Kinesis {
             if let Some(suivie) = self.by_number(numero) {
                 suivie.barre_clic = None;
             }
-            self.couvre_barre(numero);
+            self.couvre_barre(numero, Plein::Maximise);
             return true;
         }
         if let Some(suivie) = self.by_number(numero) {
@@ -1060,11 +1114,11 @@ impl Kinesis {
         true
     }
 
-    /// Covers this window maximized, or uncovers it, when it is the active
-    /// one — the double click and the maximize button of the band.
-    fn couvre_barre(&mut self, numero: kinesis_core::Fenetre) {
+    /// Covers the screen with this window, or uncovers it, when it is the
+    /// active one — the double click and the buttons of the band.
+    fn couvre_barre(&mut self, numero: kinesis_core::Fenetre, plein: Plein) {
         if self.monde.active() == Some(numero) {
-            self.perform(&Action::Couvrir(Plein::Maximise, Bascule::Inverser));
+            self.perform(&Action::Couvrir(plein, Bascule::Inverser));
         }
     }
 
@@ -1272,6 +1326,7 @@ impl Kinesis {
             sorte,
             souris,
             coin: nearest_corner(place.boite, point),
+            axes: (1.0, 1.0),
             rangee: place.etat == Etat::Rangee,
             retenue: (0.0, 0.0),
             partie: seuil == 0,
@@ -1279,8 +1334,9 @@ impl Kinesis {
     }
 
     /// A program has its window carried (`xdg_toplevel.move`): it draws its
-    /// own title bar. Like Hyprland, only by the button held in it.
-    pub fn carry_for_client(&mut self, surface: &WlSurface, serie: Serial) {
+    /// own title bar. Or resized by these edges (`xdg_toplevel.resize`): it
+    /// draws its own frame. Like Hyprland, only by the button held in it.
+    pub fn carry_for_client(&mut self, surface: &WlSurface, serie: Serial, bords: Option<Bords>) {
         let pointeur = self.siege.get_pointer().filter(|p| p.has_grab(serie));
         let Some(depart) = pointeur.and_then(|p| p.grab_start_data()) else {
             return;
@@ -1302,18 +1358,58 @@ impl Kinesis {
             return;
         };
         let souris = self.mouse_or_center();
+        let (sorte, (coin, axes)) = match bords {
+            Some(bords) => (Prise::Coin, bords.pull()),
+            None => {
+                let coin = nearest_corner(place.boite, souris + self.mouse_view());
+                (Prise::Fenetre, (coin, (1.0, 1.0)))
+            }
+        };
         self.impose_size();
         self.prise = Some(FenetrePrise {
             numero,
             bouton: depart.button,
-            sorte: Prise::Fenetre,
+            sorte,
             souris,
-            coin: nearest_corner(place.boite, souris + self.mouse_view()),
+            coin,
+            axes,
             rangee: place.etat == Etat::Rangee,
             retenue: (0.0, 0.0),
             // The client waited for its own threshold.
             partie: true,
         });
+    }
+
+    /// The left button takes a window by its edge. True when it did: the
+    /// press is ours, no client hears of it.
+    fn pull_edge(&mut self, point: Point<f64, Logical>, bouton: u32) -> bool {
+        let Some((numero, bords)) = self.edge_beneath(point) else {
+            return false;
+        };
+        self.clavier_de_couche = None;
+        self.monde.focus(numero);
+        self.arrange();
+        let Some(place) = self.active_window().and_then(|suivie| suivie.place) else {
+            return false;
+        };
+        let (coin, axes) = bords.pull();
+        self.impose_size();
+        self.prise = Some(FenetrePrise {
+            numero,
+            bouton,
+            sorte: Prise::Coin,
+            souris: self.mouse_or_center(),
+            coin,
+            axes,
+            rangee: place.etat == Etat::Rangee,
+            retenue: (0.0, 0.0),
+            // An edge has no click to tell from a drag.
+            partie: true,
+        });
+        if let Some(suivie) = self.by_number(numero) {
+            suivie.barre_tenue = Some(bouton);
+        }
+        true
     }
 
     /// The window the mouse carries, once it left its place.
@@ -1337,7 +1433,9 @@ impl Kinesis {
         }
         let delta = souris - prise.souris;
         if prise.sorte == Prise::Coin {
-            self.monde.resize((delta.x, delta.y), Some(prise.coin));
+            let (x, y) = prise.axes;
+            self.monde
+                .resize((delta.x * x, delta.y * y), Some(prise.coin));
         } else {
             let place = self.active_window().and_then(|suivie| suivie.place);
             if place.is_some_and(|place| place.etat == Etat::Rangee) {

@@ -103,6 +103,9 @@ pub struct FenetrePrise {
     /// Where the mouse was on the view.
     pub souris: Point<f64, Logical>,
     pub coin: Coin,
+    /// The part of the mouse a resize takes on each axis: an edge moves one
+    /// way only.
+    pub axes: (f64, f64),
     /// It was tiled: it will be again, where it is dropped.
     pub rangee: bool,
     /// What the magnet of the free plan added to the last move (DRI-3).
@@ -242,6 +245,8 @@ pub struct Kinesis {
     pub glisse: Option<Glisse>,
     /// A window held by the mouse.
     pub prise: Option<FenetrePrise>,
+    /// The mouse is over an edge one can pull, and the cursor says so.
+    pub sur_un_bord: bool,
     /// Where the mouse is on the view: it stays there when the view moves.
     /// Absent until one entered.
     pub souris: Option<Point<f64, Logical>>,
@@ -658,6 +663,7 @@ impl Kinesis {
             derniere_image: None,
             glisse: None,
             prise: None,
+            sur_un_bord: false,
             souris: None,
             pousse: None,
             curseur: None,
