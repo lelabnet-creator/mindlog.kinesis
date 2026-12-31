@@ -1343,15 +1343,14 @@ impl Kinesis {
             self.clavier_de_couche = None;
         }
         let exclusive = self.keyboard_layer();
+        let mut tenue = None;
         if exclusive.is_none()
-            && let Some((surface, active)) = &self.clavier_de_couche
+            && let Some((surface, active)) = self.clavier_de_couche.take()
+            && (self.is_menu(&surface) || self.layer_wants_keyboard(&surface))
+            && self.monde.active() == active
         {
-            let tenue = (self.is_menu(surface) || self.layer_wants_keyboard(surface))
-                && self.monde.active() == *active;
-            if tenue {
-                return;
-            }
-            self.clavier_de_couche = None;
+            tenue = Some(surface.clone());
+            self.clavier_de_couche = Some((surface, active));
         }
         let surface = if self.verrouille {
             // While locked, only the lock holds the keyboard. When its
@@ -1359,7 +1358,7 @@ impl Kinesis {
             // take it back.
             self.locked_surface()
         } else {
-            exclusive.or_else(|| {
+            exclusive.or(tenue).or_else(|| {
                 self.active_window()
                     .and_then(|suivie| suivie.surface().map(|s| s.into_owned()))
             })
