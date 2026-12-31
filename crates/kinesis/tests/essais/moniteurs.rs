@@ -666,6 +666,102 @@ fn a_window_moves_to_the_monitor_its_bind_names() {
     assert_eq!(apres.fenetres.len(), 1, "rien n'a disparu");
 }
 
+/// Where the pinned window is told, and the monitor and screen it is of.
+fn pinned_at(lui: &Instance, classe: &str) -> ([i64; 2], i64, i64) {
+    let clients = lui.clients();
+    let c = clients.iter().find(|c| c["class"] == classe).unwrap();
+    let nombre = |v: &Value| v.as_i64().unwrap();
+    (
+        [nombre(&c["at"][0]), nombre(&c["at"][1])],
+        nombre(&c["monitor"]),
+        nombre(&c["workspace"]["id"]),
+    )
+}
+
+fn dispatch(lui: &Instance, quoi: &str) {
+    assert_eq!(lui.request(&format!("dispatch {quoi}")), "ok", "{quoi}");
+}
+
+/// Two monitors, the second one lower and standing under the first: the touch
+/// strip of a desktop. A window pinned where it is asked, in the layout, is
+/// seen there, and told there, whichever monitor has the focus.
+#[test]
+fn a_pinned_window_stands_on_the_monitor_it_is_sent_to() {
+    let banc = Banc::with_config_and_screens(
+        "1280x800",
+        2,
+        r#"
+        hl.monitor({ output = "KINESIS-1", mode = "1280x800", position = "0x0", scale = 1 })
+        hl.monitor({ output = "KINESIS-2", mode = "1280x400", position = "0x800", scale = 1 })
+        hl.window_rule({ match = { class = "video" }, float = true, pin = true, border_size = 0 })
+        "#,
+    );
+    let lui = Instance::from_bench(&banc);
+    let _tuile = banc.tile("a");
+    let _video = banc.window("video", (300, 200));
+    let vers = |x: i32, y: i32| {
+        let quoi = format!(
+            "hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = 'class:video' }})"
+        );
+        dispatch(&lui, &quoi);
+    };
+    let vue = |ecran: u32, x: u32, y: u32| {
+        wait_for("la vidéo à sa place", || {
+            capture(&banc, ecran).pixel(x, y) == [0x20, 0x60, 0xa0]
+        });
+    };
+    let avant = banc.place("a");
+    for moniteur in ["KINESIS-1", "KINESIS-2"] {
+        dispatch(&lui, &format!("hl.dsp.focus({{ monitor = '{moniteur}' }})"));
+        wait_for("la vue est posée", || !banc.state().en_mouvement);
+        // Asked again and again, the way a player holds its frame.
+        for _ in 0..3 {
+            vers(100, 850);
+            assert_eq!(pinned_at(&lui, "video"), ([100, 850], 1, 2), "{moniteur}");
+        }
+        vue(2, 110, 60);
+        vue(2, 390, 240);
+        assert_ne!(capture(&banc, 2).pixel(90, 60), [0x20, 0x60, 0xa0]);
+        vers(500, 300);
+        assert_eq!(pinned_at(&lui, "video"), ([500, 300], 0, 1), "{moniteur}");
+        vue(1, 510, 310);
+    }
+    assert_eq!(banc.place("a"), avant);
+}
+
+/// Pinned, then given back, a window of the second monitor does not move, and
+/// it leaves with that monitor for the one that stays.
+#[test]
+fn pinning_moves_nothing_and_no_monitor_leaves_with_a_pinned_window() {
+    let (banc, lui, _a, _b) = two_screens();
+    dispatch(&lui, "hl.dsp.focus({ monitor = 'KINESIS-2' })");
+    wait_for("la vue est posée", || !banc.state().en_mouvement);
+    let epingle = |oui: &str| {
+        let quoi = format!("hl.dsp.window.pin({{ action = '{oui}', window = 'class:b' }})");
+        dispatch(&lui, &quoi);
+    };
+    let ici = pinned_at(&lui, "b");
+    let place = banc.place("b");
+    assert_eq!((ici.1, ici.2), (1, 2));
+    epingle("enable");
+    assert_eq!((pinned_at(&lui, "b"), banc.place("b")), (ici, place));
+    // Given back while the focus is elsewhere: to the screen it is seen on.
+    dispatch(&lui, "hl.dsp.focus({ monitor = 'KINESIS-1' })");
+    wait_for("la vue est revenue", || !banc.state().en_mouvement);
+    epingle("disable");
+    assert_eq!((pinned_at(&lui, "b"), banc.place("b")), (ici, place));
+    assert_eq!(banc.state().numero, 1);
+
+    epingle("enable");
+    assert_eq!(
+        banc.request(&Demande::EcranRetirer { ecran: 2 }),
+        Reponse::Fait
+    );
+    wait_for("l'écran est retiré", || lui.monitors().len() == 1);
+    let la = [ici.0[0] - 1280, ici.0[1]];
+    assert_eq!(pinned_at(&lui, "b"), (la, 0, 1));
+}
+
 /// What a compositor with two monitors says, monitor by monitor in their
 /// order: its workspace, whether it has the focus; then the workspace of each
 /// window.

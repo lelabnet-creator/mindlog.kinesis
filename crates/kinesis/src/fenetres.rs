@@ -3,7 +3,7 @@
 //! `kinesis-core` decides everything that is place and activation; here, we
 //! tell it to the clients and to the screen.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -1069,7 +1069,7 @@ impl Kinesis {
             jugement.ancre
         };
         let epinglee = flotte && ancre.is_some();
-        let vue = self.pin_origin();
+        let decalage = self.pin_shift(ecran);
         let plein = self.fenetres[rang].wanted_fullscreen(&jugement);
         // Like in Hyprland: covering the screen without having the keyboard
         // would get in the way.
@@ -1124,7 +1124,10 @@ impl Kinesis {
                 monde.set_floating_box(numero, boite.translate(derive.x, derive.y));
             }
             if epinglee && monde.active() == Some(numero) {
-                monde.anchor(ancre, vue);
+                monde.anchor(ancre, PointDuPlan::default());
+                if ancre == Some(Ancre::Vue) {
+                    monde.shift_pinned(numero, decalage);
+                }
             } else if plein.is_some() {
                 monde.cover(numero, plein);
             }
@@ -1379,6 +1382,10 @@ impl Kinesis {
 
     /// What the view will show once placed in front of this window.
     pub fn view_frame(&self, suivie: &Suivie) -> Rectangle<i32, Logical> {
+        if let Some(rang) = self.output_of_pinned(suivie.numero) {
+            let coin = self.view_of(rang).to_i32_round();
+            return Rectangle::new(coin, self.sorties[rang].vue());
+        }
         let ecran = self.monde.screen_of(suivie.numero);
         let vue = ecran.map_or(self.view_size(), |numero| self.view_size_of(numero));
         let coin = ecran.map_or_else(
@@ -1388,22 +1395,23 @@ impl Kinesis {
         Rectangle::new(coin, vue)
     }
 
-    /// The corner the windows pinned to the view are counted from.
-    pub fn pin_origin(&self) -> PointDuPlan {
-        let vue = self.view().to_i32_round::<i32>().to_f64();
-        let marge = self.monde.plan().margin(self.view_size().to_f64().into());
-        PointDuPlan {
-            x: vue.x - marge.x,
-            y: vue.y - marge.y,
-        }
-    }
-
     /// Places the windows where the plan wants them.
     pub fn place(&mut self) {
         // At the logical pixel: a pinned one keeps this way its distance to
         // the view.
-        let vue = self.pin_origin();
-        let poses = self.monde.placements(vue);
+        let vue = self.pin_origin_on(0);
+        let mut poses = self.monde.placements(vue);
+        // Each pinned one is counted from the view of its own monitor.
+        let mut verres = BTreeMap::new();
+        for posee in &mut poses {
+            let pose = &mut posee.pose;
+            if let Some(rang) = self.output_of_pinned(pose.fenetre) {
+                let sienne = self.pin_origin_on(rang);
+                pose.boite = pose.boite.translate(sienne.x - vue.x, sienne.y - vue.y);
+                let cadre = Rectangle::new(self.view_of(rang), self.sorties[rang].vue().to_f64());
+                verres.insert(pose.fenetre, cadre);
+            }
+        }
         let active = self.monde.active();
         let teintes = self.configuration.reglages.fenetres.clone();
         let groupes = self.configuration.reglages.groupes.clone();
@@ -1570,7 +1578,8 @@ impl Kinesis {
             };
             // Where its screen stands on the plane: it travels within it.
             let case = posee.ecran.and_then(|n| self.monde.cell_of(n));
-            let ecran = case.map_or(sans_case, |case| {
+            let verre = verres.get(&pose.fenetre).copied();
+            let ecran = case.map_or(verre.unwrap_or(sans_case), |case| {
                 let coin = self.monde.plan().frame_of(case, vue.into());
                 Rectangle::new((coin.x, coin.y).into(), vue)
             });

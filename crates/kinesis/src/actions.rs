@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use kinesis_core::{Etat, Fenetre as Numero, Plein, Rect, Sens};
+use kinesis_core::{Ancre, Etat, Fenetre as Numero, Plein, Rect, Sens};
 use rustix::process::{Pid, Signal, getpid, kill_process};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::Resource;
@@ -375,7 +375,19 @@ impl Kinesis {
                 let Some(ici) = self.active_place().filter(|p| p.etat == Etat::Flottante) else {
                     return Ok(());
                 };
-                // The place is told in the layout of the monitors.
+                // The place is told in the layout of the monitors. A pinned
+                // one lives there: the monitor that has the focus says nothing
+                // of it.
+                let active = self.monde.active();
+                if let Some(epinglee) = active.and_then(|f| self.pinned_in_layout(f)) {
+                    self.monde.push(if *relatif {
+                        (*x, *y)
+                    } else {
+                        (x - epinglee.x, y - epinglee.y)
+                    });
+                    self.arrange();
+                    return Ok(());
+                }
                 let moniteur = self.sorties[self.focused_output()].place();
                 let coin = self.view_origin() - moniteur;
                 let delta = if *relatif {
@@ -446,7 +458,7 @@ impl Kinesis {
             Action::Epingler(bascule) => {
                 let epinglee = self.monde.active().is_some_and(|f| self.monde.is_pinned(f));
                 if bascule.should_change(epinglee) {
-                    self.monde.toggle_pin();
+                    self.anchor_active((!epinglee).then_some(Ancre::Vue));
                 }
             }
             Action::Ancrer(ancre) => {
@@ -465,8 +477,7 @@ impl Kinesis {
                         .toggle_float((taille.w, taille.h), boite.center());
                     self.monde.set_floating_box(active, boite);
                 }
-                let vue = self.pin_origin();
-                self.monde.anchor(*ancre, vue);
+                self.anchor_active(*ancre);
             }
             Action::Centrer => self.monde.recenter(),
             Action::Grouper => {

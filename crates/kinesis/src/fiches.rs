@@ -129,8 +129,13 @@ impl Kinesis {
         let (classe, titre) = suivie.names();
         let origine = self.view_frame(suivie).loc;
         let actif = self.monde.active_screen();
-        let numero = self.monde.screen_of(suivie.numero).unwrap_or(actif);
-        let moniteur = self.monitor_rank_of(numero);
+        // A pinned one is of its monitor, and of the screen shown there.
+        let verre = self.output_of_pinned(suivie.numero);
+        let numero = match verre {
+            Some(rang) => self.screen_on(rang),
+            None => self.monde.screen_of(suivie.numero).unwrap_or(actif),
+        };
+        let moniteur = verre.unwrap_or_else(|| self.monitor_rank_of(numero));
         // Its workspace: a screen, or the special it stands in.
         let ecran = match self.monde.workspace_of(suivie.numero) {
             Some(Ok(n)) => self.describe_screen(n),

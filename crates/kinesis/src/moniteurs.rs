@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use kinesis_core::{Case, Etat, Point as PointDuPlan, Rect};
+use kinesis_core::{Ancre, Case, Etat, Fenetre, Point as PointDuPlan, Rect};
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::output::Output;
@@ -87,13 +87,172 @@ impl Kinesis {
         })
     }
 
+    /// The output this point of the layout belongs to: the one that holds it,
+    /// else the closest.
+    fn output_near(&self, lieu: Point<f64, Logical>) -> usize {
+        let ecart = |rang: usize| {
+            let une = &self.sorties[rang];
+            let (coin, vue) = (une.place().to_f64(), une.vue().to_f64());
+            let hors = |p: f64, debut: f64, longueur: f64| {
+                (debut - p).max(p - (debut + longueur)).max(0.0)
+            };
+            hors(lieu.x, coin.x, vue.w).hypot(hors(lieu.y, coin.y, vue.h))
+        };
+        self.output_at(lieu).unwrap_or_else(|| {
+            let vives = (0..self.sorties.len()).filter(|rang| !self.sorties[*rang].miroir);
+            let proche = vives.min_by(|a, b| ecart(*a).total_cmp(&ecart(*b)));
+            proche.unwrap_or(0)
+        })
+    }
+
+    /// Where the windows pinned to the view count from, in the layout: the
+    /// corner of the first output, less the margin its view leaves around the
+    /// cells of the plan.
+    fn pin_base(&self) -> Point<f64, Logical> {
+        let marge = self.monde.plan().margin(self.view_size().to_f64().into());
+        self.sorties[0].place().to_f64() - Point::from((marge.x, marge.y))
+    }
+
+    /// The place of a window pinned to the view, in the layout of the
+    /// monitors. It stands on the glass: it is this place that says which
+    /// monitor carries it, never the one that has the keyboard.
+    pub fn pinned_in_layout(&self, fenetre: Fenetre) -> Option<Point<f64, Logical>> {
+        let boite = self.monde.pinned_box(fenetre)?;
+        Some(Point::from((boite.x, boite.y)) + self.pin_base())
+    }
+
+    /// The output a window pinned to the view stands on, by its middle.
+    pub fn output_of_pinned(&self, fenetre: Fenetre) -> Option<usize> {
+        let boite = self.monde.pinned_box(fenetre)?;
+        let milieu = Point::from((boite.l / 2.0, boite.h / 2.0));
+        Some(self.output_near(self.pinned_in_layout(fenetre)? + milieu))
+    }
+
+    /// The point of the plane from which the windows pinned on this output
+    /// are counted.
+    pub fn pin_origin_on(&self, rang: usize) -> PointDuPlan {
+        let vue = self.view_of(rang).to_i32_round::<i32>().to_f64();
+        let origine = vue - self.sorties[rang].place().to_f64() + self.pin_base();
+        PointDuPlan {
+            x: origine.x,
+            y: origine.y,
+        }
+    }
+
+    /// What a window of this screen moves by when it is pinned, to stay where
+    /// one sees it: from its cell to the layout.
+    pub fn pin_shift(&self, numero: u32) -> PointDuPlan {
+        let sortie = &self.sorties[self.output_for(numero)];
+        let marge = self.monde.plan().margin(sortie.vue().to_f64().into());
+        let (base, derive) = (self.pin_base(), self.drift_on(numero));
+        let place = sortie.place().to_f64();
+        PointDuPlan {
+            x: place.x - marge.x - derive.x - base.x,
+            y: place.y - marge.y - derive.y - base.y,
+        }
+    }
+
+    /// Pins the active window to this, or gives it back to a screen: it stays
+    /// where one sees it, on its monitor.
+    pub fn anchor_active(&mut self, ancre: Option<Ancre>) {
+        let Some(active) = self.monde.active() else {
+            return;
+        };
+        let avant = self.monde.anchor_of(active);
+        if avant == ancre {
+            return;
+        }
+        let ici = self.monde.active_screen();
+        let decalage = self.pin_shift(ici);
+        let sienne = self.output_of_pinned(active);
+        match (avant, ancre) {
+            (Some(Ancre::Vue), None) => {
+                let numero = self.screen_on(sienne.unwrap_or(0));
+                let retour = self.pin_shift(numero);
+                let retour = PointDuPlan {
+                    x: -retour.x,
+                    y: -retour.y,
+                };
+                self.monde.shift_pinned(active, retour);
+                self.monde.unpin_on(numero);
+            }
+            (None, Some(Ancre::Vue)) => {
+                self.monde.anchor(ancre, PointDuPlan::default());
+                self.monde.shift_pinned(active, decalage);
+            }
+            _ => {
+                // Between the plan and the glass: by the view of the output it
+                // is seen on.
+                let rang = sienne.unwrap_or_else(|| self.output_seeing(active));
+                self.monde.anchor(ancre, self.pin_origin_on(rang));
+            }
+        }
+    }
+
+    /// The output that sees the middle of this window; none, the one that has
+    /// the focus.
+    fn output_seeing(&self, fenetre: Fenetre) -> usize {
+        let suivie = self.fenetres.iter().find(|f| f.numero == fenetre);
+        let place = suivie.and_then(|suivie| suivie.place);
+        let voit = |rang: &usize, milieu: Point<f64, Logical>| {
+            let une = &self.sorties[*rang];
+            let cadre = Rectangle::new(self.view_of(*rang), une.vue().to_f64());
+            !une.miroir && cadre.contains(milieu)
+        };
+        let vu = place.and_then(|place| {
+            let boite = place.boite.to_f64();
+            let milieu = boite.loc + boite.size.downscale(2.0).to_point();
+            (0..self.sorties.len()).find(|rang| voit(rang, milieu))
+        });
+        vu.unwrap_or_else(|| self.focused_output())
+    }
+
+    /// An output leaves: the windows pinned on it go to the one that stays,
+    /// at the same place, and the others do not move.
+    fn rehome_pinned(&mut self, rang: usize) {
+        let accueil = usize::from(rang == 0);
+        if accueil >= self.sorties.len() {
+            return;
+        }
+        let vers = self.sorties[accueil].place() - self.sorties[rang].place();
+        // They count from the first output: the next one takes that role.
+        let marge = |sortie: &crate::sortie::Sortie| {
+            let marge = self.monde.plan().margin(sortie.vue().to_f64().into());
+            Point::<f64, Logical>::from((marge.x, marge.y))
+        };
+        let base = match rang {
+            0 => {
+                let (avant, apres) = (&self.sorties[0], &self.sorties[1]);
+                (apres.place().to_f64() - marge(apres)) - (avant.place().to_f64() - marge(avant))
+            }
+            _ => Point::default(),
+        };
+        let pas: Vec<_> = self
+            .fenetres
+            .iter()
+            .filter_map(|suivie| {
+                let sienne = self.output_of_pinned(suivie.numero)?;
+                let chemin = if sienne == rang {
+                    vers.to_f64()
+                } else {
+                    Point::default()
+                };
+                let pas = chemin - base;
+                Some((suivie.numero, PointDuPlan { x: pas.x, y: pas.y }))
+            })
+            .collect();
+        for (fenetre, pas) in pas {
+            self.monde.shift_pinned(fenetre, pas);
+        }
+    }
+
     /// The size of the view that shows this screen of the plane, or would.
     pub fn view_size_of(&self, numero: u32) -> Size<i32, Logical> {
         self.sorties[self.monitor_rank_of(numero)].vue()
     }
 
     /// The screen this output shows.
-    fn screen_on(&self, rang: usize) -> u32 {
+    pub fn screen_on(&self, rang: usize) -> u32 {
         if rang == 0 {
             self.main_screen()
         } else {
@@ -379,7 +538,11 @@ impl Kinesis {
             self.grant_keyboard();
             return true;
         }
-        let Some(fenetre) = portee.filter(|_| self.monde.active_screen() != numero) else {
+        // A pinned one stands on the glass: it passes with the mouse, and
+        // belongs to no screen of the plane.
+        let sur_verre = portee.is_some_and(|f| self.monde.pinned_box(f).is_some());
+        let portee = portee.filter(|_| !sur_verre && self.monde.active_screen() != numero);
+        let Some(fenetre) = portee else {
             if let Some(prise) = &mut self.prise {
                 prise.souris += decalage;
             } else if libre && self.monde.active_screen() != numero {
@@ -500,6 +663,7 @@ impl Kinesis {
     /// An output leaves: its layers close, and the mouse goes to the first
     /// that stays.
     pub fn leave_output(&mut self, rang: usize) {
+        self.rehome_pinned(rang);
         let poignee = self.sorties[rang].poignee.clone();
         let mut carte = smithay::desktop::layer_map_for_output(&poignee);
         let couches: Vec<_> = carte.layers().cloned().collect();

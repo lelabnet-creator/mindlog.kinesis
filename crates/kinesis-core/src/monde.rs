@@ -1111,6 +1111,29 @@ impl Monde {
         }
     }
 
+    /// The box of a window pinned to the view, in the coordinates of the view.
+    #[must_use]
+    pub fn pinned_box(&self, fenetre: Fenetre) -> Option<Rect> {
+        let boite = self.epinglees.iter().find(|(f, _)| *f == fenetre);
+        boite
+            .filter(|_| !self.fixees.contains(&fenetre))
+            .map(|(_, boite)| *boite)
+    }
+
+    /// Moves a pinned window, whoever has the keyboard.
+    pub fn shift_pinned(&mut self, fenetre: Fenetre, delta: Point) {
+        for (_, boite) in self.epinglees.iter_mut().filter(|(f, _)| *f == fenetre) {
+            *boite = boite.translate(delta.x, delta.y);
+        }
+    }
+
+    /// Gives the active pinned one back to this screen, and goes there.
+    pub fn unpin_on(&mut self, numero: Numero) {
+        self.prepare(numero);
+        self.actif = numero;
+        self.toggle_pin();
+    }
+
     /// Pins the active one to this, where one sees it, if it floats; `vue` is
     /// the top-left corner of what one looks at. Nothing, it goes back to the
     /// active screen.
