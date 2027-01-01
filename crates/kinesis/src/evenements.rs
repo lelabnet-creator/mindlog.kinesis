@@ -220,6 +220,8 @@ impl Kinesis {
                 un.montrees.insert(numero, montree.to_owned());
             }
         }
+        // The windows of a screen all say its name: told once.
+        let mut noms = BTreeMap::new();
         for suivie in &self.fenetres {
             let Some(place) = suivie.place else {
                 continue;
@@ -243,7 +245,11 @@ impl Kinesis {
             } else if let Some(workspace) = self.monde.workspace_of(suivie.numero) {
                 let place = self.monde.number_of(suivie.numero);
                 let nom = match workspace.map(|numero| place.unwrap_or(numero)) {
-                    Ok(numero) => self.describe_screen(numero).address(),
+                    Ok(numero) => {
+                        let nom = noms.entry(numero);
+                        nom.or_insert_with(|| self.describe_screen(numero).address())
+                            .clone()
+                    }
                     Err(nom) => nom,
                 };
                 un.ecrans.insert(numero, nom);

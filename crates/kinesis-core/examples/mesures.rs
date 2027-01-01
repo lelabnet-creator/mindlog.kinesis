@@ -8,7 +8,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use kinesis_core::tuiles::{Rangement, Regles};
-use kinesis_core::{Choix, Ecran, Fenetre, GesteIlot, Marges, Point, Rect, Sens};
+use kinesis_core::{Choix, Ecran, Fenetre, GesteIlot, Marges, Point, Rect, Sens, Vue};
 use kinesis_motion::Ressort;
 
 const ZONE: Rect = Rect::new(0.0, 0.0, 2560.0, 1440.0);
@@ -52,6 +52,38 @@ fn screen(nombre: u64, regles: &Regles) -> Ecran {
         ecran.open(Fenetre(fenetre), point(fenetre), regles, true);
     }
     ecran
+}
+
+/// What the hand asks of a crowded free plan: whether an index of the boxes
+/// would pay (DISP-11).
+fn crowd() {
+    println!("\n| Libre, fenêtres | Traîner | Guides |");
+    println!("|---:|---:|---:|");
+    let micro = |duree: Duration| format!("{:.1}", duree.as_secs_f64() * 1e6);
+    let regles = Regles {
+        rangement: Rangement::Libre,
+        ..Regles::default()
+    };
+    for nombre in NOMBRES {
+        let ecran = screen(nombre, &regles);
+        let vue = Vue {
+            cadre: ZONE,
+            pixel: 1.0,
+        };
+        let trainer = median(
+            || ecran.clone(),
+            |ecran| {
+                black_box(ecran.drag((3.0, 2.0), (0.0, 0.0), Some(&vue), &regles));
+            },
+        );
+        let guides = median(
+            || ecran.clone(),
+            |ecran| {
+                black_box(ecran.guides(&vue, false, &regles));
+            },
+        );
+        println!("| {nombre} | {} | {} |", micro(trainer), micro(guides));
+    }
 }
 
 /// All the windows of the free plan in one island, loose or tiled.
@@ -161,6 +193,7 @@ fn main() {
         }
     }
     islands();
+    crowd();
     println!("\n| Ressorts | Une image |\n|---:|---:|");
     for nombre in NOMBRES {
         // Position and size: four springs for each window.

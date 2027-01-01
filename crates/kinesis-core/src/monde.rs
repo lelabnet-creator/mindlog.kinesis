@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::ecran::{Colis, resized};
+use crate::ecran::{Colis, Groupe, resized};
 use crate::tuiles::{Coin, Minimums, Rangement, Refus, Regles};
 use crate::univers::{self, Forme, Univers};
 use crate::{
@@ -1616,15 +1616,17 @@ impl Monde {
     /// without it if it has none.
     #[must_use]
     pub fn group_of_anywhere(&self, fenetre: Fenetre) -> Vec<Fenetre> {
-        if let Some(nom) = self.special_of(fenetre)
-            && let Some(special) = self.speciaux.get(nom)
-        {
-            return special.ecran.group_of_members(fenetre).to_vec();
-        }
-        self.screen_of(fenetre)
-            .and_then(|numero| self.screen(numero))
-            .map(|ecran| ecran.group_of_members(fenetre).to_vec())
+        self.group_around(fenetre)
+            .map(|groupe| groupe.membres().to_vec())
             .unwrap_or_default()
+    }
+
+    /// The group that holds this window, on a screen or a special workspace.
+    fn group_around(&self, fenetre: Fenetre) -> Option<&Groupe> {
+        let speciaux = self.speciaux.values().map(|special| &special.ecran);
+        { speciaux.chain(self.screens().map(|(.., ecran)| ecran)) }
+            .find_map(|ecran| ecran.group_of(fenetre))
+            .map(|(_, groupe)| groupe)
     }
 
     /// True when this window's group is locked, wherever its screen is:
@@ -1632,18 +1634,7 @@ impl Monde {
     /// (REN-2 bis). False without a group.
     #[must_use]
     pub fn group_lock_anywhere(&self, fenetre: Fenetre) -> bool {
-        if let Some(nom) = self.special_of(fenetre)
-            && let Some(special) = self.speciaux.get(nom)
-        {
-            return special
-                .ecran
-                .group_of(fenetre)
-                .is_some_and(|(_, g)| g.verrou());
-        }
-        self.screen_of(fenetre)
-            .and_then(|numero| self.screen(numero))
-            .and_then(|ecran| ecran.group_of(fenetre))
-            .is_some_and(|(_, g)| g.verrou())
+        self.group_around(fenetre).is_some_and(Groupe::verrou)
     }
 
     /// Removes a window from wherever it is, with its group, without giving
@@ -1870,12 +1861,23 @@ impl Monde {
     /// The islands of the active screen, each where it is on the plane.
     #[must_use]
     pub fn islands(&self) -> Vec<IlotVu> {
-        let Some((ecran, _)) = self.shown() else {
-            return Vec::new();
-        };
-        let case = self.cell_of(self.actif).unwrap_or_default();
+        self.shown()
+            .map(|(ecran, _)| self.on_plane(self.actif, ecran))
+            .unwrap_or_default()
+    }
+
+    /// The same, of this screen.
+    #[must_use]
+    pub fn islands_on(&self, numero: Numero) -> Vec<IlotVu> {
+        self.screen(numero)
+            .map(|ecran| self.on_plane(numero, ecran))
+            .unwrap_or_default()
+    }
+
+    fn on_plane(&self, numero: Numero, ecran: &Ecran) -> Vec<IlotVu> {
+        let case = self.cell_of(numero).unwrap_or_default();
         let origine = self.plan.origin(case);
-        let mut ilots = ecran.islands(self.rules_for(self.actif));
+        let mut ilots = ecran.islands(self.rules_for(numero));
         for ilot in &mut ilots {
             ilot.cadre = ilot.cadre.translate(origine.x, origine.y);
         }

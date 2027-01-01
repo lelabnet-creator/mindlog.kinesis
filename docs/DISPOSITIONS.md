@@ -192,6 +192,16 @@ Une fenêtre envoyée sur un autre écran quitte son îlot. Un écran qui change
 
 `free.placement = "island"` ouvre une fenêtre contre l'active et dans son îlot. `free.island_frame` dit quand le cadre et le nom se voient : `"touched"` (défaut), tant qu'on le tient et un moment après y avoir touché ; `"active"`, `"always"` ou `"never"`.
 
+## La carte du plan
+
+Une petite carte du plan libre, dans un coin de la vue (`crates/kinesis/src/carte.rs`) : toutes les fenêtres, même loin de la vue, l'active en couleur, celles qui dorment plus sombres, le cadre des îlots, ce que la vue montre en clair et ce que montrent les autres moniteurs du même plan.
+
+Le plan est nu (MLG-860) : la carte est **éteinte par défaut**. `free.minimap.show = "moving"` la montre pendant que la vue se déplace et 1,2 s après ; `"always"`, toujours. `kinesis.dsp.minimap()` l'ouvre et la ferme. Il n'y en a pas sur des tuiles, sous un plein écran, ni de loin : reculé, le plan est sa propre carte.
+
+Un clic y mène la vue ; sur une fenêtre, il lui donne aussi le clavier. Garder le bouton enfoncé mène la vue sous la main, et l'échelle de la carte ne bouge pas pendant ce temps. Ce que la carte couvre n'entend rien : ni survol, ni clic, ni raccourci de souris. Un doigt fait comme la souris, pas un stylet.
+
+Une fenêtre y mesure au moins deux pixels, et n'a de bord qu'à partir de sept. La carte est une seule image, refaite quand ce qu'elle montre change ; une seule est gardée par moniteur.
+
 ## Choix
 
 - **Valeurs par défaut.** Celles d'Hyprland, que les duels vérifient : `master.ratio = 0.55`, `dwindle.smart_split = false`. Les valeurs de la spécification (0,60, `true`) sont des réglages.

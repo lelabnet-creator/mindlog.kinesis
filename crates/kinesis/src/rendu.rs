@@ -359,7 +359,7 @@ impl Kinesis {
             // flip is the decision alone, the bench has no display engine
             // to ask the rhythm of.
             self.rendus[rang].dechirure = dechirure && self.surface.en_memoire();
-            let traces = self.traces();
+            let traces = self.traces(rang);
             let scene = Scene {
                 espace: &self.espace,
                 fenetres: &self.fenetres,
@@ -1039,7 +1039,7 @@ impl Kinesis {
         };
         let une = &self.sorties[rang];
         let (taille, echelle, transform) = (une.vue_pixels(), une.echelle(), une.transform());
-        let traces = self.traces();
+        let traces = self.traces(rang);
         let scene = Scene::de_capture(
             &self.espace,
             &self.fenetres,
@@ -1347,6 +1347,8 @@ impl Scene<'_> {
                 elements.extend(pastille.pieces(moteur, habillage, self.vue, self.echelle));
             }
         }
+        let carte = self.traces.carte.as_ref();
+        elements.extend(carte.and_then(|c| c.element(moteur, self.lieu.sortie, self.echelle)));
         self.trace_elements(&mut elements);
         self.windows_in_order(moteur, &mut elements, |scene, moteur, rang, visibles| {
             // Each window is told what stands under it, for the blur that

@@ -9,6 +9,7 @@ use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement
 use smithay::backend::renderer::gles::Uniform;
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
+use crate::carte::Carte;
 use crate::decor::{Habillage, Quad, rayon_contenu, text_step, texte_bande};
 use crate::etat::Kinesis;
 use crate::monocle::Pastille;
@@ -40,6 +41,8 @@ pub(crate) struct Traces {
     pub boites: Vec<Trace>,
     pub guides: Vec<Ligne>,
     pub pastilles: Vec<Pastille>,
+    /// The map of the plane (DISP-11).
+    pub carte: Option<Carte>,
 }
 
 /// A box of the plane, outlined, and filled lightly but for an island.
@@ -52,9 +55,9 @@ pub(crate) struct Trace {
 }
 
 impl Kinesis {
-    /// What to draw over the windows now. Nothing most of the time, and then
+    /// What to draw over the windows of this output now. Nothing most of the time, and then
     /// it costs nothing.
-    pub(crate) fn traces(&self) -> Traces {
+    pub(crate) fn traces(&self, rang: usize) -> Traces {
         let (mut boites, mut pastilles) = self.island_frames();
         boites.extend(self.next_places());
         pastilles.extend(self.label());
@@ -62,6 +65,7 @@ impl Kinesis {
             boites,
             guides: self.alignments(),
             pastilles,
+            carte: self.map_of(rang),
         }
     }
 

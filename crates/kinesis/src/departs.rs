@@ -355,6 +355,7 @@ impl Kinesis {
             || !self.departs.is_empty()
             || self.births_run(maintenant)
             || self.label_fades(maintenant)
+            || self.map_fades(maintenant)
     }
 
     /// Every menu and every layer, with the place of its image.

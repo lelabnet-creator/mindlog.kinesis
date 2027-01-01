@@ -77,3 +77,27 @@ Toutes les fenêtres dans un seul îlot, sans disposition ou rangées. « Ranger
 | monocle | 1000 | 312.6 | 218.5 | 116.7 | 4652.3 |
 
 Un plan libre sans îlot coûte comme avant. À 1000 fenêtres dans le même îlot, seul « Ranger » approche une image à 144 Hz, et il n'a lieu qu'une fois.
+
+## Un plan plein, et l'index spatial (DISP-11, 2027-01-01)
+
+Dans le cœur, l'aimant allumé, toutes les fenêtres empilées sur un écran :
+
+| Fenêtres | Traîner | Guides |
+|---:|---:|---:|
+| 10 | 0.3 | 0.2 |
+| 100 | 10.8 | 1.4 |
+| 500 | 213.3 | 5.9 |
+| 1000 | 891.1 | 13.2 |
+
+Dans une vraie session en mémoire, temps de processeur de la boucle par mouvement de souris, avec autant de clients (`cargo test --release -p kinesis --test essais carte::costs -- --ignored --nocapture`) :
+
+| Fenêtres | Survoler | Mener la vue | Traîner, avant | Traîner, après |
+|---:|---:|---:|---:|---:|
+| 1 | 10 | 10 | 12 | 12 |
+| 100 | 50 | 42 | 113 | 99 |
+| 500 | 200 | 199 | 1046 | 727 |
+| 1000 | 476 | 514 | 3780 | 2530 |
+
+La carte affichée ne change rien de mesurable à ces chiffres.
+
+**Décision : pas d'index spatial.** À 500 fenêtres, chercher celle qui est sous la souris prend 0,2 ms et l'aimant autant, sur les 6,9 ms d'une image à 144 Hz. Ce qui coûtait cher ne cherchait pas un endroit : chaque fenêtre en cherchait une autre par son numéro, d'un bout à l'autre de la liste, à chaque placement. Ces recherches passent maintenant par une table (`Kinesis::place`, `Monde::group_around`, l'instantané des événements). Traîner reste plus que proportionnel au nombre de fenêtres ; le reste n'a pas été cherché, aucun bureau n'en ayant des centaines.

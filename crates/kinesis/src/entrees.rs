@@ -655,7 +655,7 @@ impl Kinesis {
         ancien: Option<Point<f64, Logical>>,
         temps: InputTime,
     ) {
-        if self.carry_on_plane(sur_vue + self.mouse_view()) {
+        if self.lead_on_map(sur_vue) || self.carry_on_plane(sur_vue + self.mouse_view()) {
             return;
         }
         let bougee = ancien != Some(sur_vue);
@@ -864,7 +864,7 @@ impl Kinesis {
                 | crate::fenetres::Viser::Menu(surface, loc),
             ) => Some((surface, loc)),
             Some(crate::fenetres::Viser::Fenetre(dessous)) => dessous.surface,
-            None => None,
+            Some(crate::fenetres::Viser::Carte) | None => None,
         };
         let focus_relatif = if garde == Garde::Libre {
             dessous.clone()
@@ -945,7 +945,7 @@ impl Kinesis {
             Some(crate::fenetres::Viser::Fenetre(dessous)) => {
                 dessous.surface.map(|(surface, _)| surface)
             }
-            None => None,
+            Some(crate::fenetres::Viser::Carte) | None => None,
         };
         if pointeur.current_location() != position
             || pointeur.current_focus().map(|vise| vise.surface) != dessous
@@ -964,6 +964,7 @@ impl Kinesis {
             // nowhere: no shortcut, no activation.
             self.refresh_locked_pointer();
             self.recul.forget_press();
+            self.forget_map();
             if let Some(pointeur) = self.siege.get_pointer() {
                 let clic = ButtonEvent {
                     button: bouton,
@@ -988,6 +989,18 @@ impl Kinesis {
             if let Some(dessous) = self.beneath(pointeur.current_location()) {
                 self.perform(&Action::Signaler(Cible::Numero(dessous.numero.0), 9));
             }
+            return;
+        }
+        // The map of the plane takes its presses whole, binds included: what
+        // it covers does not hear of them.
+        if enfonce
+            && !capture
+            && !pointeur.is_grabbed()
+            && self.press_on_map(bouton, self.mouse_or_center())
+        {
+            return;
+        }
+        if !enfonce && self.release_map(bouton) {
             return;
         }
         let avale = self.trigger(bouton, Touche::Bouton(bouton), enfonce, modificateurs);
@@ -1087,7 +1100,7 @@ impl Kinesis {
                 }
             }
             // The menu of an X11 program is its own business.
-            crate::fenetres::Viser::Menu(..) => {}
+            crate::fenetres::Viser::Menu(..) | crate::fenetres::Viser::Carte => {}
             // An interactive layer (open panel, assistant) takes the
             // keyboard when clicked, and keeps it: a rearrangement must
             // not take it back from it. A mute background does not have it.

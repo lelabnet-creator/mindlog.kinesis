@@ -2056,6 +2056,43 @@ verifier fenetres 4
 
 - [ ] Conforme
 
+### G45 · Plan libre : la carte du plan (DISP-11)
+
+**À voir :** en bas à droite, une petite carte montre les quatre fenêtres, même
+les deux qui sont loin de la vue ; l'active y est en couleur, l'îlot « loin »
+entouré, et un cadre clair dit ce que la vue montre. Un clic dans la carte mène
+la vue au groupe du bas.
+
+À la main : garder le bouton enfoncé dans la carte et glisser, la vue suit la
+main. `show = "moving"` ne montre la carte que pendant qu'on se déplace.
+
+```demo
+configurer kinesis.config({ windows = { layout = "free" }, free = { minimap = { show = "always" } } })
+ouvrir c #2b3b1f
+faire hl.dsp.window.resize({ x = 420, y = 300 })
+ouvrir d #3b3320
+faire hl.dsp.window.resize({ x = 300, y = 300 })
+ouvrir a #12343b
+faire hl.dsp.window.resize({ x = 460, y = 320 })
+ouvrir b #3b1f2b
+faire hl.dsp.window.resize({ x = 300, y = 240 })
+pause 0.5
+faire hl.dsp.focus({ window = "class:c" })
+faire hl.dsp.window.move({ x = 2300, y = 1300 })
+faire hl.dsp.focus({ window = "class:d" })
+faire hl.dsp.window.move({ x = 2760, y = 1300 })
+faire kinesis.dsp.island.create({ name = "loin", window = "class:c" })
+faire kinesis.dsp.island.join({ name = "loin", window = "class:d" })
+faire hl.dsp.focus({ window = "class:b" })
+faire hl.dsp.window.move({ x = 640, y = 360 })
+faire hl.dsp.focus({ window = "class:a" })
+faire hl.dsp.window.move({ x = 90, y = 80 })
+pause 0.8
+verifier fenetres 4
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

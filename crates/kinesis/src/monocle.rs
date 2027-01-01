@@ -190,14 +190,8 @@ impl Kinesis {
 
     /// How much of the label shows; none once it is gone.
     fn label_strength(&self, maintenant: Instant) -> Option<f32> {
-        let passe = maintenant.saturating_duration_since(self.indicateur.fin?);
-        if passe.is_zero() {
-            return Some(1.0);
-        }
         let animations = &self.configuration.reglages.animations;
-        let anime = animations.actives && !animations.still();
-        let reste = 1.0 - passe.as_secs_f32() / FONDU.as_secs_f32();
-        (anime && reste > 0.0).then_some(reste)
+        fading(self.indicateur.fin?, maintenant, animations)
     }
 
     /// True while the label fades out.
@@ -205,6 +199,21 @@ impl Kinesis {
         self.label_strength(maintenant)
             .is_some_and(|part| part < 1.0)
     }
+}
+
+/// How much still shows of what stays whole until this moment, then fades.
+pub(crate) fn fading(
+    fin: Instant,
+    maintenant: Instant,
+    animations: &crate::reglages::Animations,
+) -> Option<f32> {
+    let passe = maintenant.saturating_duration_since(fin);
+    if passe.is_zero() {
+        return Some(1.0);
+    }
+    let anime = animations.actives && !animations.still();
+    let reste = 1.0 - passe.as_secs_f32() / FONDU.as_secs_f32();
+    (anime && reste > 0.0).then_some(reste)
 }
 
 /// `03 / 07 — title`, both numbers as long as each other.

@@ -14,6 +14,7 @@ mod bords;
 #[allow(dead_code)]
 mod bus;
 mod capture;
+mod carte;
 mod configuration;
 mod confirmation;
 mod couleurs;

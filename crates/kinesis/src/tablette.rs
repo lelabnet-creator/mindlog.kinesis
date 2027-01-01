@@ -86,7 +86,7 @@ impl Kinesis {
                 | crate::fenetres::Viser::Menu(surface, loc),
             ) => Some((surface, loc)),
             Some(crate::fenetres::Viser::Fenetre(dessous)) => dessous.surface,
-            None => None,
+            Some(crate::fenetres::Viser::Carte) | None => None,
         };
         let temps = InputTime::now();
         let location = Point::<f64, Logical>::from((x, y));

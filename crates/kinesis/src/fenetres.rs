@@ -1647,8 +1647,12 @@ impl Kinesis {
         // What the hand holds, or changes the size of, follows it.
         let en_main = self.prise.as_ref().filter(|prise| prise.partie);
         let en_main = en_main.map(|prise| (prise.numero, prise.sorte));
+        // Found by their number once for all: a plane may hold hundreds.
+        let posees: BTreeSet<_> = poses.iter().map(|p| p.pose.fenetre).collect();
+        let rangs = self.fenetres.iter().enumerate();
+        let rangs: BTreeMap<_, _> = rangs.map(|(rang, f)| (f.numero, rang)).collect();
         for suivie in &mut self.fenetres {
-            if suivie.place.is_some() && poses.iter().all(|p| p.pose.fenetre != suivie.numero) {
+            if suivie.place.is_some() && !posees.contains(&suivie.numero) {
                 suivie.place = None;
                 self.espace.unmap_elem(&suivie.fenetre);
             }
@@ -1672,7 +1676,8 @@ impl Kinesis {
         // the one of the pile. From 1: an image may be left under the lowest.
         for (hauteur, posee) in (1..).zip(&poses) {
             let pose = &posee.pose;
-            let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == pose.fenetre) else {
+            let rang = rangs.get(&pose.fenetre);
+            let Some(suivie) = rang.and_then(|rang| self.fenetres.get_mut(*rang)) else {
                 // A sleeping window (DRI-5): its image alone is placed.
                 let mut veilleuses = self.veilleuses.iter_mut();
                 if let Some(veilleuse) = veilleuses.find(|v| v.numero == pose.fenetre) {
@@ -2081,7 +2086,10 @@ impl Kinesis {
             return None;
         }
         // The bar, a panel or a menu over the edge keeps its clicks.
-        if self.bar_beneath(point).is_some() || self.menu_beneath(point).is_some() {
+        if self.bar_beneath(point).is_some()
+            || self.menu_beneath(point).is_some()
+            || self.is_map_at(point - self.mouse_view())
+        {
             return None;
         }
         let portee = f64::from(reglages.fenetres.portee_des_bords);
@@ -2176,6 +2184,9 @@ impl Kinesis {
         if let Some((surface, loc)) = self.menu_beneath(point) {
             return Some(Viser::Menu(surface, loc));
         }
+        if self.is_map_at(point - self.mouse_view()) {
+            return Some(Viser::Carte);
+        }
         if let Some(dessous) = self.beneath(point) {
             return Some(Viser::Fenetre(dessous));
         }
@@ -2223,6 +2234,8 @@ pub enum Viser {
     /// A menu of an X11 program (QUO-21) or the candidates of the input
     /// method, and where it starts on the plane.
     Menu(WlSurface, Point<f64, Logical>),
+    /// The map of the plane (DISP-11): no client is there.
+    Carte,
     /// A window, with what it touches.
     Fenetre(Dessous),
 }

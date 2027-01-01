@@ -81,6 +81,64 @@ pub struct Libre {
     /// When the frame of an island shows, with its name.
     #[serde(rename = "island_frame")]
     pub cadre_ilot: CadreIlot,
+    #[serde(rename = "minimap")]
+    pub carte: Carte,
+}
+
+/// The map of the plane, in a corner of the view (DISP-11). The plane is bare
+/// unless somebody asks for it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Carte {
+    #[serde(rename = "show")]
+    pub montrer: MontrerCarte,
+    #[serde(rename = "corner")]
+    pub coin: CoinDeCarte,
+    /// How wide it is, in logical pixels; its height follows the view.
+    #[serde(rename = "size", deserialize_with = "map_width")]
+    pub taille: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum MontrerCarte {
+    #[serde(rename = "never")]
+    Jamais,
+    /// While the view moves, and a moment after.
+    #[serde(rename = "moving")]
+    EnChemin,
+    #[serde(rename = "always")]
+    Toujours,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum CoinDeCarte {
+    #[serde(rename = "top_left")]
+    HautGauche,
+    #[serde(rename = "top_right")]
+    HautDroite,
+    #[serde(rename = "bottom_left")]
+    BasGauche,
+    #[serde(rename = "bottom_right")]
+    BasDroite,
+}
+
+impl Default for Carte {
+    fn default() -> Self {
+        Self {
+            montrer: MontrerCarte::Jamais,
+            coin: CoinDeCarte::BasDroite,
+            taille: 220,
+        }
+    }
+}
+
+/// Smaller, one could not aim at anything in it.
+fn map_width<'de, D: Deserializer<'de>>(source: D) -> Result<u16, D::Error> {
+    let taille = u16::deserialize(source)?;
+    if (80..=800).contains(&taille) {
+        return Ok(taille);
+    }
+    Err(serde::de::Error::custom("entre 80 et 800 est attendu"))
 }
 
 /// When the frame of an island shows.
@@ -110,6 +168,7 @@ impl Default for Libre {
             sans_aimant: "CTRL".into(),
             placement: Placement::Centre,
             cadre_ilot: CadreIlot::Touche,
+            carte: Carte::default(),
         }
     }
 }

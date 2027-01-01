@@ -309,7 +309,7 @@ impl Kinesis {
 
     /// True where the view stops anywhere: over the free plan, and in a free
     /// universe whatever the layout.
-    fn view_roams(&self, numero: u32) -> bool {
+    pub fn view_roams(&self, numero: u32) -> bool {
         let univers = self.monde.universe_of(numero);
         self.free_screen(numero) || univers.is_some_and(|(.., u)| u.forme == Forme::Libre)
     }

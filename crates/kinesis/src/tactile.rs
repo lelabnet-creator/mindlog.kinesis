@@ -395,10 +395,10 @@ impl Kinesis {
         if self.plane_factor(rang) < 1.0 {
             return true;
         }
-        if let Some(Viser::Fenetre(dessous)) = vise
-            && dessous.bande
-        {
-            return true;
+        match vise {
+            Some(Viser::Carte) => return true,
+            Some(Viser::Fenetre(dessous)) if dessous.bande => return true,
+            _ => {}
         }
         // An open menu holds both the keyboard and the pointer: a press on
         // another client closes it.
@@ -409,7 +409,7 @@ impl Kinesis {
         let surface = match vise {
             Some(Viser::Couche(surface, _) | Viser::Menu(surface, _)) => Some(surface),
             Some(Viser::Fenetre(dessous)) => dessous.surface.as_ref().map(|(s, _)| s),
-            None => None,
+            Some(Viser::Carte) | None => None,
         };
         clavier.is_grabbed()
             && pointeur.is_grabbed()
@@ -430,6 +430,7 @@ fn touched_surface(vise: Option<Viser>) -> Option<(WlSurface, Point<f64, Logical
     match vise? {
         Viser::Couche(surface, loc) | Viser::Menu(surface, loc) => Some((surface, loc)),
         Viser::Fenetre(dessous) => dessous.surface,
+        Viser::Carte => None,
     }
 }
 

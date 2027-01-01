@@ -175,6 +175,8 @@ pub enum Action {
     Reculer(crate::recul::Pas),
     /// All the screens at once, or back to the active one (ZOO-2).
     Atlas,
+    /// Opens or closes the map of the plane (DISP-11).
+    Carte(Bascule),
     /// To the screen beside, empty or not, with the active window or alone.
     AllerACote {
         sens: Sens,
@@ -542,6 +544,7 @@ impl Action {
             "zoom_in" => Self::Zoom(true),
             "zoom_out" => Self::Zoom(false),
             "atlas" => Self::Atlas,
+            "minimap" => Self::Carte(toggle(premier)),
             // `kinesis.dsp.workspace.beside({ direction = "left" })`: the step
             // from a screen to the next one in its universe.
             "workspace.beside" => match direction(premier)? {

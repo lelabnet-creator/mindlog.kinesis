@@ -85,6 +85,11 @@ kinesis.config({
     bypass = "CTRL", -- tenue, cette touche fait taire l'aimant
     placement = "center", -- où s'ouvre une fenêtre ; ou "near", "free", "pointer", "last", "island"
     island_frame = "touched", -- quand le cadre d'un îlot se voit ; ou "never", "active", "always"
+    minimap = { -- la carte du plan ; un clic y mène la vue
+      show = "never", -- ou "moving", pendant que la vue se déplace, ou "always"
+      corner = "bottom_right", -- ou "bottom_left", "top_left", "top_right"
+      size = 220, -- sa largeur
+    },
   },
   groups = { -- les onglets
     auto_group = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active

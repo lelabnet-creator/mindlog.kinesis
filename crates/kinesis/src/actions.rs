@@ -74,6 +74,10 @@ impl Kinesis {
                 self.toggle_atlas();
                 return Ok(());
             }
+            Action::Carte(bascule) => {
+                self.toggle_map(*bascule);
+                return Ok(());
+            }
             Action::LibererSouris => {
                 self.release_pointer();
                 return Ok(());

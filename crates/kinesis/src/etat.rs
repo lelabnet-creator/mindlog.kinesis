@@ -210,6 +210,8 @@ pub struct Kinesis {
     /// The islands put aside, and the one that shows its frame (DISP-10).
     pub(crate) ilots_gardes: crate::ilots::Gardes,
     pub(crate) ilot_montre: crate::ilots::Montre,
+    /// The maps of the plane (DISP-11).
+    pub(crate) cartes: crate::carte::Cartes,
     /// Which window `monocle` shows, told for a while (DISP-8).
     pub(crate) indicateur: crate::monocle::Indicateur,
     /// The faults of the last reading of the configuration.
@@ -685,6 +687,7 @@ impl Kinesis {
             avis: None,
             fin_de_l_avis: None,
             indicateur: crate::monocle::Indicateur::default(),
+            cartes: crate::carte::Cartes::default(),
             dernieres: BTreeMap::new(),
             ilots_gardes: BTreeMap::new(),
             ilot_montre: crate::ilots::Montre::default(),
@@ -1048,7 +1051,6 @@ impl Kinesis {
         };
         let elan = self.configuration.reglages.mouvement.elan;
         let portee = |ressort: &Ressort, v: f64| ressort.position + v * elan;
-        let vue = self.sorties[rang].vue().to_f64();
         let camera = &mut self.sorties[rang].camera;
         let vise = PointDuPlan {
             x: portee(&camera[0], vitesse.0),
@@ -1056,6 +1058,13 @@ impl Kinesis {
         };
         camera[0].vitesse = vitesse.0;
         camera[1].vitesse = vitesse.1;
+        self.settle_view(rang, vise);
+    }
+
+    /// Leads the view of this output there: to this very place of the plane
+    /// if it stops anywhere, to the closest screen otherwise.
+    pub fn settle_view(&mut self, rang: usize, vise: PointDuPlan) {
+        let vue = self.sorties[rang].vue().to_f64();
         let plan = self.monde.plan();
         let marge = plan.margin(vue.into());
         let case = plan.closest(PointDuPlan {
@@ -1071,6 +1080,7 @@ impl Kinesis {
     /// Advances the animation of the view. True if some way remains.
     pub fn advance(&mut self) -> bool {
         let maintenant = Instant::now();
+        self.follow_views(maintenant);
         let anime = self.animate(maintenant);
         if self.glisse.is_some() {
             return anime;

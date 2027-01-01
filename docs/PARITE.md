@@ -381,7 +381,8 @@ change. Écarts connus, une fois la règle posée :
    (`kinesis.dsp.workspace.set_here`, ou `bookmark.save`, qui pose et nomme).
    Le raccourci de `window.drag` mène la vue quand il n'y a pas de fenêtre sous
    la souris, là où Hyprland ne fait rien ; de loin, le bouton gauche seul le
-   fait aussi. **Décision : accepté.**
+   fait aussi. Une carte existe depuis (DISP-11, `free.minimap`) : elle est
+   éteinte tant qu'on ne la demande pas. **Décision : accepté.**
 7. **Une fenêtre qui ne flotte qu'à cause de ce plan** prend une tuile en
    arrivant sur un écran qui en a (MLG-864). Une fenêtre flottante par une
    règle, par nature ou par choix le reste partout. **Décision : accepté.**

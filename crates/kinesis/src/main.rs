@@ -13,6 +13,7 @@ mod bus;
 mod candidats;
 mod capture;
 mod capture_entrees;
+mod carte;
 mod configuration;
 mod couches;
 mod curseur;

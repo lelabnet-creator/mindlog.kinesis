@@ -201,6 +201,18 @@
 ---et un moment après y avoir touché, tant que la fenêtre active en est, ou
 ---toujours.
 ---@field island_frame? "never"|"touched"|"active"|"always"
+---La carte du plan, dans un coin de la vue (DISP-11).
+---@field minimap? kinesis.Minimap
+
+---La carte du plan libre : toutes ses fenêtres, l'active en couleur, les
+---îlots, et ce que chaque moniteur en voit. Un clic y mène la vue.
+---@class kinesis.Minimap
+---Quand elle se voit : jamais, pendant que la vue se déplace et un moment
+---après, ou toujours. `kinesis.dsp.minimap` l'ouvre et la ferme aussi.
+---@field show? "never"|"moving"|"always"
+---@field corner? "top_left"|"top_right"|"bottom_left"|"bottom_right"
+---Sa largeur, de 80 à 800 pixels logiques ; sa hauteur suit la vue.
+---@field size? integer
 
 ---Les groupes en onglets, `group` chez Hyprland.
 ---@class kinesis.Groups
@@ -596,6 +608,13 @@ function kinesis.dsp.scale(level) end
 ---actif. Une fenêtre s'y porte à la souris vers un autre écran.
 ---@return HL.Dispatcher
 function kinesis.dsp.atlas() end
+
+---Ouvre la carte du plan libre (DISP-11), ou la ferme : `toggle` par défaut,
+---`set` et `unset` sinon. Elle reste ouverte jusqu'à ce qu'on la ferme, quoi
+---que dise `free.minimap.show`.
+---@param table? { action?: "toggle"|"set"|"unset" }
+---@return fun()
+function kinesis.dsp.minimap(table) end
 
 kinesis.dsp.workspace = hl.dsp.workspace
 
