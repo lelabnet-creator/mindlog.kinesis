@@ -270,10 +270,10 @@ mod tests {
         let policy = Policy::parse(include_str!("../../../../purity.toml")).unwrap();
         assert!(policy.native_build_tools.contains(&"cc".to_owned()));
         assert!(policy.known_native_crates.contains(&"ring".to_owned()));
-        assert_eq!(policy.isolation.get("kinesis-core").map(Vec::len), Some(5));
+        assert_eq!(policy.isolation.get("kinesis-core").map(Vec::len), Some(7));
         assert_eq!(
             policy.isolation.get("kinesis-motion").map(Vec::len),
-            Some(5)
+            Some(7)
         );
         assert!(policy.exceptions.is_empty());
         assert!(policy.platform_runtime.contains(&"libc.so.6".to_owned()));
