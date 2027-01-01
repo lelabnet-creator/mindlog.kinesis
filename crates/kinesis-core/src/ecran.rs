@@ -1551,9 +1551,9 @@ impl Ecran {
     /// In `monocle`, the only tile that shows: the last one that had the
     /// keyboard.
     fn monocle_shown(&self) -> Option<Fenetre> {
-        let Tuiles::Monocle(_) = &self.tuiles else {
+        if !self.tuiles.one_at_a_time() {
             return None;
-        };
+        }
         let mut recentes = self.recentes.iter().rev().map(|f| self.occupant(*f));
         recentes.find(|f| self.tuiles.tile_of(*f).is_some())
     }

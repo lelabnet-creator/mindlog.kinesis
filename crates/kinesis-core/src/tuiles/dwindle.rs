@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Coin, Refus, Zone, closest_tile};
+use super::{Cadre, Coin, Disposition, Refus, Zone, closest_tile};
 use crate::{Fenetre, Point, Rect, Sens};
 
 /// On which side of the split tile the new window goes.
@@ -586,5 +586,76 @@ impl Dwindle {
         }
         self.redistribute(zone, regles);
         Ok(())
+    }
+}
+
+impl Disposition for Dwindle {
+    fn tiles(&self) -> Vec<(Fenetre, Rect)> {
+        self.tiles()
+    }
+
+    fn open(&mut self, fenetre: Fenetre, sur: Option<Fenetre>, souris: Point, cadre: Cadre) {
+        self.open(fenetre, sur, souris, cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn receive(
+        &mut self,
+        fenetre: Fenetre,
+        sur: Option<Fenetre>,
+        souris: Point,
+        vers: Option<Point>,
+        cadre: Cadre,
+    ) {
+        let regles = &cadre.regles.dwindle;
+        match vers {
+            Some(point) => self.open_toward(fenetre, point, cadre.zone, regles),
+            None => self.open(fenetre, sur, souris, cadre.zone, regles),
+        }
+    }
+
+    fn adopt(&mut self, fenetre: Fenetre, _sur: Option<Fenetre>, boite: Rect, cadre: Cadre) {
+        // It splits the tile that stands where it showed.
+        self.open_toward(fenetre, boite.center(), cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn close(&mut self, fenetre: Fenetre, cadre: Cadre) {
+        self.close(fenetre, cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        self.replace(ancienne, nouvelle);
+    }
+
+    fn redistribute(&mut self, cadre: Cadre) {
+        self.redistribute(cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn swap(&mut self, a: Fenetre, b: Fenetre) {
+        self.swap(a, b);
+    }
+
+    fn move_window(
+        &mut self,
+        fenetre: Fenetre,
+        sens: Sens,
+        _voisine: Option<Fenetre>,
+        cadre: Cadre,
+    ) {
+        self.move_window(fenetre, sens, cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn resize(&mut self, fenetre: Fenetre, delta: (f64, f64), coin: Option<Coin>, cadre: Cadre) {
+        self.resize(fenetre, delta, coin, cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn handle_message(
+        &mut self,
+        active: Option<Fenetre>,
+        mot: &str,
+        arguments: &[&str],
+        cadre: Cadre,
+    ) -> Result<Option<Fenetre>, Refus> {
+        self.handle_message(active, mot, arguments, cadre.zone, &cadre.regles.dwindle)
+            .map(|()| None)
     }
 }

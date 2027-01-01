@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Coin, Refus, Zone};
-use crate::{Fenetre, Rect};
+use super::{Cadre, Coin, Disposition, Refus, Regles, Zone, closest_tile};
+use crate::{Fenetre, Point, Rect, Sens};
 
 /// Where the master area stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -751,5 +751,82 @@ impl Maitre {
         let bout = if suivante { self.places.len() } else { 0 };
         self.places.insert(bout, place);
         Some(fenetre)
+    }
+}
+
+impl Disposition for Maitre {
+    fn tiles(&self) -> Vec<(Fenetre, Rect)> {
+        self.tiles()
+    }
+
+    fn open(&mut self, fenetre: Fenetre, sur: Option<Fenetre>, _souris: Point, cadre: Cadre) {
+        self.open(fenetre, sur, true, cadre.zone, &cadre.regles.maitre);
+    }
+
+    fn receive(
+        &mut self,
+        fenetre: Fenetre,
+        sur: Option<Fenetre>,
+        _souris: Point,
+        _vers: Option<Point>,
+        cadre: Cadre,
+    ) {
+        self.open(fenetre, sur, false, cadre.zone, &cadre.regles.maitre);
+    }
+
+    fn adopt(&mut self, fenetre: Fenetre, sur: Option<Fenetre>, _boite: Rect, cadre: Cadre) {
+        // As a new window: one that comes back would dethrone the master.
+        self.open(fenetre, sur, true, cadre.zone, &cadre.regles.maitre);
+    }
+
+    fn close(&mut self, fenetre: Fenetre, cadre: Cadre) {
+        self.close(fenetre, cadre.zone, &cadre.regles.maitre);
+    }
+
+    fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        self.replace(ancienne, nouvelle);
+    }
+
+    fn redistribute(&mut self, cadre: Cadre) {
+        self.redistribute(cadre.zone, &cadre.regles.maitre);
+    }
+
+    fn swap(&mut self, a: Fenetre, b: Fenetre) {
+        self.swap(a, b);
+    }
+
+    fn move_window(
+        &mut self,
+        fenetre: Fenetre,
+        _sens: Sens,
+        voisine: Option<Fenetre>,
+        cadre: Cadre,
+    ) {
+        if let Some(voisine) = voisine {
+            self.swap(fenetre, voisine);
+            self.redistribute(cadre.zone, &cadre.regles.maitre);
+        }
+    }
+
+    fn resize(&mut self, fenetre: Fenetre, delta: (f64, f64), coin: Option<Coin>, cadre: Cadre) {
+        self.resize(fenetre, delta, coin, cadre.zone, &cadre.regles.maitre);
+    }
+
+    fn next_focus(&self, etait: &Rect, regles: &Regles) -> Option<Fenetre> {
+        if regles.maitre.activer_maitre {
+            self.master()
+        } else {
+            closest_tile(&self.tiles(), etait.center())
+        }
+    }
+
+    fn handle_message(
+        &mut self,
+        active: Option<Fenetre>,
+        mot: &str,
+        arguments: &[&str],
+        cadre: Cadre,
+    ) -> Result<Option<Fenetre>, Refus> {
+        self.handle_message(active, mot, arguments, cadre.zone, &cadre.regles.maitre)
     }
 }

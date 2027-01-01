@@ -4,6 +4,7 @@
 //! They share the usable area between the windows. Tiles touch: gaps and
 //! borders are removed afterwards, by [`Tuiles::content`].
 
+mod disposition;
 mod dwindle;
 mod maitre;
 mod monocle;
@@ -12,6 +13,7 @@ mod scrolling;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub use disposition::{Cadre, Disposition};
 pub use dwindle::{Cote, Dwindle, ReglesDwindle};
 pub use maitre::{Maitre, Orientation, ReglesMaitre, StatutNouvelle, VoisinageNouvelle};
 pub use monocle::Monocle;
@@ -223,6 +225,27 @@ impl Tuiles {
         }
     }
 
+    /// The layout itself; none on the free plan, which tiles nothing.
+    fn layout(&self) -> Option<&dyn Disposition> {
+        match self {
+            Self::Dwindle(d) => Some(d),
+            Self::Maitre(m) => Some(m),
+            Self::Defilant(d) => Some(d),
+            Self::Monocle(m) => Some(m),
+            Self::Libre => None,
+        }
+    }
+
+    fn layout_mut(&mut self) -> Option<&mut dyn Disposition> {
+        match self {
+            Self::Dwindle(d) => Some(d),
+            Self::Maitre(m) => Some(m),
+            Self::Defilant(d) => Some(d),
+            Self::Monocle(m) => Some(m),
+            Self::Libre => None,
+        }
+    }
+
     /// Changes layout without losing a window.
     ///
     /// The free plan is not reached here: [`Ecran::relayout`](crate::Ecran)
@@ -250,20 +273,8 @@ impl Tuiles {
         zone: &Zone,
         regles: &Regles,
     ) {
-        match self {
-            Self::Dwindle(d) => d.open(fenetre, sur, souris, zone, &regles.dwindle),
-            Self::Maitre(m) => m.open(fenetre, sur, true, zone, &regles.maitre),
-            Self::Defilant(d) => d.open(
-                fenetre,
-                sur,
-                souris,
-                zone,
-                &regles.defilant,
-                (regles.entre, regles.bordure),
-            ),
-            Self::Monocle(m) => m.open(fenetre, zone),
-            // The free plan floats the window before coming here.
-            Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.open(fenetre, sur, souris, Cadre { zone, regles });
         }
     }
 
@@ -278,71 +289,36 @@ impl Tuiles {
         zone: &Zone,
         regles: &Regles,
     ) {
-        match self {
-            Self::Dwindle(d) => match vers {
-                Some(point) => d.open_toward(fenetre, point, zone, &regles.dwindle),
-                None => d.open(fenetre, sur, souris, zone, &regles.dwindle),
-            },
-            Self::Maitre(m) => m.open(fenetre, sur, false, zone, &regles.maitre),
-            Self::Defilant(d) => d.receive(
-                fenetre,
-                sur,
-                souris,
-                vers,
-                zone,
-                (&regles.defilant, (regles.entre, regles.bordure)),
-            ),
-            Self::Monocle(m) => m.open(fenetre, zone),
-            // The free plan floats the window before coming here.
-            Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.receive(fenetre, sur, souris, vers, Cadre { zone, regles });
         }
     }
 
     pub fn close(&mut self, fenetre: Fenetre, zone: &Zone, regles: &Regles) {
-        match self {
-            Self::Dwindle(d) => d.close(fenetre, zone, &regles.dwindle),
-            Self::Maitre(m) => m.close(fenetre, zone, &regles.maitre),
-            Self::Defilant(d) => d.close(fenetre, zone, &regles.defilant),
-            Self::Monocle(m) => m.close(fenetre),
-            // Nothing is tiled: a close retiles nothing.
-            Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.close(fenetre, Cadre { zone, regles });
         }
     }
 
     /// Changes which window carries this tile, without moving anything: the
     /// first window of a group replaced by the next one.
     pub fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
-        match self {
-            Self::Dwindle(d) => d.replace(ancienne, nouvelle),
-            Self::Maitre(m) => m.replace(ancienne, nouvelle),
-            Self::Defilant(d) => d.replace(ancienne, nouvelle),
-            Self::Monocle(m) => m.replace(ancienne, nouvelle),
-            Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.replace(ancienne, nouvelle);
         }
     }
 
     /// Redoes the split, after a change of zone or settings.
     pub fn redistribute(&mut self, zone: &Zone, regles: &Regles) {
-        match self {
-            Self::Dwindle(d) => d.redistribute(zone, &regles.dwindle),
-            Self::Maitre(m) => m.redistribute(zone, &regles.maitre),
-            Self::Defilant(d) => d.redistribute(zone, &regles.defilant),
-            Self::Monocle(m) => m.redistribute(zone),
-            // Free boxes are absolute: a change of zone moves nothing.
-            Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.redistribute(Cadre { zone, regles });
         }
     }
 
     /// The tiles, in layout order.
     #[must_use]
     pub fn tiles(&self) -> Vec<(Fenetre, Rect)> {
-        match self {
-            Self::Dwindle(d) => d.tiles(),
-            Self::Maitre(m) => m.tiles(),
-            Self::Defilant(d) => d.tiles(),
-            Self::Monocle(m) => m.tiles(),
-            Self::Libre => Vec::new(),
-        }
+        self.layout().map(Disposition::tiles).unwrap_or_default()
     }
 
     #[must_use]
@@ -352,18 +328,13 @@ impl Tuiles {
             .find_map(|(f, tuile)| (f == fenetre).then_some(tuile))
     }
 
-    /// What a window occupies of its tile: the layout decides of the gaps,
-    /// and the border comes after. For the tape, the gap stays on both sides
-    /// of the primary axis, whatever the position of the column.
+    /// What a window occupies of its tile. The free plan has none: whoever
+    /// calls it holds a box already, and it passes as it is.
     #[must_use]
     pub fn content(&self, regles: &Regles, fenetre: Fenetre, tuile: &Rect, zone: &Zone) -> Rect {
-        match self {
-            Self::Defilant(d) => d.content(regles.entre, regles.bordure, fenetre, tuile),
-            // The free plan has no tile: whoever calls it holds a box
-            // already, and it passes as it is.
-            Self::Libre => *tuile,
-            _ => regles.content(tuile, zone),
-        }
+        self.layout().map_or(*tuile, |layout| {
+            layout.content(fenetre, tuile, Cadre { zone, regles })
+        })
     }
 
     /// The window whose tile is the closest to this point.
@@ -375,23 +346,21 @@ impl Tuiles {
     /// Who takes the keyboard after the closing of a window that was there.
     #[must_use]
     pub fn next_focus(&self, etait: &Rect, regles: &Regles) -> Option<Fenetre> {
-        match self {
-            Self::Maitre(m) if regles.maitre.activer_maitre => m.master(),
-            _ => self.closest(etait.center()),
-        }
+        self.layout()?.next_focus(etait, regles)
+    }
+
+    /// True when a single tile shows, the last one that had the keyboard.
+    #[must_use]
+    pub fn one_at_a_time(&self) -> bool {
+        self.layout().is_some_and(Disposition::one_at_a_time)
     }
 
     /// Swaps the places of two windows.
     pub fn swap(&mut self, a: Fenetre, b: Fenetre, zone: &Zone, regles: &Regles) {
-        match self {
-            Self::Dwindle(d) => d.swap(a, b),
-            Self::Maitre(m) => m.swap(a, b),
-            Self::Defilant(d) => d.swap(a, b),
-            Self::Monocle(m) => m.swap(a, b),
-            // The floating ones exchange their boxes on their own.
-            Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.swap(a, b);
+            layout.redistribute(Cadre { zone, regles });
         }
-        self.redistribute(zone, regles);
     }
 
     /// Moves a window in this direction. `voisine` is the one on this side.
@@ -403,17 +372,8 @@ impl Tuiles {
         zone: &Zone,
         regles: &Regles,
     ) {
-        match self {
-            Self::Dwindle(d) => d.move_window(fenetre, sens, zone, &regles.dwindle),
-            Self::Maitre(_) => {
-                if let Some(voisine) = voisine {
-                    self.swap(fenetre, voisine, zone, regles);
-                }
-            }
-            Self::Defilant(d) => d.move_window(fenetre, sens, voisine, zone, &regles.defilant),
-            // One place for all; a floating window goes against the edge on
-            // its own.
-            Self::Monocle(_) | Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.move_window(fenetre, sens, voisine, Cadre { zone, regles });
         }
     }
 
@@ -421,26 +381,21 @@ impl Tuiles {
     pub fn resize(
         &mut self,
         fenetre: Fenetre,
-        (dx, dy): (f64, f64),
+        delta: (f64, f64),
         coin: Option<Coin>,
         zone: &Zone,
         regles: &Regles,
     ) {
-        match self {
-            Self::Dwindle(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.dwindle),
-            Self::Maitre(m) => m.resize(fenetre, (dx, dy), coin, zone, &regles.maitre),
-            Self::Defilant(d) => d.resize(fenetre, (dx, dy), coin, zone, &regles.defilant),
-            // One place for all; a floating window resizes alone, against its
-            // opposite corner.
-            Self::Monocle(_) | Self::Libre => {}
+        if let Some(layout) = self.layout_mut() {
+            layout.resize(fenetre, delta, coin, Cadre { zone, regles });
         }
     }
 
     /// A window took the keyboard, and why: the scrolling tape follows the
     /// focus according to the reason.
     pub fn focus(&mut self, fenetre: Option<Fenetre>, raison: RaisonFocus, zone: &Zone) {
-        if let Self::Defilant(d) = self {
-            d.focus(fenetre, raison, zone);
+        if let Some(layout) = self.layout_mut() {
+            layout.focus(fenetre, raison, zone);
         }
     }
 
@@ -454,17 +409,12 @@ impl Tuiles {
     ) -> Result<Option<Fenetre>, Refus> {
         let mots: Vec<&str> = message.split_whitespace().collect();
         let (mot, arguments) = mots.split_first().ok_or(Refus::Argument("message vide"))?;
-        match self {
-            Self::Dwindle(d) => d
-                .handle_message(active, mot, arguments, zone, &regles.dwindle)
-                .map(|()| None),
-            Self::Maitre(m) => m.handle_message(active, mot, arguments, zone, &regles.maitre),
-            Self::Defilant(d) => d.handle_message(active, mot, arguments, zone, &regles.defilant),
-            Self::Monocle(m) => m.handle_message(active, mot),
-            // The messages of the layouts speak of tiles and columns: there
-            // are none on the free plan.
-            Self::Libre => Err(Refus::Etat("pas de tuile en plan libre")),
-        }
+        // The messages of the layouts speak of tiles and columns: there are
+        // none on the free plan.
+        let layout = self
+            .layout_mut()
+            .ok_or(Refus::Etat("pas de tuile en plan libre"))?;
+        layout.handle_message(active, mot, arguments, Cadre { zone, regles })
     }
 }
 

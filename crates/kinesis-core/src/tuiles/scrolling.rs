@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{Coin, Refus, Zone};
+use super::{Cadre, Coin, Disposition, RaisonFocus, Refus, Zone};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
 /// How wide a column may be, as a fraction of the screen: Hyprland's
@@ -1347,5 +1347,86 @@ impl Defilant {
     fn borner_largeur(&mut self, ci: usize) {
         let colonne = &mut self.colonnes[ci];
         colonne.largeur = colonne.largeur.clamp(LARGEUR_MIN, LARGEUR_MAX);
+    }
+}
+
+impl Disposition for Defilant {
+    fn tiles(&self) -> Vec<(Fenetre, Rect)> {
+        self.tiles()
+    }
+
+    fn open(&mut self, fenetre: Fenetre, sur: Option<Fenetre>, souris: Point, cadre: Cadre) {
+        let Cadre { zone, regles } = cadre;
+        let apparence = (regles.entre, regles.bordure);
+        self.open(fenetre, sur, souris, zone, &regles.defilant, apparence);
+    }
+
+    fn receive(
+        &mut self,
+        fenetre: Fenetre,
+        sur: Option<Fenetre>,
+        souris: Point,
+        vers: Option<Point>,
+        cadre: Cadre,
+    ) {
+        let Cadre { zone, regles } = cadre;
+        let apparence = (regles.entre, regles.bordure);
+        let regles = (&regles.defilant, apparence);
+        self.receive(fenetre, sur, souris, vers, zone, regles);
+    }
+
+    fn adopt(&mut self, fenetre: Fenetre, sur: Option<Fenetre>, _boite: Rect, cadre: Cadre) {
+        // The tape keeps the order they come in.
+        self.poser(fenetre, sur, cadre.zone, &cadre.regles.defilant);
+    }
+
+    fn close(&mut self, fenetre: Fenetre, cadre: Cadre) {
+        self.close(fenetre, cadre.zone, &cadre.regles.defilant);
+    }
+
+    fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        self.replace(ancienne, nouvelle);
+    }
+
+    fn redistribute(&mut self, cadre: Cadre) {
+        self.redistribute(cadre.zone, &cadre.regles.defilant);
+    }
+
+    fn swap(&mut self, a: Fenetre, b: Fenetre) {
+        self.swap(a, b);
+    }
+
+    fn move_window(
+        &mut self,
+        fenetre: Fenetre,
+        sens: Sens,
+        voisine: Option<Fenetre>,
+        cadre: Cadre,
+    ) {
+        self.move_window(fenetre, sens, voisine, cadre.zone, &cadre.regles.defilant);
+    }
+
+    fn resize(&mut self, fenetre: Fenetre, delta: (f64, f64), coin: Option<Coin>, cadre: Cadre) {
+        self.resize(fenetre, delta, coin, cadre.zone, &cadre.regles.defilant);
+    }
+
+    fn focus(&mut self, fenetre: Option<Fenetre>, raison: RaisonFocus, zone: &Zone) {
+        self.focus(fenetre, raison, zone);
+    }
+
+    /// The gap stays on both sides of the primary axis, whatever the
+    /// position of the column.
+    fn content(&self, fenetre: Fenetre, tuile: &Rect, cadre: Cadre) -> Rect {
+        self.content(cadre.regles.entre, cadre.regles.bordure, fenetre, tuile)
+    }
+
+    fn handle_message(
+        &mut self,
+        active: Option<Fenetre>,
+        mot: &str,
+        arguments: &[&str],
+        cadre: Cadre,
+    ) -> Result<Option<Fenetre>, Refus> {
+        self.handle_message(active, mot, arguments, cadre.zone, &cadre.regles.defilant)
     }
 }

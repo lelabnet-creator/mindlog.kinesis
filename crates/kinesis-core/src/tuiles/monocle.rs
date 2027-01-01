@@ -5,8 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Refus, Zone};
-use crate::{Fenetre, Rect};
+use super::{Cadre, Disposition, Refus, Zone};
+use crate::{Fenetre, Point, Rect};
 
 /// The windows, in the order one goes through them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -76,5 +76,60 @@ impl Monocle {
 
     fn rank(&self, fenetre: Fenetre) -> Option<usize> {
         self.fenetres.iter().position(|f| *f == fenetre)
+    }
+}
+
+impl Disposition for Monocle {
+    fn tiles(&self) -> Vec<(Fenetre, Rect)> {
+        self.tiles()
+    }
+
+    fn open(&mut self, fenetre: Fenetre, _sur: Option<Fenetre>, _souris: Point, cadre: Cadre) {
+        self.open(fenetre, cadre.zone);
+    }
+
+    fn receive(
+        &mut self,
+        fenetre: Fenetre,
+        _sur: Option<Fenetre>,
+        _souris: Point,
+        _vers: Option<Point>,
+        cadre: Cadre,
+    ) {
+        self.open(fenetre, cadre.zone);
+    }
+
+    fn adopt(&mut self, fenetre: Fenetre, _sur: Option<Fenetre>, _boite: Rect, cadre: Cadre) {
+        self.open(fenetre, cadre.zone);
+    }
+
+    fn close(&mut self, fenetre: Fenetre, _cadre: Cadre) {
+        self.close(fenetre);
+    }
+
+    fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        self.replace(ancienne, nouvelle);
+    }
+
+    fn redistribute(&mut self, cadre: Cadre) {
+        self.redistribute(cadre.zone);
+    }
+
+    fn swap(&mut self, a: Fenetre, b: Fenetre) {
+        self.swap(a, b);
+    }
+
+    fn one_at_a_time(&self) -> bool {
+        true
+    }
+
+    fn handle_message(
+        &mut self,
+        active: Option<Fenetre>,
+        mot: &str,
+        _arguments: &[&str],
+        _cadre: Cadre,
+    ) -> Result<Option<Fenetre>, Refus> {
+        Self::handle_message(self, active, mot)
     }
 }
