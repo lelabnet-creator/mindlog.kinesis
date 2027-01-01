@@ -1,6 +1,6 @@
 # HDR : décision de la preuve P4
 
-*21 décembre 2026, MLG-754.*
+*21 décembre 2026, MLG-754. Depuis le 1er janvier 2027, wgpu vient en second moteur, pour d'autres raisons que le HDR : [WGPU.md](WGPU.md).*
 
 **Décision : GLES seul. Vulkan n'est pas nécessaire au HDR.** Le HDR lui-même vient au lot des écrans (AFF-6), et ne pourra y être déclaré fait que sur un écran HDR.
 

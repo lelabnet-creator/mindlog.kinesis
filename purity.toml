@@ -67,6 +67,6 @@ allowed = [
 # Workspace package → crates it must never depend on, even transitively.
 # The plan and its movements know nothing of Wayland, of the GPU or of the
 # screen: they stay testable alone, and usable by another shell.
-kinesis-core = ["smithay", "wayland-server", "wayland-client", "winit", "glow"]
-kinesis-motion = ["smithay", "wayland-server", "wayland-client", "winit", "glow"]
-kinesis-ipc = ["smithay", "wayland-server", "wayland-client", "winit", "glow"]
+kinesis-core = ["smithay", "wayland-server", "wayland-client", "winit", "glow", "wgpu", "ash"]
+kinesis-motion = ["smithay", "wayland-server", "wayland-client", "winit", "glow", "wgpu", "ash"]
+kinesis-ipc = ["smithay", "wayland-server", "wayland-client", "winit", "glow", "wgpu", "ash"]

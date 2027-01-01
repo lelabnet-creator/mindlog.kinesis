@@ -52,6 +52,8 @@ mod permissions;
 mod pilotage;
 mod plantage;
 mod pointe;
+#[cfg(test)]
+mod preuve_gpu;
 mod procedures;
 mod programme;
 mod protocoles;

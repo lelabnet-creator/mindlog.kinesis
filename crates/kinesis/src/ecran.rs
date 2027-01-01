@@ -1121,13 +1121,13 @@ fn describe(acces: &DrmDeviceFd, branche: &connector::Info) -> Panneau {
 }
 
 /// A texture known of the screen.
-struct Partagee {
+pub(crate) struct Partagee {
     acces: DrmDeviceFd,
     tampon: framebuffer::Handle,
 }
 
 impl Partagee {
-    fn new(acces: &DrmDeviceFd, partage: &Dmabuf) -> Result<Self> {
+    pub(crate) fn new(acces: &DrmDeviceFd, partage: &Dmabuf) -> Result<Self> {
         let mut plans = Plans {
             taille: (partage.width(), partage.height()),
             format: get_opaque(partage.format().code).unwrap_or(partage.format().code),

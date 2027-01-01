@@ -1,0 +1,22 @@
+[package]
+name = "kinesis-gpu"
+description = "Le rendu par wgpu, sur Vulkan : les tampons des clients, ceux de l'écran, et leurs barrières"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# What wgpu does not say of Vulkan: the buffers shared with other programs,
+# and the fences the kernel carries. The version of wgpu-hal.
+ash = { version = "0.38", default-features = false, features = ["std"] }
+rustix = { version = "1", features = ["fs"] }
+smithay.workspace = true
+tracing.workspace = true
+# The driver is loaded at run time: nothing links Vulkan.
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
+
+[lints]
+workspace = true

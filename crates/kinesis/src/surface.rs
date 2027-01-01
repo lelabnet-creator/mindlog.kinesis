@@ -377,7 +377,7 @@ pub(crate) fn create_renderer(ecran: Option<&Path>) -> Result<GlesRenderer> {
         .context("aucune carte graphique utilisable")
 }
 
-fn renderer_for(carte: EGLDevice) -> Result<GlesRenderer> {
+pub(crate) fn renderer_for(carte: EGLDevice) -> Result<GlesRenderer> {
     // SAFETY: the display is born of a card enumerated by EGL and lives as
     // long as the context; this context is current on no other thread.
     #[allow(unsafe_code)]

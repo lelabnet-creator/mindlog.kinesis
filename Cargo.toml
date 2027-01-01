@@ -4,6 +4,7 @@
 #   kinesis-motion  les ressorts ; testables seuls
 #   kinesis-ipc     le protocole de pilotage (socket Unix, une ligne JSON par message)
 #   kinesis-config  la configuration en Lua
+#   kinesis-gpu     le rendu par wgpu : tampons partagés et barrières
 #   kinesis         le compositeur : protocoles, rendu, entrées
 #   hyprctl         le client en ligne de commande, aux sous-commandes de celui d'Hyprland
 #   xtask           l'outillage : `cargo xtask sandbox | msg | purity`
@@ -13,7 +14,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-amorce", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis-config", "crates/kinesis", "crates/hyprctl", "crates/xkbcommon", "crates/xtask"]
+members = ["crates/kinesis-core", "crates/kinesis-motion", "crates/kinesis-ipc", "crates/kinesis-amorce", "crates/kinesis-base", "crates/kinesis-banc", "crates/kinesis-config", "crates/kinesis-gpu", "crates/kinesis", "crates/hyprctl", "crates/xkbcommon", "crates/xtask"]
 # Du code tiers recopié : ni nos règles de style, ni nos essais.
 exclude = ["crates/luna-core"]
 default-members = ["crates/kinesis"]
@@ -30,6 +31,7 @@ kinesis-core = { path = "crates/kinesis-core", version = "0.1.0" }
 kinesis-base = { path = "crates/kinesis-base", version = "0.1.0" }
 kinesis-banc = { path = "crates/kinesis-banc", version = "0.1.0" }
 kinesis-config = { path = "crates/kinesis-config", version = "0.1.0" }
+kinesis-gpu = { path = "crates/kinesis-gpu", version = "0.1.0" }
 kinesis-motion = { path = "crates/kinesis-motion", version = "0.1.0" }
 kinesis-ipc = { path = "crates/kinesis-ipc", version = "0.1.0" }
 anyhow = "1"
