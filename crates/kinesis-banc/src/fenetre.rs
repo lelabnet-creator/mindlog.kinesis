@@ -137,6 +137,8 @@ fn demi(valeur: f32) -> u16 {
 #[derive(Default)]
 struct Partage {
     vivante: bool,
+    /// How it answers a new size; none, at once.
+    humeur: Option<Humeur>,
     tampon: Option<(wl_buffer::WlBuffer, i32, i32)>,
     /// The instant of each frame the compositor let go since the window
     /// opened, in the order of the callbacks.
@@ -158,6 +160,15 @@ pub enum Taille {
     Exigeante(i32, i32),
     /// Like the followed one, but it asks for fullscreen before showing itself.
     Couvrante(i32, i32),
+}
+
+/// How a client that is not prompt answers a new size (DISP-4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Humeur {
+    /// After this long.
+    Lente(Duration),
+    /// It does not.
+    Muette,
 }
 
 /// The format the pixels are written in (AFF-6): the orders and depths of
@@ -339,6 +350,11 @@ impl Fenetre {
     }
 
     /// True once the compositor closed it.
+    /// Answers the sizes to come this way; none, at once.
+    pub fn humeur(&self, humeur: Option<Humeur>) {
+        self.partage.lock().unwrap().humeur = humeur;
+    }
+
     pub fn is_closed(&self) -> bool {
         self.fil.as_ref().is_none_or(JoinHandle::is_finished)
     }
@@ -603,6 +619,12 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
         poignee: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial } = evenement {
+            let humeur = client.partage.lock().unwrap().humeur;
+            match humeur {
+                Some(Humeur::Muette) => return,
+                Some(Humeur::Lente(duree)) => std::thread::sleep(duree),
+                None => {}
+            }
             surface.ack_configure(serial);
             if let Err(erreur) = client.draw(poignee) {
                 client.defaut = Some(erreur);

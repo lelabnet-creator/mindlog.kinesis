@@ -172,6 +172,7 @@ impl Kinesis {
                 || place.epinglee
                 || suivie.opacite != 1.0
                 || suivie.en_route
+                || suivie.is_elsewhere()
             {
                 return None;
             }

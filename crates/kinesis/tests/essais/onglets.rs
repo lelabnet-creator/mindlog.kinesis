@@ -267,6 +267,8 @@ fn la_bande_des_onglets_se_rend() {
         "la bande prend le haut de la tuile : {t:?} contre la tuile d'avant"
     );
 
+    // The tiles change together, once b has drawn its new size (DISP-4).
+    wait_for("le groupe est en place", || !banc.state().en_attente);
     banc.move_mouse(f64::from(t[0] + t[2] / 2), f64::from(t[1] + t[3] / 2));
     let image = banc.capture();
     garder(&image);

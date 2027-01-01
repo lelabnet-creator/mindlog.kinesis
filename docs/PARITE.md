@@ -410,6 +410,13 @@ change. Écarts connus, une fois la règle posée :
 2. **`misc.size_limits_tiled` reste sans effet.** **Décision : accepté**,
    l'option ci-dessus en tient lieu pour le minimum.
 
+## Tuiles qui changent ensemble (DISP-4)
+
+1. **Les tuiles attendent la nouvelle image des autres, 150 ms au plus**, puis
+   partent dans la même image. Hyprland laisse chaque programme à son heure.
+   `windows.sync_timeout = 0` fait de même. **Décision : accepté**
+   (spécification du 2027-01-01).
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,

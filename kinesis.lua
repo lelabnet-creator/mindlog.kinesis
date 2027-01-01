@@ -26,6 +26,7 @@ kinesis.config({
     -- Une fenêtre qui demande le clavier le reçoit ; faux, elle devient
     -- seulement urgente, comme avec `misc.focus_on_activate` d'Hyprland.
     focus_on_request = false,
+    sync_timeout = 150, -- les tuiles changent de taille ensemble ; ms au plus, 0 pour ne pas attendre
     respect_min_size = true, -- aucune tuile sous la taille minimale de sa fenêtre
     resize_on_border = false, -- tirer le bord d'une fenêtre la redimensionne
     border_grab_area = 15, -- jusqu'où autour du bord on le prend (pixels logiques)

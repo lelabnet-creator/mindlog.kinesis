@@ -496,6 +496,7 @@ impl Kinesis {
             numero: self.active_number(),
             sous_mode: self.sous_mode.clone(),
             en_mouvement: self.is_moving(),
+            en_attente: self.transaction.is_some(),
             zoom: self.zoom.facteur,
             recul: self.plane_factor(self.mouse_output()),
             images: self.images,

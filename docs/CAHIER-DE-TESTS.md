@@ -1839,6 +1839,31 @@ verifier fenetres 3
 
 - [ ] Conforme
 
+### G36 · Les tuiles changent ensemble (DISP-4)
+
+**À voir :** à chaque changement, les fenêtres partent en même temps. Le fond ne
+se montre pas entre elles, et aucune n'est coupée en chemin.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+dire Un bord va et vient
+faire hl.dsp.window.resize({ relative = true, x = -300, y = 0 })
+pause 1
+faire hl.dsp.window.resize({ relative = true, x = 300, y = 0 })
+pause 1
+dire Un layout, puis l'autre
+faire kinesis.dsp.workspace.layout({ name = "master" })
+pause 1
+faire kinesis.dsp.workspace.layout({ name = "default" })
+verifier fenetres 3
+```
+
+À la main : la même chose avec un navigateur et un terminal côte à côte.
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

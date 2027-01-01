@@ -275,6 +275,11 @@ impl<T: Melange> Trajet<T> {
         }
     }
 
+    /// Where it goes, or is.
+    pub fn target(&self) -> T {
+        self.vers
+    }
+
     /// Leaves for another value, from where it is.
     pub fn aim(
         &mut self,

@@ -324,6 +324,10 @@ pub struct Fenetres {
     /// as they fit together (DISP-3). Off, they are shared as Hyprland does.
     #[serde(rename = "respect_min_size")]
     pub minimums_tenus: bool,
+    /// How long the tiles wait for one another before they change size
+    /// together, in milliseconds (DISP-4). Zero, each goes in its own time.
+    #[serde(rename = "sync_timeout")]
+    pub patience: u16,
     /// A window that asks for the keyboard gets it. Off, it only becomes
     /// urgent: Hyprland's `misc.focus_on_activate`.
     #[serde(rename = "focus_on_request")]
@@ -1392,6 +1396,7 @@ impl Default for Fenetres {
             aimant: 8,
             clavier_sur_demande: false,
             minimums_tenus: true,
+            patience: 150,
             bords_tirables: false,
             portee_des_bords: 15,
             curseur_des_bords: true,

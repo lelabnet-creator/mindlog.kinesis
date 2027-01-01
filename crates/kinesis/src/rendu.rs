@@ -642,6 +642,7 @@ impl Kinesis {
         let ailleurs = |rang| self.stepped_back(rang).is_some();
         let menu = |surface: &WlSurface| PopupManager::popups_for_surface(surface).next().is_some();
         if suivie.en_route
+            || suivie.is_elsewhere()
             || self.zoom.actif()
             || (0..self.sorties.len()).any(ailleurs)
             || suivie.surface().is_some_and(|surface| menu(&surface))

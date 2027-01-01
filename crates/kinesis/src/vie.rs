@@ -193,6 +193,16 @@ impl Vie {
         }
     }
 
+    /// True if the plan has it there already.
+    pub fn goes_to(&self, boite: Boite, coin: Point<f64, Logical>) -> bool {
+        self.coin == coin && self.boite.target() == boite
+    }
+
+    /// True if its screen has not changed corner.
+    pub fn stays(&self, coin: Point<f64, Logical>) -> bool {
+        self.coin == coin
+    }
+
     /// What it looks like changes with who has the keyboard.
     pub fn dress(
         &mut self,

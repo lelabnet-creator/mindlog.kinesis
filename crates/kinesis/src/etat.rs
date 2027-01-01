@@ -320,6 +320,10 @@ pub struct Kinesis {
     /// A gesture bears on another window than the active one: nothing is
     /// placed before its end.
     pub en_visee: bool,
+    /// The windows that change size together, until they all have (DISP-4).
+    pub transaction: Option<crate::transactions::Transaction>,
+    /// How many there were.
+    pub transactions: u64,
     /// The screens already seen: a new, empty one launches what its rule
     /// wants.
     pub connus: BTreeSet<u32>,
@@ -652,6 +656,8 @@ impl Kinesis {
             menee: None,
             de_la_main: false,
             en_visee: false,
+            transaction: None,
+            transactions: 0,
             surface,
             sorties: vec![sortie_principale],
             fond,

@@ -21,7 +21,7 @@ use smithay::input::pointer::CursorIcon;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Serial, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::input_method::InputMethodSeat;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
@@ -120,6 +120,11 @@ pub struct Suivie {
     vie: Option<Vie>,
     /// Where it is seen, when it is not at its place.
     boite_vue: Option<Rectangle<i32, Logical>>,
+    /// Where it stays, as long as the others have not drawn their new size
+    /// (DISP-4).
+    retenue: Option<Rectangle<i32, Logical>>,
+    /// The configure it let pass without an answer: nobody waits for it.
+    pub(crate) muette_depuis: Option<Serial>,
     /// The opacity its state gives it, its fade left out.
     presence: f32,
     /// What calls the eye to it (VIV-2), and what of it shows now.
@@ -155,6 +160,15 @@ pub struct Suivie {
     /// The place it takes back when it shows itself (DRI-5).
     reveillee: Option<Numero>,
 }
+
+/// A window that goes elsewhere: where, the corner of its screen, and where
+/// it was.
+type Partant = (
+    Numero,
+    Rectangle<f64, Logical>,
+    Point<f64, Logical>,
+    Option<Rectangle<i32, Logical>>,
+);
 
 /// The size, the state and the told state of a configuration.
 type Annonce = (Option<Size<i32, Logical>>, Etat, u8);
@@ -268,6 +282,11 @@ impl Suivie {
         }
     }
 
+    /// True when it is seen at another box than the one the plan gives it.
+    pub fn is_elsewhere(&self) -> bool {
+        self.boite_vue.is_some()
+    }
+
     /// True when its opacity lets what is behind it show, once it is there.
     pub fn is_translucent(&self) -> bool {
         self.presence < 1.0
@@ -318,7 +337,7 @@ impl Suivie {
             return false;
         };
         let moment = vie.advance(animations, maintenant);
-        self.boite_vue = moment.boite;
+        self.boite_vue = moment.boite.or(self.retenue);
         self.presence = moment.presence;
         self.opacite = moment.presence * moment.voile;
         self.teinte = moment.bordure;
@@ -479,11 +498,14 @@ impl Suivie {
     }
 
     /// Tells the client its state and its size. A free floating one chooses.
-    fn tell_state(&mut self, etat: Etat, taille: Option<Size<i32, Logical>>) {
+    /// Tells it its state and its size. Returns the configure that gives it
+    /// another size, if one left.
+    fn tell_state(&mut self, etat: Etat, taille: Option<Size<i32, Logical>>) -> Option<Serial> {
         let dit = self.reported(etat);
         let dite = Some((taille, etat, dit));
-        if std::mem::replace(&mut self.dite, dite) == dite {
-            return;
+        let avant = std::mem::replace(&mut self.dite, dite);
+        if avant == dite {
+            return None;
         }
         let Some(toplevel) = self.fenetre.toplevel() else {
             // An X11 window learns the states by its atoms; the size follows
@@ -498,7 +520,7 @@ impl Suivie {
                     let _ = x11.set_maximized(maximise);
                 }
             }
-            return;
+            return None;
         };
         toplevel.with_pending_state(|attente| {
             attente.size = taille;
@@ -518,9 +540,12 @@ impl Suivie {
                 }
             }
         });
-        if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
+        if !toplevel.is_initial_configure_sent() {
+            return None;
         }
+        let serie = toplevel.send_pending_configure()?;
+        let grandit = taille.is_some() && avant.is_none_or(|(avant, ..)| avant != taille);
+        grandit.then_some(serie)
     }
 }
 
@@ -617,6 +642,8 @@ impl Kinesis {
             teinte_ombre: CouleurAlpha([0.0; 4]),
             vie: None,
             boite_vue: None,
+            retenue: None,
+            muette_depuis: None,
             presence: 1.0,
             reperes: Reperes::default(),
             reperes_vus: crate::reperes::Vus::default(),
@@ -1550,6 +1577,8 @@ impl Kinesis {
         let but = self.target_of(sous);
         let glissement = (self.view_of(sous) - Point::from((but.x, but.y))).to_i32_round();
         let principal = self.main_screen();
+        // Who has another size to draw, and who goes elsewhere.
+        let (mut dites, mut partants) = (Vec::new(), Vec::new());
         // From the lowest to the highest: the order in which we place them is
         // the one of the pile.
         for (hauteur, posee) in poses.iter().enumerate() {
@@ -1652,7 +1681,9 @@ impl Kinesis {
                 suivie.imposee = true;
             }
             let libre = place.etat == Etat::Flottante && !suivie.imposee;
-            suivie.tell_state(place.etat, (!libre).then_some(place.boite.size));
+            let dite = suivie.tell_state(place.etat, (!libre).then_some(place.boite.size));
+            let tenue = en_main
+                .is_some_and(|(numero, sorte)| numero == suivie.numero || sorte == Prise::Coin);
             let (jugement, est_active) = (&suivie.jugement, Some(suivie.numero) == active);
             let verrou = groupee && self.monde.group_lock_anywhere(pose.fenetre);
             let du_groupe = match (est_active, verrou) {
@@ -1704,9 +1735,6 @@ impl Kinesis {
             let avant = avant.filter(|avant| !avant.cachee && !avant.masquee);
             match &mut suivie.vie {
                 Some(vie) if !std::mem::take(&mut suivie.entre) => {
-                    let tenue = en_main.is_some_and(|(numero, sorte)| {
-                        numero == suivie.numero || sorte == Prise::Coin
-                    });
                     let voyage = if tenue || place.epinglee || !seen || avant.is_none() {
                         Voyage::Aucun
                     } else if libre && avant.is_some_and(|a| a.boite.size != place.boite.size) {
@@ -1714,7 +1742,16 @@ impl Kinesis {
                     } else {
                         Voyage::Anime
                     };
-                    vie.move_to(boite, coin, voyage, animations, maintenant);
+                    if voyage == Voyage::Anime && vie.stays(coin) && !vie.goes_to(boite, coin) {
+                        if let Some(serie) = dite.filter(|_| suivie.muette_depuis.is_none()) {
+                            dites.push((suivie.numero, serie));
+                        }
+                        let ici = suivie.retenue.or(avant.map(|avant| avant.boite));
+                        partants.push((suivie.numero, boite, coin, ici));
+                    } else {
+                        suivie.retenue = None;
+                        vie.move_to(boite, coin, voyage, animations, maintenant);
+                    }
                     vie.dress(presence, bordure, ombre.into(), animations, maintenant);
                     if est_active && !suivie.actif {
                         vie.focus(maintenant);
@@ -1766,6 +1803,31 @@ impl Kinesis {
                     suivie.x11_boite = Some(boite);
                 }
             }
+        }
+        self.await_windows(dites);
+        self.drop_awaited();
+        self.send_off(partants, maintenant);
+    }
+
+    /// Those that go elsewhere leave together: at once, or when the last one
+    /// has drawn its new size (DISP-4).
+    fn send_off(&mut self, partants: Vec<Partant>, maintenant: Instant) {
+        let attend = self.transaction.is_some();
+        let reglages = &self.configuration.reglages;
+        for (numero, boite, coin, ici) in partants {
+            let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == numero) else {
+                continue;
+            };
+            suivie.retenue = ici.filter(|_| attend);
+            match (suivie.retenue, &mut suivie.vie) {
+                (Some(ici), _) => self.espace.relocate_element(&suivie.fenetre, ici.loc),
+                (None, Some(vie)) => {
+                    let animations = &reglages.animations;
+                    vie.move_to(boite, coin, Voyage::Anime, animations, maintenant);
+                }
+                _ => {}
+            }
+            suivie.live(reglages, maintenant);
         }
     }
 

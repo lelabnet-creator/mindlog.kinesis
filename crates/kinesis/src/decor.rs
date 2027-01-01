@@ -1322,9 +1322,15 @@ pub(crate) fn fenetre_decoree(
         // The contents, rendered apart at their own corner: they come back
         // with the corners cut, and stretched when they must be.
         let coin_but: Point<i32, Physical> = but.boite.loc.to_physical_precise_round(fois);
-        let source = suivie.drawn_size(place.boite.size);
-        let source: Size<i32, Physical> = source.to_physical_precise_round(fois);
-        let pieces = direct::fenetre_elements_sous(moteur, suivie, but, coin_but, echelle, false);
+        let dessin = suivie.drawn_size(place.boite.size);
+        let source: Size<i32, Physical> = dessin.to_physical_precise_round(fois);
+        // Cut at the size of the image it has, not at the one it goes to:
+        // when it shrinks, the plane would show through what is missing.
+        let prise = Place {
+            boite: Rectangle::new(but.boite.loc, dessin),
+            ..but
+        };
+        let pieces = direct::fenetre_elements_sous(moteur, suivie, prise, coin_but, echelle, false);
         let a_qui = (suivie.numero.0, lieu);
         elements.push(contenu_coupe(
             moteur, habillage, a_qui, &pieces, source, &boite, au_dessus, arrondis, puissance,

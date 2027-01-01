@@ -55,6 +55,7 @@ mod sondage;
 mod stockage;
 mod synco;
 mod tearing;
+mod transactions;
 mod univers;
 mod veille;
 mod verification;

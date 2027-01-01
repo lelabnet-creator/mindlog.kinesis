@@ -78,6 +78,21 @@ Les parts choisies à la main restent sous le minimum : elles reviennent dès qu
 
 `windows.respect_min_size = false` rend le partage d'Hyprland.
 
+## Les tuiles changent ensemble
+
+Un nouveau partage donne une nouvelle taille à plusieurs fenêtres, et chaque programme redessine à son rythme (`transactions.rs`).
+
+1. Les tailles partent aussitôt aux programmes. À l'écran, rien ne bouge encore.
+2. L'image d'un programme déjà prêt est retenue.
+3. Au dernier prêt, toutes les tuiles partent dans la même image, animées si les animations le sont.
+4. Après `windows.sync_timeout` (150 ms), on part sans ceux qui manquent. Leur ancienne image s'étire, et on ne les attend plus tant qu'ils n'ont pas répondu.
+
+Rien ne bloque : une image reçue ou une minuterie met fin à l'attente, et Kinesis continue de répondre et de dessiner. Un changement demandé pendant l'attente s'y ajoute, sans repousser l'échéance. L'état (`hyprctl`, socket) dit tout de suite où vont les fenêtres ; `waiting` dit qu'elles s'attendent.
+
+N'attendent personne : une fenêtre qui s'ouvre, une fenêtre flottante qui choisit sa taille, un bord tiré à la main (il suit la main), une fenêtre X11.
+
+`windows.sync_timeout = 0` laisse chacun partir à son heure, comme Hyprland.
+
 ## Choix
 
 - **Valeurs par défaut.** Celles d'Hyprland, que les duels vérifient : `master.ratio = 0.55`, `dwindle.smart_split = false`. Les valeurs de la spécification (0,60, `true`) sont des réglages.

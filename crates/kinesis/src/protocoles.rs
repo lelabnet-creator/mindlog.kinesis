@@ -71,6 +71,7 @@ impl CompositorHandler for Kinesis {
         // The commit timestamps: the commits with an hour are held until
         // then (PRO-3).
         surveille_horaire(surface);
+        crate::transactions::surveille(surface);
         // Before Smithay lets go of its image, that one is kept (QUO-10).
         add_destruction_hook::<Self, _>(surface, |kinesis, surface| {
             kinesis.keep_last_image(surface);

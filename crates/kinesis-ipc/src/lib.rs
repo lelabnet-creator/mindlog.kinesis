@@ -628,6 +628,9 @@ pub struct Etat {
     /// True while a move is under way.
     #[serde(rename = "moving")]
     pub en_mouvement: bool,
+    /// Windows wait for one another to change size together.
+    #[serde(rename = "waiting", default)]
+    pub en_attente: bool,
     /// The magnification of the view, the lens of the accessibility (A11Y-1):
     /// 1.0, closed. A client of the view may show where the lens stands.
     pub zoom: f64,

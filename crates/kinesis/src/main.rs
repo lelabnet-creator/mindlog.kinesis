@@ -73,6 +73,7 @@ mod tables;
 mod tablette;
 mod tactile;
 mod tearing;
+mod transactions;
 mod univers;
 mod veille;
 mod vie;
