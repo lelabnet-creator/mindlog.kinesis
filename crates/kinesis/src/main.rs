@@ -308,6 +308,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
     base::reapply(&mut kinesis);
     kinesis.restore_session();
     kinesis.read_favorites();
+    kinesis.read_landmarks();
     kinesis.launch_declared();
     for programme in &programmes {
         kinesis.launch_at_start(programme)?;

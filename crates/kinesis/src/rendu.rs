@@ -116,8 +116,9 @@ smithay::backend::renderer::element::render_elements! {
     Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
-/// Where a background was drawn from: the corner, the size, the scale.
-type Regard = (Point<i32, Physical>, Size<i32, Logical>, f64);
+/// Where a background was drawn from: the corner, the size, the scale, and
+/// whether it outlines the screens.
+type Regard = (Point<i32, Physical>, Size<i32, Logical>, f64, bool);
 
 /// The background of the space, drawn by a shader tied to the plane.
 pub struct Fond {
@@ -171,14 +172,15 @@ impl Fond {
         vue: Point<i32, Physical>,
         taille: Size<i32, Logical>,
         echelle: f64,
-        plan: Plan,
+        (plan, contours): (Plan, bool),
         teintes: &reglages::Fond,
         parallaxe: f32,
     ) {
-        if self.dessine == Some((vue, taille, echelle)) {
+        let regard = Some((vue, taille, echelle, contours));
+        if self.dessine == regard {
             return;
         }
-        self.dessine = Some((vue, taille, echelle));
+        self.dessine = regard;
         let cadre = [plan.largeur as f32, plan.hauteur as f32];
         let ecart = plan.ecart as f32;
         let vue = vue.to_f64().to_logical(echelle);
@@ -194,7 +196,10 @@ impl Fond {
             Uniform::new("lointains", teintes.points_lointains.0),
             Uniform::new("proches", teintes.points_proches.0),
             Uniform::new("contour_couleur", teintes.contour.0),
-            Uniform::new("contour_force", teintes.force_contour),
+            Uniform::new(
+                "contour_force",
+                if contours { teintes.force_contour } else { 0.0 },
+            ),
             Uniform::new("parallaxe", parallaxe),
         ]);
     }
@@ -220,7 +225,9 @@ impl Kinesis {
         let vue = self.camera_of(rang);
         let origine = vue.to_f64().to_logical(echelle).to_i32_round();
         self.espace.map_output(&poignee, origine);
-        let plan = self.monde.plan();
+        // A plane without an edge has no screens to outline.
+        let contours = !self.monde.is_boundless(self.screen_on(rang));
+        let plan = (self.monde.plan(), contours);
         let reglages = &self.configuration.reglages;
         let (teintes, parallaxe) = (&reglages.fond, reglages.parallax());
         let recul = self.stepped_back(rang);

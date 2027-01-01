@@ -108,6 +108,11 @@ pub const COMPOSITEUR: &str = "kinesis";
 pub const VALEUR: &str = "value";
 pub const VERSION: &str = "version";
 
+/// Where the landmarks of the planes without an edge are, among what the
+/// session keeps. No table of their own: an older Kinesis would no longer open
+/// the database.
+pub const REPERES: &str = "reperes";
+
 /// The kind of what the `reglage` table keeps: a setting, by its path. The
 /// other kinds of the compositor are in `declaration`.
 pub const REGLAGE: &str = "setting";
@@ -1003,10 +1008,15 @@ impl Base {
         })
     }
 
-    /// Forgets the whole session.
+    /// Forgets the whole session, but the landmarks: they are no window that
+    /// could prevent the next one from starting.
     pub fn forget_session(&self) -> Resultat<()> {
         self.with_transaction(|| {
-            self.connexion.execute("DELETE FROM session")?;
+            let mut requete = self
+                .connexion
+                .prepare("DELETE FROM session WHERE cle <> ?1")?;
+            bind(&mut requete, &[REPERES])?;
+            requete.run_ignore_rows()?;
             Ok(())
         })
     }

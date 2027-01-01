@@ -376,6 +376,15 @@ change. Écarts connus, une fois la règle posée :
    fenêtre, là où Hyprland déplace la fenêtre : ses voisines restent autour
    d'elle. Amenée d'un autre moniteur, même à la souris, une fenêtre se pose à
    côté de celles qu'elle couvrirait (MLG-859). **Décision : accepté.**
+6. **Ce plan est nu** (MLG-860) : ni cadre d'écran, ni carte, ni grille, de près
+   comme de loin. Seuls les lieux que l'on a posés y disent leur nom, de loin
+   (`kinesis.dsp.workspace.set_here`, ou `bookmark.save`, qui pose et nomme).
+   Le raccourci de `window.drag` mène la vue quand il n'y a pas de fenêtre sous
+   la souris, là où Hyprland ne fait rien ; de loin, le bouton gauche seul le
+   fait aussi. **Décision : accepté.**
+7. **Une fenêtre qui ne flotte qu'à cause de ce plan** prend une tuile en
+   arrivant sur un écran qui en a (MLG-864). Une fenêtre flottante par une
+   règle, par nature ou par choix le reste partout. **Décision : accepté.**
 
 ## Protocoles restants (PRO-3)
 

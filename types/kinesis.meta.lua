@@ -530,7 +530,9 @@ function kinesis.dsp.zoom_out() end
 
 ---Recule du plan ou s'en approche d'une étape de `zoom.plane` (ZOO-1), ou va
 ---à ce pourcentage. De loin, un clic mène à la fenêtre ou à l'écran touché.
----@param level "in"|"out"|number
+---`{ by = 1.1 }` grossit d'autant autour de la souris, sur un plan sans bords,
+---et s'arrête à 100 % au passage ; ailleurs, c'est une étape.
+---@param level "in"|"out"|number|{ by: number }
 ---@return HL.Dispatcher
 function kinesis.dsp.scale(level) end
 
@@ -546,6 +548,12 @@ kinesis.dsp.workspace = hl.dsp.workspace
 ---@param options { direction: "left"|"right"|"up"|"down", with_window?: boolean }
 ---@return HL.Dispatcher
 function kinesis.dsp.workspace.beside(options) end
+
+---Pose ce numéro ici, sur le plan sans bords : y aller ramène à cette vue,
+---après un redémarrage aussi. `action = "unset"` lui rend sa place d'origine.
+---@param options { workspace: HL.WorkspaceSelector|integer|string, action?: "set"|"unset" }
+---@return HL.Dispatcher
+function kinesis.dsp.workspace.set_here(options) end
 
 ---Libère la souris du programme qui la retient, un jeu ou une machine
 ---virtuelle (QUO-11). Un clic dans sa fenêtre la lui rend.

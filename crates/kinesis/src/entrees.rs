@@ -659,7 +659,11 @@ impl Kinesis {
         }
         let bougee = ancien != Some(sur_vue);
         // A drag starts beyond the threshold the settings give it.
-        let seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse);
+        let mut seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse);
+        if self.recul.may_click() {
+            // From afar, a hand that shakes a little still clicks.
+            seuil = seuil.max(4.0) / self.plane_factor(self.mouse_output());
+        }
         let parti = |depuis: Point<f64, Logical>| {
             (depuis.x - sur_vue.x).hypot(depuis.y - sur_vue.y) > seuil
         };
@@ -668,6 +672,7 @@ impl Kinesis {
             if !glisse.partie {
                 return;
             }
+            self.recul.forget_click();
         }
         if let Some(prise) = self.prise.as_mut().filter(|p| !p.partie) {
             prise.partie = parti(prise.souris);
@@ -680,6 +685,10 @@ impl Kinesis {
             glisse.allure.follow((dx, dy));
             glisse.souris = sur_vue;
             let rang = self.mouse_output();
+            if self.monde.is_boundless(self.screen_on(rang)) {
+                self.shift_view(rang, (dx, dy));
+                return;
+            }
             let [x, y] = &mut self.sorties[rang].camera;
             x.poser(x.position + dx, 0.0);
             y.poser(y.position + dy, 0.0);
@@ -1239,6 +1248,11 @@ impl Kinesis {
                 self.molette = Some(Instant::now());
                 self.stop_repeat();
                 self.run_shortcuts(&reponse.joues, touche, false);
+                if trame.source == Some(AxisSource::Finger) {
+                    // Fingers send many small moves: nothing they play is
+                    // played at each.
+                    self.molette = Some(Instant::now());
+                }
             }
             if avalee {
                 return;
@@ -1348,7 +1362,22 @@ impl Kinesis {
         self.monde.merge_into(numero, cible, rang)
     }
 
-    /// Takes the view, or the window under the mouse.
+    /// The hand leads the view, as long as it holds this button.
+    pub fn take_view(&mut self, bouton: u32, partie: bool) {
+        let rang = self.mouse_output();
+        if self.monde.is_boundless(self.screen_on(rang)) {
+            self.free_plane(rang);
+        }
+        self.glisse = Some(Glisse {
+            bouton,
+            souris: self.mouse_or_center(),
+            allure: Allure::new(),
+            partie,
+        });
+    }
+
+    /// Takes the view, or the window under the mouse. On the plane without an
+    /// edge, what holds no window holds the view.
     fn grab(&mut self, sorte: Prise, bouton: u32) {
         let pointeur = self.siege.get_pointer();
         if pointeur.is_some_and(|pointeur| pointeur.is_grabbed()) {
@@ -1357,16 +1386,15 @@ impl Kinesis {
         let souris = self.mouse_or_center();
         let seuil = self.configuration.reglages.souris.seuil_de_glisse;
         if sorte == Prise::Vue {
-            self.glisse = Some(Glisse {
-                bouton,
-                souris,
-                allure: Allure::new(),
-                partie: seuil == 0,
-            });
+            self.take_view(bouton, seuil == 0);
             return;
         }
         let point = souris + self.mouse_view();
         let Some(mut dessous) = self.beneath(point) else {
+            let sans_bord = self.monde.is_boundless(self.screen_on(self.mouse_output()));
+            if sorte == Prise::Fenetre && sans_bord && self.only_plane_at(point) {
+                self.take_view(bouton, seuil == 0);
+            }
             return;
         };
         self.monde.focus(dessous.numero);
@@ -1553,7 +1581,9 @@ impl Kinesis {
     }
 
     fn release_grab(&mut self, bouton: u32) {
-        if let Some(glisse) = self.glisse.take_if(|glisse| glisse.bouton == bouton) {
+        if let Some(glisse) = self.glisse.take_if(|glisse| glisse.bouton == bouton)
+            && !self.recul.may_click()
+        {
             self.release_view(self.mouse_output(), glisse.allure.released());
         }
         if let Some(prise) = self.prise.take_if(|prise| prise.bouton == bouton) {

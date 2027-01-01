@@ -817,3 +817,185 @@ fn une_fenetre_qui_flotte_d_elle_meme_flotte_partout() {
     vers(2);
     assert!(!flotte(&banc, "tuile"));
 }
+
+/// Presses there, goes through the middle, and lets go here.
+fn glisser(banc: &Banc, (x, y): (f64, f64), (dx, dy): (f64, f64)) {
+    banc.move_mouse(x, y);
+    banc.button(GAUCHE, true);
+    banc.move_mouse(x + dx / 2.0, y + dy / 2.0);
+    banc.move_mouse(x + dx, y + dy);
+    // At rest before it leaves: no momentum.
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    banc.button(GAUCHE, false);
+    settled(banc);
+}
+
+/// The shortcut that carries a window leads the view where there is none, and
+/// from afar the hand alone is enough.
+#[test]
+fn le_vide_se_prend_et_mene_la_vue() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _une = banc.window("une", (300, 200));
+    settled(&banc);
+    let une = banc.place("une");
+
+    banc.key(ALT, true);
+    glisser(&banc, (100.0, 100.0), (200.0, 120.0));
+    banc.key(ALT, false);
+    vue_en(&banc, (-200.0, -120.0));
+    assert_eq!(banc.place("une"), une, "la fenêtre a suivi la vue");
+
+    // On the window, it is the window that goes.
+    let sous = (f64::from(une[0]) + 350.0, f64::from(une[1]) + 220.0);
+    banc.key(ALT, true);
+    glisser(&banc, sous, (-90.0, -60.0));
+    banc.key(ALT, false);
+    vue_en(&banc, (-200.0, -120.0));
+    let apres = banc.place("une");
+    assert_eq!((apres[0], apres[1]), (une[0] - 90, une[1] - 60));
+
+    // Without a key, at one hundred, the background is left to the desktop.
+    glisser(&banc, (100.0, 700.0), (200.0, 0.0));
+    vue_en(&banc, (-200.0, -120.0));
+
+    // From afar, what is under the hand stays under it.
+    faire(&banc, "kinesis.dsp.scale(50)");
+    let tenu = sous_le_verre(&banc, (100.0, 700.0));
+    glisser(&banc, (100.0, 700.0), (240.0, -160.0));
+    proches(sous_le_verre(&banc, (340.0, 540.0)), tenu);
+    assert!((banc.state().recul - 0.5).abs() < 1e-6, "le zoom a bougé");
+
+    // A click still goes there.
+    let la = sous_le_verre(&banc, (1100.0, 700.0));
+    banc.move_mouse(1100.0, 700.0);
+    banc.button(GAUCHE, true);
+    banc.button(GAUCHE, false);
+    settled(&banc);
+    wait_for("la vue est revenue", || {
+        (banc.state().recul - 1.0).abs() < 1e-6
+    });
+    proches(sous_le_verre(&banc, (640.0, 400.0)), la);
+}
+
+/// A landmark is where one put it, after a restart too, until it is taken
+/// away; the others stay where a grid has them.
+#[test]
+fn un_repere_reste_ou_on_l_a_pose() {
+    let mut banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    banc.key(ALT, true);
+    glisser(&banc, (900.0, 600.0), (-500.0, -330.0));
+    banc.key(ALT, false);
+    vue_en(&banc, (500.0, 330.0));
+    faire(&banc, "kinesis.dsp.workspace.set_here({ workspace = 4 })");
+    assert_eq!(actif(&banc), 4);
+    aller(&banc, 2);
+    vue_en(&banc, (PAS.0, 0.0));
+    aller(&banc, 4);
+    vue_en(&banc, (500.0, 330.0));
+
+    banc.restart(true);
+    settled(&banc);
+    aller(&banc, 1);
+    vue_en(&banc, (0.0, 0.0));
+    aller(&banc, 4);
+    vue_en(&banc, (500.0, 330.0));
+
+    faire(
+        &banc,
+        "kinesis.dsp.workspace.set_here({ workspace = 4, action = \"unset\" })",
+    );
+    aller(&banc, 1);
+    aller(&banc, 4);
+    vue_en(&banc, PAS);
+}
+
+/// A name makes a landmark too, and forgetting it takes it away.
+#[test]
+fn un_favori_du_plan_est_un_repere() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    banc.key(ALT, true);
+    glisser(&banc, (900.0, 600.0), (-500.0, -330.0));
+    banc.key(ALT, false);
+    faire(&banc, "kinesis.dsp.bookmark.save(\"atelier\")");
+    let ici = actif(&banc);
+    aller(&banc, if ici == 1 { 2 } else { 1 });
+    faire(&banc, "kinesis.dsp.bookmark.go(\"atelier\")");
+    vue_en(&banc, (500.0, 330.0));
+    faire(&banc, "kinesis.dsp.bookmark.forget(\"atelier\")");
+    let refus = ask(&banc, "dispatch kinesis.dsp.bookmark.go(\"atelier\")");
+    assert_ne!(refus, "ok");
+}
+
+/// No screen is drawn on a plane, near or far: only the landmarks somebody
+/// put. The outlines are red here, to be told from the rest.
+#[test]
+fn le_plan_est_nu() {
+    let rouges = |image: &crate::banc::Image| {
+        (image.pixels.as_chunks::<4>().0.iter())
+            .filter(|[r, v, b, _]| *r > 120 && *v < 60 && *b < 60)
+            .count()
+    };
+    let banc_de = |univers: &str| {
+        let fond =
+            "kinesis.config({ background = { outline = \"#ff0000\", outline_strength = 1.0 } })";
+        let regles = format!("{}\n{fond}", configuration(univers));
+        let banc = Banc::with_config_and_screens("1280x800", 1, &regles);
+        banc.move_mouse(1279.0, 799.0);
+        settled(&banc);
+        banc
+    };
+    // The grid outlines its screens: this is what is looked for.
+    let grille = banc_de("grid");
+    assert!(rouges(&grille.capture()) > 1000);
+
+    let banc = banc_de("pan");
+    assert_eq!(rouges(&banc.capture()), 0, "un écran est dessiné");
+    faire(&banc, "kinesis.dsp.scale(25)");
+    let nu = banc.capture();
+    assert_eq!(rouges(&nu), 0, "un écran est dessiné de loin");
+    // Neither card nor grid: nothing as light as their lines.
+    let clairs = |image: &crate::banc::Image| {
+        (image.pixels.as_chunks::<4>().0.iter())
+            .filter(|[r, v, b, _]| r.max(v).max(b) > &60)
+            .count()
+    };
+    let avant = clairs(&nu);
+    assert!(avant < 300, "{avant} pixels clairs");
+    faire(&banc, "kinesis.dsp.workspace.set_here({ workspace = 1 })");
+    let marque = clairs(&banc.capture());
+    assert!(marque > avant, "le repère ne se voit pas");
+}
+
+/// The wheel draws the plane around the mouse, and stops at one hundred on
+/// the way back.
+#[test]
+fn le_zoom_continu_tourne_autour_de_la_souris() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    banc.move_mouse(1000.0, 200.0);
+    let tenu = sous_le_verre(&banc, (1000.0, 200.0));
+    for _ in 0..4 {
+        faire(&banc, "kinesis.dsp.scale({ by = 0.8 })");
+    }
+    let recul = banc.state().recul;
+    assert!((recul - 0.8f64.powi(4)).abs() < 0.02, "{recul}");
+    proches(sous_le_verre(&banc, (1000.0, 200.0)), tenu);
+    // A step too long stops there.
+    for _ in 0..3 {
+        faire(&banc, "kinesis.dsp.scale({ by = 1.5 })");
+    }
+    assert!((banc.state().recul - 1.0).abs() < 1e-6);
+
+    // Bound to the wheel, every step counts, however fast.
+    let lie = r#"hl.bind("ALT + mouse_down", kinesis.dsp.scale({ by = 0.9 }))
+                 hl.bind("ALT + mouse_up", kinesis.dsp.scale({ by = 0.9 }))"#;
+    assert_eq!(ask(&banc, &format!("eval {lie}")), "ok");
+    banc.key(ALT, true);
+    for _ in 0..5 {
+        let recu = banc.request(&kinesis_ipc::Demande::Molette(1));
+        assert_eq!(recu, kinesis_ipc::Reponse::Fait);
+    }
+    banc.key(ALT, false);
+    settled(&banc);
+    let recul = banc.state().recul;
+    assert!((recul - 0.9f64.powi(5)).abs() < 0.02, "{recul}");
+}

@@ -130,6 +130,10 @@ pub struct Monde {
     /// The universe of each block that has one.
     #[serde(default)]
     univers: BTreeMap<u32, Univers>,
+    /// The places of a plane without an edge somebody chose, counted from the
+    /// first cell of the plane. The others stand where a grid has them.
+    #[serde(default)]
+    reperes: BTreeMap<Numero, Point>,
 }
 
 impl Monde {
@@ -153,6 +157,7 @@ impl Monde {
             cadres: BTreeMap::new(),
             blocs: BTreeMap::new(),
             univers: BTreeMap::new(),
+            reperes: BTreeMap::new(),
         };
         monde.place_screen(1, Case::default());
         monde
@@ -586,12 +591,30 @@ impl Monde {
         Some((0..univers.places()).map(move |rang| univers::join(bloc, rang)))
     }
 
-    /// How far this place is from the first one of its plane.
+    /// How far this place is from the first cell of its plane: where somebody
+    /// put it, or where a grid would have it.
     #[must_use]
     pub fn place(&self, numero: Numero) -> Option<Point> {
         let (_, univers) = self.plane_of(numero)?;
         let (_, rang) = univers::split(numero)?;
-        (rang < univers.places()).then(|| self.plan.origin(univers.cell(rang)))
+        let choisie = self.landmark(numero);
+        (rang < univers.places())
+            .then(|| choisie.unwrap_or_else(|| self.plan.origin(univers.cell(rang))))
+    }
+
+    /// Where somebody put this place, if they did.
+    #[must_use]
+    pub fn landmark(&self, numero: Numero) -> Option<Point> {
+        self.reperes.get(&numero).copied()
+    }
+
+    /// Puts this place there on its plane, or back where a grid would have
+    /// it. No window moves: some may be closest to another place from now on.
+    pub fn set_landmark(&mut self, numero: Numero, la: Option<Point>) {
+        match la {
+            Some(la) => self.reperes.insert(numero, la),
+            None => self.reperes.remove(&numero),
+        };
     }
 
     /// The place of this plane closest to this point, counted from the first

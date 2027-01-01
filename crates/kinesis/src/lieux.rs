@@ -6,15 +6,17 @@
 //!
 //! The rest of the desktop speaks of workspaces. The numbers of the monitor
 //! are therefore places on the plane, where the screens of a grid would
-//! stand: a shortcut leads the view to one, a window is in the one it is the
-//! closest to, and so is the view.
+//! stand, until somebody puts them where they want: a shortcut leads the view
+//! to one, a window is in the one it is the closest to, and so is the view.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use kinesis_core::univers::{split, step};
+use kinesis_core::univers::{join, split, step};
 use kinesis_core::{Fenetre as Numero, Point as PointDuPlan, Rect, Sens};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point, Rectangle, Size};
+use tracing::warn;
 
 use crate::etat::{FenetrePrise, Kinesis};
 
@@ -23,6 +25,10 @@ use crate::etat::{FenetrePrise, Kinesis};
 const BORD: f64 = 24.0;
 const ALLURE: f64 = 1400.0;
 const IMAGE: Duration = Duration::from_millis(16);
+
+/// The places somebody chose, by the name of the monitor and their rank from 0:
+/// a monitor finds its own again, whatever it is plugged after.
+pub type Reperes = BTreeMap<(String, u32), PointDuPlan>;
 
 /// How fast the view goes along an axis, from the place of the mouse on it.
 fn push(souris: f64, longueur: f64) -> f64 {
@@ -43,6 +49,86 @@ impl Kinesis {
     pub fn active_number(&self) -> u32 {
         let numero = self.monde.active_screen();
         self.monde.place_near(numero, self.drift_on(numero))
+    }
+
+    /// Puts this place in front of the eyes, or back where a grid would have
+    /// it. False when no monitor shows its plane, or for a screen.
+    pub fn set_landmark_here(&mut self, numero: u32, poser: bool) -> bool {
+        let hote = self.monde.host(numero);
+        let rang = (0..self.sorties.len()).find(|rang| self.screen_on(*rang) == hote);
+        let (Some(rang), Some(_)) = (rang, self.monde.place(numero)) else {
+            return false;
+        };
+        let la = poser.then(|| self.looked_at(rang));
+        self.put_landmark(numero, la)
+    }
+
+    /// Puts this place there, or back where a grid would have it, and keeps
+    /// it for the next sessions.
+    pub fn put_landmark(&mut self, numero: u32, la: Option<PointDuPlan>) -> bool {
+        let moniteur = self.monde.monitor_of(self.monde.host(numero));
+        let (Some(moniteur), Some((_, rang))) = (moniteur, split(numero)) else {
+            return false;
+        };
+        let cle = (moniteur.to_owned(), rang);
+        match la {
+            Some(la) => self.reperes.insert(cle, la),
+            None => self.reperes.remove(&cle),
+        };
+        self.monde.set_landmark(numero, la);
+        self.write_landmarks();
+        self.arrange();
+        true
+    }
+
+    /// Tells the plan the places that are known, each in the block its monitor
+    /// has today.
+    pub fn tell_landmarks(&mut self) {
+        for ((moniteur, rang), la) in &self.reperes {
+            if let Some(bloc) = self.monde.known_block(moniteur) {
+                self.monde.set_landmark(join(bloc, *rang), Some(*la));
+            }
+        }
+    }
+
+    fn write_landmarks(&self) {
+        let Some(base) = &self.base else {
+            return;
+        };
+        let lignes: Vec<_> = (self.reperes.iter())
+            .map(|((moniteur, rang), la)| (moniteur, rang, la.x, la.y))
+            .collect();
+        let ecrit = serde_json::to_string(&lignes).map_err(|erreur| erreur.to_string());
+        let ecrit = ecrit.and_then(|texte| {
+            base.write_session(kinesis_base::REPERES, &texte)
+                .map_err(|erreur| erreur.to_string())
+        });
+        if let Err(erreur) = ecrit {
+            warn!("repères non écrits dans la base : {erreur}");
+        }
+    }
+
+    /// Takes back the places of the sessions before.
+    pub fn read_landmarks(&mut self) {
+        let Some(base) = &self.base else {
+            return;
+        };
+        let lignes = match base.read_session(kinesis_base::REPERES) {
+            Ok(Some(texte)) => serde_json::from_str::<Vec<(String, u32, f64, f64)>>(&texte)
+                .map_err(|erreur| erreur.to_string()),
+            Ok(None) => return,
+            Err(erreur) => Err(erreur.to_string()),
+        };
+        match lignes {
+            Ok(lignes) => {
+                let poses = lignes.into_iter();
+                self.reperes = poses
+                    .map(|(moniteur, rang, x, y)| ((moniteur, rang), PointDuPlan { x, y }))
+                    .collect();
+                self.tell_landmarks();
+            }
+            Err(erreur) => warn!("repères illisibles : {erreur}"),
+        }
     }
 
     /// True for a screen that is there, or a place of a plane.

@@ -166,6 +166,12 @@ impl Kinesis {
                     bail!("rien de ce côté");
                 }
             }
+            Action::Reperer { lieu, voulu } => {
+                let numero = self.existing_screen(lieu)?;
+                if !self.set_landmark_here(numero, *voulu != Bascule::Oter) {
+                    bail!("ce numéro n'est pas un lieu d'un plan sans bords qu'on regarde");
+                }
+            }
             Action::AllerMoniteur(moniteur) => {
                 let rang = self.output_of_monitor(moniteur)?;
                 if rang != self.focused_output() {

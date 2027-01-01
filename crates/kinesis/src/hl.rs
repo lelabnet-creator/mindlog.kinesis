@@ -167,6 +167,12 @@ pub enum Action {
         sens: Sens,
         emporter: bool,
     },
+    /// This place of the plane without an edge is where one looks from now
+    /// on, or goes back where a grid would have it.
+    Reperer {
+        lieu: Lieu,
+        voulu: Bascule,
+    },
     /// The mouse goes free of the program that holds it (QUO-11).
     LibererSouris,
     Recharger,
@@ -523,6 +529,19 @@ impl Action {
                     emporter: is_true(premier, "with_window") == Some(true),
                 },
                 None => return fault("direction : left, right, up ou down est attendu"),
+            },
+            // `kinesis.dsp.workspace.set_here({ workspace = 3 })`: this place
+            // of the plane without an edge is the one in front of the eyes.
+            "workspace.set_here" => match premier.field("workspace") {
+                Some(lieu) => Self::Reperer {
+                    lieu: Lieu::parse(lieu)?,
+                    voulu: toggle(premier),
+                },
+                None => return fault("workspace est attendu"),
+            },
+            "scale" if premier.field("by").is_some() => match number(premier.field("by")) {
+                Some(fois) if fois > 0.0 => Self::Reculer(crate::recul::Pas::Fois(fois)),
+                _ => return fault("by : un nombre positif est attendu"),
             },
             "scale" => Self::Reculer(match premier {
                 Valeur::Texte(sens) if sens == "in" => crate::recul::Pas::Plus,

@@ -4,7 +4,8 @@
 //! steps back from the plane itself, and shows more of it. The bars stay in
 //! front, at their size. Under one hundred, each screen is a card with its
 //! name; when the text of the windows can no longer be read, their titles
-//! stand over them, always at the size of a text.
+//! stand over them, always at the size of a text. The plane without an edge
+//! has no screens: only the places somebody chose say their name there.
 //!
 //! The atlas (ZOO-2) is the level where every screen fits. From that far, a
 //! window is carried to another screen by hand.
@@ -74,6 +75,9 @@ pub struct Recul {
     porte: Option<Porte>,
     /// The button whose press was taken: its release is too.
     pub bouton: Option<u32>,
+    /// Where this button went down on a plane without an edge, over no
+    /// window: a click goes there, unless the hand leads the view.
+    vide: Option<Point<f64, Logical>>,
 }
 
 impl Default for Recul {
@@ -86,6 +90,7 @@ impl Default for Recul {
             poids: Ressort::immobile(0.0, 1.0),
             porte: None,
             bouton: None,
+            vide: None,
         }
     }
 }
@@ -95,6 +100,17 @@ impl Recul {
     pub fn forget_press(&mut self) {
         self.bouton = None;
         self.porte = None;
+        self.vide = None;
+    }
+
+    /// True while a press over no window may still be a click.
+    pub fn may_click(&self) -> bool {
+        self.vide.is_some()
+    }
+
+    /// The hand leads the view: its press was not a click.
+    pub fn forget_click(&mut self) {
+        self.vide = None;
     }
 }
 
@@ -115,6 +131,8 @@ pub enum Pas {
     Moins,
     /// This level, in percents.
     A(f64),
+    /// That many times larger, around the mouse.
+    Fois(f64),
 }
 
 /// The next step from this level, or the level itself at the end of the
@@ -199,6 +217,16 @@ impl Kinesis {
         self.recul.niveau.position / CENT
     }
 
+    /// Where the middle of this output looks on its plane, the atlas open or
+    /// not, counted from the first cell.
+    pub fn looked_at(&self, rang: usize) -> PointDuPlan {
+        let (ici, saut) = (self.drift_of(rang), self.atlas_shift(rang));
+        PointDuPlan {
+            x: (ici.x + saut.x).round(),
+            y: (ici.y + saut.y).round(),
+        }
+    }
+
     /// How open the atlas is, from 0 to 1.
     pub fn atlas_weight(&self) -> f64 {
         self.recul.poids.position / PLEIN
@@ -261,9 +289,16 @@ impl Kinesis {
 
     /// Steps back from the plane, or comes closer.
     pub fn plane_zoom(&mut self, pas: Pas) {
+        let pas = match pas {
+            Pas::Fois(fois) if self.zoom_plane_by(fois) => return,
+            Pas::Fois(fois) if fois < 1.0 => Pas::Moins,
+            Pas::Fois(_) => Pas::Plus,
+            autre => autre,
+        };
         let reglages = &self.configuration.reglages;
         let depuis = self.recul.niveau.cible;
         let voulu = match pas {
+            Pas::Fois(_) => return,
             Pas::Plus => next_step(&reglages.zoom.plan, depuis, true),
             Pas::Moins => next_step(&reglages.zoom.plan, depuis, false),
             Pas::A(niveau) => niveau.clamp(5.0, 400.0),
@@ -300,13 +335,18 @@ impl Kinesis {
         // Without an edge, all there is to see is the windows, wherever they
         // are.
         let fenetres = match self.monde.is_boundless(montre) {
-            true => self.plane_extent(montre),
+            true => {
+                let reperes = self.landmark_boxes(rang).into_iter();
+                let boites = reperes.map(|(_, boite)| boite);
+                let boites = boites.chain(self.plane_extent(montre));
+                boites.reduce(Rectangle::merge)
+            }
             false => None,
         };
         let marge = if fenetres.is_some() { 0.15 } else { 1.0 };
-        let Some(tout) = fenetres.or_else(|| boites.reduce(Rectangle::merge)) else {
-            return;
-        };
+        let ici = Rectangle::new(self.view_of(rang), vue);
+        let tout = fenetres.or_else(|| boites.reduce(Rectangle::merge));
+        let tout = tout.unwrap_or(ici);
         let largeur = tout.size.w + marge * (plan.largeur + plan.ecart);
         let hauteur = tout.size.h + marge * (plan.hauteur + plan.ecart);
         let niveau = (vue.w / largeur).min(vue.h / hauteur) * CENT;
@@ -442,6 +482,11 @@ impl Kinesis {
         if self.recul.porte.is_some() {
             return true;
         }
+        if visee.is_none() && sans_bord && bouton == crate::entrees::BOUTON_GAUCHE {
+            self.recul.vide = Some(point);
+            self.take_view(bouton, false);
+            return true;
+        }
         match (visee, self.screen_at(point)) {
             (Some(numero), _) => {
                 self.monde.focus(numero);
@@ -497,6 +542,10 @@ impl Kinesis {
         let Some(tenu) = self.recul.bouton.take_if(|tenu| *tenu == bouton) else {
             return false;
         };
+        if let Some(la) = self.recul.vide.take() {
+            self.look_over(la);
+            self.plane_zoom(Pas::A(CENT));
+        }
         let Some(porte) = self.recul.porte.take().filter(|_| tenu == bouton) else {
             return true;
         };
@@ -513,6 +562,22 @@ impl Kinesis {
             self.plane_zoom(Pas::A(CENT));
         }
         true
+    }
+
+    /// The places somebody chose on the plane this output shows, and what the
+    /// view shows from each.
+    fn landmark_boxes(&self, rang: usize) -> Vec<(u32, Rectangle<f64, Logical>)> {
+        let hote = self.screen_on(rang);
+        let milieu = self.middle_of(rang, hote);
+        let vue = self.sorties[rang].vue().to_f64();
+        let places = self.monde.places_of(hote).into_iter().flatten();
+        places
+            .filter_map(|numero| Some((numero, self.monde.landmark(numero)?)))
+            .map(|(numero, la)| {
+                let coin = (milieu.x + la.x, milieu.y + la.y);
+                (numero, Rectangle::new(coin.into(), vue))
+            })
+            .collect()
     }
 
     /// The cell of the plane this point is the closest to.
@@ -561,18 +626,10 @@ impl Kinesis {
         self.monde
             .screens()
             .filter(|(numero, ..)| bloc(*numero) == sien)
-            .flat_map(|(numero, case, _)| match self.monde.places_of(numero) {
-                // The places of a plane, where the screens of a grid are.
-                Some(places) => places
-                    .filter_map(|place| {
-                        let la = plan.closest(self.monde.place(place)?);
-                        Some((numero, place, case.offset(la.colonne, la.ligne)))
-                    })
-                    .collect(),
-                None => vec![(numero, numero, case)],
-            })
-            .map(|(hote, numero, case)| {
-                let vue = self.view_size_of(hote).to_f64();
+            // A plane without an edge has none.
+            .filter(|(numero, ..)| !self.monde.is_boundless(*numero))
+            .map(|(numero, case, _)| {
+                let vue = self.view_size_of(numero).to_f64();
                 let coin = plan.frame_of(case, vue.into());
                 (numero, case, Rectangle::new((coin.x, coin.y).into(), vue))
             })
@@ -632,18 +689,27 @@ impl Kinesis {
             let ecran: Size<i32, Physical> = montre.to_physical_precise_round(echelle);
             let textes = globe.map_or(une.echelle(), |globe| globe.textes);
             let trait_ = (textes.round() as i32).max(1);
-            for x in grid_lines(coin.x, montre.w, plan.largeur, plan.ecart) {
+            let sans_bord = self.monde.is_boundless(self.screen_on(rang));
+            let colonnes = match sans_bord {
+                true => Vec::new(),
+                false => grid_lines(coin.x, montre.w, plan.largeur, plan.ecart),
+            };
+            let lignes = match sans_bord {
+                true => Vec::new(),
+                false => grid_lines(coin.y, montre.h, plan.hauteur, plan.ecart),
+            };
+            for x in colonnes {
                 let x = ((x - coin.x) * echelle).round() as i32;
                 trame.push(Rectangle::new((x, 0).into(), (trait_, ecran.h).into()));
             }
-            for y in grid_lines(coin.y, montre.h, plan.hauteur, plan.ecart) {
+            for y in lignes {
                 let y = ((y - coin.y) * echelle).round() as i32;
                 trame.push(Rectangle::new((0, y).into(), (ecran.w, trait_).into()));
             }
             let ligne = (f64::from(TEXTE) * textes) as i32 + 2 * MARGE;
             // The lit card says where the window in the hand would land.
             let vise = porte
-                .filter(|_| !self.monde.is_boundless(self.screen_on(rang)))
+                .filter(|_| !sans_bord)
                 .map(|porte| self.cell_under(porte.ici));
             let actif = self.active_number();
             if let Some(case) = vise.filter(|case| self.monde.screen_at(*case).is_none()) {
@@ -664,6 +730,18 @@ impl Kinesis {
                 });
                 let allumee = vise.map_or(numero == actif, |vise| vise == case);
                 cartes.push((carte, allumee));
+            }
+            for (numero, boite) in self.landmark_boxes(rang) {
+                let boite = a_l_ecran(boite);
+                let rang = self.local_name(numero);
+                etiquettes.push(Etiquette {
+                    texte: match self.screen_name(numero) {
+                        Some(nom) => format!("{rang} · {nom}"),
+                        None => rang,
+                    },
+                    milieu: (boite.loc.x + boite.size.w / 2, boite.loc.y + ligne / 2).into(),
+                    largeur: boite.size.w.max(ligne),
+                });
             }
         }
         if facteur < TITRES {

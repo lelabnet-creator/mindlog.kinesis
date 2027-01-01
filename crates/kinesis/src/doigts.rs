@@ -130,7 +130,7 @@ impl Kinesis {
 
     /// What holds the view of this output lets go: the window that covers
     /// it, and the atlas, left where it looks.
-    fn free_plane(&mut self, rang: usize) {
+    pub fn free_plane(&mut self, rang: usize) {
         self.uncover(self.screen_on(rang));
         self.arrange();
         self.land_atlas(rang);
@@ -196,6 +196,21 @@ impl Kinesis {
             self.plane_zoom(Pas::A(CENT));
         }
         self.release_view(rang, (0.0, 0.0));
+    }
+
+    /// Draws the plane under the mouse that many times larger, and stops at
+    /// one hundred on the way. False where there are screens.
+    pub fn zoom_plane_by(&mut self, fois: f64) -> bool {
+        let Some(mut pincee) = self.start_pinch() else {
+            return false;
+        };
+        self.pinch_plane(&mut pincee, 1.0);
+        self.pinch_plane(&mut pincee, fois);
+        // Each step of a wheel counts, however close to the one before.
+        self.molette = None;
+        self.derniere_image = None;
+        self.redraw();
+        true
     }
 
     /// Moves the view of this output by so much on its plane, at once.

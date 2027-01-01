@@ -1741,6 +1741,22 @@ une autre : elle se pose à côté, et la vue la montre.
 
 - [ ] Conforme
 
+### G32 · L'espace nu et ses repères (MLG-860, MLG-864)
+
+**À voir :** de près comme de loin, ni cadre ni grille, seulement le fond et les
+fenêtres ; de loin, une pastille par repère posé.
+
+À la main, sur un plan infini, avec un second écran en tuiles. Glisser le vide
+avec le raccourci qui porte les fenêtres : la vue suit la main, et continue un
+peu. De loin, le bouton gauche seul suffit, et un simple clic y va. Poser le
+repère 3 quelque part, aller au 1, revenir au 3 : la vue est au même endroit, après
+une reconnexion aussi.
+
+Porter ensuite une fenêtre du plan sur l'écran en tuiles : elle y prend une
+tuile. Une fenêtre flottante par une règle y reste flottante.
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

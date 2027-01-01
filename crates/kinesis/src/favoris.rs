@@ -51,7 +51,10 @@ impl Kinesis {
         // The plane without an edge holds them all: there, a favorite is the
         // place one is at.
         let lieu = match self.monde.is_boundless(lieu.numero) {
-            true => Lieu::bare(self.active_number(), lieu.case),
+            true => {
+                let numero = self.place_for(nom).context("tous les repères sont pris")?;
+                Lieu::bare(numero, lieu.case)
+            }
             false => lieu,
         };
         let numero = lieu.numero;
@@ -68,10 +71,32 @@ impl Kinesis {
         self.favoris
             .retain(|_, favori| favori.lieu.numero != numero);
         self.noms.insert(numero, nom.to_owned());
+        if self.monde.is_boundless(numero) {
+            self.set_landmark_here(numero, true);
+        }
         let zoom = self.zoom.facteur;
         self.favoris.insert(nom.to_owned(), Favori { lieu, zoom });
         self.write_favorites();
         Ok(())
+    }
+
+    /// The place of the plane this favorite takes: its own, or the closest one
+    /// nobody chose yet.
+    fn place_for(&self, nom: &str) -> Option<u32> {
+        let hote = self.monde.active_screen();
+        let places = self.monde.places_of(hote)?;
+        let sien = self.favoris.get(nom).map(|favori| favori.lieu.numero);
+        if let Some(sien) = sien.filter(|n| self.monde.host(*n) == hote) {
+            return Some(sien);
+        }
+        let ici = self.drift_on(hote);
+        let loin = |numero: &u32| {
+            let la = self.monde.place(*numero).unwrap_or_default();
+            (la.x - ici.x).hypot(la.y - ici.y)
+        };
+        places
+            .filter(|n| self.monde.landmark(*n).is_none() && !self.noms.contains_key(n))
+            .min_by(|a, b| loin(a).total_cmp(&loin(b)))
     }
 
     fn recall_favorite(&mut self, nom: &str) -> Result<()> {
@@ -91,6 +116,9 @@ impl Kinesis {
         let favori = self.favoris.remove(nom);
         let favori = favori.with_context(|| format!("favori inconnu : {nom}"))?;
         self.unname_screen(favori.lieu.numero);
+        if self.monde.landmark(favori.lieu.numero).is_some() {
+            self.put_landmark(favori.lieu.numero, None);
+        }
         self.write_favorites();
         Ok(())
     }

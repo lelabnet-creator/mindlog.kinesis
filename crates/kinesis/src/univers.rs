@@ -44,6 +44,7 @@ impl Kinesis {
             let vu = self.shown_number(rang);
             let etait_plan = self.monde.is_boundless(vu);
             change |= self.monde.set_universe(bloc, Some(voulu));
+            self.tell_landmarks();
             change |= self.drop_surplus(rang, bloc, voulu);
             if etait_plan && voulu.forme != Forme::Libre {
                 let dernier = join(bloc, voulu.count() - 1);
@@ -180,6 +181,10 @@ impl Kinesis {
                 cible: cible.clone(),
                 lieu: local(lieu)?,
                 suivre: *suivre,
+            },
+            Action::Reperer { lieu, voulu } => Action::Reperer {
+                lieu: local(lieu)?,
+                voulu: *voulu,
             },
             autre => autre.clone(),
         })

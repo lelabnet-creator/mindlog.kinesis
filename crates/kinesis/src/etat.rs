@@ -293,6 +293,8 @@ pub struct Kinesis {
     pub sortie_active: u32,
     /// The favorites of place, by name (DRI-4).
     pub favoris: BTreeMap<String, crate::favoris::Favori>,
+    /// The places chosen on the planes without an edge, by monitor and rank.
+    pub reperes: crate::lieux::Reperes,
     /// The sleeping windows (DRI-5): their image holds their place.
     pub veilleuses: Vec<crate::veille::Veilleuse>,
     /// The surface whose hold on the mouse was lifted, until it is clicked
@@ -636,6 +638,7 @@ impl Kinesis {
             partis: BTreeMap::new(),
             sortie_active: 1,
             favoris: BTreeMap::new(),
+            reperes: crate::lieux::Reperes::new(),
             veilleuses: Vec::new(),
             departs: Vec::new(),
             souris_liberee: None,
