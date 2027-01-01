@@ -1059,6 +1059,26 @@ impl Monde {
             })
     }
 
+    /// True when this window only floats because everything does where it is:
+    /// on a screen with tiles, it takes one.
+    #[must_use]
+    pub fn is_matter_of_course(&self, fenetre: Fenetre) -> bool {
+        let holder = self.holder_of(fenetre).and_then(|n| self.screen(n));
+        holder.is_some_and(|ecran| ecran.is_matter_of_course(fenetre))
+    }
+
+    /// Says whether a window of a free plan floats because of it, or by
+    /// itself.
+    pub fn set_matter_of_course(&mut self, fenetre: Fenetre, d_office: bool) {
+        let Some(numero) = self.holder_of(fenetre) else {
+            return;
+        };
+        let libre = self.rules_for(numero).rangement == Rangement::Libre;
+        if let Some(lieu) = self.lieux.get_mut(&numero) {
+            lieu.ecran.set_matter_of_course(fenetre, d_office && libre);
+        }
+    }
+
     /// The middle of what the bars leave.
     #[must_use]
     pub fn center(&self) -> Point {

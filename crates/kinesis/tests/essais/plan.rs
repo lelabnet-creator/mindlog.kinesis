@@ -739,3 +739,81 @@ fn une_fenetre_d_un_autre_ecran_se_pose_a_cote() {
         }
     }
 }
+
+fn flotte(banc: &Banc, nom: &str) -> bool {
+    let clients = json(banc, "clients");
+    let mut clients = clients.as_array().unwrap().iter();
+    clients.find(|c| c["title"] == nom).unwrap()["floating"] == true
+}
+
+/// Where everything floats, a window does not float by itself: on a monitor
+/// with tiles, it takes its tile, however it got there.
+#[test]
+fn une_fenetre_qui_change_d_ecran_y_suit_le_layout() {
+    for depart in ["pan", "grid"] {
+        for a_la_main in [false, true] {
+            let regles = configuration(depart).replace("m[*]", "m[KINESIS-1]")
+                + r#"hl.workspace_rule({ workspace = "m[KINESIS-2]", universe = "row", workspaces = 4, layout = "master" })"#;
+            let banc = Banc::with_config_and_screens("1280x800", 2, &regles);
+            faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-2\" })");
+            let _la = banc.tile("la");
+            faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-1\" })");
+            let _une = banc.tile("une");
+            settled(&banc);
+            assert_eq!(flotte(&banc, "une"), depart == "pan");
+            if a_la_main {
+                let [x, y, l, h] = banc.place("une").map(f64::from);
+                let (x, y) = (x + l / 2.0, y + h / 2.0);
+                banc.move_mouse(x, y);
+                banc.key(ALT, true);
+                banc.button(GAUCHE, true);
+                for pas in 1..=20 {
+                    banc.move_mouse(x + 64.0 * f64::from(pas), y);
+                }
+                banc.button(GAUCHE, false);
+                banc.key(ALT, false);
+            } else {
+                faire(&banc, "hl.dsp.window.move({ monitor = \"KINESIS-2\" })");
+            }
+            settled(&banc);
+            let quoi = format!("depuis {depart}, à la main {a_la_main}");
+            assert!(chez(&banc, "une") > 100, "{quoi} : restée");
+            assert!(!flotte(&banc, "une"), "{quoi} : elle flotte");
+            assert!(!se_couvrent(banc.place("une"), banc.place("la")), "{quoi}");
+        }
+    }
+}
+
+/// One that floats by itself, or that one made float where there are tiles,
+/// still does after a plane.
+#[test]
+fn une_fenetre_qui_flotte_d_elle_meme_flotte_partout() {
+    let regles = configuration("pan").replace("m[*]", "m[KINESIS-1]")
+        + r#"hl.workspace_rule({ workspace = "m[KINESIS-2]", universe = "row", workspaces = 4 })
+             hl.window_rule({ match = { title = "regle" }, float = true })"#;
+    let banc = Banc::with_config_and_screens("1280x800", 2, &regles);
+    let vers = |ecran: u32| {
+        let ou = format!("hl.dsp.window.move({{ monitor = \"KINESIS-{ecran}\" }})");
+        faire(&banc, &ou);
+    };
+    faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-1\" })");
+    let _regle = banc.tile("regle");
+    settled(&banc);
+    vers(2);
+    assert!(flotte(&banc, "regle"));
+
+    let _choisie = banc.tile("choisie");
+    settled(&banc);
+    faire(&banc, "hl.dsp.window.float()");
+    vers(1);
+    vers(2);
+    assert!(flotte(&banc, "choisie"));
+
+    // A tile that only went through the plane is a tile again.
+    let _tuile = banc.tile("tuile");
+    settled(&banc);
+    vers(1);
+    assert!(flotte(&banc, "tuile"));
+    vers(2);
+    assert!(!flotte(&banc, "tuile"));
+}

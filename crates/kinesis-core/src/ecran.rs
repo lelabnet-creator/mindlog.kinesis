@@ -2,7 +2,7 @@
 //! tabbed together in a group.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::grappes::{self, Aimant};
 use crate::tuiles::{Coin, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
@@ -107,6 +107,8 @@ pub(crate) struct Colis {
     groupe: Option<Groupe>,
     /// Its box, if it floated.
     pub(crate) boite: Option<Rect>,
+    /// It only floated because everything did, where it was.
+    d_office: bool,
 }
 
 impl Groupe {
@@ -165,6 +167,10 @@ pub struct Ecran {
     groupes: BTreeMap<Fenetre, Groupe>,
     /// Every group of every screen is locked: none takes a window in.
     groupes_verrouilles: bool,
+    /// Those that float because the free plan floats everything: where there
+    /// are tiles, they take one.
+    #[serde(default)]
+    d_office: BTreeSet<Fenetre>,
 }
 
 impl Ecran {
@@ -268,6 +274,7 @@ impl Ecran {
         for (fenetre, boite) in boites {
             if !self.is_floating(fenetre) {
                 self.flottantes.push((fenetre, boite));
+                self.set_matter_of_course(fenetre, true);
             }
         }
     }
@@ -277,6 +284,7 @@ impl Ecran {
     /// carries a tile: its members come back behind it, where they were.
     fn tile_everything(&mut self, regles: &Regles) {
         let flottees = std::mem::take(&mut self.flottantes);
+        self.d_office.clear();
         self.tuiles = Tuiles::new(regles.rangement);
         for (fenetre, boite) in flottees {
             let milieu = boite.center();
@@ -722,6 +730,7 @@ impl Ecran {
         self.recentes.retain(|f| *f != fenetre);
         self.mesures.remove(&fenetre);
         self.muettes.remove(&fenetre);
+        self.d_office.remove(&fenetre);
         if self.pleine.is_some_and(|(f, _)| f == fenetre) {
             self.pleine = None;
         }
@@ -760,6 +769,7 @@ impl Ecran {
                 .map_or_else(|| vec![fenetre], |g| g.membres.clone()),
             groupe,
             boite: self.floating_box(fenetre),
+            d_office: self.is_matter_of_course(fenetre),
         };
         // The one that leaves hands the keyboard over last.
         let mut partantes = colis.membres.clone();
@@ -772,7 +782,13 @@ impl Ecran {
 
     /// Receives what `detach` took elsewhere: into the only group of the
     /// screen if the rules ask for it, at its place otherwise.
-    pub(crate) fn deliver(&mut self, colis: Colis, vers: Point, regles: &Regles) {
+    pub(crate) fn deliver(&mut self, mut colis: Colis, mut vers: Point, regles: &Regles) {
+        if colis.d_office
+            && regles.rangement != Rangement::Libre
+            && let Some(boite) = colis.boite.take()
+        {
+            vers = boite.center();
+        }
         let mut tuiles = self.tuiles.tiles().into_iter().map(|(f, _)| f);
         let seule = tuiles.next().filter(|_| tuiles.next().is_none());
         let accueil = seule
@@ -794,6 +810,29 @@ impl Ecran {
         self.receive(porte, colis.boite, vers, regles);
         if let Some(groupe) = colis.groupe {
             self.add_group(porte, groupe);
+        }
+        if self.is_floating(porte) && (colis.d_office || colis.boite.is_none()) {
+            self.set_matter_of_course(porte, true);
+        }
+    }
+
+    /// True when this window, or its group, only floats because the free plan
+    /// floats everything.
+    #[must_use]
+    pub(crate) fn is_matter_of_course(&self, fenetre: Fenetre) -> bool {
+        self.d_office.contains(&self.occupant(fenetre))
+    }
+
+    /// Says whether this window, with its group, floats because of the plan.
+    pub(crate) fn set_matter_of_course(&mut self, fenetre: Fenetre, d_office: bool) {
+        let mut membres = self.group_of_members(fenetre).to_vec();
+        membres.push(fenetre);
+        for membre in membres {
+            if d_office {
+                self.d_office.insert(membre);
+            } else {
+                self.d_office.remove(&membre);
+            }
         }
     }
 

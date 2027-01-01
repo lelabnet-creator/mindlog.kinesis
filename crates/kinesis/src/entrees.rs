@@ -1563,6 +1563,10 @@ impl Kinesis {
                 && prise.partie
                 && place.is_some_and(|place| place.etat == Etat::Flottante);
             let venue = encore && lachee && self.comes_from_elsewhere(&prise);
+            if prise.rangee {
+                // Let go over a free plan, it floats there like the others.
+                self.monde.set_matter_of_course(prise.numero, true);
+            }
             if encore && lachee && self.drop_into_group(&prise) {
                 // The group gave it a place.
             } else if venue {

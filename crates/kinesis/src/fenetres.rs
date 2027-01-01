@@ -1070,6 +1070,9 @@ impl Kinesis {
         if !flotte && let Some(place) = self.oversized(rang, ecran, maxi) {
             (flotte, depart) = (true, place);
         }
+        let d_office = self.free_screen(ecran)
+            && !self.fenetres[rang].will_float()
+            && self.oversized(rang, ecran, maxi).is_none();
         let finale = self.fenetres[rang].clamp_size(taille.unwrap_or(depart), mini, maxi);
         let voulu = Rect::around(milieu, finale.0, finale.1);
         let position = jugement.position.as_ref();
@@ -1149,6 +1152,9 @@ impl Kinesis {
             if a_cote && let Some(boite) = monde.floating_box(numero) {
                 let boite = monde.free_spot(ecran, boite, numero);
                 monde.set_floating_box(numero, boite);
+            }
+            if d_office {
+                monde.set_matter_of_course(numero, true);
             }
             if epinglee && monde.active() == Some(numero) {
                 monde.anchor(ancre, PointDuPlan::default());

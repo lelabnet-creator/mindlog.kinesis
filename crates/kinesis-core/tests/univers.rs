@@ -243,3 +243,19 @@ fn two_screens_exchange_what_they_hold() {
     assert_eq!(monde.screen_of(Fenetre(1)), Some(101));
     assert_eq!(monde.cell_of(1), case);
 }
+
+#[test]
+fn a_plane_that_becomes_screens_gives_each_window_its_tile() {
+    let mut monde = monde(Forme::Libre, 4, None);
+    for (rang, numero) in [(1, 1), (2, 4)] {
+        monde.open_floating(Fenetre(rang), (300.0, 200.0));
+        monde.set_matter_of_course(Fenetre(rang), true);
+        let la = monde.place(numero).unwrap();
+        monde.shift(Fenetre(rang), (la.x, la.y));
+    }
+    monde.set_universe(0, univers(Forme::Grille, 4, None));
+    for (rang, numero) in [(1, 1), (2, 4)] {
+        assert_eq!(monde.screen_of(Fenetre(rang)), Some(numero));
+        assert_eq!(monde.floating_box(Fenetre(rang)), None, "{numero}");
+    }
+}

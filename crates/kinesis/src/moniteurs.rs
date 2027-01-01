@@ -609,6 +609,10 @@ impl Kinesis {
         // The window keeps its place in its cell: the hand asks for the way
         // from there, less the margins the two views leave around them.
         let depuis = self.monde.active_screen();
+        // One that only floats because of its plane stays in the hand as it
+        // is, and takes a tile once let go where there are some.
+        let d_office = self.monde.is_matter_of_course(fenetre);
+        self.monde.set_matter_of_course(fenetre, false);
         self.move_to_view(fenetre, numero, self.drift_of(rang));
         self.monde.focus(fenetre);
         let plan = self.monde.plan();
@@ -616,6 +620,7 @@ impl Kinesis {
         if let Some(prise) = &mut self.prise {
             prise.souris += Point::from((ici.x - la.x, ici.y - la.y));
             prise.depuis.get_or_insert(depuis);
+            prise.rangee |= d_office;
         }
         self.arrange();
         true
