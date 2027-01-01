@@ -282,6 +282,9 @@
 ---@field all_numbers? boolean
 ---La bande de colonnes s'arrête sur une colonne.
 ---@field snap_to_columns? boolean
+---La vitesse de la vue sous trois doigts, sur le plan infini : à 1, tout le
+---pavé vaut une vue ; à 0, ils ne la mènent pas.
+---@field plane_speed? number
 
 ---Les pavés tactiles, avant qu'une règle `hl.device` n'en dispose autrement.
 ---@class kinesis.Touchpad

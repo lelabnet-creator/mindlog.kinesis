@@ -4230,3 +4230,36 @@ fn the_client_hears_the_pinches() {
         });
     }
 }
+
+/// On the plane without an edge, three fingers are for the plane: the page
+/// under them does not zoom too. Two are still for the page.
+#[test]
+fn the_plane_keeps_its_pinch_from_the_client() {
+    let banc = Banc::with_config(
+        "1280x800",
+        "hl.workspace_rule({ workspace = 'm[*]', universe = 'pan', workspaces = 4 })",
+    );
+    let mut sujet = Sujet::open(&banc.dossier.join("wayland-1"));
+    sujet.window("essai", 400, 300, [40, 40, 255]);
+    banc.move_mouse(600.0, 400.0);
+    banc.move_mouse(640.0, 400.0);
+    wait_for("le pointeur entré", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::PointeurEntre { .. }))
+    });
+    let _pincement = sujet.pinches();
+    sujet.etat.dits.clear();
+    crate::gestes::play(&banc, 3, (0.0, 0.0), Some(0.5));
+    crate::gestes::play(&banc, 3, (0.0, 0.0), Some(4.0));
+    wait_for("le plan est revenu", || {
+        !banc.state().en_mouvement && (banc.state().recul - 1.0).abs() < 1e-6
+    });
+    sujet.roundtrip();
+    assert!(!sujet.said(&|dit| matches!(dit, Dit::Pincement { .. })));
+    crate::gestes::play(&banc, 2, (0.0, 0.0), Some(2.0));
+    wait_for("le pincement", || {
+        sujet.roundtrip();
+        sujet.said(&|dit| matches!(dit, Dit::Pincement { fini: true, .. }))
+    });
+    assert_eq!(banc.state().recul, 1.0);
+}

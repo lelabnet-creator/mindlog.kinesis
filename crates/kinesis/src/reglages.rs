@@ -257,6 +257,10 @@ pub struct Gestes {
     /// The tape of columns rests on a column when the fingers leave it.
     #[serde(rename = "snap_to_columns")]
     pub caler_la_bande: bool,
+    /// How fast the fingers lead the view over the plane without an edge
+    /// (MLG-852): 1, the whole pad is one view. Zero, they do not.
+    #[serde(rename = "plane_speed")]
+    pub vitesse_du_plan: f64,
 }
 
 impl Default for Gestes {
@@ -272,6 +276,7 @@ impl Default for Gestes {
             sans_fin: false,
             tous_les_numeros: false,
             caler_la_bande: true,
+            vitesse_du_plan: 1.5,
         }
     }
 }

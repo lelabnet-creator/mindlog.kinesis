@@ -361,6 +361,14 @@ change. Écarts connus, une fois la règle posée :
    écran ; un favori n'y garde que le lieu, pas la place de chaque fenêtre.
    Passer de la grille au plan, ou l'inverse, ne change le numéro d'aucune
    fenêtre. **Décision : accepté.**
+4. **Sur ce plan, les doigts ont un sens sans qu'on l'écrive** (MLG-852) :
+   trois doigts mènent la vue partout, avec leur élan ; pincer à trois, ou à
+   deux hors d'une fenêtre, recule du plan autour de la souris et s'arrête à
+   100 %. Un `hl.gesture` posé pour les mêmes doigts et le même sens passe
+   avant ; sinon, le programme sous la souris n'entend rien de ces gestes.
+   L'action `"workspace"` y mène la vue de la même façon, à la vitesse
+   `gestures.plane_speed` et non selon `gestures.distance`.
+   **Décision : accepté.**
 
 ## Protocoles restants (PRO-3)
 

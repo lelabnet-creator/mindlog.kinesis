@@ -17,6 +17,7 @@ use smithay::input::pointer::{
 };
 use smithay::utils::SERIAL_COUNTER;
 
+use crate::doigts::{Pincee, Traine};
 use crate::etat::Kinesis;
 use crate::hl::{Action, Bascule, Cible, Lieu, Lu, fault, number};
 use crate::raccourcis::Modificateurs;
@@ -311,6 +312,8 @@ pub enum Effet {
     Couvrir(Plein),
     Loupe(Loupe),
     Bande,
+    /// Steps back from the plane, or comes closer, as the fingers spread.
+    Recul,
 }
 
 /// A `hl.gesture`.
@@ -389,6 +392,22 @@ impl Geste {
         Ok((geste, retirer))
     }
 
+    /// What these fingers do on the plane without an edge, when the
+    /// configuration says nothing of them.
+    fn of_plane(doigte: &Doigte) -> Self {
+        let (direction, effet) = match doigte.pincement {
+            true => (Direction::Pincement, Effet::Recul),
+            false => (Direction::Balayage, Effet::Espace),
+        };
+        Self {
+            doigts: doigte.doigts,
+            direction,
+            modificateurs: Modificateurs::default(),
+            echelle: 1.0,
+            effet,
+        }
+    }
+
     /// Laid down for the same fingers.
     pub fn is_twin(&self, autre: &Self) -> bool {
         (self.doigts, self.direction, self.modificateurs)
@@ -402,6 +421,9 @@ pub struct Doigte {
     pincement: bool,
     doigts: u32,
     total: (f64, f64),
+    /// They are for the plane without an edge, unless the configuration
+    /// answers them. The client under the pointer hears nothing of them.
+    plan: bool,
     /// None, no direction yet; the inner one, nothing answers.
     joue: Option<Option<Joue>>,
 }
@@ -431,6 +453,8 @@ enum Prise {
     AuBout(Action, f64),
     Coin(Coin),
     Vue(Balade),
+    Plan(Traine),
+    Recul(Pincee),
     Zoom(f64),
 }
 
@@ -457,7 +481,13 @@ impl Kinesis {
     /// Hyprland does.
     pub fn finger_gesture(&mut self, mouvement: Mouvement) {
         self.note_activity();
-        self.tell_gesture_to_client(mouvement);
+        let plan = match mouvement {
+            Mouvement::Debut { pincement, doigts } => self.fingers_lead_plane(pincement, doigts),
+            _ => self.doigte.as_ref().is_some_and(|doigte| doigte.plan),
+        };
+        if !plan {
+            self.tell_gesture_to_client(mouvement);
+        }
         if self.verrouille {
             self.doigte = None;
             return;
@@ -468,6 +498,7 @@ impl Kinesis {
                     pincement,
                     doigts,
                     total: (0.0, 0.0),
+                    plan,
                     joue: None,
                 });
             }
@@ -602,7 +633,8 @@ impl Kinesis {
                     && geste.modificateurs == modificateurs
                     && geste.direction.welcomes(direction)
             });
-            let geste = geste.cloned();
+            let du_plan = || doigte.plan.then(|| Geste::of_plane(doigte));
+            let geste = geste.cloned().or_else(du_plan);
             doigte.joue = Some(geste.map(|geste| self.begin_gesture(geste, direction)));
             if let Some(Some(joue)) = &doigte.joue
                 && let Effet::Phases {
@@ -635,6 +667,11 @@ impl Kinesis {
                 };
                 self.walk_view(balade, pas);
             }
+            Prise::Plan(traine) => {
+                let fois = joue.geste.echelle;
+                self.lead_plane(traine, (delta.0 * fois, delta.1 * fois));
+            }
+            Prise::Recul(pincee) => self.pinch_plane(pincee, echelle),
             Prise::Zoom(depart) if doigts.pincement => {
                 let voulu = (*depart * echelle).clamp(1.0, 100.0);
                 self.zoom.facteur = if voulu < 1.05 { 1.0 } else { voulu };
@@ -688,7 +725,11 @@ impl Kinesis {
             Action::Sur(cible, Box::new(action))
         };
         let prise = match &geste.effet {
-            Effet::Espace => self.start_walk().map_or(Prise::Rien, Prise::Vue),
+            Effet::Espace => match self.take_plane() {
+                Some(traine) => Prise::Plan(traine),
+                None => self.start_walk().map_or(Prise::Rien, Prise::Vue),
+            },
+            Effet::Recul => self.start_pinch().map_or(Prise::Rien, Prise::Recul),
             Effet::Special(nom) => {
                 let ouvrir = Action::Special(nom.clone());
                 let ici = self.monde.active_screen();
@@ -766,6 +807,8 @@ impl Kinesis {
     fn end_gesture(&mut self, joue: Joue, pincement: bool, annule: bool) {
         match joue.prise {
             Prise::Vue(balade) => self.end_walk(&balade),
+            Prise::Plan(traine) => self.let_plane_go(&traine, annule),
+            Prise::Recul(pincee) => self.end_pinch(&pincee),
             Prise::Reversible(retour, seuil) if joue.course < seuil => {
                 self.perform(&retour);
             }
@@ -843,8 +886,7 @@ impl Kinesis {
     fn start_walk(&self) -> Option<Balade> {
         let depuis = self.monde.active_screen();
         let bouts = self.walk_ends(depuis);
-        let sans_bord = self.monde.is_boundless(depuis);
-        (sans_bord || bouts.iter().any(Option::is_some)).then_some(Balade {
+        bouts.iter().any(Option::is_some).then_some(Balade {
             depuis,
             delta: 0.0,
             sens: 0.0,
@@ -861,12 +903,6 @@ impl Kinesis {
         }
         let gestes = self.configuration.reglages.gestes.clone();
         let distance = f64::from(gestes.distance.max(1));
-        if self.monde.is_boundless(balade.depuis) {
-            // No neighbor to go to: the plane slides, as far as one likes.
-            let plan = self.monde.plan();
-            self.slide_view(pas / distance * (plan.largeur + plan.ecart));
-            return;
-        }
         balade.vitesse = (balade.vitesse * balade.points + pas.abs()) / (balade.points + 1.0);
         balade.points += 1.0;
         balade.delta = (balade.delta + pas).clamp(-distance, distance);
@@ -918,12 +954,6 @@ impl Kinesis {
     /// Far enough or fast enough, the view goes to the neighbor; otherwise
     /// it comes back.
     fn end_walk(&mut self, balade: &Balade) {
-        if self.monde.is_boundless(balade.depuis) {
-            if self.monde.active_screen() == balade.depuis {
-                self.settle_view();
-            }
-            return;
-        }
         let gestes = &self.configuration.reglages.gestes;
         let loin = balade.delta.abs() >= f64::from(gestes.distance) * gestes.part_pour_changer;
         let vite = gestes.vitesse_pour_changer != 0

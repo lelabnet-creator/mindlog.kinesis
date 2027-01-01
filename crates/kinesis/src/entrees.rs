@@ -19,6 +19,7 @@ use smithay::wayland::input_method::InputMethodSeat;
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::text_input::TextInputSeat;
 
+use crate::doigts::Allure;
 use crate::etat::{FenetrePrise, Glisse, Kinesis};
 use crate::fenetres::Bords;
 use crate::hl::{Action, Bascule, Cible, Prise};
@@ -675,16 +676,9 @@ impl Kinesis {
             }
         }
         if let Some(glisse) = &mut self.glisse {
-            let maintenant = Instant::now();
-            let dt = (maintenant - glisse.instant).as_secs_f64().max(0.001);
             let (dx, dy) = (glisse.souris.x - sur_vue.x, glisse.souris.y - sur_vue.y);
-            // A pause erases the speed of before: 25 ms are enough to lose two
-            // thirds of it.
-            let reste = (-dt / 0.025).exp();
-            let lisser = |avant: f64, delta: f64| avant * reste + delta / dt * (1.0 - reste);
-            glisse.vitesse = (lisser(glisse.vitesse.0, dx), lisser(glisse.vitesse.1, dy));
+            glisse.allure.follow((dx, dy));
             glisse.souris = sur_vue;
-            glisse.instant = maintenant;
             let rang = self.mouse_output();
             let [x, y] = &mut self.sorties[rang].camera;
             x.poser(x.position + dx, 0.0);
@@ -1364,8 +1358,7 @@ impl Kinesis {
             self.glisse = Some(Glisse {
                 bouton,
                 souris,
-                instant: Instant::now(),
-                vitesse: (0.0, 0.0),
+                allure: Allure::new(),
                 partie: seuil == 0,
             });
             return;
@@ -1552,9 +1545,7 @@ impl Kinesis {
 
     fn release_grab(&mut self, bouton: u32) {
         if let Some(glisse) = self.glisse.take_if(|glisse| glisse.bouton == bouton) {
-            // Mouse stopped before releasing: no momentum to hand over.
-            let arretee = glisse.instant.elapsed().as_millis() > 80;
-            self.release_view(if arretee { (0.0, 0.0) } else { glisse.vitesse });
+            self.release_view(self.mouse_output(), glisse.allure.released());
         }
         if let Some(prise) = self.prise.take_if(|prise| prise.bouton == bouton) {
             let place = self.active_window().and_then(|suivie| suivie.place);

@@ -67,6 +67,7 @@ use tracing::{info, warn};
 use crate::annonce::Annonce;
 use crate::configuration::{Configuration, Guet};
 use crate::curseur::Curseur;
+use crate::doigts::Allure;
 use crate::evenements::{Instantane, Public, Siege};
 use crate::fenetres::Suivie;
 use crate::hl::Prise;
@@ -84,9 +85,7 @@ pub struct Glisse {
     pub bouton: u32,
     /// Where the mouse was on the view at the last move.
     pub souris: Point<f64, Logical>,
-    pub instant: Instant,
-    /// Smoothed speed of the view, in pixels per second.
-    pub vitesse: (f64, f64),
+    pub allure: Allure,
     /// The mouse went beyond the threshold of a drag.
     pub partie: bool,
 }
@@ -1005,7 +1004,7 @@ impl Kinesis {
     }
 
     /// Releases the view: it joins the screen its momentum carries it to.
-    pub fn release_view(&mut self, vitesse: (f64, f64)) {
+    pub fn release_view(&mut self, rang: usize, vitesse: (f64, f64)) {
         // The reduced motion keeps the view where the hand left it: a throw
         // is movement nobody asked to see (A11Y-1).
         let vitesse = if self.configuration.reglages.animations.still() {
@@ -1015,7 +1014,6 @@ impl Kinesis {
         };
         let elan = self.configuration.reglages.mouvement.elan;
         let portee = |ressort: &Ressort, v: f64| ressort.position + v * elan;
-        let rang = self.mouse_output();
         let vue = self.sorties[rang].vue().to_f64();
         let camera = &mut self.sorties[rang].camera;
         let vise = PointDuPlan {

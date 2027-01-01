@@ -106,7 +106,7 @@ impl Kinesis {
 
     /// A window that covers a plane covers what one looks at: going
     /// elsewhere ends it.
-    fn uncover(&mut self, hote: u32) {
+    pub fn uncover(&mut self, hote: u32) {
         let couvre = self.monde.screen(hote).and_then(|e| e.fullscreen());
         if let Some((fenetre, _)) = couvre {
             self.monde.cover(fenetre, None);
@@ -271,28 +271,6 @@ impl Kinesis {
         } else {
             boite
         }
-    }
-
-    /// The view follows the fingers over the plane.
-    pub fn slide_view(&mut self, pas: f64) {
-        let rang = self.focused_output();
-        let [x, _] = &mut self.sorties[rang].camera;
-        x.poser(x.position + pas, 0.0);
-        self.redraw();
-    }
-
-    /// The fingers left: the view stays there.
-    pub fn settle_view(&mut self) {
-        let rang = self.focused_output();
-        let vue = self.sorties[rang].vue().to_f64();
-        let hote = self.screen_on(rang);
-        let case = self.monde.cell_of(hote).unwrap_or_default();
-        let milieu = self.monde.plan().frame_of(case, vue.into());
-        let ici = self.view_of(rang);
-        self.look_at(PointDuPlan {
-            x: ici.x - milieu.x,
-            y: ici.y - milieu.y,
-        });
     }
 
     /// How fast the window in hand takes the view along, near an edge of the

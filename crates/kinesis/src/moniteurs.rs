@@ -262,7 +262,7 @@ impl Kinesis {
     }
 
     /// The middle of a screen, for the camera of this output.
-    fn middle_of(&self, rang: usize, numero: u32) -> PointDuPlan {
+    pub fn middle_of(&self, rang: usize, numero: u32) -> PointDuPlan {
         let case = self.monde.cell_of(numero).unwrap_or_default();
         let vue = self.sorties[rang].vue().to_f64();
         self.monde.plan().frame_of(case, vue.into())

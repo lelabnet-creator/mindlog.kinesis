@@ -264,6 +264,10 @@ kinesis.config({
     endless = false, -- plusieurs écrans sans lever les doigts
     all_numbers = false, -- aussi les numéros sans fenêtre
     snap_to_columns = true, -- "scroll_move" s'arrête sur une colonne
+    -- Sur le plan infini, trois doigts mènent la vue partout, et pincer à trois
+    -- (à deux hors d'une fenêtre) fait reculer du plan. Un `hl.gesture` posé
+    -- pour les mêmes doigts passe avant.
+    plane_speed = 1.5, -- 1 : tout le pavé vaut une vue ; 0 : trois doigts n'y font rien
   },
   xwayland = {
     -- Vrai : les pixels X11 restent bruts, posés sur ceux de l'écran, nets.

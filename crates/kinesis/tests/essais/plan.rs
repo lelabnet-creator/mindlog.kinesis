@@ -7,6 +7,7 @@ use kinesis_ipc::EtatFenetre;
 use serde_json::Value;
 
 use crate::banc::{Banc, wait_for};
+use crate::gestes::{end, play, start};
 use crate::protocoles::reperes::ask;
 
 /// A view and the gap to the next place.
@@ -411,4 +412,187 @@ fn une_regle_mene_a_un_lieu_et_le_special_s_ouvre_devant_la_vue() {
     faire(&banc, "hl.dsp.window.move({ workspace = 2 })");
     assert_eq!(banc.place("suivie"), avant);
     assert_eq!(actif(&banc), 2);
+}
+
+/// Three fingers go this far, and rest before they leave: no momentum.
+fn mener(banc: &Banc, course: (f64, f64)) {
+    start(banc, 3, course, None);
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    end(banc);
+}
+
+/// Where the view is, and the scale it is drawn at.
+fn regard(banc: &Banc) -> ((f64, f64), f64) {
+    let etat = banc.state();
+    (etat.camera, etat.recul)
+}
+
+/// The point of the plane that shows at this place of the glass, at one
+/// hundred or from afar.
+fn sous_le_verre(banc: &Banc, (x, y): (f64, f64)) -> (f64, f64) {
+    let (camera, recul) = regard(banc);
+    let loin = recul.min(1.0);
+    (
+        camera.0 + 640.0 + (x - 640.0) / loin,
+        camera.1 + 400.0 + (y - 400.0) / loin,
+    )
+}
+
+fn proches(a: (f64, f64), b: (f64, f64)) {
+    let la = (a.0 - b.0).abs() < 3.0 && (a.1 - b.1).abs() < 3.0;
+    assert!(la, "{a:?} n'est pas {b:?}");
+}
+
+/// Three fingers lead the view both ways at once, whichever they started
+/// with, and nothing has to be written for it.
+#[test]
+fn trois_doigts_menent_la_vue_dans_tous_les_sens() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _une = banc.window("une", (300, 200));
+    settled(&banc);
+    mener(&banc, (-200.0, -60.0));
+    settled(&banc);
+    vue_en(&banc, (300.0, 90.0));
+    // Upwards first, and far: no edge, no place it falls on.
+    mener(&banc, (40.0, 400.0));
+    settled(&banc);
+    vue_en(&banc, (240.0, -510.0));
+    // Two or four fingers are not for the plane.
+    play(&banc, 4, (-200.0, 0.0), None);
+    settled(&banc);
+    vue_en(&banc, (240.0, -510.0));
+    // A window placed meanwhile does not call the view back.
+    start(&banc, 3, (-100.0, 0.0), None);
+    let _deux = banc.window("deux", (300, 200));
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    vue_en(&banc, (390.0, -510.0));
+    end(&banc);
+    settled(&banc);
+    vue_en(&banc, (390.0, -510.0));
+    assert!(dans_la_vue(&banc, "deux"));
+
+    // The speed is a setting, and zero leaves the fingers to the programs.
+    let avant = banc.state().camera;
+    let regle = "eval kinesis.config({ gestures = { plane_speed = 0 } })";
+    assert_eq!(ask(&banc, regle), "ok");
+    mener(&banc, (-200.0, 0.0));
+    settled(&banc);
+    vue_en(&banc, avant);
+}
+
+/// Let go in full course, the view goes on; held still first, it stays.
+#[test]
+fn la_vue_garde_l_elan_des_doigts() {
+    let vivante = configuration("pan").replace("enabled = false", "enabled = true");
+    let banc = Banc::with_config_and_screens("1280x800", 1, &vivante);
+    settled(&banc);
+    mener(&banc, (-200.0, 100.0));
+    settled(&banc);
+    vue_en(&banc, (300.0, -150.0));
+    play(&banc, 3, (-200.0, 100.0), None);
+    settled(&banc);
+    let (x, y) = banc.state().camera;
+    assert!(x > 620.0 && y < -310.0, "sans élan : {x} {y}");
+}
+
+/// A pinch steps back around the mouse, stops at one hundred on the way in,
+/// and goes on the next time.
+#[test]
+fn pincer_recule_autour_de_la_souris() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _une = banc.window("une", (600, 400));
+    settled(&banc);
+    let souris = (1000.0, 150.0);
+    banc.move_mouse(souris.0, souris.1);
+    let avant = sous_le_verre(&banc, souris);
+    play(&banc, 3, (0.0, 0.0), Some(0.4));
+    settled(&banc);
+    let recul = regard(&banc).1;
+    assert!(recul > 0.3 && recul < 0.6, "{recul}");
+    proches(sous_le_verre(&banc, souris), avant);
+    // The fingers lead the view there too, and the plane stays under them.
+    let avant = sous_le_verre(&banc, (640.0, 400.0));
+    mener(&banc, (-100.0, 50.0));
+    settled(&banc);
+    let la = sous_le_verre(&banc, (640.0, 400.0));
+    proches(la, (avant.0 + 150.0 / recul, avant.1 - 75.0 / recul));
+    assert_eq!(regard(&banc).1, recul);
+
+    play(&banc, 3, (0.0, 0.0), Some(8.0));
+    settled(&banc);
+    assert_eq!(regard(&banc).1, 1.0);
+    play(&banc, 3, (0.0, 0.0), Some(8.0));
+    settled(&banc);
+    assert_eq!(regard(&banc).1, 1.5);
+}
+
+/// Two fingers pinch what is under them: the page of a window, or the plane.
+#[test]
+fn deux_doigts_pincent_le_plan_hors_d_une_fenetre() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _une = banc.window("une", (600, 400));
+    settled(&banc);
+    let [x, y, l, h] = banc.place("une").map(f64::from);
+    banc.move_mouse(x + l / 2.0, y + h / 2.0);
+    play(&banc, 2, (0.0, 0.0), Some(0.5));
+    settled(&banc);
+    assert_eq!(regard(&banc).1, 1.0);
+    banc.move_mouse(x - 30.0, y - 30.0);
+    play(&banc, 2, (0.0, 0.0), Some(0.5));
+    settled(&banc);
+    assert!(regard(&banc).1 < 0.7);
+}
+
+/// From the atlas, the fingers go on from what it shows.
+#[test]
+fn les_doigts_reprennent_l_atlas_ou_il_est() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _ici = banc.window("ici", (400, 300));
+    for _ in 0..3 {
+        faire(
+            &banc,
+            "kinesis.dsp.workspace.beside({ direction = \"right\" })",
+        );
+    }
+    let _loin = banc.window("loin", (400, 300));
+    settled(&banc);
+    faire(&banc, "kinesis.dsp.atlas()");
+    let recul = regard(&banc).1;
+    // It looks at the middle of the two windows.
+    let milieu = |nom: &str| {
+        let [x, y, l, h] = banc.place(nom).map(f64::from);
+        (x + l / 2.0, y + h / 2.0)
+    };
+    let (ici, loin) = (milieu("ici"), milieu("loin"));
+    let centre = (f64::midpoint(ici.0, loin.0), f64::midpoint(ici.1, loin.1));
+    mener(&banc, (-200.0, 0.0));
+    settled(&banc);
+    assert_eq!(regard(&banc).1, recul);
+    let la = sous_le_verre(&banc, (640.0, 400.0));
+    proches(la, (centre.0 + 300.0 / recul, centre.1));
+}
+
+/// What the configuration gives to the fingers stays theirs, and a monitor
+/// with screens answers as before.
+#[test]
+fn la_configuration_passe_avant_le_plan() {
+    let geste = r#"hl.gesture({ direction = "up", fingers = 3, action = "fullscreen" })"#;
+    let banc = Banc::with_config_and_screens("1280x800", 1, &(configuration("pan") + geste));
+    let _une = banc.window("une", (300, 200));
+    settled(&banc);
+    mener(&banc, (0.0, -200.0));
+    settled(&banc);
+    assert_eq!(banc.state().fenetres[0].etat, EtatFenetre::PleinEcran);
+    vue_en(&banc, (0.0, 0.0));
+    // The other ways are free; looking elsewhere ends the full screen.
+    mener(&banc, (-200.0, -50.0));
+    settled(&banc);
+    assert_eq!(banc.state().fenetres[0].etat, EtatFenetre::Flottante);
+    vue_en(&banc, (300.0, 75.0));
+
+    let grille = Banc::with_config_and_screens("1280x800", 1, &configuration("grid"));
+    play(&grille, 3, (-200.0, 0.0), None);
+    play(&grille, 3, (0.0, 0.0), Some(0.5));
+    settled(&grille);
+    assert_eq!(regard(&grille), ((0.0, 0.0), 1.0));
 }

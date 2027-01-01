@@ -31,7 +31,7 @@ use crate::reglages::Decor;
 use crate::rendu::Element;
 
 /// The level where the plane is drawn as it is.
-const CENT: f64 = 100.0;
+pub const CENT: f64 = 100.0;
 
 /// Under this one, the windows are told by their titles, and a click goes to
 /// them instead of into them.
@@ -312,6 +312,59 @@ impl Kinesis {
         let niveau = (vue.w / largeur).min(vue.h / hauteur) * CENT;
         let centre = tout.loc + tout.size.downscale(2.0).to_point();
         self.aim_level(niveau.clamp(5.0, 50.0), Some(centre));
+    }
+
+    /// Closes the atlas without moving what it shows: the view goes where it
+    /// looked, and the level stays. Nothing without it.
+    pub fn land_atlas(&mut self, rang: usize) {
+        if self.sorties[rang].rang != self.recul.sortie || self.recul.poids.position == 0.0 {
+            return;
+        }
+        let saut = self.atlas_shift(rang);
+        let verre = self.souris.map(|souris| self.on_glass(souris));
+        self.recul.atlas = None;
+        self.recul.poids.poser(0.0, 0.0);
+        let niveau = self.recul.niveau.position;
+        self.recul.niveau.poser(niveau, 0.0);
+        self.shift_view(rang, (saut.x, saut.y));
+        self.souris = verre.map(|point| self.through_plane(point));
+    }
+
+    /// The level follows the hand on this output from now on: the lens
+    /// closes, and another output that stepped back comes to one hundred.
+    /// Returns the level, in percents.
+    pub fn take_level(&mut self, rang: usize) -> f64 {
+        self.set_zoom(1.0);
+        let sortie = self.sorties[rang].rang;
+        if self.recul.sortie != sortie {
+            self.recul.atlas = None;
+            self.recul.poids.poser(0.0, 0.0);
+            self.recul.niveau.poser(CENT, 0.0);
+            self.recul.sortie = sortie;
+        }
+        self.recul.niveau.position
+    }
+
+    /// Draws the plane that many times larger, under this ceiling, with the
+    /// point under the mouse held in place.
+    pub fn scale_plane(&mut self, rang: usize, rapport: f64, plafond: f64) {
+        let avant = self.recul.niveau.position;
+        let etapes = &self.configuration.reglages.zoom.plan;
+        let plancher = etapes.iter().map(|e| f64::from(*e)).fold(CENT, f64::min);
+        let voulu = (avant * rapport).clamp(plancher.min(avant), plafond.max(avant));
+        let verre = self.on_glass(self.mouse_or_center());
+        // Stepping back turns around the middle of the view: the view goes
+        // the way that is missing for the mouse. Closer than one hundred, the
+        // mouse is the fixed point already.
+        let loin = |niveau: f64| (CENT / niveau).max(1.0);
+        let part = loin(avant) - loin(voulu);
+        let vue = self.sorties[rang].vue().to_f64();
+        let (x, y) = (verre.x - vue.w / 2.0, verre.y - vue.h / 2.0);
+        self.recul.niveau.poser(voulu, 0.0);
+        self.shift_view(rang, (x * part, y * part));
+        if self.souris.is_some() {
+            self.souris = Some(self.through_plane(verre));
+        }
     }
 
     fn aim_level(&mut self, voulu: f64, atlas: Option<Point<f64, Logical>>) {

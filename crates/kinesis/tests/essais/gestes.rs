@@ -14,7 +14,7 @@ pub(crate) fn play(banc: &Banc, doigts: u32, (x, y): (f64, f64), echelle: Option
     end(banc);
 }
 
-fn start(banc: &Banc, doigts: u32, (x, y): (f64, f64), echelle: Option<f64>) {
+pub(crate) fn start(banc: &Banc, doigts: u32, (x, y): (f64, f64), echelle: Option<f64>) {
     let dire = |geste| assert_eq!(banc.request(&Demande::Geste(geste)), Reponse::Fait);
     let pincement = echelle.is_some();
     dire(Geste::Debut { doigts, pincement });
@@ -27,7 +27,7 @@ fn start(banc: &Banc, doigts: u32, (x, y): (f64, f64), echelle: Option<f64>) {
     }
 }
 
-fn end(banc: &Banc) {
+pub(crate) fn end(banc: &Banc) {
     let fin = Geste::Fin { annule: false };
     assert_eq!(banc.request(&Demande::Geste(fin)), Reponse::Fait);
 }

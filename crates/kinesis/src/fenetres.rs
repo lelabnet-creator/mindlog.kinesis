@@ -1949,6 +1949,16 @@ impl Kinesis {
         self.layer_beneath(point, [WlrLayer::Bottom, WlrLayer::Background])
     }
 
+    /// True where the plane itself shows: no window, no menu, no layer over
+    /// them. What draws the background does not count.
+    pub fn only_plane_at(&self, point: Point<f64, Logical>) -> bool {
+        match self.pick_at(point) {
+            None => true,
+            Some(Viser::Couche(..)) => self.bar_beneath(point).is_none(),
+            Some(_) => false,
+        }
+    }
+
     /// The layer over the windows at this point of the plane.
     pub fn bar_beneath(&self, point: Point<f64, Logical>) -> Option<Viser> {
         self.layer_beneath(point, [WlrLayer::Overlay, WlrLayer::Top])

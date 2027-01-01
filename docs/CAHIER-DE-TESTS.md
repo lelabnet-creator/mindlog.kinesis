@@ -1692,6 +1692,44 @@ verifier ecran 1
 
 - [ ] Conforme
 
+### G30 · Les doigts sur le plan infini (MLG-852)
+
+**À voir :** sans rien écrire dans la configuration, trois doigts mènent la vue
+en biais, et elle continue un peu quand ils se lèvent. Pincer à trois doigts
+recule du plan, et ce qui est sous la souris y reste ; trois doigts mènent
+encore la vue de loin. Écarter les doigts s'arrête à 100 %.
+
+À la main, sur un vrai pavé : tenir les doigts immobiles avant de les lever, la
+vue reste là. Pincer à deux doigts sur le fond recule du plan ; sur une page de
+navigateur, la page seule grossit. Un geste de la configuration, comme trois
+doigts vers le haut, garde son effet.
+
+```demo
+regler hl.workspace_rule({ workspace = "m[*]", universe = "pan", workspaces = 4 })
+ouvrir a #12343b
+ouvrir b #3b1f2b
+pause 1
+dire Trois doigts mènent la vue en biais, avec leur élan
+doigts 3 -200 -120
+pause 1
+doigts 3 200 120
+pause 1
+dire Pincer recule du plan, autour de la souris
+souris 0.7 0.4
+doigts 3 0 0 0.4
+pause 1
+dire De loin aussi, trois doigts mènent la vue
+doigts 3 -150 60
+pause 1
+dire Écarter les doigts s'arrête à 100 %
+doigts 3 0 0 6
+pause 1
+touches alt+1
+verifier ecran 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

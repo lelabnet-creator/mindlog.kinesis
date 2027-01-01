@@ -21,6 +21,7 @@ mod decor;
 mod departs;
 mod direct;
 mod doctor;
+mod doigts;
 mod domaines;
 mod ecran;
 mod edid;
