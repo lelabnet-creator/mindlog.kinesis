@@ -387,8 +387,7 @@ mod tests {
     fn the_report_says_the_essential() {
         let annee = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|duree| duree.as_secs() / 86_400 / 366 + 1970)
-            .unwrap_or(1970);
+            .map_or(1970, |duree| jour_civil(duree.as_secs() / 86_400).0);
         let texte = maintenant();
         assert!(texte.contains("UTC"));
         assert!(texte.starts_with(&format!("{annee}")));
