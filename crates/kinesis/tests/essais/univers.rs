@@ -277,3 +277,46 @@ fn a_rule_for_every_monitor_and_a_window_sent_to_one() {
     });
     assert_eq!(shown(&banc), [1, 101]);
 }
+
+/// What the desktop does around its drawer: it makes room for it, the user
+/// changes the layout from there, the drawer closes. The windows must take
+/// back the whole width, and the monitor keep its layout and its universe.
+#[test]
+fn the_room_of_a_drawer_goes_away_with_it() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("grid", 4));
+    let _fenetre = banc.tile("une");
+    let dire = |lua: &str| {
+        assert_eq!(ask(&banc, &format!("eval {lua}")), "ok");
+        settled(&banc);
+    };
+    let largeur = || json(&banc, "clients")[0]["size"][0].as_i64().unwrap();
+    let ecran = || {
+        let moniteur = json(&banc, "monitors")[0]["universe"].clone();
+        let rangement = json(&banc, "workspaces")[0]["tiledLayout"].clone();
+        (
+            moniteur["shape"].clone(),
+            moniteur["workspaces"].clone(),
+            rangement,
+        )
+    };
+    let ouvrir = "tiroir = hl.workspace_rule({ workspace = 'm[KINESIS-1]', \
+                  gaps_out = { top = 20, right = 520, bottom = 20, left = 20 } })";
+    let fermer = "tiroir:set_enabled(false)";
+    let entiere = largeur();
+
+    // Nothing else moved: neither the layout nor the universe leave with it.
+    dire(ouvrir);
+    wait_for("la place est faite", || largeur() == entiere - 500);
+    dire(fermer);
+    wait_for("la place est rendue", || largeur() == entiere);
+    assert_eq!(ecran(), ("grid".into(), 4.into(), "dwindle".into()));
+
+    // The layout and the universe change while it is open.
+    dire(ouvrir);
+    wait_for("la place est faite", || largeur() == entiere - 500);
+    dire("hl.workspace_rule({ workspace = 'm[KINESIS-1]', layout = 'master', universe = 'row' })");
+    assert_eq!(largeur(), entiere - 500);
+    dire(fermer);
+    wait_for("la place est rendue", || largeur() == entiere);
+    assert_eq!(ecran(), ("row".into(), 4.into(), "master".into()));
+}

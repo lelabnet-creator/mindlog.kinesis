@@ -631,16 +631,64 @@ impl Cm {
     }
 }
 
+/// What the calls on the same screens say together: one rule, as Hyprland
+/// shows it. Each call keeps its own part, for what it returned to take back
+/// that part and nothing else.
 #[derive(Debug, Clone)]
 pub struct RegleEcran {
-    numero: u64,
     /// The screens, the way the configuration wrote them.
     pub ecrit: String,
+    /// True as long as one of the calls is.
     pub actif: bool,
     selecteur: Selecteur,
     effets: Vec<(String, EffetEcran)>,
     /// What the rule says, even what has no effect yet.
     pub dits: Vec<(String, Valeur)>,
+    /// From the oldest to the most recent, which wins.
+    apports: Vec<Apport>,
+}
+
+/// The part of one call of `hl.workspace_rule`.
+#[derive(Debug, Clone)]
+struct Apport {
+    numero: u64,
+    actif: bool,
+    effets: Vec<(String, EffetEcran)>,
+    dits: Vec<(String, Valeur)>,
+}
+
+/// The parts a rule keeps apart. Past that, a session that has been changing
+/// its screens for days would pile them up: the oldest ones become one.
+const APPORTS: usize = 256;
+
+impl RegleEcran {
+    fn add(&mut self, apport: Apport) {
+        self.apports.push(apport);
+        if self.apports.len() > APPORTS {
+            if let Some(eteint) = self.apports.iter().position(|a| !a.actif) {
+                self.apports.remove(eteint);
+            } else {
+                let suivant = self.apports.remove(1);
+                let ancien = &mut self.apports[0];
+                ancien.numero = suivant.numero;
+                merge_effects(&mut ancien.effets, suivant.effets);
+                merge_effects(&mut ancien.dits, suivant.dits);
+            }
+        }
+        self.gather();
+    }
+
+    /// Puts together what the enabled calls say. A rule with none still says
+    /// what it would do.
+    fn gather(&mut self) {
+        self.actif = self.apports.iter().any(|a| a.actif);
+        self.effets.clear();
+        self.dits.clear();
+        for apport in self.apports.iter().filter(|a| a.actif || !self.actif) {
+            merge_effects(&mut self.effets, apport.effets.clone());
+            merge_effects(&mut self.dits, apport.dits.clone());
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -861,20 +909,32 @@ impl Regles {
         let dits = dits.collect();
         let effets = parse_effects(autres, parse_screen_effect, &mut attentes)?;
         self.changees = true;
-        if let Some(regle) = self.ecrans.iter_mut().find(|r| r.ecrit == ecrit) {
-            (regle.numero, regle.actif) = (numero, actif);
-            merge_effects(&mut regle.effets, effets);
-            merge_effects(&mut regle.dits, dits);
-        } else {
+        let apport = Apport {
+            numero,
+            actif,
+            effets,
+            dits,
+        };
+        let rang = self.ecrans.iter().position(|r| r.ecrit == ecrit);
+        let rang = rang.unwrap_or_else(|| {
             self.ecrans.push(RegleEcran {
-                numero,
                 selecteur: Selecteur::parse(&ecrit),
                 ecrit,
                 actif,
-                effets,
-                dits,
+                effets: Vec::new(),
+                dits: Vec::new(),
+                apports: Vec::new(),
             });
+            self.ecrans.len() - 1
+        });
+        let regle = &mut self.ecrans[rang];
+        // Written in a rule, `enabled = false` speaks for the whole of it.
+        if !actif {
+            for autre in &mut regle.apports {
+                autre.actif = false;
+            }
         }
+        regle.add(apport);
         Ok(attentes)
     }
 
@@ -884,16 +944,19 @@ impl Regles {
 
     fn enabled_mut(&mut self, numero: u64) -> Option<&mut bool> {
         let fenetres = self.fenetres.iter_mut().map(|r| (r.numero, &mut r.actif));
-        let ecrans = self.ecrans.iter_mut().map(|r| (r.numero, &mut r.actif));
+        let apports = self.ecrans.iter_mut().flat_map(|r| &mut r.apports);
+        let ecrans = apports.map(|a| (a.numero, &mut a.actif));
         let couches = self.couches.iter_mut().map(|r| (r.numero, &mut r.actif));
         let mut toutes = fenetres.chain(ecrans).chain(couches);
         Some(toutes.find(|(n, _)| *n == numero)?.1)
     }
 
-    /// `set_enabled`, on what one of the two returned.
+    /// `set_enabled`, on what one of them returned: it bears on what that call
+    /// said, even if others on the same screens came since.
     pub fn set_enabled(&mut self, numero: u64, voulu: bool) {
         if let Some(actif) = self.enabled_mut(numero) {
             *actif = voulu;
+            self.ecrans.iter_mut().for_each(RegleEcran::gather);
             self.changees = true;
         }
     }
@@ -1856,6 +1919,100 @@ mod tests {
         assert_eq!((regle.autour, regle.bordure), (haut, 0.0));
         assert_eq!(regle.entre, communs.entre);
         assert_eq!(regles.resolve(&EcranVu::default(), &communs), communs);
+    }
+
+    /// The desktop makes room for a drawer, changes the layout while it is
+    /// open, then closes it: only the room must go.
+    #[test]
+    fn a_disabled_call_takes_back_its_own_effects_only() {
+        let ecran = EcranVu {
+            numero: 1,
+            moniteur: "DP-4".into(),
+            ..EcranVu::default()
+        };
+        let communs = Reglage::default();
+        let dire = |champ: &str, valeur: Valeur| {
+            table_from(&[("workspace", "m[DP-4]".into()), (champ, valeur)])
+        };
+        let marge = |droite: i64| dire("gaps_out", table_from(&[("right", droite.into())]));
+        let lire = |regles: &Regles| {
+            let regle = regles.resolve(&ecran, &communs);
+            (regle.autour.droite, regle.rangement)
+        };
+        let (maitre, dwindle) = (Rangement::Maitre, Rangement::Dwindle);
+
+        // The layout comes after the drawer.
+        let mut regles = Regles::default();
+        regles.add_screen(1, &marge(956)).unwrap();
+        regles
+            .add_screen(2, &dire("layout", "master".into()))
+            .unwrap();
+        assert_eq!(lire(&regles), (956.0, maitre));
+        regles.set_enabled(1, false);
+        assert_eq!(lire(&regles), (communs.autour.droite, maitre));
+        assert!(!regles.enabled(1) && regles.enabled(2));
+        // Still one rule to whoever asks, without what was taken back.
+        assert_eq!(regles.ecrans.len(), 1);
+        assert!(regles.ecrans[0].actif);
+        assert!(regles.ecrans[0].dits.iter().all(|(nom, _)| nom == "layout"));
+
+        // The drawer comes after the layout, over a gap of the user.
+        let mut regles = Regles::default();
+        regles.add_screen(1, &marge(10)).unwrap();
+        regles
+            .add_screen(2, &dire("layout", "master".into()))
+            .unwrap();
+        regles.add_screen(3, &marge(956)).unwrap();
+        assert_eq!(lire(&regles), (956.0, maitre));
+        regles.set_enabled(3, false);
+        assert_eq!(lire(&regles), (10.0, maitre));
+        regles.set_enabled(3, true);
+        assert_eq!(lire(&regles), (956.0, maitre));
+
+        // A new call does not wake up what was disabled.
+        regles.set_enabled(3, false);
+        regles
+            .add_screen(4, &dire("layout", "dwindle".into()))
+            .unwrap();
+        assert_eq!(lire(&regles), (10.0, dwindle));
+
+        // `enabled = false` written in a rule turns the whole of it off.
+        let eteinte = dire("enabled", false.into());
+        regles.add_screen(5, &eteinte).unwrap();
+        assert!(!regles.ecrans[0].actif);
+        assert_eq!(regles.resolve(&ecran, &communs), communs);
+    }
+
+    /// A day of drawers does not pile up, and costs nothing to the others.
+    #[test]
+    fn the_calls_of_a_screen_rule_do_not_pile_up() {
+        let mut regles = Regles::default();
+        let dire = |champ: &str, valeur: Valeur| {
+            table_from(&[("workspace", "m[DP-4]".into()), (champ, valeur)])
+        };
+        regles
+            .add_screen(1, &dire("layout", "master".into()))
+            .unwrap();
+        for numero in 2..2000 {
+            regles
+                .add_screen(numero, &dire("gaps_out", 956.into()))
+                .unwrap();
+            regles.set_enabled(numero, false);
+        }
+        for numero in 2000..4000 {
+            regles
+                .add_screen(numero, &dire("border_size", 3.into()))
+                .unwrap();
+        }
+        assert!(regles.ecrans[0].apports.len() <= APPORTS);
+        let ecran = EcranVu {
+            numero: 1,
+            moniteur: "DP-4".into(),
+            ..EcranVu::default()
+        };
+        let regle = regles.resolve(&ecran, &Reglage::default());
+        assert_eq!((regle.rangement, regle.bordure), (Rangement::Maitre, 3.0));
+        assert_eq!(regle.autour, Reglage::default().autour);
     }
 
     #[test]
