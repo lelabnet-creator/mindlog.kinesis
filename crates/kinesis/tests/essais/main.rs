@@ -38,6 +38,7 @@ mod libre;
 mod lua;
 mod minimums;
 mod moniteurs;
+mod moteurs;
 mod navigation;
 mod nettete;
 mod onglets;

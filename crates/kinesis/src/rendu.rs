@@ -7,6 +7,9 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::moteur::{Cible, Moteur, Texture};
+use crate::moteur::{Peinte, Peinture};
+use crate::nuance;
 use anyhow::{Context, Result, anyhow};
 use kinesis_core::{Fenetre as Numero, Plan};
 use smithay::backend::allocator::Fourcc;
@@ -20,10 +23,7 @@ use smithay::backend::renderer::element::surface::{
 };
 use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::utils::CropRenderElement;
-use smithay::backend::renderer::gles::element::{PixelShaderElement, TextureShaderElement};
-use smithay::backend::renderer::gles::{
-    GlesRenderer, GlesTarget, GlesTexture, Uniform, UniformName, UniformType,
-};
+use smithay::backend::renderer::gles::{Uniform, UniformName, UniformType};
 use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
 use smithay::backend::renderer::{
     Bind, Color32F, ExportMem, Offscreen, Renderer as _, TextureFilter,
@@ -98,22 +98,22 @@ pub(crate) const VIDE: [f32; 4] = [0.05, 0.06, 0.07, 1.0];
 const NOIR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 smithay::backend::renderer::element::render_elements! {
-    pub(crate) Element<=GlesRenderer>;
-    Menu=WaylandSurfaceRenderElement<GlesRenderer>,
-    Fenetre=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    pub(crate) Element<=Moteur>;
+    Menu=WaylandSurfaceRenderElement<Moteur>,
+    Fenetre=CropRenderElement<WaylandSurfaceRenderElement<Moteur>>,
     Bordure=SolidColorRenderElement,
-    Fond=PixelShaderElement,
+    Fond=Peinture,
     /// The quads of the decor (REN-1): a shadow, a border ring.
     Ombre=crate::decor::Quad,
     /// The contents of a window, with its corners cut.
-    Decore=TextureShaderElement,
+    Decore=Peinte,
     /// A texture drawn as it is: the blurred view under a translucent
     /// window, or the whole of a window while it opens (REN-1).
-    Flou=TextureRenderElement<GlesTexture>,
+    Flou=TextureRenderElement<Texture>,
     /// A texture kept from one image to the next.
     Calque=crate::memoire::Calque,
     Curseur=curseur::Element,
-    Annonce=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Annonce=MemoryRenderBufferRenderElement<Moteur>,
 }
 
 /// Where a background was drawn from: the corner, the size, the scale, and
@@ -122,15 +122,15 @@ type Regard = (Point<i32, Physical>, Size<i32, Logical>, f64, bool);
 
 /// The background of the space, drawn by a shader tied to the plane.
 pub struct Fond {
-    element: PixelShaderElement,
+    element: Peinture,
     dessine: Option<Regard>,
 }
 
 impl Fond {
-    pub fn new(moteur: &mut GlesRenderer) -> Result<Self> {
+    pub fn new(moteur: &mut Moteur) -> Result<Self> {
         let programme = moteur
-            .compile_custom_pixel_shader(
-                include_str!("../shaders/fond.frag"),
+            .pixel_program(&nuance!(
+                "fond",
                 &[
                     UniformName::new("camera", UniformType::_2f),
                     UniformName::new("echelle", UniformType::_1f),
@@ -143,17 +143,10 @@ impl Fond {
                     UniformName::new("contour_couleur", UniformType::_3f),
                     UniformName::new("contour_force", UniformType::_1f),
                     UniformName::new("parallaxe", UniformType::_1f),
-                ],
-            )
+                ]
+            ))
             .context("shader du fond")?;
-        let element = PixelShaderElement::new(
-            programme,
-            Rectangle::default(),
-            None,
-            1.0,
-            vec![],
-            Kind::Unspecified,
-        );
+        let element = Peinture::new(programme);
         Ok(Self {
             element,
             dessine: None,
@@ -184,8 +177,7 @@ impl Fond {
         let cadre = [plan.largeur as f32, plan.hauteur as f32];
         let ecart = plan.ecart as f32;
         let vue = vue.to_f64().to_logical(echelle);
-        let entier = Rectangle::from_size(taille);
-        self.element.resize(entier, Some(vec![entier]));
+        self.element.resize(Rectangle::from_size(taille));
         self.element.update_uniforms(vec![
             Uniform::new("camera", [vue.x as f32, vue.y as f32]),
             Uniform::new("echelle", echelle as f32),
@@ -411,7 +403,7 @@ impl Kinesis {
             let place_direct = candidat.as_ref().map(|c| c.place);
             let suivi = &mut self.sorties[rang].degats;
             let curseur = &mut self.curseur;
-            let mut peindre = |moteur: &mut GlesRenderer, tampon: &mut GlesTarget<'_>, age| {
+            let mut peindre = |moteur: &mut Moteur, tampon: &mut Cible<'_>, age| {
                 let elements = match (
                     present,
                     numero.and_then(|numero| self.fenetres.iter().find(|f| f.numero == numero)),
@@ -1072,7 +1064,7 @@ impl Kinesis {
         // The image of the panel: a client that shows it turns it back.
         let panneau = une.taille();
         let moteur = self.surface.renderer();
-        let mut texture: GlesTexture =
+        let mut texture: Texture =
             moteur.create_buffer(Fourcc::Abgr8888, (panneau.w, panneau.h).into())?;
         let pixels = {
             let mut tampon = moteur.bind(&mut texture)?;
@@ -1123,7 +1115,7 @@ impl Kinesis {
     /// mouse when it stands over it: nothing of what covers it.
     pub fn window_into<T>(&mut self, numero: Numero, curseur: bool, cible: &mut T) -> Result<()>
     where
-        GlesRenderer: Bind<T>,
+        Moteur: Bind<T>,
     {
         let taille = self
             .window_capture_size(numero)
@@ -1172,7 +1164,7 @@ impl Kinesis {
             .context("fenêtre de capture partie")?;
         let taille = Size::<i32, Tampon>::from((taille.w, taille.h));
         let moteur = self.surface.renderer();
-        let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, taille)?;
+        let mut texture: Texture = moteur.create_buffer(Fourcc::Abgr8888, taille)?;
         self.window_into(numero, curseur, &mut texture)?;
         let moteur = self.surface.renderer();
         let cadre = moteur.bind(&mut texture)?;
@@ -1275,7 +1267,7 @@ impl<'a> Scene<'a> {
 impl Scene<'_> {
     /// What composes the image, from the closest to the farthest. The lens
     /// of the magnifier draws them apart first, into its texture (A11Y-1).
-    pub(crate) fn elements(&self, moteur: &mut GlesRenderer) -> Vec<Element> {
+    pub(crate) fn elements(&self, moteur: &mut Moteur) -> Vec<Element> {
         let mut elements = Vec::new();
         if self.verrouille {
             // The lock hides the whole session: its surfaces on top, and
@@ -1358,7 +1350,7 @@ impl Scene<'_> {
     /// titles, the windows in one image, the cards of the screens.
     fn stepped_back_elements(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         recul: &crate::recul::VueReculee,
         elements: &mut Vec<Element>,
     ) {
@@ -1420,7 +1412,7 @@ impl Scene<'_> {
     }
 
     /// The menus that fade out.
-    fn departed_menus(&self, moteur: &GlesRenderer, elements: &mut Vec<Element>) {
+    fn departed_menus(&self, moteur: &Moteur, elements: &mut Vec<Element>) {
         for depart in self.departs.iter().rev() {
             if matches!(depart.plan, PlanDepart::Menu { .. }) {
                 elements.push(depart.element(moteur, self.vue, self.echelle, depart.alpha));
@@ -1430,7 +1422,7 @@ impl Scene<'_> {
 
     /// The layers in front of the windows, or behind them, each with the
     /// blur under it; the ones that leave stand over those of their level.
-    fn layers_in_order(&self, moteur: &mut GlesRenderer, elements: &mut Vec<Element>, haute: bool) {
+    fn layers_in_order(&self, moteur: &mut Moteur, elements: &mut Vec<Element>, haute: bool) {
         for depart in self.departs.iter().rev() {
             let PlanDepart::Couche(niveau) = depart.plan else {
                 continue;
@@ -1456,7 +1448,7 @@ impl Scene<'_> {
     }
 
     /// The menus of the X11 programs, over all the windows (QUO-21).
-    fn x11_menu_elements(&self, moteur: &mut GlesRenderer, elements: &mut Vec<Element>) {
+    fn x11_menu_elements(&self, moteur: &mut Moteur, elements: &mut Vec<Element>) {
         let fois = Scale::from(self.echelle);
         for (x11, boite) in crate::menus_x11::menus(self.espace) {
             if let Some(surface) = x11.wl_surface() {
@@ -1482,9 +1474,9 @@ impl Scene<'_> {
     /// among them, each at its rank of the pile; `pieces` draws a window.
     fn windows_in_order<'b>(
         &'b self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         elements: &mut Vec<Element>,
-        pieces: impl Fn(&Self, &mut GlesRenderer, usize, &[(&'b Suivie, Place)]) -> Vec<Element>,
+        pieces: impl Fn(&Self, &mut Moteur, usize, &[(&'b Suivie, Place)]) -> Vec<Element>,
     ) {
         // Each where it is seen now, and not where it goes (QUO-10).
         let visibles: Vec<_> = visible_windows(self.espace, self.fenetres)
@@ -1525,7 +1517,7 @@ impl Scene<'_> {
     /// A window that is gone, with the blur it let through.
     fn departed_window(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         depart: &Depart,
         dessous: &[(&Suivie, Place)],
         elements: &mut Vec<Element>,
@@ -1544,7 +1536,7 @@ impl Scene<'_> {
     /// of the view.
     fn layer_elements(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         montree: &CoucheMontree,
         elements: &mut Vec<Element>,
     ) {
@@ -1556,7 +1548,7 @@ impl Scene<'_> {
                 self.veil(menu)
             });
         elements.extend(menus);
-        let arbre = |moteur: &mut GlesRenderer, coin: Point<i32, Physical>, alpha| {
+        let arbre = |moteur: &mut Moteur, coin: Point<i32, Physical>, alpha| {
             render_elements_from_surface_tree::<_, Element>(
                 moteur,
                 surface,
@@ -1596,7 +1588,7 @@ impl Scene<'_> {
     /// The blurred view for under a layer its rule blurs (QUO-20): what
     /// stands behind it, drawn again and blurred, where the layer is opaque
     /// enough for its `ignore_alpha`.
-    fn blur_under_layer(&self, moteur: &mut GlesRenderer, rang: usize) -> Option<Element> {
+    fn blur_under_layer(&self, moteur: &mut Moteur, rang: usize) -> Option<Element> {
         let montree = &self.couches[rang];
         let fois = Scale::from(self.echelle);
         let boite: Rectangle<i32, Physical> = montree.boite.to_physical_precise_round(fois);
@@ -1624,7 +1616,7 @@ impl Scene<'_> {
     #[allow(clippy::too_many_arguments)]
     fn blur_behind(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         dessus: Option<Dessus>,
         apres: usize,
         haute: bool,
@@ -1688,7 +1680,7 @@ impl Scene<'_> {
 
     fn window_elements(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         suivie: &Suivie,
         place: Place,
         dessous: &[(&Suivie, Place)],
@@ -1738,19 +1730,14 @@ impl Scene<'_> {
 
     /// A window as the scene draws it when nothing of the blur concerns it,
     /// its menus with it.
-    fn pieces_simples(
-        &self,
-        moteur: &mut GlesRenderer,
-        suivie: &Suivie,
-        place: Place,
-    ) -> Vec<Element> {
+    fn pieces_simples(&self, moteur: &mut Moteur, suivie: &Suivie, place: Place) -> Vec<Element> {
         let mut pieces = self.menus_over(moteur, suivie, place);
         pieces.extend(self.pieces_sans_menus(moteur, suivie, place));
         pieces
     }
 
     /// The menus of a window, over it.
-    fn menus_over(&self, moteur: &mut GlesRenderer, suivie: &Suivie, place: Place) -> Vec<Element> {
+    fn menus_over(&self, moteur: &mut Moteur, suivie: &Suivie, place: Place) -> Vec<Element> {
         let Some(surface) = suivie.surface() else {
             return Vec::new();
         };
@@ -1763,7 +1750,7 @@ impl Scene<'_> {
 
     fn pieces_sans_menus(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         suivie: &Suivie,
         place: Place,
     ) -> Vec<Element> {
@@ -1802,7 +1789,7 @@ impl Scene<'_> {
     #[allow(clippy::too_many_arguments)]
     fn flou_sous(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         dessus: Option<Dessus>,
         etat: kinesis_core::Etat,
         boite: Rectangle<i32, Physical>,
@@ -1869,8 +1856,8 @@ pub(crate) fn rendre_capture(
     taille: Size<i32, Physical>,
     echelle: f64,
     transform: Transform,
-    moteur: &mut GlesRenderer,
-    tampon: &mut GlesTarget<'_>,
+    moteur: &mut Moteur,
+    tampon: &mut Cible<'_>,
     recadrage: Option<crate::zoom::Recadrage>,
 ) -> Result<()> {
     let elements = match recadrage {
@@ -1924,8 +1911,8 @@ fn checked_images() -> Option<&'static Path> {
 /// from nothing kept. A difference is a place that changed and was not told:
 /// both images are written down.
 fn check_image(
-    moteur: &mut GlesRenderer,
-    partielle: &mut GlesTarget<'_>,
+    moteur: &mut Moteur,
+    partielle: &mut Cible<'_>,
     elements: &[Element],
     (vue, echelle, transform): (Size<i32, Physical>, f64, Transform),
     dossier: &Path,
@@ -1936,7 +1923,7 @@ fn check_image(
     let entier = Rectangle::from_size((panneau.w, panneau.h).into());
     let copie = moteur.copy_framebuffer(partielle, entier, Fourcc::Abgr8888)?;
     let partielle = moteur.map_texture(&copie)?.to_vec();
-    let mut texture: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, entier.size)?;
+    let mut texture: Texture = moteur.create_buffer(Fourcc::Abgr8888, entier.size)?;
     let entiere = {
         let mut cible = moteur.bind(&mut texture)?;
         OutputDamageTracker::new(panneau, echelle, transform)

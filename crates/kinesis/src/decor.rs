@@ -72,6 +72,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use crate::moteur::{Erreur, Moteur, Passage, Trait, Trame};
+use crate::nuance;
 use anyhow::{Context, Result};
 use noto_sans_mono_bitmap::RasterHeight;
 use smithay::backend::allocator::Fourcc;
@@ -81,10 +83,7 @@ use smithay::backend::renderer::element::memory::{
 };
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::{Id, Kind, RenderElement};
-use smithay::backend::renderer::gles::{
-    GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform, UniformName,
-    UniformType,
-};
+use smithay::backend::renderer::gles::{Uniform, UniformName, UniformType};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform};
@@ -100,19 +99,19 @@ use kinesis_core::{Etat, Plein};
 /// The programs of the decor, compiled once, reused at every image.
 pub struct Habillage {
     /// The shadow, behind a window.
-    pub ombre: GlesPixelProgram,
+    pub ombre: Trait,
     /// The border ring, around a window with corners.
-    pub bord: GlesPixelProgram,
+    pub bord: Trait,
     /// The cut of the corners, over the texture of a window's contents.
-    pub decoupe: GlesTexProgram,
+    pub decoupe: Passage,
     /// The ball of a globe, over the flat image of its screens.
-    pub globe: GlesTexProgram,
+    pub globe: Passage,
     /// The blur behind the translucent windows (REN-1).
     pub flou: crate::flou::Passe,
     /// The title band of a window, and its buttons (REN-2).
-    pub bande: GlesPixelProgram,
+    pub bande: Trait,
     /// The marks around a window (VIV-2).
-    pub repere: GlesPixelProgram,
+    pub repere: Trait,
     /// The contents of the windows drawn apart, kept from one image to the
     /// next.
     contenus: RefCell<HashMap<(u64, Lieu), Toile>>,
@@ -141,10 +140,10 @@ const RANGS_COULEURS: [[&str; 2]; reglages::COULEURS_AU_PLUS] = [
 ];
 
 impl Habillage {
-    pub fn new(moteur: &mut GlesRenderer) -> Result<Self> {
+    pub fn new(moteur: &mut Moteur) -> Result<Self> {
         let ombre = moteur
-            .compile_custom_pixel_shader(
-                include_str!("../shaders/ombre.frag"),
+            .pixel_program(&nuance!(
+                "ombre",
                 &[
                     UniformName::new("taille", UniformType::_2f),
                     UniformName::new("fenetre_coin", UniformType::_2f),
@@ -157,12 +156,12 @@ impl Habillage {
                     UniformName::new("portee", UniformType::_1f),
                     UniformName::new("puissance", UniformType::_1f),
                     UniformName::new("couleur", UniformType::_3f),
-                ],
-            )
+                ]
+            ))
             .context("shader de l'ombre")?;
         let bord = moteur
-            .compile_custom_pixel_shader(
-                include_str!("../shaders/bord.frag"),
+            .pixel_program(&nuance!(
+                "bord",
                 &[
                     UniformName::new("taille", UniformType::_2f),
                     UniformName::new("epaisseur", UniformType::_1f),
@@ -179,24 +178,24 @@ impl Habillage {
                         .iter()
                         .flat_map(|noms| noms.map(|nom| UniformName::new(nom, UniformType::_4f))),
                 )
-                .collect::<Vec<_>>(),
-            )
+                .collect::<Vec<_>>()
+            ))
             .context("shader de la bordure")?;
         let decoupe = moteur
-            .compile_custom_texture_shader(
-                include_str!("../shaders/fenetre.frag"),
+            .texture_program(&nuance!(
+                "fenetre",
                 &[
                     UniformName::new("taille", UniformType::_2f),
                     UniformName::new("texture_taille", UniformType::_2f),
                     UniformName::new("origine", UniformType::_2f),
                     UniformName::new("rayon", UniformType::_1f),
                     UniformName::new("puissance", UniformType::_1f),
-                ],
-            )
+                ]
+            ))
             .context("shader des coins")?;
         let globe = moteur
-            .compile_custom_texture_shader(
-                include_str!("../shaders/globe.frag"),
+            .texture_program(&nuance!(
+                "globe",
                 &[
                     UniformName::new("ecran", UniformType::_2f),
                     UniformName::new("rayon", UniformType::_1f),
@@ -205,25 +204,25 @@ impl Habillage {
                     UniformName::new("regard", UniformType::_2f),
                     UniformName::new("etendue", UniformType::_2f),
                     UniformName::new("boucle", UniformType::_2f),
-                ],
-            )
+                ]
+            ))
             .context("shader du globe")?;
         let flou = crate::flou::Passe::new(moteur).context("shaders du flou")?;
         let bande = moteur
-            .compile_custom_pixel_shader(
-                include_str!("../shaders/bande.frag"),
+            .pixel_program(&nuance!(
+                "bande",
                 &[
                     UniformName::new("taille", UniformType::_2f),
                     UniformName::new("rayon", UniformType::_1f),
                     UniformName::new("puissance", UniformType::_1f),
                     UniformName::new("coins_bas", UniformType::_1f),
                     UniformName::new("couleur", UniformType::_3f),
-                ],
-            )
+                ]
+            ))
             .context("shader de la bande de titre")?;
         let repere = moteur
-            .compile_custom_pixel_shader(
-                include_str!("../shaders/repere.frag"),
+            .pixel_program(&nuance!(
+                "repere",
                 &[
                     UniformName::new("taille", UniformType::_2f),
                     UniformName::new("demi", UniformType::_2f),
@@ -233,8 +232,8 @@ impl Habillage {
                     UniformName::new("longueur", UniformType::_1f),
                     UniformName::new("portee", UniformType::_1f),
                     UniformName::new("couleur", UniformType::_3f),
-                ],
-            )
+                ]
+            ))
             .context("shader des repères")?;
         Ok(Self {
             ombre,
@@ -279,7 +278,7 @@ impl Habillage {
 /// shows instead of the whole inflated square.
 #[derive(Debug, Clone)]
 pub struct Quad {
-    programme: GlesPixelProgram,
+    programme: Trait,
     id: Id,
     version: CommitCounter,
     place: Rectangle<i32, Physical>,
@@ -293,7 +292,7 @@ pub struct Quad {
 impl Quad {
     pub fn new(
         a: Proprietaire,
-        programme: GlesPixelProgram,
+        programme: Trait,
         place: Rectangle<i32, Physical>,
         morceaux: Vec<Rectangle<i32, Physical>>,
         alpha: f32,
@@ -343,16 +342,16 @@ impl smithay::backend::renderer::element::Element for Quad {
     }
 }
 
-impl RenderElement<GlesRenderer> for Quad {
+impl RenderElement<Moteur> for Quad {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut Trame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
         _cache: Option<&UserDataMap>,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), Erreur> {
         // The damage comes in the space of the whole drawing; the bands sit
         // at their place on the view. Each band shades the part of the
         // damage that falls on itself, read at its own place. The bands are
@@ -402,7 +401,7 @@ fn habillee(suivie: &Suivie, place: &Place, decor: &reglages::Decor) -> bool {
 /// bis), which degrades to a plain color without the programs of the decor.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn window_pieces(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     habillage: Option<&Habillage>,
     lieu: Option<Lieu>,
     decor: &reglages::Decor,
@@ -620,7 +619,7 @@ pub(crate) fn rang_lache(
 
 /// A flat rectangle of the strip, its two ends rounded or not.
 fn aplat(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     a_qui: Proprietaire,
     place: Rectangle<i32, Physical>,
     reglages::CouleurAlpha([r, v, b, a]): reglages::CouleurAlpha,
@@ -721,7 +720,7 @@ fn rounded_plate(
 /// The titles come first in the list: the painter walks it backwards, so
 /// they end up over the rest.
 pub(crate) fn pieces_onglets(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     suivie: &Suivie,
     place: Place,
     membres: &[&Suivie],
@@ -816,7 +815,7 @@ pub(crate) fn pieces_onglets(
 /// otherwise.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pieces_bande(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     habillage: Option<&Habillage>,
     decor: &reglages::Decor,
     suivie: &Suivie,
@@ -848,7 +847,7 @@ pub(crate) fn rayon_contenu(decor: &reglages::Decor, echelle: f64) -> i32 {
 /// have their corners together, and the top of the contents is not cut
 /// ([`contenu_coupe`]) — hyprbars keeps its bar off the window as well.
 pub(crate) fn pieces_barre(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     habillage: Option<&Habillage>,
     decor: &reglages::Decor,
     suivie: &Suivie,
@@ -1228,7 +1227,7 @@ pub(crate) fn texte_bande(
 /// shadow.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fenetre_decoree(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     habillage: Option<&Habillage>,
     lieu: Option<Lieu>,
     decor: &reglages::Decor,
@@ -1373,7 +1372,7 @@ pub(crate) fn fenetre_decoree(
 #[allow(clippy::too_many_arguments)]
 fn ombre(
     numero: u64,
-    programme: &GlesPixelProgram,
+    programme: &Trait,
     decor: &reglages::Decor,
     teinte: reglages::CouleurAlpha,
     boite: &Rectangle<i32, Physical>,
@@ -1460,7 +1459,7 @@ fn ombre(
 /// `au_dessus`, the height of the band whose top has the corners instead.
 #[allow(clippy::too_many_arguments)]
 fn contenu_coupe(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     habillage: &Habillage,
     (numero, lieu): (u64, Option<Lieu>),
     pieces: &[Piece],
@@ -1549,7 +1548,7 @@ fn opaque_inside(
 /// and the one of the whole window.
 #[allow(clippy::too_many_arguments)]
 fn anneau(
-    programme: &GlesPixelProgram,
+    programme: &Trait,
     suivie: &Suivie,
     boite: &Rectangle<i32, Physical>,
     bord: i32,

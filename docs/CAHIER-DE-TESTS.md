@@ -1864,6 +1864,30 @@ verifier fenetres 3
 
 - [ ] Conforme
 
+### G37 · Le même bureau, dessiné par wgpu (DISP-6)
+
+**À voir :** rien ne distingue cette fenêtre des autres scènes : mêmes ombres,
+mêmes bordures, mêmes coins, même flou sous la fenêtre flottante.
+
+```demo
+configurer kinesis.config({ render = { backend = "wgpu" } }) hl.config({ general = { border_size = 3, col = { active_border = { colors = { "rgba(33ccffee)", "rgba(ff5599ee)" }, angle = 45 } } }, decoration = { rounding = 14, active_opacity = 0.8, blur = { enabled = true, size = 6, passes = 3 }, shadow = { enabled = true, range = 24 } } })
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+faire hl.dsp.window.float()
+dire Le zoom, puis l'atlas
+faire kinesis.dsp.zoom_in()
+pause 1
+faire kinesis.dsp.zoom_out()
+pause 1
+faire kinesis.dsp.atlas()
+pause 1
+faire kinesis.dsp.atlas()
+verifier fenetres 3
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

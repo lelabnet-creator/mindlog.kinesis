@@ -10,6 +10,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::moteur::{Moteur, Texture};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::surface::{
@@ -17,7 +18,6 @@ use smithay::backend::renderer::element::surface::{
 };
 use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::{
     DamageSnapshot, RendererSurfaceStateUserData, with_renderer_surface_state,
 };
@@ -56,7 +56,7 @@ pub struct Depart {
     pub plan: Plan,
     /// The `rang` of the output it stands on, when it is fixed to a screen.
     sortie: u32,
-    image: GlesTexture,
+    image: Texture,
     /// What the image covers, borders and shadow included.
     entiere: Boite,
     /// The box that travels, as it was when the image was taken.
@@ -96,7 +96,7 @@ impl Depart {
     /// The image, stretched with its box.
     pub(crate) fn element(
         &self,
-        moteur: &GlesRenderer,
+        moteur: &Moteur,
         vue: Point<i32, Physical>,
         echelle: f64,
         alpha: f32,
@@ -180,14 +180,14 @@ pub fn remember_tree(racine: &WlSurface) {
 /// The surfaces of a tree as rendering elements. Of a root its program just
 /// lost, those it had.
 pub fn tree_elements<E>(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     racine: &WlSurface,
     coin: Point<i32, Physical>,
     fois: Scale<f64>,
     alpha: f32,
 ) -> Vec<E>
 where
-    E: From<WaylandSurfaceRenderElement<GlesRenderer>>,
+    E: From<WaylandSurfaceRenderElement<Moteur>>,
 {
     let kind = Kind::Unspecified;
     let elements = render_elements_from_surface_tree(moteur, racine, coin, fois, alpha, kind);
@@ -217,13 +217,13 @@ where
 
 /// Draws these pieces into a texture of this size.
 pub(crate) fn paint(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     pieces: &[Element],
     taille: Size<i32, Physical>,
     echelle: f64,
-) -> Option<GlesTexture> {
+) -> Option<Texture> {
     let taille = Size::from((taille.w.max(1), taille.h.max(1)));
-    let mut texture: GlesTexture = moteur
+    let mut texture: Texture = moteur
         .create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())
         .ok()?;
     let mut cible = moteur.bind(&mut texture).ok()?;

@@ -7,7 +7,6 @@
 //! mirror the same screen of the plan, each one into its own buffer.
 
 use anyhow::{Context, Result, bail};
-use smithay::backend::egl::EGLDevice;
 use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
@@ -149,10 +148,8 @@ pub fn dmabuf(
     surface: &mut Surface,
 ) -> Result<(DmabufState, DmabufGlobal)> {
     let formats = surface.renderer().dmabuf_formats();
-    let noeud = EGLDevice::device_for_display(surface.renderer().egl_context().display())
-        .and_then(|carte| carte.try_get_render_node());
     let mut etat = DmabufState::new();
-    let global = if let Ok(Some(noeud)) = noeud {
+    let global = if let Some(noeud) = surface.render_node() {
         let retour = DmabufFeedbackBuilder::new(noeud.dev_id(), formats)
             .build()
             .context("formats dmabuf")?;

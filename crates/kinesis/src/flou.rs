@@ -26,19 +26,20 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use crate::moteur::{Erreur, Moteur, Passage, Texture};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
-use smithay::backend::renderer::gles::ffi;
-use smithay::backend::renderer::gles::{
-    GlesError, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType,
-};
+use smithay::backend::renderer::gles::{Uniform, UniformName, UniformType};
 use smithay::backend::renderer::utils::draw_render_elements;
-use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer, Texture as _};
+use smithay::backend::renderer::{
+    Bind, Color32F, Frame, Offscreen, Renderer, Texture as _, TextureFilter,
+};
 use smithay::reexports::wayland_server::backend::ObjectId;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 use crate::memoire::{Lieu, Suite, Toile};
+use crate::nuance;
 use crate::reglages;
 use crate::rendu::Element;
 
@@ -48,17 +49,17 @@ const PASSES_MAX: u32 = 8;
 /// The programs and the textures of one chain of blur.
 pub struct Passe {
     /// The contrast, and the brightness above one.
-    pub prepare: GlesTexProgram,
+    pub prepare: Passage,
     /// A pass of the way up: the zone read doubles.
-    pub monte: GlesTexProgram,
+    pub monte: Passage,
     /// A pass of the way down: the zone read halves.
-    pub descende: GlesTexProgram,
+    pub descende: Passage,
     /// The noise, and the brightness under one.
-    pub fin: GlesTexProgram,
+    pub fin: Passage,
     /// What keeps the blurred view where a layer is opaque enough.
-    pub masque: GlesTexProgram,
+    pub masque: Passage,
     /// The two textures of the ping-pong, for each size of view.
-    tampons: RefCell<HashMap<(i32, i32), [GlesTexture; 2]>>,
+    tampons: RefCell<HashMap<(i32, i32), [Texture; 2]>>,
     /// The blurred views, kept from one image to the next.
     vues: RefCell<HashMap<(Dessus, Lieu), Vue>>,
 }
@@ -86,54 +87,52 @@ struct Vue {
     /// What stands behind, followed over the whole view.
     derriere: OutputDamageTracker,
     /// The end of the chain, the size of the box.
-    floue: GlesTexture,
+    floue: Texture,
     /// The layer alone, and the blurred view where it is opaque enough.
-    masque: Option<(Toile, GlesTexture)>,
+    masque: Option<(Toile, Texture)>,
     suite: Suite,
     /// How many images of its output did without it.
     absences: u32,
 }
 
 impl Passe {
-    pub fn new(moteur: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let prepare = moteur.compile_custom_texture_shader(
-            include_str!("../shaders/flou_prepare.frag"),
+    pub fn new(moteur: &mut Moteur) -> Result<Self, Erreur> {
+        let prepare = moteur.texture_program(&nuance!(
+            "flou_prepare",
             &[
                 UniformName::new("contraste", UniformType::_1f),
                 UniformName::new("luminosite", UniformType::_1f),
-            ],
-        )?;
-        let monte = moteur.compile_custom_texture_shader(
-            include_str!("../shaders/flou_monte.frag"),
+            ]
+        ))?;
+        let monte = moteur.texture_program(&nuance!(
+            "flou_monte",
             &[
                 UniformName::new("rayon", UniformType::_1f),
                 UniformName::new("demi_pixel", UniformType::_2f),
                 UniformName::new("passes", UniformType::_1i),
                 UniformName::new("vibrance", UniformType::_1f),
                 UniformName::new("vibrance_sombre", UniformType::_1f),
-            ],
-        )?;
-        let descende = moteur.compile_custom_texture_shader(
-            include_str!("../shaders/flou_descende.frag"),
+            ]
+        ))?;
+        let descende = moteur.texture_program(&nuance!(
+            "flou_descende",
             &[
                 UniformName::new("rayon", UniformType::_1f),
                 UniformName::new("demi_pixel", UniformType::_2f),
-            ],
-        )?;
-        let fin = moteur.compile_custom_texture_shader(
-            include_str!("../shaders/flou_fini.frag"),
+            ]
+        ))?;
+        let fin = moteur.texture_program(&nuance!(
+            "flou_fini",
             &[
                 UniformName::new("bruit", UniformType::_1f),
                 UniformName::new("luminosite", UniformType::_1f),
-            ],
-        )?;
-        let masque = moteur.compile_custom_texture_shader(
-            include_str!("../shaders/flou_masque.frag"),
-            &[
-                UniformName::new("couche", UniformType::_1i),
-                UniformName::new("seuil", UniformType::_1f),
-            ],
-        )?;
+            ]
+        ))?;
+        let masque = moteur.texture_program(&nuance!(
+            "flou_masque",
+            &[UniformName::new("seuil", UniformType::_1f),],
+            Some("couche")
+        ))?;
         Ok(Self {
             masque,
             prepare,
@@ -159,31 +158,19 @@ impl Passe {
 }
 
 /// The two textures of a chain, the size of the view.
-fn chain_textures(moteur: &mut GlesRenderer, taille: (i32, i32)) -> Option<[GlesTexture; 2]> {
+fn chain_textures(moteur: &mut Moteur, taille: (i32, i32)) -> Option<[Texture; 2]> {
     let mut texture = || {
-        let tampon: GlesTexture = moteur.create_buffer(Fourcc::Abgr8888, taille.into()).ok()?;
+        let tampon: Texture = moteur.create_buffer(Fourcc::Abgr8888, taille.into()).ok()?;
         // The passes read twice and half as large a zone as they write: the
-        // coordinates leave 0..1, and must clamp instead of repeating — the
-        // default of a bare texture — or the way up would read the other
-        // side of the view.
-        let nom = tampon.tex_id();
-        let note = moteur.with_context(|gl| {
-            #[allow(unsafe_code)]
-            unsafe {
-                gl.BindTexture(ffi::TEXTURE_2D, nom);
-                for sens in [ffi::TEXTURE_WRAP_S, ffi::TEXTURE_WRAP_T] {
-                    gl.TexParameteri(ffi::TEXTURE_2D, sens, ffi::CLAMP_TO_EDGE as i32);
-                }
-                gl.BindTexture(ffi::TEXTURE_2D, 0);
-            }
-        });
-        note.ok().map(|()| tampon)
+        // coordinates leave 0..1, and must clamp instead of repeating, or the
+        // way up would read the other side of the view.
+        moteur.clamp(&tampon).ok().map(|()| tampon)
     };
     Some([texture()?, texture()?])
 }
 
 impl Vue {
-    fn new(moteur: &mut GlesRenderer, regard: Regard) -> Option<Self> {
+    fn new(moteur: &mut Moteur, regard: Regard) -> Option<Self> {
         let taille = regard.boite.size;
         let mut texture = || {
             moteur
@@ -209,7 +196,7 @@ impl Vue {
     }
 
     /// The texture that shows.
-    fn texture(&self) -> &GlesTexture {
+    fn texture(&self) -> &Texture {
         self.masque
             .as_ref()
             .map_or(&self.floue, |(_, visible)| visible)
@@ -219,7 +206,7 @@ impl Vue {
     /// where nothing changed.
     fn follow(
         &mut self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         passe: &Passe,
         derriere: &[Element],
         couche: &[Element],
@@ -254,23 +241,8 @@ impl Vue {
         if places.is_empty() {
             return Some(());
         }
-        let nom = toile.texture.tex_id();
         moteur
-            .with_context(|gl| {
-                // The second unit holds the layer; Smithay draws from the
-                // first one, and never touches this one.
-                #[allow(unsafe_code)]
-                unsafe {
-                    gl.ActiveTexture(ffi::TEXTURE1);
-                    gl.BindTexture(ffi::TEXTURE_2D, nom);
-                    // Without mipmaps, the default filter would read an
-                    // opaque black everywhere.
-                    for filtre in [ffi::TEXTURE_MIN_FILTER, ffi::TEXTURE_MAG_FILTER] {
-                        gl.TexParameteri(ffi::TEXTURE_2D, filtre, ffi::NEAREST as i32);
-                    }
-                    gl.ActiveTexture(ffi::TEXTURE0);
-                }
-            })
+            .attach_second(&toile.texture, TextureFilter::Nearest)
             .ok()?;
         // One blend after the other over the same pixel would count twice.
         let places = Rectangle::subtract_rects_many(
@@ -293,7 +265,7 @@ impl Vue {
     /// Runs the chain again for this zone of the view.
     fn blur(
         &mut self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         passe: &Passe,
         derriere: &[Element],
         voulue: Rectangle<i32, Physical>,
@@ -326,11 +298,10 @@ impl Vue {
             let mut liee = moteur.bind(&mut textures[courant]).ok()?;
             let mut image = moteur.render(&mut liee, *plein, Transform::Normal).ok()?;
             image.clear(VIDE.into(), &[lue]).ok()?;
-            draw_render_elements::<GlesRenderer, _, _>(&mut image, *echelle, derriere, &[lue])
-                .ok()?;
+            draw_render_elements::<Moteur, _, _>(&mut image, *echelle, derriere, &[lue]).ok()?;
             let _ = image.finish().ok()?;
         }
-        let mut suivante = |programme: &GlesTexProgram, uniforms: &[Uniform<'_>], places: &[_]| {
+        let mut suivante = |programme: &Passage, uniforms: &[Uniform<'_>], places: &[_]| {
             let [premier, second] = &mut *textures;
             let (entree, sortie) = if courant == 0 {
                 (&*premier, second)
@@ -445,11 +416,11 @@ fn widened(rect: Rectangle<i32, Physical>, marge: i32) -> Rectangle<i32, Physica
 /// of its rule.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn piece(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     passe: &Passe,
     dessus: Option<(Dessus, Lieu)>,
     flou: &reglages::Flou,
-    (decoupe, rayon, puissance): (&GlesTexProgram, f32, f32),
+    (decoupe, rayon, puissance): (&Passage, f32, f32),
     derriere: &[Element],
     masque: Option<(&[Element], f32)>,
     boite: Rectangle<i32, Physical>,
@@ -523,11 +494,11 @@ fn ecaille(zone: &Rectangle<i32, Physical>, rang: u32) -> Rectangle<i32, Physica
 /// scissors each pass to its own scaled damage. The image ends before the
 /// next pass binds the other texture.
 fn draw_texture(
-    moteur: &mut GlesRenderer,
-    entree: &GlesTexture,
-    sortie: &mut GlesTexture,
+    moteur: &mut Moteur,
+    entree: &Texture,
+    sortie: &mut Texture,
     taille: Size<i32, Physical>,
-    programme: &GlesTexProgram,
+    programme: &Passage,
     uniforms: &[Uniform<'_>],
     places: &[Rectangle<i32, Physical>],
 ) -> Option<()> {

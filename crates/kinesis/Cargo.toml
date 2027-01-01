@@ -28,6 +28,7 @@ regex.workspace = true
 rustix = { version = "1", features = ["fs", "net", "process"] }
 serde.workspace = true
 serde_json.workspace = true
+kinesis-gpu.workspace = true
 smithay.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -58,7 +59,6 @@ drm-ffi = "0.9"
 [dev-dependencies]
 kinesis-banc.workspace = true
 kinesis-config.workspace = true
-kinesis-gpu.workspace = true
 # The clock of the commit timestamps: the tests speak the same one as the
 # compositor (PRO-3).
 rustix = { version = "1", features = ["event", "time"] }

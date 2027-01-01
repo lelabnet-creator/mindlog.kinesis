@@ -330,6 +330,11 @@
 ---n'existe encore (PARITE.md) : aucune fenêtre ne l'arme seule.
 ---@field auto_hdr? integer
 
+---Qui dessine.
+---@class kinesis.Render
+---`gles`, ou `wgpu` sur Vulkan. Lu au démarrage ; sans Vulkan, GLES dessine.
+---@field backend? "gles"|"wgpu"
+
 ---Ce qu'une permission dit : tout accordé, ou refusé et journalisé.
 ---@alias kinesis.Access "allow"|"deny"
 
@@ -508,6 +513,7 @@
 ---@field gestures? kinesis.Gestures
 ---@field xwayland? kinesis.Xwayland
 ---@field display? kinesis.Display
+---@field render? kinesis.Render
 ---@field permissions? kinesis.Permissions
 
 ---@class kinesis.API : HL.API

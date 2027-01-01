@@ -7,13 +7,13 @@ use std::fs::File;
 use std::os::fd::AsFd;
 use std::os::unix::fs::FileExt;
 
+use crate::moteur::{Cible, Moteur, Texture};
 use anyhow::{Context, Result};
 use calloop_wayland_source::WaylandSource;
 use smithay::backend::allocator::Buffer;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::backend::renderer::Bind;
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::input::keyboard::Keycode;
 use smithay::input::pointer::{AxisFrame, CursorIcon, CursorImageStatus};
@@ -43,8 +43,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::etat::Kinesis;
-use crate::partage::export;
-use crate::surface::{DIX_BITS, FORMAT, texture};
+use crate::surface::{DIX_BITS, FORMAT};
 
 /// The size of the window if the host session does not impose one.
 const TAILLE: (i32, i32) = (1440, 900);
@@ -93,7 +92,7 @@ struct Souris {
 }
 
 struct Tampon {
-    texture: GlesTexture,
+    texture: Texture,
     objet: wl_buffer::WlBuffer,
     libre: bool,
     /// Which of the images it holds, if it holds one whole.
@@ -186,8 +185,8 @@ impl Hote {
 
     pub fn draw(
         &mut self,
-        moteur: &mut GlesRenderer,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
+        moteur: &mut Moteur,
+        dessin: impl FnOnce(&mut Moteur, &mut Cible<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         let taille = self.size();
         let libres = (0..self.tampons.len()).filter(|&rang| self.tampons[rang].libre);
@@ -228,13 +227,10 @@ impl Hote {
     }
 
     /// A texture, and the Wayland buffer sharing it with the host.
-    fn create_buffer(
-        &self,
-        moteur: &mut GlesRenderer,
-        taille: Size<i32, Physical>,
-    ) -> Result<Tampon> {
-        let texture = texture(moteur, self.format, taille)?;
-        let partage = export(moteur, &texture, taille).context("partage de l'image")?;
+    fn create_buffer(&self, moteur: &mut Moteur, taille: Size<i32, Physical>) -> Result<Tampon> {
+        let (texture, partage) = moteur
+            .create_shared(self.format, taille, None)
+            .context("partage de l'image")?;
         let plans = self.dmabuf.create_params(&self.file, ());
         let modificateur = u64::from(partage.format().modifier);
         for (rang, ((plan, debut), ligne)) in partage

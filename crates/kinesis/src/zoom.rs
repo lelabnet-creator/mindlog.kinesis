@@ -34,12 +34,12 @@
 //! scale: what a capture taken at 50 % of a still window must be for its
 //! characters to stay characters.
 
+use crate::moteur::Moteur;
 use anyhow::{Context, Result, anyhow};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
-use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::DamageSnapshot;
 use smithay::backend::renderer::{Bind, Offscreen, Renderer as _};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
@@ -271,7 +271,7 @@ impl crate::etat::Kinesis {
 /// frame is the whole image anyway, the way Hyprland damages it whole while
 /// its zoom stands.
 pub(crate) fn elements_grossis(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     scene: &Scene<'_>,
     curseur: Option<&mut curseur::Curseur>,
     taille: Size<i32, Physical>,

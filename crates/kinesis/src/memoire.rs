@@ -16,13 +16,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use crate::moteur::{Erreur, Moteur, Passage, Texture, Trame};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
-use smithay::backend::renderer::gles::{
-    GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformValue,
-};
+use smithay::backend::renderer::gles::{Uniform, UniformValue};
 use smithay::backend::renderer::utils::{
     CommitCounter, DamageBag, DamageSet, DamageSnapshot, OpaqueRegions,
 };
@@ -151,10 +150,10 @@ pub fn places(
 pub struct Calque {
     id: Id,
     degats: DamageSnapshot<i32, Physical>,
-    texture: GlesTexture,
+    texture: Texture,
     place: Rectangle<i32, Physical>,
     alpha: f32,
-    decoupe: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
+    decoupe: Option<(Passage, Vec<Uniform<'static>>)>,
     /// What of it hides everything behind, from its own corner.
     opaques: Vec<Rectangle<i32, Physical>>,
 }
@@ -209,16 +208,16 @@ impl Element for Calque {
     }
 }
 
-impl RenderElement<GlesRenderer> for Calque {
+impl RenderElement<Moteur> for Calque {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut Trame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         opaques: &[Rectangle<i32, Physical>],
         _: Option<&UserDataMap>,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), Erreur> {
         let (programme, uniforms) = match &self.decoupe {
             Some((programme, uniforms)) => (Some(programme), &uniforms[..]),
             None => (None, &[][..]),
@@ -262,10 +261,10 @@ impl Suite {
     /// The piece that shows this texture there, cut by this program.
     pub fn show(
         &mut self,
-        texture: &GlesTexture,
+        texture: &Texture,
         place: Rectangle<i32, Physical>,
         alpha: f32,
-        decoupe: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
+        decoupe: Option<(Passage, Vec<Uniform<'static>>)>,
         opaques: Vec<Rectangle<i32, Physical>>,
     ) -> Calque {
         let forme = decoupe
@@ -289,7 +288,7 @@ impl Suite {
 
 /// A texture pieces are drawn into, and that keeps them.
 pub struct Toile {
-    pub texture: GlesTexture,
+    pub texture: Texture,
     taille: Size<i32, Physical>,
     echelle: f64,
     suivi: OutputDamageTracker,
@@ -301,11 +300,7 @@ pub struct Toile {
 }
 
 impl Toile {
-    pub fn new(
-        moteur: &mut GlesRenderer,
-        taille: Size<i32, Physical>,
-        echelle: f64,
-    ) -> Option<Self> {
+    pub fn new(moteur: &mut Moteur, taille: Size<i32, Physical>, echelle: f64) -> Option<Self> {
         let texture = moteur
             .create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())
             .ok()?;
@@ -327,9 +322,9 @@ impl Toile {
     /// Draws these pieces, where they changed since the last time. Returns
     /// the places repainted; None, the drawing failed and the texture is
     /// worth nothing anymore.
-    pub fn paint<E: RenderElement<GlesRenderer>>(
+    pub fn paint<E: RenderElement<Moteur>>(
         &mut self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         pieces: &[E],
     ) -> Option<Vec<Rectangle<i32, Physical>>> {
         let age = usize::from(std::mem::replace(&mut self.peinte, true));

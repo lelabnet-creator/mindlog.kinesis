@@ -14,11 +14,11 @@ use std::os::unix::fs::FileExt as _;
 use anyhow::{Context as _, Result};
 use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::gles::{
-    GlesRenderer, GlesTarget, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType, ffi,
-};
+use smithay::backend::renderer::gles::{Uniform, UniformName, UniformType};
+use crate::nuance;
+use crate::moteur::{Moteur, Cible, Passage, Texture};
 use smithay::backend::renderer::sync::SyncPoint;
-use smithay::backend::renderer::{Bind, Frame as _, ImportMem as _, Renderer as _, Texture as _};
+use smithay::backend::renderer::{Bind, Frame as _, ImportMem as _, Renderer as _, Texture as _, TextureFilter};
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols_wlr::gamma_control::v1::server::zwlr_gamma_control_manager_v1::{
     self, ZwlrGammaControlManagerV1,
@@ -330,22 +330,20 @@ impl Dispatch2<ZwlrGammaControlV1, Kinesis> for Tient {
 
 /// The table of a screen whose card has none: a pass over the finished image.
 pub struct Teinte {
-    programme: GlesTexProgram,
-    table: GlesTexture,
+    programme: Passage,
+    table: Texture,
     /// Where the image is drawn before.
-    image: Option<GlesTexture>,
+    image: Option<Texture>,
 }
 
 impl Teinte {
-    pub fn new(moteur: &mut GlesRenderer, table: &Table) -> Result<Self> {
+    pub fn new(moteur: &mut Moteur, table: &Table) -> Result<Self> {
         let programme = moteur
-            .compile_custom_texture_shader(
-                include_str!("../shaders/table.frag"),
-                &[
-                    UniformName::new("table", UniformType::_1i),
-                    UniformName::new("niveaux", UniformType::_1f),
-                ],
-            )
+            .texture_program(&nuance!(
+                "table",
+                &[UniformName::new("niveaux", UniformType::_1f),],
+                Some("table")
+            ))
             .context("shader de la table de couleurs")?;
         Ok(Self {
             programme,
@@ -354,7 +352,7 @@ impl Teinte {
         })
     }
 
-    pub fn change(&mut self, moteur: &mut GlesRenderer, table: &Table) -> Result<()> {
+    pub fn change(&mut self, moteur: &mut Moteur, table: &Table) -> Result<()> {
         self.table = upload(moteur, table)?;
         Ok(())
     }
@@ -362,9 +360,9 @@ impl Teinte {
     /// Draws an image, then puts it on its target through the table.
     pub fn through(
         &mut self,
-        moteur: &mut GlesRenderer,
-        cible: &mut GlesTarget<'_>,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
+        moteur: &mut Moteur,
+        cible: &mut Cible<'_>,
+        dessin: impl FnOnce(&mut Moteur, &mut Cible<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<Option<SyncPoint>> {
         let taille = Size::<i32, Physical>::from((cible.size().w, cible.size().h));
         let format = cible.format().unwrap_or(FORMAT);
@@ -386,20 +384,7 @@ impl Teinte {
         if !change {
             return Ok(None);
         }
-        let table = self.table.tex_id();
-        moteur.with_context(|gl| {
-            // The second unit holds the table; Smithay draws from the first
-            // one, and never touches this one.
-            #[allow(unsafe_code)]
-            unsafe {
-                gl.ActiveTexture(ffi::TEXTURE1);
-                gl.BindTexture(ffi::TEXTURE_2D, table);
-                for filtre in [ffi::TEXTURE_MIN_FILTER, ffi::TEXTURE_MAG_FILTER] {
-                    gl.TexParameteri(ffi::TEXTURE_2D, filtre, ffi::LINEAR as i32);
-                }
-                gl.ActiveTexture(ffi::TEXTURE0);
-            }
-        })?;
+        moteur.attach_second(&self.table, TextureFilter::Linear)?;
         let tout = Rectangle::from_size(taille);
         let mut trame = moteur.render(cible, taille, Transform::Normal)?;
         trame.render_texture_from_to(
@@ -421,7 +406,7 @@ impl Teinte {
 }
 
 /// The table as a texture: one row, ten bits for each color.
-fn upload(moteur: &mut GlesRenderer, table: &Table) -> Result<GlesTexture> {
+fn upload(moteur: &mut Moteur, table: &Table) -> Result<Texture> {
     let mut octets = Vec::with_capacity(4 * NIVEAUX as usize);
     for rang in 0..NIVEAUX {
         let couleurs = table.at(rang as f32 / (NIVEAUX - 1) as f32);
@@ -462,7 +447,7 @@ mod tests {
             let mut teinte = Teinte::new(&mut moteur, &table(niveaux)).unwrap();
             for niveau in [0_u8, 1, 77, 128, 254, 255] {
                 let part = f32::from(niveau) / 255.0;
-                let mut ecran: GlesTexture = moteur.create_buffer(FORMAT, (8, 4).into()).unwrap();
+                let mut ecran: Texture = moteur.create_buffer(FORMAT, (8, 4).into()).unwrap();
                 let mut cible = moteur.bind(&mut ecran).unwrap();
                 teinte
                     .through(&mut moteur, &mut cible, |moteur, cible, _| {
@@ -496,7 +481,7 @@ mod tests {
     fn the_image_keeps_its_place() {
         let mut moteur = create_renderer(None).unwrap();
         let mut teinte = Teinte::new(&mut moteur, &table(256)).unwrap();
-        let mut ecran: GlesTexture = moteur.create_buffer(FORMAT, (4, 2).into()).unwrap();
+        let mut ecran: Texture = moteur.create_buffer(FORMAT, (4, 2).into()).unwrap();
         let mut cible = moteur.bind(&mut ecran).unwrap();
         teinte
             .through(&mut moteur, &mut cible, |moteur, cible, _| {

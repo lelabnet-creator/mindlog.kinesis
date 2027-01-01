@@ -71,7 +71,7 @@ compositor, and Kinesis would not exist without it.
 | From Smithay | Added by Kinesis |
 |---|---|
 | Wayland protocol handling, surfaces, popups, seats | The plane, the camera, virtual screens, navigation |
-| DRM/KMS and EGL backends, the GLES renderer, damage tracking | Layouts, groups, decorations, blur, shaders, semantic zoom, atlas |
+| DRM/KMS and EGL backends, the GLES renderer, damage tracking | The wgpu renderer, layouts, groups, decorations, blur, shaders, semantic zoom, atlas |
 | The XWayland window manager base | Lua configuration, settings database, IPC, `hyprctl` |
 | | Protocols Smithay does not serve, written by hand |
 

@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::moteur::{Moteur, Texture};
 use anyhow::{Context, Result, bail};
 use kinesis_core::{Etat, Fenetre as Numero};
 use smithay::backend::allocator::Fourcc;
@@ -21,7 +22,6 @@ use smithay::backend::renderer::element::memory::{
 };
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{Bind, Color32F, ExportMem, Offscreen};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
@@ -145,7 +145,7 @@ impl Veilleuse {
     /// What draws it, from the closest to the farthest.
     pub(crate) fn elements(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         vue: Point<i32, Physical>,
         echelle: f64,
     ) -> Vec<Element> {
@@ -243,12 +243,7 @@ fn reduce((l, h): (usize, usize), pixels: &[u8]) -> Vignette {
 }
 
 /// The last image of a window, drawn apart: even hidden, it has one.
-fn thumbnail(
-    moteur: &mut GlesRenderer,
-    suivie: &Suivie,
-    place: Place,
-    echelle: f64,
-) -> Result<Vignette> {
+fn thumbnail(moteur: &mut Moteur, suivie: &Suivie, place: Place, echelle: f64) -> Result<Vignette> {
     let fois = Scale::from(echelle);
     let taille: Size<i32, Physical> = place.boite.size.to_physical_precise_round(fois);
     if taille.w < 1 || taille.h < 1 {
@@ -260,7 +255,7 @@ fn thumbnail(
     };
     let coin: Point<i32, Physical> = place.boite.loc.to_physical_precise_round(fois);
     let pieces = crate::direct::fenetre_elements_sous(moteur, suivie, place, coin, echelle, true);
-    let mut texture: GlesTexture =
+    let mut texture: Texture =
         moteur.create_buffer(Fourcc::Abgr8888, (taille.w, taille.h).into())?;
     let mut cible = moteur.bind(&mut texture)?;
     OutputDamageTracker::new(taille, echelle, Transform::Normal)

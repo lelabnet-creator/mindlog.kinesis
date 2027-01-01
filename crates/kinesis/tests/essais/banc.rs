@@ -112,6 +112,17 @@ impl Banc {
         })
     }
 
+    /// A bench of this size with this configuration and this environment.
+    pub fn with_variables(taille: &str, configuration: &str, variables: &[(&str, &str)]) -> Self {
+        let variables = variables
+            .iter()
+            .map(|(nom, valeur)| ((*nom).to_owned(), (*valeur).to_owned()))
+            .collect();
+        Self::prepared(taille, 1, configuration, false, false, |_| {
+            (Vec::new(), variables)
+        })
+    }
+
     fn bench(taille: &str, ecrans: u32, configuration: &str, x11: bool, animations: bool) -> Self {
         Self::prepared(taille, ecrans, configuration, x11, animations, |_| {
             Default::default()

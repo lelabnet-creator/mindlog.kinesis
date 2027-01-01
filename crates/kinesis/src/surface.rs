@@ -4,22 +4,21 @@
 //! same captures. It is the mode of the automated tests.
 
 use std::cell::Cell;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use crate::moteur::{self, Choix, Moteur, Texture};
+use anyhow::Result;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::drm::DrmNode;
-use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
 use smithay::backend::renderer::sync::SyncPoint;
-use smithay::backend::renderer::{Bind, Offscreen};
+use smithay::backend::renderer::{Bind, Offscreen, Texture as _};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::calloop::ping::{Ping, make_ping};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Physical, Size};
-use tracing::error;
+use tracing::{Level, enabled, error, trace};
 
 use crate::ecran::{Carte, Ecran, Panneau};
 use crate::etat::Kinesis;
@@ -57,7 +56,9 @@ pub const FORMATS_SERVIS: &[Fourcc] = &[
 ];
 
 pub struct Surface {
-    moteur: GlesRenderer,
+    moteur: Moteur,
+    /// The card that shows, when Kinesis is the session.
+    ecran: Option<PathBuf>,
     cible: Cible,
     reveil: Ping,
     /// The outputs whose image is asked for and not drawn yet, one bit each,
@@ -79,13 +80,13 @@ enum Cible {
 
 /// The image of an output in memory.
 struct Memoire {
-    texture: GlesTexture,
+    texture: Texture,
     /// It holds the last image drawn.
     tenue: bool,
 }
 
 impl Memoire {
-    fn new(texture: GlesTexture) -> Self {
+    fn new(texture: Texture) -> Self {
         Self {
             texture,
             tenue: false,
@@ -97,11 +98,10 @@ impl Surface {
     /// The screens of the machine: Kinesis is the session.
     pub fn as_session(boucle: &EventLoop<'static, Kinesis>, session: &mut Acces) -> Result<Self> {
         let (carte, chemin) = Carte::open(boucle, session)?;
-        Self::with_target(
-            boucle,
-            create_renderer(Some(&chemin))?,
-            Cible::Carte(Box::new(carte)),
-        )
+        let moteur = create_renderer(Some(&chemin))?;
+        let mut surface = Self::with_target(boucle, moteur, Cible::Carte(Box::new(carte)))?;
+        surface.ecran = Some(chemin);
+        Ok(surface)
     }
 
     /// A window of the running Wayland session.
@@ -128,7 +128,7 @@ impl Surface {
 
     fn with_target(
         boucle: &EventLoop<'static, Kinesis>,
-        moteur: GlesRenderer,
+        moteur: Moteur,
         cible: Cible,
     ) -> Result<Self> {
         let (reveil, source) = make_ping()?;
@@ -153,11 +153,26 @@ impl Surface {
             cible,
             reveil,
             voulues: Cell::new(0),
+            ecran: None,
         })
     }
 
-    pub fn renderer(&mut self) -> &mut GlesRenderer {
+    pub fn renderer(&mut self) -> &mut Moteur {
         &mut self.moteur
+    }
+
+    /// Draws with this renderer from now on. Before the first image only:
+    /// what the other one holds is lost.
+    pub fn change_renderer(&mut self, choix: Choix) -> Result<()> {
+        let mut moteur = Moteur::new(choix, self.ecran.as_deref())?;
+        if let Cible::Memoire { textures, .. } = &mut self.cible {
+            for image in textures {
+                let taille = (image.texture.size().w, image.texture.size().h).into();
+                *image = Memoire::new(texture(&mut moteur, FORMAT, taille)?);
+            }
+        }
+        self.moteur = moteur;
+        Ok(())
     }
 
     /// The host window, if there is one.
@@ -170,9 +185,7 @@ impl Surface {
 
     /// The card the images are made on; none when no card makes them.
     pub fn render_node(&mut self) -> Option<DrmNode> {
-        let contexte = self.renderer().egl_context();
-        let carte = EGLDevice::device_for_display(contexte.display()).ok()?;
-        carte.try_get_render_node().ok().flatten()
+        self.moteur.render_node()
     }
 
     /// The card of the machine, if Kinesis is the session.
@@ -312,7 +325,7 @@ impl Surface {
     pub fn draw(
         &mut self,
         rang: usize,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
+        dessin: impl FnOnce(&mut Moteur, &mut moteur::Cible<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         match &mut self.cible {
             Cible::Carte(carte) => match carte.screens_mut().get_mut(rang) {
@@ -326,7 +339,19 @@ impl Surface {
                     .ok_or_else(|| anyhow::anyhow!("pas d'image pour la sortie {rang}"))?;
                 let tenue = std::mem::take(&mut image.tenue);
                 let mut tampon = self.moteur.bind(&mut image.texture)?;
+                let debut = Instant::now();
                 let fini = dessin(&mut self.moteur, &mut tampon, usize::from(tenue))?;
+                // Waiting for the card costs the image its lead: only the
+                // measures ask for it (docs/WGPU.md).
+                if let Some(fini) = &fini
+                    && enabled!(target: "kinesis::temps", Level::TRACE)
+                {
+                    self.moteur.flush();
+                    let processeur = debut.elapsed().as_micros();
+                    let _ = fini.wait();
+                    let carte = debut.elapsed().as_micros();
+                    trace!(target: "kinesis::temps", "image {processeur} {carte}");
+                }
                 image.tenue = tenue || fini.is_some();
                 Ok(fini.is_some())
             }
@@ -355,37 +380,16 @@ impl Kinesis {
 
 /// An empty image to draw into.
 pub fn texture(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     format: Fourcc,
     taille: Size<i32, Physical>,
-) -> Result<GlesTexture> {
+) -> Result<Texture> {
     Ok(moteur.create_buffer(format, (taille.w, taille.h).into())?)
 }
 
 /// Rendering by the card of this screen, or by the first one that answers.
-pub(crate) fn create_renderer(ecran: Option<&Path>) -> Result<GlesRenderer> {
-    let mut cartes: Vec<_> = EGLDevice::enumerate()
-        .context("cartes graphiques")?
-        .collect();
-    cartes.sort_by_key(|carte| {
-        let chemin = carte.drm_device_path().ok();
-        ecran.is_some() && chemin.as_deref() != ecran
-    });
-    cartes
-        .into_iter()
-        .find_map(|carte| renderer_for(carte).ok())
-        .context("aucune carte graphique utilisable")
-}
-
-pub(crate) fn renderer_for(carte: EGLDevice) -> Result<GlesRenderer> {
-    // SAFETY: the display is born of a card enumerated by EGL and lives as
-    // long as the context; this context is current on no other thread.
-    #[allow(unsafe_code)]
-    let moteur = unsafe {
-        let affichage = EGLDisplay::new(carte)?;
-        GlesRenderer::new(EGLContext::new(&affichage)?)?
-    };
-    Ok(moteur)
+pub(crate) fn create_renderer(ecran: Option<&Path>) -> Result<Moteur> {
+    Moteur::new(Choix::imposed().unwrap_or_default(), ecran)
 }
 
 #[cfg(test)]
@@ -400,7 +404,7 @@ mod tests {
     #[test]
     fn gles_garde_les_lumieres_au_dela_du_blanc() {
         let mut moteur = create_renderer(None).unwrap();
-        let mut texture: super::GlesTexture = moteur
+        let mut texture: super::Texture = moteur
             .create_buffer(Fourcc::Abgr16161616f, (4, 4).into())
             .unwrap();
         let mut tampon = moteur.bind(&mut texture).unwrap();
@@ -432,7 +436,7 @@ mod tests {
     #[test]
     fn dix_bits_garde_ses_niveaux() {
         let mut moteur = create_renderer(None).unwrap();
-        let mut texture: super::GlesTexture = moteur
+        let mut texture: super::Texture = moteur
             .create_buffer(Fourcc::Abgr2101010, (4, 4).into())
             .unwrap();
         let mut tampon = moteur.bind(&mut texture).unwrap();
@@ -461,7 +465,7 @@ mod tests {
             (100.0f32 / 1023.0 * 1023.0).round() as u32,
             "le niveau bas n'est pas revenu"
         );
-        let mut texture_haut: super::GlesTexture = moteur
+        let mut texture_haut: super::Texture = moteur
             .create_buffer(Fourcc::Abgr2101010, (4, 4).into())
             .unwrap();
         let mut tampon_haut = moteur.bind(&mut texture_haut).unwrap();
@@ -496,7 +500,7 @@ mod tests {
     #[test]
     fn le_flottant_se_convertit_en_une_passe() {
         let mut moteur = create_renderer(None).unwrap();
-        let mut texture: super::GlesTexture = moteur
+        let mut texture: super::Texture = moteur
             .create_buffer(Fourcc::Abgr16161616f, (4, 4).into())
             .unwrap();
         let mut tampon = moteur.bind(&mut texture).unwrap();
@@ -511,20 +515,32 @@ mod tests {
             .unwrap();
         image.finish().unwrap().wait().unwrap();
         // The screen side: the 8-bit image an SDR screen reads.
-        let mut texture_ecran: super::GlesTexture = moteur
+        let mut texture_ecran: super::Texture = moteur
             .create_buffer(Fourcc::Abgr8888, (4, 4).into())
             .unwrap();
         let mut ecran = moteur.bind(&mut texture_ecran).unwrap();
         // The conversion, in one pass: the floating image carried onto the
         // 8-bit one.
-        use smithay::backend::renderer::{Blit, TextureFilter};
         let entier = Rectangle::<i32, Physical>::from_size((4, 4).into());
         let region = Rectangle::<i32, smithay::utils::Buffer>::from_size((4, 4).into());
-        moteur
-            .blit(&tampon, &mut ecran, entier, entier, TextureFilter::Nearest)
-            .unwrap()
-            .wait()
+        drop(tampon);
+        let mut image = moteur
+            .render(&mut ecran, entier.size, Transform::Normal)
             .unwrap();
+        image
+            .render_texture_from_to(
+                &texture,
+                region.to_f64(),
+                entier,
+                &[entier],
+                &[],
+                Transform::Normal,
+                1.0,
+                None,
+                &[],
+            )
+            .unwrap();
+        image.finish().unwrap().wait().unwrap();
         let copie = moteur
             .copy_framebuffer(&ecran, region, Fourcc::Abgr8888)
             .unwrap();

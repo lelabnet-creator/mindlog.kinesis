@@ -295,6 +295,9 @@ kinesis.config({
     -- celui d'Hyprland 0.57.2, lu par le duel : 1.
     auto_hdr = 1,
   },
+  -- Qui dessine : "gles", ou "wgpu" sur Vulkan. Lu au démarrage de la
+  -- session ; sans Vulkan, GLES dessine quand même.
+  render = { backend = "gles" },
   -- Les portes des protocoles sensibles (SEC-2). Lu à la connexion de chaque
   -- client : ceux déjà là gardent leur décision, les suivants prennent la
   -- nouvelle, sans rien relancer. Chaque refus est journalisé.

@@ -10,8 +10,9 @@
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
+use crate::moteur::Trait;
 use kinesis_core::{Etat, Plein};
-use smithay::backend::renderer::gles::{GlesPixelProgram, Uniform};
+use smithay::backend::renderer::gles::Uniform;
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
 use crate::decor::{Quad, boite_dessinee, rayon_contenu};
@@ -86,7 +87,7 @@ fn slow_down(part: f32) -> f32 {
 /// The marks of a window seen at this place, from the closest to the
 /// farthest.
 pub fn marks(
-    programme: &GlesPixelProgram,
+    programme: &Trait,
     decor: &reglages::Decor,
     suivie: &Suivie,
     place: Place,

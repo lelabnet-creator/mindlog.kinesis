@@ -7,11 +7,11 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use crate::moteur::{Moteur, Passage, Peinte};
 use smithay::backend::renderer::Renderer as _;
 use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
-use smithay::backend::renderer::gles::element::TextureShaderElement;
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTexProgram, Uniform};
+use smithay::backend::renderer::gles::Uniform;
 use smithay::backend::renderer::utils::DamageSnapshot;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 
@@ -214,19 +214,21 @@ impl Globe {
     /// Rolls these pieces, drawn flat, on the ball.
     pub(crate) fn roll(
         &self,
-        moteur: &mut GlesRenderer,
-        programme: &GlesTexProgram,
+        moteur: &mut Moteur,
+        programme: &Passage,
         pieces: &[Element],
         taille: Size<i32, Physical>,
         echelle_ecran: f64,
     ) -> Option<Element> {
         let grande = self.size();
         let texture = paint(moteur, pieces, grande, 1.0)?;
+        // Or its top edge would borrow from its bottom one.
+        moteur.clamp(&texture).ok()?;
         let rendu = TextureRenderElement::from_texture_with_damage(
             Id::new(),
             moteur.context_id(),
             Point::default(),
-            texture,
+            texture.clone(),
             1,
             Transform::Normal,
             None,
@@ -238,8 +240,8 @@ impl Globe {
         );
         let regard = self.regard - self.plat.loc;
         let paire = |x: f64, y: f64| [x as f32, y as f32];
-        Some(Element::Decore(TextureShaderElement::new(
-            rendu,
+        Some(Element::Decore(Peinte::new(
+            (rendu, texture),
             programme.clone(),
             vec![
                 Uniform::new("ecran", paire(taille.w.into(), taille.h.into())),

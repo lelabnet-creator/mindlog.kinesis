@@ -471,10 +471,10 @@ impl Kinesis {
             return carte.clone();
         }
         let noeud = self.surface.render_node();
-        let contexte = self.surface.renderer().egl_context();
+        let siens = self.surface.renderer().render_formats();
         let carte = noeud.and_then(|node| {
             let mut formats: Vec<(Fourcc, Vec<Modifier>)> = Vec::new();
-            for format in contexte.dmabuf_render_formats().iter() {
+            for format in siens.iter() {
                 if !matches!(
                     format.code,
                     Fourcc::Xrgb8888 | Fourcc::Argb8888 | Fourcc::Xbgr8888 | Fourcc::Abgr8888

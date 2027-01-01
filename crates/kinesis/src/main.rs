@@ -46,6 +46,7 @@ mod lieux;
 mod memoire;
 mod menus_x11;
 mod moniteurs;
+mod moteur;
 mod partage;
 mod peripheriques;
 mod permissions;
@@ -309,6 +310,7 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
     base::open(&mut kinesis);
     configuration::watch_config(&boucle, &mut kinesis)?;
     base::reapply(&mut kinesis);
+    kinesis.follow_renderer()?;
     kinesis.restore_session();
     kinesis.read_favorites();
     kinesis.read_landmarks();
@@ -328,6 +330,8 @@ fn run_compositor(programmes: Vec<Vec<String>>, ou: Ou, publier: bool) -> Result
         kinesis.maintain_lock();
         // A menu that closes gives the keyboard back to the window of then.
         kinesis.grant_keyboard();
+        // What is drawn leaves before the buffers it reads go back.
+        kinesis.surface.renderer().flush();
         // A client gone does not prevent serving the others.
         let _ = kinesis.affichage.flush_clients();
     })?;

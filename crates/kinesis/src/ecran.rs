@@ -9,6 +9,7 @@ use std::fs;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
+use crate::moteur::{Cible, Moteur, Texture};
 use anyhow::{Context, Result, bail, ensure};
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::dumb::{DumbAllocator, DumbBuffer};
@@ -18,7 +19,6 @@ use smithay::backend::drm::dumb::{DumbFramebuffer, framebuffer_from_dumb_buffer}
 use smithay::backend::drm::{
     DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmEvent, DrmSurface, PlaneConfig, PlaneState,
 };
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget, GlesTexture};
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::utils::Buffer as TamponClient;
 use smithay::backend::renderer::{Bind, ExportMem};
@@ -37,7 +37,6 @@ use tracing::{debug, error, info, warn};
 
 use crate::etat::Kinesis;
 use crate::hl::ModeEcran;
-use crate::partage::export;
 use crate::session::Acces;
 use crate::surface::{DIX_BITS, FLOTTANT, FORMAT, texture};
 use crate::tables::Table;
@@ -136,7 +135,7 @@ impl TableCarte {
 }
 
 struct Tampon {
-    texture: GlesTexture,
+    texture: Texture,
     image: Image,
     /// Which of the composed images it holds, if it holds one whole.
     tenue: Option<u64>,
@@ -594,8 +593,8 @@ impl Ecran {
 
     pub fn draw(
         &mut self,
-        moteur: &mut GlesRenderer,
-        dessin: impl FnOnce(&mut GlesRenderer, &mut GlesTarget<'_>, usize) -> Result<Option<SyncPoint>>,
+        moteur: &mut Moteur,
+        dessin: impl FnOnce(&mut Moteur, &mut Cible<'_>, usize) -> Result<Option<SyncPoint>>,
     ) -> Result<bool> {
         if self.tampons.is_empty() {
             for _ in 0..TAMPONS {
@@ -919,7 +918,7 @@ impl Ecran {
     }
 
     /// A texture the screen can show, directly if the card allows it.
-    fn create_buffer(&mut self, moteur: &mut GlesRenderer) -> Result<Tampon> {
+    fn create_buffer(&mut self, moteur: &mut Moteur) -> Result<Tampon> {
         let taille = self.size();
         let mut choix = FORMAT;
         // The depth the decision asked for first (AFF-6): ten bits, where a
@@ -958,7 +957,7 @@ impl Ecran {
     /// half-float is recorded, what it refuses is said, without assuming
     /// either. The first draw runs this once; a real HDR screen reads its
     /// pixels elsewhere, PARITE.md carries the rest.
-    fn sonder_formats_larges(&mut self, moteur: &mut GlesRenderer) {
+    fn sonder_formats_larges(&mut self, moteur: &mut Moteur) {
         for format in [DIX_BITS, FLOTTANT] {
             if format == self.format_en_place() || self.formats_larges.contains(&format) {
                 continue;
@@ -988,10 +987,15 @@ impl Ecran {
         }
     }
 
-    fn shared_buffer(&self, moteur: &mut GlesRenderer, format: Fourcc) -> Result<Tampon> {
+    fn shared_buffer(&self, moteur: &mut Moteur, format: Fourcc) -> Result<Tampon> {
         let taille = self.size();
-        let texture = texture(moteur, format, taille)?;
-        let partage = export(moteur, &texture, taille)?;
+        // What this screen reads, and nothing else: the card knows more.
+        let formats = self.surface.plane_info().formats.iter();
+        let siens: Vec<_> = formats
+            .filter(|lu| lu.code == format)
+            .map(|lu| lu.modifier)
+            .collect();
+        let (texture, partage) = moteur.create_shared(format, taille, Some(&siens))?;
         let partagee = Partagee::new(&self.acces, &partage)?;
         let plan = plane_state(&self.surface, partagee.tampon, taille);
         self.surface.test_state([plan], true)?;
@@ -1037,8 +1041,8 @@ fn plane_state<'a>(
 
 /// Copies the drawn image into the memory the screen reads.
 fn copy_to_memory(
-    moteur: &mut GlesRenderer,
-    cible: &GlesTarget<'_>,
+    moteur: &mut Moteur,
+    cible: &Cible<'_>,
     memoire: &DumbBuffer,
     surface: &DrmSurface,
     taille: Size<i32, Physical>,

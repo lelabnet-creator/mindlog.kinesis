@@ -48,7 +48,19 @@ pub struct Reglages {
     pub xwayland: Xwayland,
     #[serde(rename = "display")]
     pub affichage: Affichage,
+    #[serde(rename = "render")]
+    pub rendu: Rendu,
     pub permissions: Permissions,
+}
+
+/// Who draws (DISP-6, docs/WGPU.md). Read at the start: a session keeps the
+/// renderer it began with.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Rendu {
+    /// `gles`, or `wgpu` on Vulkan. Without Vulkan, GLES draws anyway.
+    #[serde(rename = "backend")]
+    pub moteur: crate::moteur::Choix,
 }
 
 /// What the screens may do with their scan (AFF-5), and what a fullscreen
@@ -1191,6 +1203,7 @@ impl Default for Reglages {
             gestes: Gestes::default(),
             xwayland: Xwayland::default(),
             affichage: Affichage::default(),
+            rendu: Rendu::default(),
             permissions: Permissions::default(),
         }
     }

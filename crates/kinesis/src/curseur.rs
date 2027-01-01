@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::moteur::Moteur;
 use anyhow::Result;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Kind;
@@ -11,7 +12,6 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
-use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData};
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::utils::{IsAlive, Logical, Physical, Point, Transform};
@@ -23,9 +23,9 @@ use xcursor::parser::parse_xcursor;
 const TAILLE: u32 = 24;
 
 smithay::backend::renderer::element::render_elements! {
-    pub Element<=GlesRenderer>;
-    Dessin=MemoryRenderBufferRenderElement<GlesRenderer>,
-    Client=WaylandSurfaceRenderElement<GlesRenderer>,
+    pub Element<=Moteur>;
+    Dessin=MemoryRenderBufferRenderElement<Moteur>,
+    Client=WaylandSurfaceRenderElement<Moteur>,
 }
 
 pub struct Curseur {
@@ -107,7 +107,7 @@ impl Curseur {
     }
 
     /// What must be drawn, above everything else.
-    pub fn elements(&mut self, moteur: &mut GlesRenderer, echelle: f64) -> Result<Vec<Element>> {
+    pub fn elements(&mut self, moteur: &mut Moteur, echelle: f64) -> Result<Vec<Element>> {
         if let CursorImageStatus::Surface(surface) = &self.image
             && !surface.alive()
         {

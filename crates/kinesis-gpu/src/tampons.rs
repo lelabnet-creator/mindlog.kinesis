@@ -3,6 +3,8 @@
 #![allow(unsafe_code)]
 
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, bail, ensure};
 use ash::vk;
@@ -25,6 +27,10 @@ pub struct Partagee {
     pub(crate) image: vk::Image,
     /// Drawn by us, or read.
     pub(crate) cible: bool,
+    /// Nobody drew in it yet: there is nothing in it to keep.
+    pub(crate) neuve: Arc<AtomicBool>,
+    /// The memory, where the kernel keeps the fences of those who give none.
+    pub(crate) fd: Arc<OwnedFd>,
 }
 
 /// The wgpu format of these pixels. Those without transparency share the one
@@ -147,6 +153,7 @@ impl Carte {
         );
         let fd = tampon.handles().next().context("tampon sans plan")?;
         let fd = fd.try_clone_to_owned()?;
+        let garde = Arc::new(fd.try_clone()?);
 
         let mut rangement = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
             .drm_format_modifier(modificateur.into())
@@ -155,7 +162,7 @@ impl Carte {
             .brut
             .create_image(taille, format, cible, &mut rangement)?;
         let memoire = self.brut.import_memory(&image, fd)?;
-        self.wrap(image, memoire, taille, format, cible)
+        self.wrap(image, memoire, taille, format, (cible, false, garde))
     }
 
     /// Makes a buffer other programs can read, a screen first of all, in one
@@ -187,7 +194,9 @@ impl Carte {
         let tampon = self
             .brut
             .describe(&image, &memoire, taille, format, &sait)?;
-        let partagee = self.wrap(image, memoire, taille, genre, true)?;
+        let fd = tampon.handles().next().context("tampon sans plan")?;
+        let garde = Arc::new(fd.try_clone_to_owned()?);
+        let partagee = self.wrap(image, memoire, taille, genre, (true, true, garde))?;
         Ok((partagee, tampon))
     }
 
@@ -198,7 +207,7 @@ impl Carte {
         memoire: Memoire<'_>,
         (largeur, hauteur): (u32, u32),
         format: wgpu::TextureFormat,
-        cible: bool,
+        (cible, neuve, fd): (bool, bool, Arc<OwnedFd>),
     ) -> Result<Partagee> {
         let (_, usages, emplois) = usages(cible);
         let etendue = wgpu::Extent3d {
@@ -252,6 +261,8 @@ impl Carte {
                 texture,
                 image,
                 cible,
+                neuve: Arc::new(AtomicBool::new(neuve)),
+                fd,
             })
         }
     }

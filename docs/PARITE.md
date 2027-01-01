@@ -417,6 +417,12 @@ change. Écarts connus, une fois la règle posée :
    `windows.sync_timeout = 0` fait de même. **Décision : accepté**
    (spécification du 2027-01-01).
 
+## Second moteur de rendu (DISP-6)
+
+1. **wgpu n'annonce pas les tampons vidéo NV12 et voisins** aux clients, que
+   GLES et Hyprland servent. Ils donnent alors une image RVB. GLES, le défaut,
+   ne change pas. **Décision : accepté** tant que wgpu est au choix.
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,

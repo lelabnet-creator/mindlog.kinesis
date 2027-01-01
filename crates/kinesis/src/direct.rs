@@ -41,6 +41,7 @@
 //! - a client redrawing its own cursor surface in place, or a buffer whose
 //!   opaque region lies: the pixels on screen would lie the same way.
 
+use crate::moteur::Moteur;
 use smithay::backend::allocator::Buffer as TamponPartage;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::format::has_alpha;
@@ -49,7 +50,6 @@ use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
 use smithay::backend::renderer::element::utils::CropRenderElement;
-use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::{Buffer as TamponClient, with_renderer_surface_state};
 use smithay::desktop::PopupManager;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -280,7 +280,7 @@ fn region_couvre(regions: Option<&[Rectangle<i32, Logical>]>, taille: Size<i32, 
 /// surface tree cropped to its box, its border around; its menus apart. The
 /// scene draws this among the others; the present path draws it alone.
 pub(crate) fn fenetre_elements(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     suivie: &Suivie,
     place: Place,
     vue: Point<i32, Physical>,
@@ -291,11 +291,7 @@ pub(crate) fn fenetre_elements(
 
 /// The content of a window and its menus, at its own corner, opaque and
 /// without any decor: what the capture of a window shows.
-pub(crate) fn contenu_seul(
-    moteur: &mut GlesRenderer,
-    suivie: &Suivie,
-    echelle: f64,
-) -> Vec<Element> {
+pub(crate) fn contenu_seul(moteur: &mut Moteur, suivie: &Suivie, echelle: f64) -> Vec<Element> {
     let Some(surface) = suivie.surface().map(|surface| surface.into_owned()) else {
         return Vec::new();
     };
@@ -321,7 +317,7 @@ pub(crate) fn contenu_seul(
 /// The same, with the flat border left out when the decor draws it
 /// instead.
 pub(crate) fn fenetre_elements_sous(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     suivie: &Suivie,
     place: Place,
     vue: Point<i32, Physical>,
@@ -347,7 +343,7 @@ pub(crate) fn fenetre_elements_sous(
     let origine = boite.loc - marge.to_physical_precise_round(fois);
 
     // A client bigger than its tile does not overflow onto its neighbors.
-    let arbre: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+    let arbre: Vec<WaylandSurfaceRenderElement<Moteur>> =
         crate::departs::tree_elements(moteur, &surface, origine, fois, suivie.opacite);
     let mut elements: Vec<Element> = arbre
         .into_iter()
@@ -366,7 +362,7 @@ pub(crate) fn fenetre_elements_sous(
 /// The menus of a window or of a layer whose geometry starts at `coin`, over
 /// everything it shows: a menu overflows, and no corner cuts it.
 pub(crate) fn menus_elements(
-    moteur: &mut GlesRenderer,
+    moteur: &mut Moteur,
     surface: &WlSurface,
     coin: Point<i32, Physical>,
     echelle: f64,

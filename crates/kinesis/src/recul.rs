@@ -13,6 +13,7 @@
 //! At one hundred, nothing of this is on the way: the image is drawn as if
 //! the zoom did not exist.
 
+use crate::moteur::Moteur;
 use kinesis_core::{Case, Fenetre as Numero, Point as PointDuPlan};
 use kinesis_motion::Ressort;
 use smithay::backend::renderer::Renderer as _;
@@ -22,7 +23,6 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id, Kind};
-use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::{CommitCounter, DamageSnapshot};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 
@@ -812,7 +812,7 @@ impl Kinesis {
 
 impl VueReculee {
     /// The titles and the names, over the plane.
-    pub(crate) fn labels(&self, moteur: &mut GlesRenderer, echelle: f64) -> Vec<Element> {
+    pub(crate) fn labels(&self, moteur: &mut Moteur, echelle: f64) -> Vec<Element> {
         let mut elements = Vec::new();
         for etiquette in &self.etiquettes {
             let Some((dessin, taille)) = label(etiquette, echelle) else {
@@ -868,15 +868,10 @@ impl VueReculee {
     /// four pixels.
     pub(crate) fn flatten(
         &self,
-        moteur: &mut GlesRenderer,
+        moteur: &mut Moteur,
         taille: Size<i32, Physical>,
         echelle_ecran: f64,
-        pieces: impl FnOnce(
-            &mut GlesRenderer,
-            Point<i32, Physical>,
-            Size<i32, Physical>,
-            f64,
-        ) -> Vec<Element>,
+        pieces: impl FnOnce(&mut Moteur, Point<i32, Physical>, Size<i32, Physical>, f64) -> Vec<Element>,
     ) -> Option<Element> {
         let fois = if self.globe.is_none() && self.echelle < 0.5 && taille.w <= 4096 {
             2

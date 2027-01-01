@@ -24,6 +24,8 @@ const ETRANGERS: &CStr = ext::queue_family_foreign::NAME;
 pub struct Carte {
     pub appareil: wgpu::Device,
     pub file: wgpu::Queue,
+    /// The node clients draw through, if the card says it.
+    pub node: Option<DrmNode>,
     /// Its name, for the journal.
     pub nom: String,
     pub(crate) brut: Brut,
@@ -83,6 +85,9 @@ impl Carte {
             label: Some("kinesis"),
             required_features: voulu,
             required_limits: adaptateur.limits(),
+            // By default wgpu takes large blocks at once: a game would use
+            // them, a desktop leaves them to others.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         };
         // SAFETY: the callback only adds extensions the card was just asked
@@ -115,6 +120,7 @@ impl Carte {
         Ok(Self {
             appareil,
             file,
+            node: render_node(adaptateur),
             nom,
             brut,
             semaphores: Semaphores::default(),
@@ -145,34 +151,48 @@ impl Brut {
     }
 }
 
-/// True when this adapter is the card of this node, whichever of its two
-/// nodes is named.
-fn is_card(adaptateur: &wgpu::Adapter, noeud: DrmNode) -> bool {
+/// The nodes of a card, as the kernel numbers them: the one that draws, and
+/// the one that shows.
+fn nodes_of(adaptateur: &wgpu::Adapter) -> [Option<(i64, i64)>; 2] {
     // SAFETY: only reads the properties of a card the instance enumerated.
     unsafe {
         let Some(hal) = adaptateur.as_hal::<Vulkan>() else {
-            return false;
+            return [None, None];
         };
         if !hal
             .physical_device_capabilities()
             .supports_extension(ext::physical_device_drm::NAME)
         {
-            return false;
+            return [None, None];
         }
         let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
         let mut toutes = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
         hal.shared_instance()
             .raw_instance()
             .get_physical_device_properties2(hal.raw_physical_device(), &mut toutes);
-        let ici = (i64::from(noeud.major()), i64::from(noeud.minor()));
-        (drm.has_render != 0 && (drm.render_major, drm.render_minor) == ici)
-            || (drm.has_primary != 0 && (drm.primary_major, drm.primary_minor) == ici)
+        [
+            (drm.has_render != 0).then_some((drm.render_major, drm.render_minor)),
+            (drm.has_primary != 0).then_some((drm.primary_major, drm.primary_minor)),
+        ]
     }
+}
+
+/// True for the card that owns this node.
+fn is_card(adaptateur: &wgpu::Adapter, noeud: DrmNode) -> bool {
+    let ici = (i64::from(noeud.major()), i64::from(noeud.minor()));
+    nodes_of(adaptateur).contains(&Some(ici))
+}
+
+/// The node clients draw through.
+fn render_node(adaptateur: &wgpu::Adapter) -> Option<DrmNode> {
+    let (majeur, mineur) = nodes_of(adaptateur)[0]?;
+    let numero = rustix::fs::makedev(majeur.try_into().ok()?, mineur.try_into().ok()?);
+    DrmNode::from_dev_id(numero).ok()
 }
 
 /// What wgpu promises is ready at once outside a browser: nothing to wait
 /// for, so no executor.
-fn at_once<T>(promesse: impl Future<Output = T>) -> Result<T> {
+pub(crate) fn at_once<T>(promesse: impl Future<Output = T>) -> Result<T> {
     match pin!(promesse).poll(&mut Tache::from_waker(Waker::noop())) {
         Poll::Ready(valeur) => Ok(valeur),
         Poll::Pending => bail!("wgpu fait attendre"),

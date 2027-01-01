@@ -21,7 +21,7 @@ use smithay::reexports::drm::control::{Device as _, PlaneType, plane};
 use smithay::reexports::drm::{ClientCapability, Device as _};
 use smithay::utils::{DeviceFd, Rectangle, Transform};
 
-use crate::surface::renderer_for;
+use crate::moteur::gles_on;
 
 const CLIENT: Fourcc = Fourcc::Abgr8888;
 const ECRAN: Fourcc = Fourcc::Xrgb8888;
@@ -55,7 +55,7 @@ fn bancs() -> Vec<Banc> {
         .filter_map(|egl| {
             let chemin: PathBuf = egl.render_device_path().ok()?;
             let noeud = DrmNode::from_path(chemin).ok()?;
-            let gles = renderer_for(egl).ok()?;
+            let gles = gles_on(egl).ok()?;
             match Carte::open(Some(noeud)) {
                 Ok(carte) => Some(Banc { gles, carte, noeud }),
                 Err(erreur) => {
