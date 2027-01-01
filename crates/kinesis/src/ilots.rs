@@ -39,7 +39,8 @@ pub enum Depuis {
 /// active window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ordre {
-    Creer(String, Depuis),
+    /// Without a name, it gets the first free one.
+    Creer(Option<String>, Depuis),
     Ajouter(String),
     Retirer,
     Renommer(Option<String>, String),
@@ -80,7 +81,7 @@ impl Ordre {
                         ));
                     }
                 };
-                Self::Creer(nom()?, depuis)
+                Self::Creer(lequel.filter(|nom| !nom.trim().is_empty()), depuis)
             }
             "join" => Self::Ajouter(nom()?),
             "leave" => Self::Retirer,
@@ -128,12 +129,11 @@ impl Ordre {
         match self {
             Self::Retirer => None,
             Self::Renommer(_, vers) => Some(vers),
+            Self::Ajouter(nom) | Self::Aller(nom) | Self::Rappeler(nom) | Self::Oublier(nom) => {
+                Some(nom)
+            }
             Self::Creer(nom, _)
-            | Self::Ajouter(nom)
-            | Self::Aller(nom)
-            | Self::Rappeler(nom)
-            | Self::Oublier(nom) => Some(nom),
-            Self::Dissoudre(nom)
+            | Self::Dissoudre(nom)
             | Self::Deplacer(nom, ..)
             | Self::Agrandir(nom, ..)
             | Self::Centrer(nom)
@@ -175,7 +175,8 @@ impl Kinesis {
                     Depuis::Collees => kinesis_core::Choix::Collees,
                     Depuis::Vues => kinesis_core::Choix::Vues(vue),
                 };
-                GesteIlot::Creer(nom.clone(), choix)
+                let nom = nom.clone().unwrap_or_else(|| self.free_name());
+                GesteIlot::Creer(nom, choix)
             }
             Ordre::Ajouter(nom) => GesteIlot::Ajouter(nom.clone()),
             Ordre::Retirer => GesteIlot::Retirer,
@@ -364,6 +365,30 @@ impl Kinesis {
             .unzip()
     }
 
+    /// The islands of the active screen, for the native IPC.
+    pub(crate) fn describe_islands(&self) -> Vec<kinesis_ipc::Ilot> {
+        let entier = |valeur: f64| valeur.round() as i32;
+        let ilots = self.monde.islands().into_iter();
+        let ilots = ilots.map(|ilot| kinesis_ipc::Ilot {
+            position: (entier(ilot.cadre.x), entier(ilot.cadre.y)),
+            taille: (entier(ilot.cadre.l), entier(ilot.cadre.h)),
+            rangement: ilot.rangement.unwrap_or(Rangement::Libre).name().to_owned(),
+            fenetres: ilot.membres.len(),
+            active: ilot.actif,
+            nom: ilot.nom,
+        });
+        ilots.collect()
+    }
+
+    /// The first name nobody has here, for an island that was given none.
+    fn free_name(&self) -> String {
+        let pris: Vec<String> = self.monde.islands().into_iter().map(|i| i.nom).collect();
+        let noms = (1..).map(|rang| format!("îlot {rang}"));
+        { noms }
+            .find(|nom| !pris.contains(nom))
+            .expect("il y a toujours un nombre de plus")
+    }
+
     /// `kinesis.get_islands()`: those of the active screen.
     pub(crate) fn islands_value(&self) -> Valeur {
         let ilots = self.monde.islands().into_iter();
@@ -396,14 +421,19 @@ mod tests {
         let lu = |geste: &str, premier: &Valeur| Ordre::parse(geste, premier);
         assert_eq!(
             lu("create", &"a".into()),
-            Ok(Some(Ordre::Creer("a".into(), Depuis::Active)))
+            Ok(Some(Ordre::Creer(Some("a".into()), Depuis::Active)))
         );
         assert_eq!(lu("join", &nomme), Ok(Some(Ordre::Ajouter("a".into()))));
         assert_eq!(
             lu("dissolve", &Valeur::Rien),
             Ok(Some(Ordre::Dissoudre(None)))
         );
-        for geste in ["create", "join", "move", "rename", "layout", "restore"] {
+        // It is named later, by the first free name.
+        assert_eq!(
+            lu("create", &Valeur::Rien),
+            Ok(Some(Ordre::Creer(None, Depuis::Active)))
+        );
+        for geste in ["join", "move", "rename", "layout", "restore"] {
             assert!(
                 matches!(lu(geste, &Valeur::Rien), Err(Refus::Faute(_))),
                 "{geste}"

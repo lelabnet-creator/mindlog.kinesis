@@ -398,14 +398,30 @@ kinesis.bind(mod .. " + A", dsp.atlas())
 -- numéros sont des lieux où revenir.
 -- hl.workspace_rule({ workspace = "m[*]", universe = "grid", workspaces = 6, columns = 3 })
 -- kinesis.bind(mod .. " + CTRL + right", dsp.workspace.beside({ direction = "right" }))
--- Cet écran change de disposition, et retrouve chacune comme il l'a laissée :
--- kinesis.bind(mod .. " + CTRL + L", dsp.workspace.layout({ name = "next" }))
+
+-- Cet écran change de disposition : dwindle, master, scrolling, monocle, free,
+-- et retrouve chacune comme il l'a laissée.
+kinesis.bind(mod .. " + CTRL + L", dsp.workspace.layout({ name = "next" }))
+-- Ce que chacune sait faire se demande par `dsp.layout`, comme :
+-- kinesis.bind(mod .. " + E", dsp.layout("balance")) -- dwindle : parts égales
+-- kinesis.bind(mod .. " + R", dsp.layout("orientationnext")) -- master
+-- kinesis.bind(mod .. " + Tab", dsp.layout("focus last")) -- monocle
 
 -- Un îlot (DISP-10) : des fenêtres du plan libre qui vont ensemble, sous un
--- nom, rangées entre elles ou non.
--- kinesis.bind(mod .. " + I", dsp.island.create({ name = "travail", from = "visible" }))
--- kinesis.bind(mod .. " + CTRL + I", dsp.island.layout({ layout = "next" }))
--- kinesis.bind(mod .. " + CTRL + SHIFT + mouse:272", dsp.island.drag(), { mouse = true })
+-- nom. `I` en fait un de la fenêtre active et de celles qui lui sont collées,
+-- SHIFT le défait, CTRL le range autrement, et la souris l'emporte entier.
+kinesis.bind(mod .. " + I", dsp.island.create({ from = "snapped" }))
+kinesis.bind(mod .. " + SHIFT + I", dsp.island.dissolve())
+kinesis.bind(mod .. " + CTRL + I", dsp.island.layout({ layout = "next" }))
+kinesis.bind(mod .. " + CTRL + SHIFT + mouse:272", dsp.island.drag(), { mouse = true })
+-- La carte du plan libre (DISP-11) : un clic y mène la vue.
+kinesis.bind(mod .. " + N", dsp.minimap())
+
+-- Au pavé tactile, `hl.gesture` donne n'importe laquelle de ces actions aux
+-- doigts :
+-- hl.gesture({ fingers = 4, direction = "up", action = function()
+--   hl.dispatch(dsp.workspace.layout({ name = "next" }))
+-- end })
 
 -- Un programme retient la souris (un jeu, une machine virtuelle) : la
 -- libérer. Un clic dans sa fenêtre la lui rend (QUO-11).

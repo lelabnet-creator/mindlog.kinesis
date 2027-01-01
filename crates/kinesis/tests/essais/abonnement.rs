@@ -12,12 +12,12 @@ use crate::banc::Banc;
 
 /// A subscriber: once its request is sent, it reads what comes without ever
 /// asking again.
-struct Abonne {
+pub(crate) struct Abonne {
     lecteur: BufReader<UnixStream>,
 }
 
 impl Abonne {
-    fn subscribe(socket: &Path) -> Self {
+    pub(crate) fn subscribe(socket: &Path) -> Self {
         let mut flux = UnixStream::connect(socket).unwrap();
         flux.write_all(b"{\"subscribe\":null}\n").unwrap();
         flux.flush().unwrap();
@@ -36,7 +36,7 @@ impl Abonne {
 
     /// Reads the next state that arrives. Nothing during the second of
     /// waiting: the camera has settled, nothing left to push.
-    fn next_state(&mut self) -> Option<kinesis_ipc::Etat> {
+    pub(crate) fn next_state(&mut self) -> Option<kinesis_ipc::Etat> {
         let mut ligne = String::new();
         match self.lecteur.read_line(&mut ligne) {
             Ok(0) => panic!("l'abonnement s'est fermé"),

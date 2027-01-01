@@ -2093,6 +2093,39 @@ verifier fenetres 4
 
 - [ ] Conforme
 
+### G46 · Les dispositions par les raccourcis livrés (DISP-12)
+
+**À voir :** trois fenêtres passent de dwindle à master, à la bande
+défilante, à monocle (une étiquette dit laquelle), retrouvent leurs tuiles de
+dwindle, puis passent au plan libre sans bouger d'un pixel. Un îlot « îlot 1 »
+se fait alors de la fenêtre active, et la carte s'ouvre en bas à droite.
+
+À la main : `Alt + Ctrl + L` change de disposition, `Alt + I` fait l'îlot,
+`Alt + Ctrl + I` le range, `Alt + Maj + I` le défait, `Alt + N` ouvre la carte.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b3b1f
+pause 0.5
+faire kinesis.dsp.workspace.layout({ name = "next" })
+pause 0.6
+faire kinesis.dsp.workspace.layout({ name = "next" })
+pause 0.6
+faire kinesis.dsp.workspace.layout({ name = "next" })
+pause 0.6
+faire kinesis.dsp.workspace.layout({ name = "dwindle" })
+pause 0.6
+faire kinesis.dsp.workspace.layout({ name = "free" })
+pause 0.6
+faire kinesis.dsp.island.create({})
+faire kinesis.dsp.minimap()
+pause 0.4
+verifier fenetres 3
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

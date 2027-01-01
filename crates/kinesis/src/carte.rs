@@ -343,6 +343,11 @@ impl Kinesis {
         Cadrage::new(place, tout.unwrap_or(place), vue)
     }
 
+    /// True when the output of the mouse shows it.
+    pub(crate) fn is_map_shown(&self) -> bool {
+        self.map_place(self.mouse_output()).is_some()
+    }
+
     /// True when the map is under this point of the view of the mouse.
     pub(crate) fn is_map_at(&self, sur_vue: Point<f64, Logical>) -> bool {
         let place = self.map_place(self.mouse_output());

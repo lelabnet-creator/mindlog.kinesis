@@ -91,8 +91,8 @@ pub struct Glisse {
 }
 
 /// What the subscribers were last told: the place of the view, its screen,
-/// whether it moves, and its two zooms.
-pub type VuePoussee = ((i32, i32), u32, bool, [f64; 2]);
+/// whether it moves, its two zooms, and the layout of this screen.
+pub type VuePoussee = ((i32, i32), u32, bool, [f64; 2], &'static str);
 
 /// A window being moved, or one of its corners being dragged.
 pub struct FenetrePrise {
@@ -210,6 +210,8 @@ pub struct Kinesis {
     /// The islands put aside, and the one that shows its frame (DISP-10).
     pub(crate) ilots_gardes: crate::ilots::Gardes,
     pub(crate) ilot_montre: crate::ilots::Montre,
+    /// The renderer of the session is chosen: another one waits for the next.
+    pub moteur_choisi: bool,
     /// The maps of the plane (DISP-11).
     pub(crate) cartes: crate::carte::Cartes,
     /// Which window `monocle` shows, told for a while (DISP-8).
@@ -688,6 +690,7 @@ impl Kinesis {
             fin_de_l_avis: None,
             indicateur: crate::monocle::Indicateur::default(),
             cartes: crate::carte::Cartes::default(),
+            moteur_choisi: false,
             dernieres: BTreeMap::new(),
             ilots_gardes: BTreeMap::new(),
             ilot_montre: crate::ilots::Montre::default(),
@@ -1017,6 +1020,7 @@ impl Kinesis {
         let clavier_change =
             reglages.clavier != avant.clavier || self.clavier_en_place != reglages.clavier;
         let echelle_x11_change = reglages.xwayland != avant.xwayland;
+        let moteur_change = reglages.rendu != avant.rendu;
         if clavier_change {
             // A device with a keymap of its own may have left the global one
             // on the seat: it comes back even if the settings did not move.
@@ -1029,6 +1033,9 @@ impl Kinesis {
             if let Some(client) = &client {
                 crate::protocoles::scale_of_client(self, client).set_client_scale(echelle);
             }
+        }
+        if moteur_change {
+            self.tell_renderer_waits();
         }
         self.remeasure();
     }

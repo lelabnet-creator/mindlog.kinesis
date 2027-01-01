@@ -10,7 +10,7 @@
 kinesis.config({ render = { backend = "wgpu" } })
 ```
 
-- Le choix est lu au démarrage de la session.
+- Le choix est lu au démarrage de la session ; changé en route, un avis dit qu'il comptera à la prochaine.
 - Sans Vulkan, GLES dessine quand même, et le journal le dit : `wgpu indisponible`.
 - `KINESIS_RENDU=gles` ou `wgpu` passe avant le réglage : c'est la porte de secours si l'écran reste noir.
 

@@ -1688,10 +1688,11 @@ mod tests {
         // favori qu'on garde et qu'on rappelle (DRI-4), la veille et le
         // réveil d'une fenêtre (DRI-5), le widget fixé au plan (DRI-7), la
         // souris libérée (QUO-11), les trois du zoom du plan (ZOO-1),
-        // l'atlas (ZOO-2).
+        // l'atlas (ZOO-2), la disposition suivante (DISP-2), les quatre des
+        // îlots (DISP-10) et la carte (DISP-11).
         assert_eq!(
             configuration.raccourcis.len(),
-            12 + 18 + 1 + 8 + 3 + 2 + 2 + 2 + 1 + 1 + 3 + 1
+            12 + 18 + 1 + 8 + 3 + 2 + 2 + 2 + 1 + 1 + 3 + 1 + 1 + 4 + 1
         );
         let origine = serde_json::to_value(&configuration.reglages).unwrap();
         for (groupe, contenu) in origine.as_object().unwrap() {

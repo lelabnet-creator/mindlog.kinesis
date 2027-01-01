@@ -6,6 +6,7 @@
 //! image: `verification::moteurs` compares them, scene by scene.
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use kinesis_gpu as gpu;
@@ -394,9 +395,28 @@ impl Moteur {
 }
 
 impl Kinesis {
+    /// The setting changed once the session draws: the images of every client
+    /// are on the card of the other one. It says when it will count.
+    pub fn tell_renderer_waits(&mut self) {
+        let choix = self.configuration.reglages.rendu.moteur;
+        if !self.moteur_choisi || Choix::imposed().is_some() {
+            return;
+        }
+        if choix == self.surface.renderer().choice() {
+            return;
+        }
+        let texte = format!(
+            "render.backend : {} dessinera à la prochaine session.",
+            choix.name()
+        );
+        warn!("{texte}");
+        self.show_notice(texte, [235, 190, 90], Some(Duration::from_secs(6)));
+    }
+
     /// Takes the renderer the configuration asks for, which is read once
     /// everything is in place, and before anything shows.
     pub fn follow_renderer(&mut self) -> Result<()> {
+        self.moteur_choisi = true;
         let choix = self.configuration.reglages.rendu.moteur;
         if Choix::imposed().is_some() || choix == self.surface.renderer().choice() {
             return Ok(());

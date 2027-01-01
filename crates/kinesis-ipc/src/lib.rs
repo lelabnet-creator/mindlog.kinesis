@@ -638,6 +638,17 @@ pub struct Etat {
     /// plain view.
     #[serde(rename = "plane_scale")]
     pub recul: f64,
+    /// How the active screen lays its windows out: "dwindle", "master",
+    /// "scrolling", "monocle" or "free".
+    #[serde(rename = "layout", default)]
+    pub rangement: String,
+    /// The islands of the active screen (DISP-10).
+    #[serde(rename = "islands", default)]
+    pub ilots: Vec<Ilot>,
+    /// True while the map of the plane shows on the output of the mouse
+    /// (DISP-11).
+    #[serde(rename = "minimap", default)]
+    pub carte: bool,
     /// Number of frames rendered since startup.
     #[serde(rename = "frames")]
     pub images: u64,
@@ -653,6 +664,25 @@ pub struct Etat {
     #[serde(default)]
     #[serde(rename = "sleeping")]
     pub veilleuses: Vec<Veilleuse>,
+}
+
+/// Windows of the free plan that go together under a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ilot {
+    #[serde(rename = "name")]
+    pub nom: String,
+    /// Where it stands on the plane, its borders included.
+    pub position: (i32, i32),
+    #[serde(rename = "size")]
+    pub taille: (i32, i32),
+    /// How it lays its windows out; "free", they stay where they are.
+    #[serde(rename = "layout")]
+    pub rangement: String,
+    /// How many windows it has.
+    #[serde(rename = "windows")]
+    pub fenetres: usize,
+    /// It holds the active window.
+    pub active: bool,
 }
 
 /// A sleeping window and its place on the plane.

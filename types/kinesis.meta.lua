@@ -672,7 +672,8 @@ kinesis.dsp.island = {}
 
 ---Fait un îlot de la fenêtre active (`active`, le défaut), de celles qui lui
 ---sont aimantées aussi (`snapped`), ou de toutes celles qu'on voit (`visible`).
----@param options string|{ name: string, from?: "active"|"snapped"|"visible", window?: string }
+---Sans nom, il prend le premier libre : « îlot 1 », « îlot 2 »…
+---@param options? string|{ name?: string, from?: "active"|"snapped"|"visible", window?: string }
 ---@return HL.Dispatcher
 function kinesis.dsp.island.create(options) end
 

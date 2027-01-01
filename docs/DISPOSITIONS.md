@@ -202,6 +202,43 @@ Un clic y mène la vue ; sur une fenêtre, il lui donne aussi le clavier. Garder
 
 Une fenêtre y mesure au moins deux pixels, et n'a de bord qu'à partir de sept. La carte est une seule image, refaite quand ce qu'elle montre change ; une seule est gardée par moniteur.
 
+## Commandes, raccourcis, gestes
+
+Tout se demande par une action, et une action se donne à une touche (`kinesis.bind`), aux doigts (`hl.gesture`, par une fonction), à un programme (`hyprctl dispatch`, `hyprctl eval`) ou à un événement.
+
+| Action | Raccourci livré |
+|---|---|
+| `kinesis.dsp.workspace.layout({ name })` : la disposition de cet écran ; `next`, `prev`, `default` | `Alt + Ctrl + L`, la suivante |
+| `hl.dsp.layout("…")` : ce que la disposition sait faire (tableau plus haut) | `Alt + J`, l'autre sens de la coupe ; les autres en exemple dans `kinesis.lua` |
+| `kinesis.dsp.island.create({ from = "snapped" })` | `Alt + I` |
+| `kinesis.dsp.island.dissolve()` | `Alt + Maj + I` |
+| `kinesis.dsp.island.layout({ layout = "next" })` | `Alt + Ctrl + I` |
+| `kinesis.dsp.island.drag()` | `Alt + Ctrl + Maj +` bouton gauche |
+| `kinesis.dsp.minimap()` | `Alt + N` |
+
+Pour lire : `kinesis state` et l'abonnement natif disent la disposition de l'écran actif (`layout`), ses îlots (`islands`) et si la carte se voit (`minimap`). L'abonné apprend un changement de disposition sans rien demander ; un îlot ou la carte, avec l'état suivant. En Lua : `kinesis.get_islands()`, et `tiled_layout` de `hl.get_active_workspace()`.
+
+## La spécification, point par point
+
+Ce que demandait « KINESIS — Window Layout Engine », et ce qu'il en est. Ce qui n'est pas dans ce tableau est fait comme demandé.
+
+| Demande | État |
+|---|---|
+| Valeurs par défaut : `master_ratio` 0,60, `smart_split` vrai, `adjacent_preview` 24 | celles d'Hyprland restent (0,55, faux, 0) ; ce sont des réglages |
+| Arborescence `src/layout/` | le dossier reste `tuiles/`, avec l'interface commune |
+| Index spatial (R-tree, quadtree) | mesuré, pas fait : voir [mesures-dispositions.md](mesures-dispositions.md) |
+| Cache de miniatures | la carte montre des rectangles, pas l'image des fenêtres ; l'atlas montre les vraies |
+| Carte `auto` | éteinte par défaut : le plan nu est un choix (MLG-860) |
+| Icône dans l'étiquette de monocle | non : Kinesis ne lit pas encore les icônes |
+| Monocle : choisir dans une vue d'ensemble | pas de vue propre à monocle ; `focus N`, `focus last` et le parcours y mènent |
+| Zoom gardé par disposition | non : il tient au moniteur ; la position de la vue revient |
+| Un îlot rangé en bande défilante | ses colonnes ne sont pas coupées au cadre : celles qui n'y tiennent pas entières se cachent |
+| Un îlot traîné à la souris | reste sur son moniteur, et ne pousse pas la vue au bord |
+| Plusieurs moniteurs sur un même plan | oui pour les écrans d'une grille ; le plan sans bord (`pan`) est un par moniteur |
+| Changer de moteur de rendu en cours de session | non : un avis dit que ce sera à la prochaine |
+
+Restent à juger par une main et des yeux : les écrans HDR et 240 Hz, un vrai pavé tactile, la sensation de l'aimant et des gestes, et une session entière affichée par wgpu.
+
 ## Choix
 
 - **Valeurs par défaut.** Celles d'Hyprland, que les duels vérifient : `master.ratio = 0.55`, `dwindle.smart_split = false`. Les valeurs de la spécification (0,60, `true`) sont des réglages.

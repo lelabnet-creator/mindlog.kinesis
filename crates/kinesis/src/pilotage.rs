@@ -224,11 +224,13 @@ impl Kinesis {
         // subscribers learn of it at once.
         let zoom = [self.zoom.facteur, self.plane_factor(0)];
         // The end of the movement is pushed too: the subscriber must see the
-        // settling.
-        if self.derniere_vue_poussee == Some((vue, numero, en_mouvement, zoom)) {
+        // settling. And the layout: a menu shows which one is chosen.
+        let rangement = self.layout_name();
+        let poussee = Some((vue, numero, en_mouvement, zoom, rangement));
+        if self.derniere_vue_poussee == poussee {
             return;
         }
-        self.derniere_vue_poussee = Some((vue, numero, en_mouvement, zoom));
+        self.derniere_vue_poussee = poussee;
         let mut etat = self.state();
         etat.fenetres.clear();
         let Ok(mut ligne) = serde_json::to_vec(&Reponse::Etat(etat)) else {
@@ -448,6 +450,12 @@ impl Kinesis {
         }
     }
 
+    /// How the active screen lays its windows out.
+    fn layout_name(&self) -> &'static str {
+        let ecran = self.monde.active_screen();
+        self.monde.rules_for(ecran).rangement.name()
+    }
+
     fn state(&self) -> Etat {
         let clavier = self
             .siege
@@ -499,6 +507,9 @@ impl Kinesis {
             en_attente: self.transaction.is_some(),
             zoom: self.zoom.facteur,
             recul: self.plane_factor(self.mouse_output()),
+            rangement: self.layout_name().to_owned(),
+            ilots: self.describe_islands(),
+            carte: self.is_map_shown(),
             images: self.images,
             erreur: self.annonce.as_ref().map(|a| a.message().to_owned()),
             rendus: self
