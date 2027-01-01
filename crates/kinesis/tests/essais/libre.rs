@@ -193,17 +193,61 @@ fn a_bascule_vers_le_plan_libre_ne_perd_pas_une_position() {
     assert_eq!(rangee.len(), 3);
     disjointes(&rangee);
 
-    // And again, from the new tiles: the boxes follow once more.
-    let avant = places_of(&banc, &NOMS[..3]);
+    // And again: the plan is found as it was left (DISP-2), the boxes of the
+    // tiles have no say any more.
     instance.ranger("free");
     wait_for("toutes flottantes encore", || {
         all_windows(&banc, EtatFenetre::Flottante)
     });
     assert_eq!(
         places_of(&banc, &NOMS[..3]),
-        avant,
+        avant_close[..3],
         "le retour a changé les boîtes"
     );
+}
+
+/// DISP-2: a layout chosen for one screen changes that screen alone, and
+/// each one is found as it was left, by way of all the others.
+#[test]
+fn a_screen_changes_layout_alone_and_finds_it_again() {
+    let banc = Banc::new();
+    let instance = Instance::from_kinesis(&banc.dossier);
+    let _fenetres = tile_all(&banc);
+    let choisir = |nom: &str| {
+        instance.ouvre(&format!(
+            r#"kinesis.dsp.workspace.layout({{ name = "{nom}" }})"#
+        ));
+        let dit = instance.activeworkspace()["tiledLayout"].clone();
+        dit.as_str().unwrap().to_owned()
+    };
+    instance.ouvre(r#"hl.dsp.window.resize({ relative = true, x = -90, y = 40 })"#);
+    let dwindle = places_of(&banc, &NOMS);
+
+    assert_eq!(choisir("master"), "master");
+    instance.ouvre(r#"hl.dsp.layout("mfact 0.7")"#);
+    let master = places_of(&banc, &NOMS);
+    assert_ne!(master, dwindle);
+    // The layout of all the others has not moved, nor has another screen.
+    assert_eq!(instance.layout_dit(), "dwindle");
+    instance.ouvre("hl.dsp.focus({ workspace = 2 })");
+    assert_eq!(instance.activeworkspace()["tiledLayout"], "dwindle");
+    instance.ouvre("hl.dsp.focus({ workspace = 1 })");
+    assert_eq!(instance.activeworkspace()["tiledLayout"], "master");
+
+    // All the way around, one after the other.
+    for attendu in ["scrolling", "monocle", "free", "dwindle"] {
+        assert_eq!(choisir("next"), attendu);
+    }
+    wait_for("dwindle revient", || places_of(&banc, &NOMS) == dwindle);
+    assert_eq!(choisir("master"), "master");
+    wait_for("master revient", || places_of(&banc, &NOMS) == master);
+    // What the configuration says again.
+    assert_eq!(choisir("default"), "dwindle");
+    wait_for("dwindle revient encore", || {
+        places_of(&banc, &NOMS) == dwindle
+    });
+    let refus = instance.request(r#"dispatch kinesis.dsp.workspace.layout({ name = "spirale" })"#);
+    assert!(refus.contains("spirale"), "{refus}");
 }
 
 /// Throws nothing: takes the plane with ALT, leads it, stops, lets go.

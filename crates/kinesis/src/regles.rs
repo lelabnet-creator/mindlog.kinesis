@@ -1419,14 +1419,9 @@ fn parse_screen_effect(nom: &str, valeur: &Valeur) -> Lu<Option<EffetEcran>> {
         },
         "no_border" => EffetEcran::Decorer(!oui()?),
         "decorate" => EffetEcran::Decorer(oui()?),
+        // `free` (DRI-1) is ours alone: Hyprland has no such rule.
         "layout" => EffetEcran::Ranger(match valeur.as_text() {
-            Some("dwindle") => Rangement::Dwindle,
-            Some("master") => Rangement::Maitre,
-            Some("scrolling") => Rangement::Defilant,
-            Some("monocle") => Rangement::Monocle,
-            // The free plan (DRI-1), ours alone: Hyprland has no such rule.
-            Some("free") => Rangement::Libre,
-            Some(_) => return Err(Refus::PlusTard("PAR-1")),
+            Some(nom) => Rangement::from_name(nom).ok_or(Refus::PlusTard("PAR-1"))?,
             None => return fault("un texte est attendu"),
         }),
         "layout_opts" => {

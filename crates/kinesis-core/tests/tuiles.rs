@@ -463,15 +463,11 @@ fn the_free_plan_keeps_every_box() {
         ecran.relayout(ZONE, Marges::default(), &regles);
         assert_eq!(ecran.placements(&regles).len(), 2, "{depart:?}");
         assert_mode_upheld(&ecran, &regles, "retour du plan libre");
-        // And again, from the new tiles: the boxes follow once more.
-        let avant = boxes(&ecran, &regles);
+        // And again: the plan is found as it was left, not as the tiles are.
         ecran.relayout(ZONE, Marges::default(), &libre);
-        for (fenetre, boite) in &avant {
-            let pose = boxes(&ecran, &libre)
-                .into_iter()
-                .find(|(f, _)| f == fenetre)
-                .unwrap();
-            assert_eq!(pose.1, *boite, "retour : f{}", fenetre.0);
+        for (fenetre, boite) in boxes(&ecran, &libre) {
+            let avant = avant_close.iter().find(|(f, _)| *f == fenetre).unwrap();
+            assert_eq!(boite, avant.1, "retour : f{}", fenetre.0);
         }
     }
 }
@@ -508,9 +504,13 @@ fn a_group_crosses_the_free_plan_whole() {
     );
 }
 
+/// The windows a screen shows, each at its box, by number.
+type Montrees = Vec<(Fenetre, Rect, Etat)>;
+
 /// The same gestures as `shake`, with the mode changing under the windows:
-/// whatever the order of the changes, nobody is lost, and each passage to
-/// the free plan keeps every box to the pixel.
+/// whatever the order of the changes, nobody is lost. The first passage to
+/// the free plan keeps every box to the pixel, the next ones give back the
+/// boxes of before; a layout nothing disturbed meanwhile comes back whole.
 fn secoue_les_modes(graine: u64) {
     let mut hasard = Hasard(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut regles = Regles {
@@ -541,6 +541,8 @@ fn secoue_les_modes(graine: u64) {
     ];
     let mut ecran = Ecran::new(ZONE, Marges::default(), &regles);
     let mut ouvertes = Vec::new();
+    // What each mode showed when it was left.
+    let mut laisses: Vec<(Rangement, Montrees)> = Vec::new();
     for tour in 0..300 {
         let sens = [Sens::Gauche, Sens::Droite, Sens::Haut, Sens::Bas][hasard.below(4) as usize];
         let souris = Point {
@@ -580,22 +582,51 @@ fn secoue_les_modes(graine: u64) {
         }
         // From time to time, the mode changes under the windows.
         if tour.is_multiple_of(9) {
-            let voulu = modes[hasard.below(4) as usize];
+            let voulu = modes[hasard.below(5) as usize];
             if voulu != regles.rangement && !ouvertes.is_empty() {
-                let avant = boxes(&ecran, &regles);
+                let montre = |ecran: &Ecran, regles: &Regles| {
+                    let mut poses: Vec<_> = ecran
+                        .placements(regles)
+                        .into_iter()
+                        .map(|pose| (pose.fenetre, pose.boite, pose.etat))
+                        .collect();
+                    poses.sort_by_key(|(fenetre, ..)| *fenetre);
+                    poses
+                };
+                let avant = montre(&ecran, &regles);
                 let quoi = format!(
                     "graine {graine}, tour {tour} : {:?} vers {voulu:?}",
                     regles.rangement
                 );
+                laisses.retain(|(mode, _)| *mode != regles.rangement);
+                laisses.push((regles.rangement, avant.clone()));
+                let active = ecran.active();
                 regles.rangement = voulu;
                 ecran.relayout(ZONE, Marges::default(), &regles);
-                let apres = boxes(&ecran, &regles);
+                let apres = montre(&ecran, &regles);
                 assert_eq!(apres.len(), ouvertes.len(), "{quoi}");
-                if voulu == Rangement::Libre {
-                    for (fenetre, boite) in &avant {
-                        let pose = apres.iter().find(|(f, _)| f == fenetre).unwrap();
-                        assert_eq!(pose.1, *boite, "{quoi} : f{}", fenetre.0);
+                assert_eq!(ecran.active(), active, "{quoi}");
+                let laisse = laisses.iter().find(|(mode, _)| *mode == voulu);
+                if voulu == Rangement::Libre && laisse.is_none() {
+                    for ((fenetre, avant, _), (_, apres, _)) in avant.iter().zip(&apres) {
+                        assert_eq!(apres, avant, "{quoi} : f{}", fenetre.0);
                     }
+                }
+                let flottent = |poses: &Montrees| -> Montrees {
+                    let mut poses = poses.clone();
+                    poses.retain(|(.., etat)| *etat == Etat::Flottante);
+                    poses
+                };
+                if let Some((_, laisse)) = laisse
+                    && voulu != Rangement::Defilant
+                    && laisse
+                        .iter()
+                        .map(|(f, ..)| f)
+                        .eq(apres.iter().map(|(f, ..)| f))
+                    && flottent(laisse) == flottent(&apres)
+                {
+                    // The tape alone may slide, to show who has the keyboard.
+                    assert_eq!(*laisse, apres, "{quoi}");
                 }
             }
         }
@@ -638,4 +669,171 @@ fn monocle_shows_one_window_at_a_time() {
     assert!(ecran.handle_message("togglesplit", &regles).is_err());
     ecran.close(Fenetre(2), &regles);
     assert_eq!((vue(&ecran), ecran.active()), (3, Some(Fenetre(3))));
+}
+
+/// Every box with its state, in the order of the windows.
+fn relaid(ecran: &mut Ecran, rangement: Rangement) -> Vec<(Fenetre, Rect)> {
+    let regles = Regles {
+        rangement,
+        ..Regles::default()
+    };
+    ecran.relayout(ZONE, Marges::default(), &regles);
+    let mut boites = boxes(ecran, &regles);
+    boites.sort_by_key(|(fenetre, _)| *fenetre);
+    boites
+}
+
+const TOUS: [Rangement; 5] = [
+    Rangement::Dwindle,
+    Rangement::Maitre,
+    Rangement::Defilant,
+    Rangement::Monocle,
+    Rangement::Libre,
+];
+
+/// DISP-2: a layout one leaves comes back as it was, whichever ones were
+/// seen in between.
+#[test]
+fn every_layout_comes_back_as_it_was_left() {
+    for depart in TOUS {
+        let regles = Regles {
+            rangement: depart,
+            ..Regles::default()
+        };
+        let mut ecran = three_windows(&regles);
+        ecran.resize((130.0, 70.0), None, &regles);
+        ecran.swap(Sens::Gauche, &regles);
+        let laisse = relaid(&mut ecran, depart);
+        for autre in TOUS.into_iter().filter(|autre| *autre != depart) {
+            relaid(&mut ecran, autre);
+        }
+        assert_eq!(relaid(&mut ecran, depart), laisse, "{depart:?}");
+        assert_eq!(ecran.active(), Some(Fenetre(3)), "{depart:?}");
+    }
+}
+
+/// What closed meanwhile has left the layout that comes back, what opened is
+/// in it, and the others have not changed hands.
+#[test]
+fn a_layout_comes_back_with_the_windows_of_the_day() {
+    for depart in TOUS {
+        let regles = Regles {
+            rangement: depart,
+            ..Regles::default()
+        };
+        let ailleurs = Regles {
+            rangement: if depart == Rangement::Maitre {
+                Rangement::Libre
+            } else {
+                Rangement::Maitre
+            },
+            ..Regles::default()
+        };
+        let mut ecran = three_windows(&regles);
+        let laisse = relaid(&mut ecran, depart);
+        relaid(&mut ecran, ailleurs.rangement);
+        ecran.close(Fenetre(2), &ailleurs);
+        ecran.open(Fenetre(4), ZONE.center(), &ailleurs, true);
+        ecran.open_floating(Fenetre(5), (300.0, 200.0), &ailleurs);
+        let retour = relaid(&mut ecran, depart);
+        let presentes: Vec<_> = retour.iter().map(|(f, _)| f.0).collect();
+        assert_eq!(presentes, [1, 3, 4, 5], "{depart:?}");
+        assert_eq!(ecran.active(), Some(Fenetre(5)), "{depart:?}");
+        assert_eq!((retour[3].1.l, retour[3].1.h), (300.0, 200.0));
+        if depart == Rangement::Libre {
+            assert_eq!(retour[0], laisse[0]);
+            assert_eq!(retour[1], laisse[2]);
+        }
+    }
+}
+
+/// A window somebody made float is no affair of the layouts: it floats at
+/// the same box whatever they become.
+#[test]
+fn a_window_that_floats_by_choice_floats_everywhere() {
+    let regles = Regles::default();
+    let mut ecran = three_windows(&regles);
+    ecran.toggle_float((500.0, 400.0), ZONE.center(), &regles);
+    let boite = ecran.floating_box(Fenetre(3)).unwrap();
+    for mode in TOUS.into_iter().chain(TOUS) {
+        relaid(&mut ecran, mode);
+        assert_eq!(ecran.floating_box(Fenetre(3)), Some(boite), "{mode:?}");
+        let rangees = if mode == Rangement::Libre { 0 } else { 2 };
+        assert_eq!(ecran.brut_tuiles().len(), rangees, "{mode:?}");
+    }
+}
+
+/// From the free plan, a layout that was never seen takes the windows in the
+/// order the eye reads them, whatever their age or their pile.
+#[test]
+fn the_free_plan_is_read_from_the_top_left() {
+    let libre = Regles {
+        rangement: Rangement::Libre,
+        ..Regles::default()
+    };
+    let places = [(900.0, 620.0), (880.0, 20.0), (150.0, 650.0), (120.0, 60.0)];
+    for mode in [Rangement::Maitre, Rangement::Defilant, Rangement::Monocle] {
+        let mut ecran = Ecran::new(ZONE, Marges::default(), &libre);
+        for (rang, (x, y)) in places.into_iter().enumerate() {
+            let fenetre = Fenetre(rang as u64 + 1);
+            ecran.open(fenetre, ZONE.center(), &libre, true);
+            ecran.set_floating_box(fenetre, Rect::new(x, y, 400.0, 300.0));
+        }
+        let voulu = Regles {
+            rangement: mode,
+            ..Regles::default()
+        };
+        ecran.relayout(ZONE, Marges::default(), &voulu);
+        let ordre: Vec<_> = ecran.brut_tuiles().iter().map(|(f, _)| f.0).collect();
+        assert_eq!(ordre, [4, 2, 3, 1], "{mode:?}");
+    }
+}
+
+/// A monitor that changes size while the free plan is put away: it comes
+/// back around the middle of the new one, and nothing is out of reach.
+#[test]
+fn the_free_plan_put_away_follows_its_screen() {
+    let mut ecran = three_windows(&Regles::default());
+    let avant = relaid(&mut ecran, Rangement::Libre);
+    relaid(&mut ecran, Rangement::Maitre);
+    let grand = Rect::new(4000.0, 300.0, 2560.0, 1440.0);
+    let maitre = Regles {
+        rangement: Rangement::Maitre,
+        ..Regles::default()
+    };
+    ecran.relayout(grand, Marges::default(), &maitre);
+    let libre = Regles {
+        rangement: Rangement::Libre,
+        ..Regles::default()
+    };
+    ecran.relayout(grand, Marges::default(), &libre);
+    let (dx, dy) = (
+        grand.center().x - ZONE.center().x,
+        grand.center().y - ZONE.center().y,
+    );
+    for (fenetre, boite) in avant {
+        let ici = box_of(&ecran, &libre, fenetre.0);
+        assert_eq!(ici, boite.translate(dx, dy), "f{}", fenetre.0);
+    }
+}
+
+/// A group formed in between has one place in the layout that comes back,
+/// and one whose carrier left keeps it under its new one.
+#[test]
+fn a_group_has_one_place_in_the_layout_that_comes_back() {
+    let regles = Regles::default();
+    let maitre = Regles {
+        rangement: Rangement::Maitre,
+        ..Regles::default()
+    };
+    let mut ecran = three_windows(&regles);
+    let laisse = relaid(&mut ecran, Rangement::Dwindle);
+    relaid(&mut ecran, Rangement::Maitre);
+    assert!(ecran.toggle_group(Fenetre(1), ZONE.center(), &maitre));
+    assert!(ecran.merge_into(Fenetre(3), Fenetre(1), None, &maitre));
+    ecran.close(Fenetre(1), &maitre);
+    let retour = relaid(&mut ecran, Rangement::Dwindle);
+    assert_eq!(ecran.brut_tuiles().len(), 2);
+    assert_eq!(retour.iter().map(|(f, _)| f.0).collect::<Vec<_>>(), [2, 3]);
+    assert!(retour[1].1.x <= laisse[0].1.x, "la place de 1 : {retour:?}");
 }

@@ -549,6 +549,14 @@ kinesis.dsp.workspace = hl.dsp.workspace
 ---@return HL.Dispatcher
 function kinesis.dsp.workspace.beside(options) end
 
+---Change la disposition de cet écran seul, l'actif si `workspace` manque. Il
+---retrouve ce qu'il y avait laissé : arbre, parts, colonnes, places du plan
+---libre. `next` et `prev` en font le tour, `default` rend celle de la
+---configuration. Gardé au redémarrage.
+---@param options { name: "dwindle"|"master"|"scrolling"|"monocle"|"free"|"next"|"prev"|"default", workspace?: HL.WorkspaceSelector|integer|string }
+---@return HL.Dispatcher
+function kinesis.dsp.workspace.layout(options) end
+
 ---Pose ce numéro ici, sur le plan sans bords : y aller ramène à cette vue,
 ---après un redémarrage aussi. `action = "unset"` lui rend sa place d'origine.
 ---@param options { workspace: HL.WorkspaceSelector|integer|string, action?: "set"|"unset" }

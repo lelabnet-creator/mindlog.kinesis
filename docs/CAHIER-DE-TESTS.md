@@ -1772,6 +1772,49 @@ le plus proche.
 
 - [ ] Conforme
 
+### G34 · Changer de layout sans rien perdre (DISP-2)
+
+**À voir :** l'écran passe par les cinq layouts, puis retrouve chacun tel qu'il
+était. Les autres écrans ne changent pas.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+ouvrir d #2a1f3b
+dire Dwindle, une fenêtre redimensionnée
+faire hl.dsp.window.resize({ relative = true, x = -90, y = 40 })
+pause 1
+dire Master sur cet écran seul, sa zone agrandie
+faire kinesis.dsp.workspace.layout({ name = "master" })
+faire hl.dsp.layout("mfact 0.7")
+pause 1
+dire Puis la bande, et une seule fenêtre à la fois
+faire kinesis.dsp.workspace.layout({ name = "scrolling" })
+pause 1
+faire kinesis.dsp.workspace.layout({ name = "monocle" })
+pause 1
+dire Le plan libre, une fenêtre poussée
+faire kinesis.dsp.workspace.layout({ name = "free" })
+faire hl.dsp.window.move({ relative = true, x = -120, y = 60 })
+pause 1
+dire Master revient avec sa grande zone
+faire kinesis.dsp.workspace.layout({ name = "master" })
+verifier reponse activeworkspace => tiledLayout: master
+pause 1
+dire Le plan libre revient avec la fenêtre poussée
+faire kinesis.dsp.workspace.layout({ name = "free" })
+verifier etat a floating
+pause 1
+dire Dwindle revient comme au départ
+faire kinesis.dsp.workspace.layout({ name = "default" })
+verifier reponse activeworkspace => tiledLayout: dwindle
+verifier etat a tiled
+verifier fenetres 4
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

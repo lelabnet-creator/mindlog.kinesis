@@ -199,6 +199,37 @@ fn a_session_left_comes_back_with_its_layout_and_its_sleepers() {
     assert_eq!(look(&banc), avant);
 }
 
+/// DISP-2: the layout chosen for a screen outlives the session, and so do
+/// the ones put away.
+#[test]
+fn a_session_comes_back_with_the_layouts_put_away() {
+    let mut banc = Banc::new();
+    for nom in ["un", "deux", "trois"] {
+        launch(&banc, nom);
+    }
+    ouvre(
+        &banc,
+        "hl.dsp.window.resize({ relative = true, x = -90, y = 40 })",
+    );
+    let dwindle = look(&banc);
+    ouvre(
+        &banc,
+        r#"kinesis.dsp.workspace.layout({ name = "master" })"#,
+    );
+    let master = look(&banc);
+    assert_ne!(master, dwindle);
+    banc.restart(false);
+    wait_for("les fenêtres reviennent", || {
+        ["un", "deux", "trois"].iter().all(|nom| shown(&banc, nom))
+    });
+    assert_eq!(look(&banc), master);
+    ouvre(
+        &banc,
+        r#"kinesis.dsp.workspace.layout({ name = "default" })"#,
+    );
+    wait_for("dwindle revient", || look(&banc) == dwindle);
+}
+
 #[test]
 fn a_session_can_start_empty() {
     let configuration = include_str!("../../../../kinesis.lua");

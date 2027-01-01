@@ -2,7 +2,6 @@
 //! configuration, and `hyprctl` outside. Both read the same records.
 
 use kinesis_config::{Appel, Valeur};
-use kinesis_core::tuiles::Rangement;
 use kinesis_core::{Etat, Fenetre as Numero};
 use smithay::input::keyboard::Layout;
 use smithay::reexports::wayland_server::Resource;
@@ -243,13 +242,7 @@ impl Kinesis {
                 || self.favoris.values().any(|f| f.lieu.numero == numero)
                 || self.rank_of(numero).is_some(),
             local: self.rank_of(numero),
-            rangement: match self.monde.rules_for(hote).rangement {
-                Rangement::Dwindle => "dwindle",
-                Rangement::Maitre => "master",
-                Rangement::Defilant => "scrolling",
-                Rangement::Monocle => "monocle",
-                Rangement::Libre => "free",
-            },
+            rangement: self.monde.rules_for(hote).rangement.name(),
         }
     }
 
@@ -273,13 +266,7 @@ impl Kinesis {
             derniere: derniere.map(|f| (Cible::address(f.numero.0), f.names().1)),
             permanent: false,
             local: None,
-            rangement: match self.monde.rules_for(numero).rangement {
-                Rangement::Dwindle => "dwindle",
-                Rangement::Maitre => "master",
-                Rangement::Defilant => "scrolling",
-                Rangement::Monocle => "monocle",
-                Rangement::Libre => "free",
-            },
+            rangement: self.monde.rules_for(numero).rangement.name(),
         })
     }
 
@@ -395,13 +382,7 @@ impl Kinesis {
             ),
             None => (((0, 0), None), Vec::new()),
         };
-        let rangement = match self.monde.rules().rangement {
-            Rangement::Dwindle => "dwindle",
-            Rangement::Maitre => "master",
-            Rangement::Defilant => "scrolling",
-            Rangement::Monocle => "monocle",
-            Rangement::Libre => "free",
-        };
+        let rangement = self.monde.rules().rangement.name();
         FicheMoniteur {
             id,
             nom: regle.nom.clone(),

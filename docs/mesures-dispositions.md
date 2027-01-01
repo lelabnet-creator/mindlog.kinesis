@@ -51,3 +51,7 @@ Une image à 144 Hz dure 6 900 µs.
 | 4000 | 11.2 |
 
 À 100 fenêtres, aucune opération n'atteint 0,2 ms. Le seul point lent est le passage de master à dwindle à partir de 500 fenêtres : l'arbre entier est refait à chaque insertion.
+
+## Après le changement à chaud (DISP-2, 2027-01-01)
+
+Garder le layout quitté ne se mesure pas : à 100 fenêtres, changer prend 32 µs depuis dwindle et 168 µs depuis master, comme avant.

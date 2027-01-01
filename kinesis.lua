@@ -371,6 +371,8 @@ kinesis.bind(mod .. " + A", dsp.atlas())
 -- numéros sont des lieux où revenir.
 -- hl.workspace_rule({ workspace = "m[*]", universe = "grid", workspaces = 6, columns = 3 })
 -- kinesis.bind(mod .. " + CTRL + right", dsp.workspace.beside({ direction = "right" }))
+-- Cet écran change de disposition, et retrouve chacune comme il l'a laissée :
+-- kinesis.bind(mod .. " + CTRL + L", dsp.workspace.layout({ name = "next" }))
 
 -- Un programme retient la souris (un jeu, une machine virtuelle) : la
 -- libérer. Un clic dans sa fenêtre la lui rend (QUO-11).

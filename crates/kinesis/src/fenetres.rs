@@ -662,11 +662,21 @@ impl Kinesis {
             vu.plein = None;
             vu.visibles = (vu.rangees, vu.flottantes);
         }
-        self.configuration.regles.resolve(&vu, self.monde.rules())
+        self.rules_of_screen(&vu)
+    }
+
+    /// What the configuration makes of a screen, and the layout somebody
+    /// chose for it.
+    fn rules_of_screen(&self, vu: &regles::EcranVu) -> Reglage {
+        let mut reglage = self.configuration.regles.resolve(vu, self.monde.rules());
+        if let Some(choisi) = self.rangements_choisis.get(&vu.numero) {
+            reglage.rangement = *choisi;
+        }
+        reglage
     }
 
     /// Gives each screen the settings its rules make for it.
-    fn apply_screen_rules(&mut self) {
+    pub(crate) fn apply_screen_rules(&mut self) {
         let numeros: Vec<_> = self.monde.screens().map(|(numero, ..)| numero).collect();
         let mut a_lancer = Vec::new();
         for numero in numeros {
@@ -678,7 +688,7 @@ impl Kinesis {
             {
                 a_lancer.push(Action::Lancer(commande, Vec::new()));
             }
-            let reglage = self.configuration.regles.resolve(&vu, self.monde.rules());
+            let reglage = self.rules_of_screen(&vu);
             let sien = (reglage != *self.monde.rules()).then_some(reglage);
             self.monde.customize(numero, sien);
         }
@@ -1330,7 +1340,7 @@ impl Kinesis {
         if actif != self.dernier {
             self.precedent = std::mem::replace(&mut self.dernier, actif);
         }
-        if !self.configuration.regles.is_empty() {
+        if !self.configuration.regles.is_empty() || !self.rangements_choisis.is_empty() {
             self.apply_screen_rules();
         }
         self.judge_windows();

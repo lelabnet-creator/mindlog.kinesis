@@ -33,6 +33,30 @@ Ce que fait le moteur, et la règle retenue quand la spécification du 2027-01-0
 
 Le plan libre n'est pas un `Disposition` : ses fenêtres flottent, chacune avec sa boîte, et c'est l'écran qui les tient.
 
+## Changer de layout
+
+Chaque écran garde les layouts qu'il a eus, chacun tel qu'il l'a laissé (`Ecran::change_layout`).
+
+1. Le layout quitté est mis de côté entier : arbre, parts, colonnes, ordre, ou boîtes du plan libre.
+2. Celui où l'on revient est remis à jour : les fenêtres parties en sortent, les nouvelles y entrent.
+3. Le clavier ne change pas de fenêtre ; la bande défilante montre celle qui l'a.
+4. Un changement de taille d'écran pendant l'absence est suivi.
+
+La première fois, le layout se fait de ce qui se voit :
+
+| De | Vers | Ordre |
+|---|---|---|
+| tuiles | tuiles | celui du layout quitté, comme Hyprland |
+| tuiles | plan libre | chaque fenêtre garde la boîte de sa tuile, au pixel |
+| plan libre | dwindle | l'ordre de lecture, chacune au plus près de sa place |
+| plan libre | master, scrolling, monocle | l'ordre de lecture : par rangées, puis de gauche à droite |
+
+Une fenêtre qui flotte par choix ou par règle n'y prend aucune part : elle flotte partout, à la même boîte. Revenue sur le plan libre, une fenêtre qui n'y était pas se pose à côté de celles qu'elle couvrirait.
+
+`hl.dsp.layout({ name = … })` change tous les écrans, comme sous Hyprland. `kinesis.dsp.workspace.layout({ name = … })` n'en change qu'un, l'emporte sur les règles, et tient après un redémarrage.
+
+La position de la vue sur le plan libre revient avec lui. Le zoom du plan tient au moniteur : il ne dépend d'aucun layout.
+
 ## Choix
 
 - **Valeurs par défaut.** Celles d'Hyprland, que les duels vérifient : `master.ratio = 0.55`, `dwindle.smart_split = false`. Les valeurs de la spécification (0,60, `true`) sont des réglages.

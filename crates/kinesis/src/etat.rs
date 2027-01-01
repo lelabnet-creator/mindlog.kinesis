@@ -306,6 +306,9 @@ pub struct Kinesis {
     pub memoire: crate::reprise::Memoire,
     /// The layout chosen at run time, until the configuration is read again.
     pub rangement_choisi: Option<crate::reglages::Rangement>,
+    /// The layout chosen for one screen, over its rules (DISP-2). It outlives
+    /// a configuration read again, and the session.
+    pub rangements_choisis: BTreeMap<u32, kinesis_core::tuiles::Rangement>,
     /// The shown windows, from the last active to the oldest.
     pub recentes: Vec<kinesis_core::Fenetre>,
     /// The window the view was led to last: another one that gets the
@@ -644,6 +647,7 @@ impl Kinesis {
             souris_liberee: None,
             memoire: crate::reprise::Memoire::default(),
             rangement_choisi: None,
+            rangements_choisis: BTreeMap::new(),
             recentes: Vec::new(),
             menee: None,
             de_la_main: false,

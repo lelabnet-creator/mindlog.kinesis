@@ -386,6 +386,21 @@ change. Écarts connus, une fois la règle posée :
    arrivant sur un écran qui en a (MLG-864). Une fenêtre flottante par une
    règle, par nature ou par choix le reste partout. **Décision : accepté.**
 
+## Changer de layout (DISP-2)
+
+1. **Un layout que l'on quitte est gardé, et revient tel quel** : arbre, parts,
+   colonnes, places du plan libre. Hyprland le refait à neuf à chaque changement.
+   La première fois, l'ordre est le sien. **Décision : accepté** (spécification
+   du 2027-01-01).
+2. **Revenir sur le plan libre rend les places qu'on y avait laissées**, et non
+   celles des tuiles du moment, comme jusque-là (DRI-1). Seule la première
+   conversion garde la boîte des tuiles. **Décision : accepté.**
+3. **Une fenêtre flottante par choix ou par règle le reste** en quittant le plan
+   libre ; elle prenait une tuile. **Décision : accepté.**
+4. **`kinesis.dsp.workspace.layout` change un seul écran**, l'emporte sur les
+   règles d'écran et tient après un redémarrage. `hl.dsp.layout` les change tous,
+   comme Hyprland. **Décision : accepté.**
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,

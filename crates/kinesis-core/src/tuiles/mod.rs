@@ -22,7 +22,7 @@ pub use scrolling::{Ajustement, Defilant, ReglesDefilant, SensBande};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
 /// Which layout a screen uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub enum Rangement {
     #[default]
     Dwindle,
@@ -34,6 +34,43 @@ pub enum Rangement {
     /// absolute box of its own, and nothing moves it but a gesture. The
     /// screen stands only for the frame of the view.
     Libre,
+}
+
+impl Rangement {
+    /// In the order one goes through them.
+    pub const TOUS: [Self; 5] = [
+        Self::Dwindle,
+        Self::Maitre,
+        Self::Defilant,
+        Self::Monocle,
+        Self::Libre,
+    ];
+
+    /// Its name in the configuration, and for the programs.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dwindle => "dwindle",
+            Self::Maitre => "master",
+            Self::Defilant => "scrolling",
+            Self::Monocle => "monocle",
+            Self::Libre => "free",
+        }
+    }
+
+    #[must_use]
+    pub fn from_name(nom: &str) -> Option<Self> {
+        Self::TOUS.into_iter().find(|un| un.name() == nom)
+    }
+
+    /// The one after it, or before it, going around.
+    #[must_use]
+    pub fn beside(self, apres: bool) -> Self {
+        let combien = Self::TOUS.len();
+        let ici = Self::TOUS.iter().position(|un| *un == self);
+        let pas = if apres { 1 } else { combien - 1 };
+        Self::TOUS[(ici.unwrap_or_default() + pas) % combien]
+    }
 }
 
 /// The tiling settings, with Hyprland's defaults.
@@ -246,22 +283,34 @@ impl Tuiles {
         }
     }
 
-    /// Changes layout without losing a window.
-    ///
-    /// The free plan is not reached here: [`Ecran::relayout`](crate::Ecran)
-    /// converts its windows first, since a layout of nothing would drop
-    /// them. Until then the tiles stand where they are.
-    pub fn rearrange(&mut self, zone: &Zone, regles: &Regles) {
-        if regles.rangement != Rangement::Libre && self.layout_kind() != regles.rangement {
-            let fenetres: Vec<_> = self.tiles().into_iter().map(|(f, _)| f).collect();
-            *self = Self::new(regles.rangement);
-            let mut precedente = None;
-            for fenetre in fenetres {
-                self.open(fenetre, precedente, zone.utile.center(), zone, regles);
-                precedente = Some(fenetre);
-            }
+    /// Takes in, in this order, the windows of another tiled layout: what
+    /// Hyprland does of a change of layout.
+    pub(crate) fn take_over(
+        &mut self,
+        fenetres: impl Iterator<Item = Fenetre>,
+        zone: &Zone,
+        regles: &Regles,
+    ) {
+        let mut precedente = None;
+        for fenetre in fenetres {
+            self.open(fenetre, precedente, zone.utile.center(), zone, regles);
+            precedente = Some(fenetre);
         }
-        self.redistribute(zone, regles);
+    }
+
+    /// Tiles a window that was already there under another layout, where it
+    /// showed if the layout allows it.
+    pub(crate) fn adopt(
+        &mut self,
+        fenetre: Fenetre,
+        sur: Option<Fenetre>,
+        boite: Rect,
+        zone: &Zone,
+        regles: &Regles,
+    ) {
+        if let Some(layout) = self.layout_mut() {
+            layout.adopt(fenetre, sur, boite, Cadre { zone, regles });
+        }
     }
 
     /// Tiles a new window, next to `sur` if it is tiled here.
@@ -305,6 +354,20 @@ impl Tuiles {
     pub fn replace(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
         if let Some(layout) = self.layout_mut() {
             layout.replace(ancienne, nouvelle);
+        }
+    }
+
+    /// Like [`Self::replace`], in a layout put away: the new carrier may have
+    /// had a tile of its own there. The two then trade places, so that no
+    /// window stands twice.
+    pub(crate) fn pass_place(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
+        let connue = self.tiles().iter().any(|(f, _)| *f == nouvelle);
+        if let Some(layout) = self.layout_mut() {
+            if connue {
+                layout.swap(ancienne, nouvelle);
+            } else {
+                layout.replace(ancienne, nouvelle);
+            }
         }
     }
 

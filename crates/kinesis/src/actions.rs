@@ -15,7 +15,7 @@ use tracing::{info, warn};
 use crate::etat::Kinesis;
 use crate::evenements::Siege;
 use crate::fenetres::{Place, Suivie, fullscreen_level};
-use crate::hl::{Action, Bascule, Cible, Lieu, Moniteur};
+use crate::hl::{Action, Bascule, Choix, Cible, Lieu, Moniteur};
 use crate::regles::{self, Motif, NOMMES};
 
 impl Kinesis {
@@ -618,6 +618,29 @@ impl Kinesis {
                     info!("{message} : {refus}");
                 }
             }
+            Action::RangerCetEcran(lieu, choix) => {
+                let numero = match lieu {
+                    Some(lieu) => self.existing_screen(lieu)?,
+                    None => self.active_number(),
+                };
+                if self.monde.is_boundless(numero) {
+                    bail!("le plan sans bords n'a pas de tuiles : rien à changer");
+                }
+                let voulu = match choix {
+                    Choix::Un(rangement) => Some(*rangement),
+                    Choix::Suivant(apres) => {
+                        Some(self.monde.rules_for(numero).rangement.beside(*apres))
+                    }
+                    Choix::Defaut => None,
+                };
+                match voulu {
+                    Some(rangement) => self.rangements_choisis.insert(numero, rangement),
+                    None => self.rangements_choisis.remove(&numero),
+                };
+                // Here and not only in `arrange`: without a rule, it has
+                // nothing to say once the last choice is gone.
+                self.apply_screen_rules();
+            }
             Action::RangerEcran(rangement) => {
                 // Like `hl.config({ general = { layout = nom } })`: Hyprland
                 // changes layouts through its settings, and no window is
@@ -656,6 +679,9 @@ impl Kinesis {
         self.foyers.extend(foyer.map(|foyer| (voulu, foyer)));
         self.connus.remove(&numero);
         self.connus.insert(voulu);
+        let choisi = self.rangements_choisis.remove(&numero);
+        self.rangements_choisis
+            .extend(choisi.map(|choisi| (voulu, choisi)));
         let nom = self.noms.remove(&numero);
         self.noms.extend(nom.map(|nom| (voulu, nom)));
         self.renumber_favorite(numero, voulu);

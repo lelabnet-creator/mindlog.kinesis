@@ -33,6 +33,24 @@ pub(crate) fn resized(boite: &Rect, (dx, dy): (f64, f64), coin: Option<Coin>) ->
     Rect::new(x, y, l, h)
 }
 
+/// Puts these boxes in the order one reads them in: by rows, each from the
+/// left. A box is of the row whose first one reaches past its middle.
+fn sort_for_reading(boites: &mut [(Fenetre, Rect)]) {
+    boites.sort_by(|(_, a), (_, b)| a.y.total_cmp(&b.y));
+    let mut reste = boites;
+    while let Some((_, premiere)) = reste.first() {
+        let bas = premiere.bottom();
+        // The first one is of its own row, even without a height.
+        let fin = reste[1..]
+            .iter()
+            .position(|(_, boite)| boite.center().y >= bas)
+            .map_or(reste.len(), |rang| rang + 1);
+        let (rangee, suite) = reste.split_at_mut(fin);
+        rangee.sort_by(|(_, a), (_, b)| a.x.total_cmp(&b.x));
+        reste = suite;
+    }
+}
+
 /// The magnetism these settings give to the free plan.
 fn magnet(regles: &Regles) -> Aimant {
     Aimant {
@@ -146,6 +164,18 @@ impl Groupe {
     }
 }
 
+/// What a screen keeps of a layout it left, to find it again as it was.
+///
+/// Nobody tells it what closes or opens meanwhile: it is brought up to date
+/// when the layout comes back. Only the names of the carriers are followed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+enum Garde {
+    /// The tree, the shares, the columns, the order.
+    Tuiles(Tuiles),
+    /// The boxes of the free plan, from the lowest to the highest.
+    Boites(Vec<(Fenetre, Rect)>),
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Ecran {
     zone: Zone,
@@ -171,6 +201,9 @@ pub struct Ecran {
     /// are tiles, they take one.
     #[serde(default)]
     d_office: BTreeSet<Fenetre>,
+    /// The layouts this screen had, each as it was left.
+    #[serde(default)]
+    gardes: BTreeMap<Rangement, Garde>,
 }
 
 impl Ecran {
@@ -185,30 +218,93 @@ impl Ecran {
 
     /// Redoes the layout, after a change of screen, bars or settings.
     ///
-    /// The free plan (DRI-1) is a mode of its own, and the passage to or
-    /// from it loses nothing: going to it, every tiled window keeps the box
-    /// it shows this very instant and becomes a floating one; coming back,
-    /// every floating window tiles again in the new layout. Whatever lies
-    /// between two tiled layouts retiles the old way.
+    /// A change of layout loses nothing: see [`Self::change_layout`].
     pub fn relayout(&mut self, ecran: Rect, reserve: Marges, regles: &Regles) {
         // The view moves in the cell with the size of the monitor: a
         // floating window keeps its place around the middle of it.
         let avant = self.zone.ecran;
         if avant.l > 0.0 {
             let glisse = |ici: f64, long: f64, la: f64, avant: f64| ici - la + (long - avant) / 2.0;
-            for (_, boite) in &mut self.flottantes {
-                boite.x += glisse(ecran.x, ecran.l, avant.x, avant.l).round();
-                boite.y += glisse(ecran.y, ecran.h, avant.y, avant.h).round();
+            let dx = |boite: &Rect| glisse(ecran.x, ecran.l, avant.x, avant.l).round() + boite.x;
+            let dy = |boite: &Rect| glisse(ecran.y, ecran.h, avant.y, avant.h).round() + boite.y;
+            let gardees = match self.gardes.get_mut(&Rangement::Libre) {
+                Some(Garde::Boites(boites)) => boites.as_mut_slice(),
+                _ => &mut [],
+            };
+            for (_, boite) in self.flottantes.iter_mut().chain(gardees) {
+                (boite.x, boite.y) = (dx(boite), dy(boite));
             }
         }
         self.zone = Zone::new(ecran, reserve, regles);
-        let ancien = self.tuiles.layout_kind();
-        match regles.rangement {
-            Rangement::Libre if ancien != Rangement::Libre => self.float_everything(regles),
-            Rangement::Libre => {}
-            _ if ancien == Rangement::Libre => self.tile_everything(regles),
-            _ => self.tuiles.rearrange(&self.zone, regles),
+        if self.tuiles.layout_kind() == regles.rangement {
+            self.tuiles.redistribute(&self.zone, regles);
+        } else {
+            self.change_layout(regles);
         }
+    }
+
+    /// Leaves a layout for another, and keeps the one it leaves.
+    ///
+    /// A layout this screen already had comes back as it was: the windows
+    /// that left since are taken out, those that came enter it, and the
+    /// keyboard does not move. One it never had is made from what shows: the
+    /// free plan takes each window at the very box of its tile, a tiled
+    /// layout takes them in their order — from the free plan, the order the
+    /// eye reads them in.
+    ///
+    /// A window that floats by itself, and not because the free plan floats
+    /// everything, has no part in it.
+    fn change_layout(&mut self, regles: &Regles) {
+        let quitte = self.tuiles.layout_kind();
+        let garde = self.gardes.remove(&regles.rangement);
+        let mut fenetres = if quitte == Rangement::Libre {
+            let (rendues, restent) = std::mem::take(&mut self.flottantes)
+                .into_iter()
+                .partition(|(f, _)| self.d_office.contains(f));
+            self.flottantes = restent;
+            self.d_office.clear();
+            rendues
+        } else {
+            self.shown_tiles(regles)
+        };
+        let laissee = std::mem::replace(&mut self.tuiles, Tuiles::new(regles.rangement));
+        self.gardes.insert(
+            quitte,
+            match laissee {
+                Tuiles::Libre => Garde::Boites(fenetres.clone()),
+                tuiles => Garde::Tuiles(tuiles),
+            },
+        );
+        match garde {
+            Some(Garde::Boites(boites)) => self.float_again(boites, fenetres, regles),
+            Some(Garde::Tuiles(tuiles)) => self.tile_again(tuiles, &fenetres, regles),
+            None if regles.rangement == Rangement::Libre => {
+                self.float_again(Vec::new(), fenetres, regles);
+            }
+            None if quitte == Rangement::Libre => {
+                sort_for_reading(&mut fenetres);
+                let tuiles = Tuiles::new(regles.rangement);
+                self.tile_again(tuiles, &fenetres, regles);
+            }
+            None => {
+                let fenetres = fenetres.into_iter().map(|(f, _)| f);
+                self.tuiles.take_over(fenetres, &self.zone, regles);
+            }
+        }
+        if let Some(active) = self.active().map(|active| self.occupant(active)) {
+            // The tape shows the window that has the keyboard.
+            self.tuiles
+                .focus(Some(active), RaisonFocus::Forte, &self.zone);
+        }
+    }
+
+    /// The tiled windows, each at the box it shows, gaps and border off.
+    fn shown_tiles(&self, regles: &Regles) -> Vec<(Fenetre, Rect)> {
+        let mut tuiles = self.tuiles.tiles();
+        for (fenetre, tuile) in &mut tuiles {
+            *tuile = self.tuiles.content(regles, *fenetre, tuile, &self.zone);
+        }
+        tuiles
     }
 
     /// This screen, as it was remembered, brought up to date (DRI-4): the
@@ -258,38 +354,53 @@ impl Ecran {
         ecran
     }
 
-    /// Gives every tiled window to the free plan: it keeps the box it shows
-    /// now, gaps and border taken off, and floats — nothing moves on the
-    /// plan, since a floating box holds the very pixels it showed as a tile.
-    /// The tabbed groups survive whole: the visible member carries the box,
-    /// the others stay behind it.
-    fn float_everything(&mut self, regles: &Regles) {
-        let anciens = self.tuiles.tiles();
-        let mut boites = Vec::with_capacity(anciens.len());
-        for (fenetre, tuile) in anciens {
-            let boite = self.tuiles.content(regles, fenetre, &tuile, &self.zone);
-            boites.push((fenetre, boite));
+    /// Gives these windows to the free plan: each goes back to the box it had
+    /// there, in the same pile. One that had none keeps the box it shows,
+    /// beside what it would cover of the others. The tabbed groups survive
+    /// whole: the member that carried the tile carries the box.
+    fn float_again(
+        &mut self,
+        boites: Vec<(Fenetre, Rect)>,
+        fenetres: Vec<(Fenetre, Rect)>,
+        regles: &Regles,
+    ) {
+        let (connues, neuves): (Vec<_>, Vec<_>) = fenetres
+            .into_iter()
+            .partition(|(f, _)| boites.iter().any(|(connue, _)| connue == f));
+        let mut posees = boites;
+        posees.retain(|(f, _)| connues.iter().any(|(connue, _)| connue == f));
+        let premiere_fois = posees.is_empty();
+        for (fenetre, boite) in neuves {
+            let boite = if premiere_fois {
+                boite
+            } else {
+                let libre = grappes::free_spot(&posees, boite, &magnet(regles));
+                // Better one over another than one nobody sees.
+                let vue = self.zone.ecran.contains(libre.center());
+                if vue { libre } else { boite }
+            };
+            posees.push((fenetre, boite));
         }
-        self.tuiles = Tuiles::new(Rangement::Libre);
-        for (fenetre, boite) in boites {
-            if !self.is_floating(fenetre) {
-                self.flottantes.push((fenetre, boite));
-                self.set_matter_of_course(fenetre, true);
-            }
+        for (fenetre, boite) in posees {
+            self.flottantes.push((fenetre, boite));
+            self.set_matter_of_course(fenetre, true);
         }
     }
 
-    /// Takes every floating window back into the new layout, at the place it
-    /// floats at as much as the layout allows. The head of a group alone
-    /// carries a tile: its members come back behind it, where they were.
-    fn tile_everything(&mut self, regles: &Regles) {
-        let flottees = std::mem::take(&mut self.flottantes);
-        self.d_office.clear();
-        self.tuiles = Tuiles::new(regles.rangement);
-        for (fenetre, boite) in flottees {
-            let milieu = boite.center();
-            self.tuiles
-                .receive(fenetre, None, milieu, Some(milieu), &self.zone, regles);
+    /// Gives these windows to a tiled layout that was left, or is empty:
+    /// those it no longer holds leave it, those it does not know enter it.
+    fn tile_again(&mut self, tuiles: Tuiles, fenetres: &[(Fenetre, Rect)], regles: &Regles) {
+        self.tuiles = tuiles;
+        self.tuiles.redistribute(&self.zone, regles);
+        let connues: BTreeSet<_> = self.tuiles.tiles().into_iter().map(|(f, _)| f).collect();
+        let presentes: BTreeSet<_> = fenetres.iter().map(|(f, _)| *f).collect();
+        for partie in connues.difference(&presentes) {
+            self.tuiles.close(*partie, &self.zone, regles);
+        }
+        let mut sur = self.tuiles.tiles().last().map(|(f, _)| *f);
+        for (fenetre, boite) in fenetres.iter().filter(|(f, _)| !connues.contains(f)) {
+            self.tuiles.adopt(*fenetre, sur, *boite, &self.zone, regles);
+            sur = Some(*fenetre);
         }
     }
 
@@ -407,6 +518,23 @@ impl Ecran {
     /// Makes `nouvelle` carry the place `ancienne` carried.
     fn rename_carrier(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
         self.tuiles.replace(ancienne, nouvelle);
+        for garde in self.gardes.values_mut() {
+            match garde {
+                Garde::Tuiles(tuiles) => tuiles.pass_place(ancienne, nouvelle),
+                Garde::Boites(boites) => {
+                    for (fenetre, _) in boites {
+                        if *fenetre == ancienne {
+                            *fenetre = nouvelle;
+                        } else if *fenetre == nouvelle {
+                            *fenetre = ancienne;
+                        }
+                    }
+                }
+            }
+        }
+        if self.d_office.contains(&ancienne) {
+            self.d_office.insert(nouvelle);
+        }
         let flottantes = self.flottantes.iter_mut().map(|(f, _)| f);
         for fenetre in flottantes.chain(self.dessus.iter_mut()) {
             if *fenetre == ancienne {
@@ -613,6 +741,7 @@ impl Ecran {
             let taille = (self.zone.utile.l / 2.0, self.zone.utile.h / 2.0);
             self.pose_flottante(fenetre, souris, taille, regles);
             self.recentes.push(fenetre);
+            self.set_matter_of_course(fenetre, true);
             return;
         }
         if entre && self.join_active_group(fenetre, regles) {

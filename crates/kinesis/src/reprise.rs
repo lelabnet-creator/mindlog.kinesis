@@ -45,6 +45,9 @@ struct Gardee {
     noms: BTreeMap<u32, String>,
     /// The layout chosen at run time, against the configuration.
     rangement: Option<Rangement>,
+    /// The layout chosen for one screen.
+    #[serde(default)]
+    rangements: BTreeMap<u32, kinesis_core::tuiles::Rangement>,
     fenetres: Vec<Gardienne>,
 }
 
@@ -163,6 +166,7 @@ impl Kinesis {
             self.rangement_choisi = Some(rangement);
             self.configuration.reglages.fenetres.rangement = rangement;
         }
+        self.rangements_choisis = gardee.rangements;
         let mut monde = gardee.monde;
         // The screen, the bars and the settings are those of today.
         let regles = self.configuration.reglages.rules();
@@ -316,6 +320,7 @@ impl Kinesis {
             rangement: self
                 .rangement_choisi
                 .filter(|choisi| *choisi == self.configuration.reglages.fenetres.rangement),
+            rangements: self.rangements_choisis.clone(),
             fenetres: vives.chain(endormies).collect(),
             monde: self.monde.clone(),
         }

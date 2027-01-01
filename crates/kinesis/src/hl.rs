@@ -22,6 +22,16 @@ pub enum Refus {
 
 pub type Lu<T> = Result<T, Refus>;
 
+/// The layout one wants for a screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choix {
+    Un(kinesis_core::tuiles::Rangement),
+    /// The next one, or the previous one, going around.
+    Suivant(bool),
+    /// What the configuration says again.
+    Defaut,
+}
+
 /// A gesture of the compositor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -118,6 +128,9 @@ pub enum Action {
     Ranger(String),
     /// Changes the layout of the screens, like `general.layout` does.
     RangerEcran(crate::reglages::Rangement),
+    /// Changes the layout of this screen alone; none, the active one
+    /// (DISP-2).
+    RangerCetEcran(Option<Lieu>, Choix),
     /// Opens a group around the designated one, or closes its own.
     Grouper,
     /// Shows the next or the previous tab of its group.
@@ -530,6 +543,26 @@ impl Action {
                 },
                 None => return fault("direction : left, right, up ou down est attendu"),
             },
+            // `kinesis.dsp.workspace.layout({ name = "master" })`: this screen
+            // alone changes, and finds again what it had there.
+            "workspace.layout" => {
+                let lieu = premier.field("workspace").map(Lieu::parse).transpose()?;
+                let nom = premier.field("name").and_then(|nom| nom.as_text());
+                let choix = match nom.unwrap_or_default() {
+                    "next" => Choix::Suivant(true),
+                    "prev" => Choix::Suivant(false),
+                    "default" => Choix::Defaut,
+                    nom => match kinesis_core::tuiles::Rangement::from_name(nom) {
+                        Some(rangement) => Choix::Un(rangement),
+                        None => {
+                            return fault(format!(
+                                "name : dwindle, master, scrolling, monocle, free, next, prev ou default est attendu ({nom})"
+                            ));
+                        }
+                    },
+                };
+                Self::RangerCetEcran(lieu, choix)
+            }
             // `kinesis.dsp.workspace.set_here({ workspace = 3 })`: this place
             // of the plane without an edge is the one in front of the eyes.
             "workspace.set_here" => match premier.field("workspace") {

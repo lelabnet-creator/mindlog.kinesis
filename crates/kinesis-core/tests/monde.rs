@@ -443,6 +443,7 @@ fn a_mode_change_keeps_every_window_and_the_pinned_one() {
         Rangement::Libre,
         Rangement::Dwindle,
     ];
+    let mut libres: Option<BTreeMap<Fenetre, Rect>> = None;
     for mode in modes {
         let avant = poses(&monde);
         let tout_le_monde = avant.keys().copied().collect::<BTreeSet<_>>();
@@ -458,9 +459,9 @@ fn a_mode_change_keeps_every_window_and_the_pinned_one() {
         let reste = apres.keys().copied().collect::<BTreeSet<_>>();
         assert_eq!(reste, tout_le_monde, "{mode:?} : une fenêtre a disparu");
         if mode == Rangement::Libre {
-            for (fenetre, boite) in &avant {
-                assert_eq!(&apres[fenetre], boite, "{mode:?} : f{}", fenetre.0);
-            }
+            // The first time at the box of the tiles, then as it was left.
+            let attendues = libres.get_or_insert(avant);
+            assert_eq!(&apres, attendues, "{mode:?}");
         }
         assert!(
             monde.is_pinned(Fenetre(9)),
