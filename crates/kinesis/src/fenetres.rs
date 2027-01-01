@@ -743,6 +743,42 @@ impl Kinesis {
         self.monde.rules_for(numero).rangement == Rangement::Libre
     }
 
+    /// What this window needs at least of a tile: what its rules say, else
+    /// what its client announces, under its title band or its tabs.
+    fn announced_minimum(&self, suivie: &Suivie) -> Option<(f64, f64)> {
+        let reglages = &self.configuration.reglages;
+        if !reglages.fenetres.minimums_tenus {
+            return None;
+        }
+        let regle = suivie.jugement.mini.as_ref();
+        let (l, h) = match regle.and_then(|paire| self.compute_pair(paire, None)) {
+            Some(regle) => regle,
+            None => {
+                let [petite, _] = suivie.size_limits();
+                (f64::from(petite.w), f64::from(petite.h))
+            }
+        };
+        if l <= 1.0 && h <= 1.0 {
+            return None;
+        }
+        let membres = self.monde.group_of_anywhere(suivie.numero);
+        let bande = if membres.is_empty() {
+            let refusee = suivie.jugement.sans_barre;
+            hauteur_barre(&reglages.decor.barre, Etat::Rangee, refusee)
+        } else {
+            hauteur_onglets(&reglages.groupes.bande, membres.len(), Etat::Rangee)
+        };
+        Some((l.max(1.0), h.max(1.0) + f64::from(bande)))
+    }
+
+    /// The tiles hold to what the windows need (DISP-3).
+    fn tell_minimums(&mut self) {
+        let annonces = self.fenetres.iter();
+        let annonces = annonces.filter_map(|s| Some((s.numero, self.announced_minimum(s)?)));
+        let annonces = annonces.collect();
+        self.monde.set_minimums(annonces);
+    }
+
     /// Makes the windows follow their rules.
     fn judge_windows(&mut self) {
         for rang in 0..self.fenetres.len() {
@@ -884,6 +920,8 @@ impl Kinesis {
             return;
         }
 
+        // Its first size already holds to what it announced.
+        self.tell_minimums();
         let (ecran, _) = self.destination(&jugement);
         let ecran = self.monde.host(ecran);
         let suivie = &self.fenetres[rang];
@@ -1305,7 +1343,15 @@ impl Kinesis {
                 self.monde.set_size(numero, voulue);
                 self.arrange();
             }
-            _ => {}
+            // It may announce another minimum at any time.
+            Some(_) => {
+                let suivie = self.fenetres.iter().find(|f| f.numero == numero);
+                let annonce = suivie.and_then(|suivie| self.announced_minimum(suivie));
+                if annonce != self.monde.minimum_of(numero) {
+                    self.arrange();
+                }
+            }
+            None => {}
         }
     }
 
@@ -1344,6 +1390,7 @@ impl Kinesis {
             self.apply_screen_rules();
         }
         self.judge_windows();
+        self.tell_minimums();
         self.fit_screens();
         self.place();
         let active = self.active_window().map(|suivie| suivie.fenetre.clone());

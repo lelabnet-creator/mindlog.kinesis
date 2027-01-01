@@ -1815,6 +1815,30 @@ verifier fenetres 4
 
 - [ ] Conforme
 
+### G35 · Une tuile garde la taille minimale de sa fenêtre (DISP-3)
+
+**À voir :** `b` demande 900 px par une règle. Elle les a dans chaque layout, et
+les autres se serrent. Dans la bande, personne ne se serre : elle s'allonge.
+
+```demo
+regler hl.window_rule({ match = { class = "b" }, min_size = { 900, 200 } })
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+dire Dwindle : b garde 900 pixels
+pause 1.5
+dire Master
+faire kinesis.dsp.workspace.layout({ name = "master" })
+pause 1.5
+dire La bande s'allonge
+faire kinesis.dsp.workspace.layout({ name = "scrolling" })
+pause 1.5
+faire kinesis.dsp.workspace.layout({ name = "default" })
+verifier fenetres 3
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

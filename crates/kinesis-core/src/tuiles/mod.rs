@@ -7,15 +7,18 @@
 mod disposition;
 mod dwindle;
 mod maitre;
+mod minimums;
 mod monocle;
 mod scrolling;
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::sync::Arc;
 
 pub use disposition::{Cadre, Disposition};
 pub use dwindle::{Cote, Dwindle, ReglesDwindle};
 pub use maitre::{Maitre, Orientation, ReglesMaitre, StatutNouvelle, VoisinageNouvelle};
+pub use minimums::Minimums;
 pub use monocle::Monocle;
 pub use scrolling::{Ajustement, Defilant, ReglesDefilant, SensBande};
 
@@ -162,6 +165,9 @@ pub struct Zone {
     pub libre: Rect,
     /// Without, in addition, the gap around the tiles.
     pub utile: Rect,
+    /// The most the gaps and the border take of a tile, in width and height.
+    #[serde(default)]
+    pub parure: (f64, f64),
 }
 
 impl Zone {
@@ -172,6 +178,10 @@ impl Zone {
             ecran,
             libre,
             utile: libre.inset(regles.autour),
+            parure: (
+                (regles.entre.gauche + regles.entre.droite + 2.0 * regles.bordure).ceil(),
+                (regles.entre.haut + regles.entre.bas + 2.0 * regles.bordure).ceil(),
+            ),
         }
     }
 
@@ -280,6 +290,13 @@ impl Tuiles {
             Self::Defilant(d) => Some(d),
             Self::Monocle(m) => Some(m),
             Self::Libre => None,
+        }
+    }
+
+    /// Tells what each window needs at least. It counts from the next split.
+    pub(crate) fn constrain(&mut self, minimums: &Arc<Minimums>) {
+        if let Some(layout) = self.layout_mut() {
+            layout.constrain(minimums);
         }
     }
 

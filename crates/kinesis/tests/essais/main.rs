@@ -36,6 +36,7 @@ mod hyprdesk;
 mod lettres;
 mod libre;
 mod lua;
+mod minimums;
 mod moniteurs;
 mod navigation;
 mod nettete;

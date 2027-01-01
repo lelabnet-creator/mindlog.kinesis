@@ -3,9 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::grappes::{self, Aimant};
-use crate::tuiles::{Coin, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
+use crate::tuiles::{Coin, Minimums, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
 use crate::voisinage::{Candidate, ahead, neighbor};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
@@ -204,6 +205,9 @@ pub struct Ecran {
     /// The layouts this screen had, each as it was left.
     #[serde(default)]
     gardes: BTreeMap<Rangement, Garde>,
+    /// What the windows need at least: a group counts for its largest member.
+    #[serde(skip)]
+    minimums: Arc<Minimums>,
 }
 
 impl Ecran {
@@ -243,6 +247,25 @@ impl Ecran {
         }
     }
 
+    /// Tells what each window needs at least, without gaps nor border. The
+    /// tiles are shared again only if it changes something.
+    pub fn set_minimums(&mut self, minimums: &Arc<Minimums>, regles: &Regles) {
+        let mut siens = Arc::clone(minimums);
+        for (tete, groupe) in &self.groupes {
+            let membres = groupe.membres.iter().filter_map(|m| minimums.get(m));
+            let grand = membres.copied().reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)));
+            if let Some(grand) = grand.filter(|grand| minimums.get(tete) != Some(grand)) {
+                Arc::make_mut(&mut siens).insert(*tete, grand);
+            }
+        }
+        if Arc::ptr_eq(&siens, &self.minimums) || siens == self.minimums {
+            return;
+        }
+        self.minimums = siens;
+        self.tuiles.constrain(&self.minimums);
+        self.tuiles.redistribute(&self.zone, regles);
+    }
+
     /// Leaves a layout for another, and keeps the one it leaves.
     ///
     /// A layout this screen already had comes back as it was: the windows
@@ -268,6 +291,7 @@ impl Ecran {
             self.shown_tiles(regles)
         };
         let laissee = std::mem::replace(&mut self.tuiles, Tuiles::new(regles.rangement));
+        self.tuiles.constrain(&self.minimums);
         self.gardes.insert(
             quitte,
             match laissee {
@@ -391,6 +415,7 @@ impl Ecran {
     /// those it no longer holds leave it, those it does not know enter it.
     fn tile_again(&mut self, tuiles: Tuiles, fenetres: &[(Fenetre, Rect)], regles: &Regles) {
         self.tuiles = tuiles;
+        self.tuiles.constrain(&self.minimums);
         self.tuiles.redistribute(&self.zone, regles);
         let connues: BTreeSet<_> = self.tuiles.tiles().into_iter().map(|(f, _)| f).collect();
         let presentes: BTreeSet<_> = fenetres.iter().map(|(f, _)| *f).collect();

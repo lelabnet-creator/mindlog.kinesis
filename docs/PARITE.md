@@ -401,6 +401,15 @@ change. Écarts connus, une fois la règle posée :
    règles d'écran et tient après un redémarrage. `hl.dsp.layout` les change tous,
    comme Hyprland. **Décision : accepté.**
 
+## Tailles minimales des tuiles (DISP-3)
+
+1. **Une tuile respecte la taille minimale de sa fenêtre.** Hyprland l'ignore :
+   le programme déborde ou se coupe. Tant qu'aucun minimum n'est en jeu, le
+   partage est le même au pixel. `windows.respect_min_size = false` l'éteint.
+   **Décision : accepté** (spécification du 2027-01-01).
+2. **`misc.size_limits_tiled` reste sans effet.** **Décision : accepté**,
+   l'option ci-dessus en tient lieu pour le minimum.
+
 ## Protocoles restants (PRO-3)
 
 **Servi et essayé** : presentation-time, relative-pointer, pointer-warp,

@@ -55,3 +55,7 @@ Une image à 144 Hz dure 6 900 µs.
 ## Après le changement à chaud (DISP-2, 2027-01-01)
 
 Garder le layout quitté ne se mesure pas : à 100 fenêtres, changer prend 32 µs depuis dwindle et 168 µs depuis master, comme avant.
+
+## Après les tailles minimales (DISP-3, 2027-01-01)
+
+Sans fenêtre exigeante : ouvrir une fenêtre dans la bande passe de 10 à 16 µs à 100 fenêtres, et de 0,7 à 1,1 ms à 1000. Les autres gestes ne bougent pas.

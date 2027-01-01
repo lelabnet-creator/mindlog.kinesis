@@ -6,9 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::ecran::{Colis, resized};
-use crate::tuiles::{Coin, Rangement, Refus, Regles};
+use crate::tuiles::{Coin, Minimums, Rangement, Refus, Regles};
 use crate::univers::{self, Forme, Univers};
 use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, Sens};
 
@@ -134,6 +135,9 @@ pub struct Monde {
     /// first cell of the plane. The others stand where a grid has them.
     #[serde(default)]
     reperes: BTreeMap<Numero, Point>,
+    /// What the windows need at least; told again as they open and change.
+    #[serde(skip)]
+    minimums: Arc<Minimums>,
 }
 
 impl Monde {
@@ -158,6 +162,7 @@ impl Monde {
             blocs: BTreeMap::new(),
             univers: BTreeMap::new(),
             reperes: BTreeMap::new(),
+            minimums: Arc::default(),
         };
         monde.place_screen(1, Case::default());
         monde
@@ -195,6 +200,30 @@ impl Monde {
         }
         self.cadres = cadres;
         self.relayout_all();
+    }
+
+    /// Tells what each window needs at least, title band included, and
+    /// neither gaps nor border. Only those that announce something are there.
+    pub fn set_minimums(&mut self, minimums: Minimums) {
+        if *self.minimums != minimums {
+            self.minimums = Arc::new(minimums);
+        }
+        for lieu in self.lieux.values_mut() {
+            let regles = lieu.regles.as_ref().unwrap_or(&self.regles);
+            lieu.ecran.set_minimums(&self.minimums, regles);
+        }
+        for special in self.speciaux.values_mut() {
+            let lieu = self.lieux.get(&special.moniteur);
+            let regles = lieu.and_then(|lieu| lieu.regles.as_ref());
+            let regles = regles.unwrap_or(&self.regles);
+            special.ecran.set_minimums(&self.minimums, regles);
+        }
+    }
+
+    /// What this window was last said to need at least.
+    #[must_use]
+    pub fn minimum_of(&self, fenetre: Fenetre) -> Option<(f64, f64)> {
+        self.minimums.get(&fenetre).copied()
     }
 
     fn relayout_all(&mut self) {

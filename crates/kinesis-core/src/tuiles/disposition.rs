@@ -4,7 +4,9 @@
 //! one is a file of its own, a variant there, and a name in
 //! [`Rangement`](super::Rangement): nothing else knows how it shares.
 
-use super::{Coin, RaisonFocus, Refus, Regles, Zone, closest_tile};
+use std::sync::Arc;
+
+use super::{Coin, Minimums, RaisonFocus, Refus, Regles, Zone, closest_tile};
 use crate::{Fenetre, Point, Rect, Sens};
 
 /// What a layout works with: the room it has, and the settings of the day.
@@ -49,6 +51,10 @@ pub trait Disposition {
 
     /// Redoes the split, after a change of zone or settings.
     fn redistribute(&mut self, cadre: Cadre);
+
+    /// What each window needs at least, for the splits to come. A layout that
+    /// gives everyone the whole room has nothing to do of it.
+    fn constrain(&mut self, _minimums: &Arc<Minimums>) {}
 
     /// Swaps the places of two windows. The split is redone afterwards.
     fn swap(&mut self, a: Fenetre, b: Fenetre);

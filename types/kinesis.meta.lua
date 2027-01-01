@@ -39,6 +39,7 @@
 ---@field focus_on_request? boolean
 ---Tirer le bord d'une fenêtre à la souris la redimensionne.
 ---@field resize_on_border? boolean
+---@field respect_min_size? boolean
 ---Jusqu'où autour du bord on le prend, de 0 à 255 pixels logiques.
 ---@field border_grab_area? integer
 ---Le curseur dit de quel côté le bord se tire.

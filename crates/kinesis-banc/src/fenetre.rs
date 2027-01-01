@@ -154,6 +154,8 @@ pub enum Taille {
     Suivie(i32, i32),
     /// The same, but it announces it as its maximum.
     Plafonnee(i32, i32),
+    /// The same, but it announces it as its minimum.
+    Exigeante(i32, i32),
     /// Like the followed one, but it asks for fullscreen before showing itself.
     Couvrante(i32, i32),
 }
@@ -266,6 +268,9 @@ impl Fenetre {
         }
         if let Taille::Plafonnee(largeur, hauteur) = taille {
             toplevel.set_max_size(largeur, hauteur);
+        }
+        if let Taille::Exigeante(largeur, hauteur) = taille {
+            toplevel.set_min_size(largeur, hauteur);
         }
         if let Taille::Couvrante(..) = taille {
             toplevel.set_fullscreen(None);
@@ -459,6 +464,7 @@ impl Client {
             Taille::Fixe(largeur, hauteur) | Taille::Bornee(largeur, hauteur) => (largeur, hauteur),
             Taille::Suivie(largeur, hauteur)
             | Taille::Plafonnee(largeur, hauteur)
+            | Taille::Exigeante(largeur, hauteur)
             | Taille::Couvrante(largeur, hauteur) => {
                 let ou = |proposee, defaut| if proposee > 0 { proposee } else { defaut };
                 (ou(self.proposee.0, largeur), ou(self.proposee.1, hauteur))

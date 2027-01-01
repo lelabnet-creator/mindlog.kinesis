@@ -2,9 +2,12 @@
 //!
 //! The splits form a tree. A closing gives its place back to the sister.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
-use super::{Cadre, Coin, Disposition, Refus, Zone, closest_tile};
+use super::minimums::{Besoins, hold_first};
+use super::{Cadre, Coin, Disposition, Minimums, Refus, Zone, closest_tile};
 use crate::{Fenetre, Point, Rect, Sens};
 
 /// On which side of the split tile the new window goes.
@@ -97,16 +100,39 @@ struct Partage {
     part: f32,
     zone: Rect,
     enfants: [Noeud; 2],
+    /// The least each half may have along the split, when one of the windows
+    /// would come out too small; zero otherwise.
+    #[serde(skip)]
+    minimums: [f64; 2],
 }
 
 /// The path from the root to a node: 0 for the first child, 1 for the other.
 type Chemin = Vec<usize>;
 
 impl Partage {
+    /// The first half as the share has it, out of this extent.
+    fn wanted_half(&self, etendue: f64) -> f64 {
+        f64::from((etendue / 2.0 * f64::from(self.part)).max(0.0) as f32)
+    }
+
+    /// Takes as its share the one that shows: an edge one drags leaves from
+    /// where it is seen, and stops where it stops.
+    fn keep_shown(&mut self) {
+        let etendue = if self.empile {
+            self.zone.h
+        } else {
+            self.zone.l
+        };
+        let voulue = self.wanted_half(etendue);
+        let montree = hold_first(etendue, voulue, self.minimums);
+        if (montree - voulue).abs() > 0.5 {
+            self.part = clamp_share(montree * 2.0 / etendue);
+        }
+    }
+
     fn halves(&self) -> [Rect; 2] {
         let z = self.zone;
-        let moitie =
-            |etendue: f64| f64::from((etendue / 2.0 * f64::from(self.part)).max(0.0) as f32);
+        let moitie = |etendue: f64| hold_first(etendue, self.wanted_half(etendue), self.minimums);
         if self.empile {
             let h = moitie(z.h);
             [
@@ -149,8 +175,31 @@ impl Noeud {
         }
     }
 
-    /// Distributes the zone, and records the tile of each window.
-    fn redistribute(&mut self, zone: Rect, regles: &ReglesDwindle, tuiles: &mut [(Fenetre, Rect)]) {
+    /// Notes what each half needs, and returns what the whole does.
+    fn constrain(&mut self, besoins: &Besoins) -> (f64, f64) {
+        match self {
+            Self::Feuille(fenetre) => besoins.of(*fenetre),
+            Self::Partage(partage) => {
+                let [a, b] = partage.enfants.each_mut().map(|e| e.constrain(besoins));
+                if partage.empile {
+                    partage.minimums = [a.1, b.1];
+                    (a.0.max(b.0), a.1 + b.1)
+                } else {
+                    partage.minimums = [a.0, b.0];
+                    (a.0 + b.0, a.1.max(b.1))
+                }
+            }
+        }
+    }
+
+    /// Distributes the zone, and records the tile of each window. Without
+    /// settings, the splits keep the direction and the minimums they have.
+    fn redistribute(
+        &mut self,
+        zone: Rect,
+        regles: Option<&ReglesDwindle>,
+        tuiles: &mut [(Fenetre, Rect)],
+    ) {
         match self {
             Self::Feuille(fenetre) => {
                 if let Some(tuile) = tuiles.iter_mut().find(|(f, _)| f == fenetre) {
@@ -159,8 +208,11 @@ impl Noeud {
             }
             Self::Partage(partage) => {
                 partage.zone = zone;
-                if !regles.garder_sens && !regles.partage_fin {
-                    partage.empile = zone.h * regles.forme > zone.l;
+                if let Some(regles) = regles {
+                    partage.minimums = [0.0; 2];
+                    if !regles.garder_sens && !regles.partage_fin {
+                        partage.empile = zone.h * regles.forme > zone.l;
+                    }
                 }
                 let moities = partage.halves();
                 for (enfant, moitie) in partage.enfants.iter_mut().zip(moities) {
@@ -178,6 +230,9 @@ pub struct Dwindle {
     tuiles: Vec<(Fenetre, Rect)>,
     /// The side chosen in advance for the next window.
     direction: Option<Sens>,
+    /// What the windows need at least; the compositor tells it again.
+    #[serde(skip)]
+    minimums: Arc<Minimums>,
 }
 
 impl Dwindle {
@@ -187,7 +242,15 @@ impl Dwindle {
 
     pub(super) fn redistribute(&mut self, zone: &Zone, regles: &ReglesDwindle) {
         if let Some(racine) = &mut self.racine {
-            racine.redistribute(zone.utile, regles, &mut self.tuiles);
+            racine.redistribute(zone.utile, Some(regles), &mut self.tuiles);
+            let besoins = Besoins::new(&self.minimums, zone);
+            if !besoins.held_by(self.tuiles.iter().map(|(f, tuile)| (*f, tuile))) {
+                besoins.settle(|besoins| {
+                    let (l, h) = racine.constrain(besoins);
+                    l <= zone.utile.l && h <= zone.utile.h
+                });
+                racine.redistribute(zone.utile, None, &mut self.tuiles);
+            }
         }
     }
 
@@ -277,6 +340,7 @@ impl Dwindle {
             } else {
                 [ancienne, nouvelle]
             },
+            minimums: [0.0; 2],
         }));
         self.redistribute(zone, regles);
     }
@@ -411,6 +475,7 @@ impl Dwindle {
             self.drag(&chemin, en_y, true, dy, zone, regles);
             return;
         }
+        let mut tires = Vec::new();
         for (empile, delta) in [(false, dx), (true, dy)] {
             let Some(racine) = &mut self.racine else {
                 return;
@@ -425,12 +490,25 @@ impl Dwindle {
                     } else {
                         partage.zone.l
                     };
+                    partage.keep_shown();
                     partage.part = clamp_share(f64::from(partage.part) + delta * 2.0 / etendue);
+                    tires.push(fin);
                     break;
                 }
             }
         }
         self.redistribute(zone, regles);
+        self.keep_shown(&chemin, tires);
+    }
+
+    /// The splits at these depths take the share they show.
+    fn keep_shown(&mut self, chemin: &[usize], tires: impl IntoIterator<Item = usize>) {
+        for profondeur in tires {
+            let racine = self.racine.as_mut();
+            if let Some(partage) = racine.and_then(|r| r.split_at(&chemin[..profondeur])) {
+                partage.keep_shown();
+            }
+        }
     }
 
     /// The split whose edge is dragged: the first that has the window on the
@@ -474,11 +552,13 @@ impl Dwindle {
             Some((profondeur, etendue(&moities[chemin[profondeur]])))
         });
         if let Some(partage) = racine.split_at(&chemin[..dehors]) {
+            partage.keep_shown();
             partage.part =
                 clamp_share(f64::from(partage.part) + delta * 2.0 / etendue(&partage.zone));
         }
         self.redistribute(zone, regles);
         let (Some((profondeur, taille)), Some(racine)) = (dedans, &mut self.racine) else {
+            self.keep_shown(chemin, [dehors]);
             return;
         };
         if let Some(partage) = racine.split_at(&chemin[..profondeur]) {
@@ -490,6 +570,7 @@ impl Dwindle {
             });
         }
         self.redistribute(zone, regles);
+        self.keep_shown(chemin, [dehors, profondeur]);
     }
 
     pub(super) fn handle_message(
@@ -628,6 +709,10 @@ impl Disposition for Dwindle {
 
     fn redistribute(&mut self, cadre: Cadre) {
         self.redistribute(cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn constrain(&mut self, minimums: &Arc<Minimums>) {
+        self.minimums = Arc::clone(minimums);
     }
 
     fn swap(&mut self, a: Fenetre, b: Fenetre) {

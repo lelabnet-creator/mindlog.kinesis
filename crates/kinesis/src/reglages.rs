@@ -320,6 +320,10 @@ pub struct Fenetres {
     /// tears off. Zero, no magnetism; the tiled layouts never look at it.
     #[serde(rename = "snap")]
     pub aimant: u8,
+    /// No tile is smaller than what its window announces it needs, as long
+    /// as they fit together (DISP-3). Off, they are shared as Hyprland does.
+    #[serde(rename = "respect_min_size")]
+    pub minimums_tenus: bool,
     /// A window that asks for the keyboard gets it. Off, it only becomes
     /// urgent: Hyprland's `misc.focus_on_activate`.
     #[serde(rename = "focus_on_request")]
@@ -1387,6 +1391,7 @@ impl Default for Fenetres {
             autour: 20,
             aimant: 8,
             clavier_sur_demande: false,
+            minimums_tenus: true,
             bords_tirables: false,
             portee_des_bords: 15,
             curseur_des_bords: true,

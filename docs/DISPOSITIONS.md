@@ -57,6 +57,27 @@ Une fenêtre qui flotte par choix ou par règle n'y prend aucune part : elle flo
 
 La position de la vue sur le plan libre revient avec lui. Le zoom du plan tient au moniteur : il ne dépend d'aucun layout.
 
+## Tailles minimales
+
+Une tuile n'est jamais plus petite que ce que sa fenêtre demande (`tuiles/minimums.rs`).
+
+1. Le layout partage d'abord sans regarder les minimums. Si chaque fenêtre a ce qu'il lui faut, rien ne change : c'est le partage d'Hyprland, au pixel.
+2. Sinon il partage de nouveau. Celles qui manquent de place la prennent aux autres, chacune donnant selon ce qu'elle a de trop.
+3. Si les minimums ne tiennent pas ensemble, chaque fenêtre reçoit une part proportionnelle au sien. Aucune ne sort de l'écran ni n'en couvre une autre.
+
+| Layout | Ce qui cède |
+|---|---|
+| dwindle | l'autre moitié de chaque coupe, jusqu'à la racine ; le sens des coupes ne change pas |
+| master | la zone maîtresse ou la pile ; dans une colonne, les autres fenêtres |
+| scrolling | personne en largeur : la bande s'allonge, une colonne s'arrêtant à la largeur de l'écran ; en hauteur, les autres rangées |
+| monocle, plan libre | rien à faire |
+
+Le minimum est celui de la règle `min_size` de la fenêtre, sinon celui que son programme annonce. La barre de titre s'y ajoute. Un groupe compte pour son membre le plus exigeant. Les autres fenêtres gardent alors au moins 200 px, sinon 120, sinon 48 : le premier de ces planchers qui laisse à chacune son minimum.
+
+Les parts choisies à la main restent sous le minimum : elles reviennent dès qu'il y a la place. Un bord tiré jusqu'à un minimum s'y arrête, et repart aussitôt dans l'autre sens.
+
+`windows.respect_min_size = false` rend le partage d'Hyprland.
+
 ## Choix
 
 - **Valeurs par défaut.** Celles d'Hyprland, que les duels vérifient : `master.ratio = 0.55`, `dwindle.smart_split = false`. Les valeurs de la spécification (0,60, `true`) sont des réglages.

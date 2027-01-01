@@ -1,8 +1,11 @@
 //! `master`: one or more master windows, and the stack of the others.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
-use super::{Cadre, Coin, Disposition, Refus, Regles, Zone, closest_tile};
+use super::minimums::{Besoins, hold, hold_first};
+use super::{Cadre, Coin, Disposition, Minimums, Refus, Regles, Zone, closest_tile};
 use crate::{Fenetre, Point, Rect, Sens};
 
 /// Where the master area stands.
@@ -147,6 +150,12 @@ pub struct Maitre {
     orientation: Option<Orientation>,
     /// Where `focusmaster previous` started from.
     precedente: Option<Fenetre>,
+    /// What the windows need at least; the compositor tells it again.
+    #[serde(skip)]
+    minimums: Arc<Minimums>,
+    /// The last split had to hold to them.
+    #[serde(skip)]
+    contrainte: bool,
 }
 
 /// How many stack windows go to the left and to the right of the center.
@@ -316,8 +325,32 @@ impl Maitre {
     }
 
     pub(super) fn redistribute(&mut self, zone: &Zone, regles: &ReglesMaitre) {
+        self.share(zone, regles, None);
+        let minimums = Arc::clone(&self.minimums);
+        let besoins = Besoins::new(&minimums, zone);
+        self.contrainte = !besoins.held_by(self.places.iter().map(|p| (p.fenetre, &p.tuile)));
+        if self.contrainte {
+            besoins.settle(|besoins| self.share(zone, regles, Some(besoins)));
+        }
+    }
+
+    /// The most the masters, or the others, need across their band.
+    fn need_across(&self, maitresse: bool, couchee: bool, besoins: Option<&Besoins>) -> f64 {
+        let Some(besoins) = besoins else { return 0.0 };
+        let elles = self.places.iter().filter(|p| p.maitresse == maitresse);
+        elles
+            .map(|place| {
+                let (l, h) = besoins.of(place.fenetre);
+                if couchee { h } else { l }
+            })
+            .fold(0.0, f64::max)
+    }
+
+    /// Shares the room, holding to these needs if given: false if they do
+    /// not fit.
+    fn share(&mut self, zone: &Zone, regles: &ReglesMaitre, besoins: Option<&Besoins>) -> bool {
         let Some(premiere) = self.first_master_rank() else {
-            return;
+            return true;
         };
         let utile = zone.utile;
         let part = self.places[premiere].part;
@@ -333,19 +366,26 @@ impl Maitre {
             autre => autre,
         };
 
+        let couchee = orientation.is_horizontal();
+        let des_maitresses = self.need_across(true, couchee, besoins);
+        let des_autres = self.need_across(false, couchee, besoins);
         if self.places.len() == 1 && !centre {
-            let l = utile.l * part;
+            let l = (utile.l * part).max(des_maitresses.min(utile.l));
             self.places[0].tuile = match orientation {
                 _ if !regles.garder_place => utile,
                 Orientation::Droite => Rect::new(utile.right() - l, utile.y, l, utile.h),
                 _ => Rect { l, ..utile },
             };
-            return;
+            return true;
         }
 
         // The masters' band, and those of the stack.
         let (bande, piles) = if orientation.is_horizontal() {
-            let h = if pile == 0 { utile.h } else { utile.h * part };
+            let h = if pile == 0 {
+                utile.h
+            } else {
+                hold_first(utile.h, utile.h * part, [des_maitresses, des_autres])
+            };
             let haut = Rect { h, ..utile };
             let bas = Rect::new(utile.x, utile.bottom() - h, utile.l, h);
             let reste = Rect {
@@ -371,7 +411,12 @@ impl Maitre {
             } else {
                 [0.0, 0.0]
             };
-            let l = large * part;
+            // Both sides are alike: what one needs, the other gives too.
+            let cotes = 2.0 * (des_autres + reserve_g.max(reserve_d));
+            let l = match besoins {
+                Some(_) => hold_first(large, large * part, [des_maitresses, cotes]),
+                None => large * part,
+            };
             let cote = (large - l) / 2.0;
             let bande = Rect::new(utile.x - reserve_g + cote, utile.y, l, utile.h);
             let gauche = Rect {
@@ -381,7 +426,11 @@ impl Maitre {
             let droite = Rect::new(bande.right(), utile.y, cote - reserve_d, utile.h);
             (bande, vec![gauche, droite])
         } else {
-            let l = if pile == 0 { utile.l } else { utile.l * part };
+            let l = if pile == 0 {
+                utile.l
+            } else {
+                hold_first(utile.l, utile.l * part, [des_maitresses, des_autres])
+            };
             let reste = Rect {
                 l: utile.l - l,
                 ..utile
@@ -397,21 +446,18 @@ impl Maitre {
         };
 
         let fine = regles.redimension_fine;
-        self.fill_band(bande, orientation.is_horizontal(), fine, |_, maitresse| {
-            maitresse
-        });
+        let travers = if couchee { utile.h } else { utile.l };
+        let cotes = if centre { 2.0 } else { 1.0 };
+        let mut tient = pile == 0 || des_maitresses + cotes * des_autres <= travers;
+        tient &= self.fill_band(bande, couchee, (fine, besoins), |_, maitresse| maitresse);
         let droite_d_abord = usize::from(regles.a_defaut_de_centre == Orientation::Droite);
         let bandes = piles.len();
         for (colonne, rect) in piles.into_iter().enumerate() {
-            self.fill_band(
-                rect,
-                orientation.is_horizontal(),
-                fine,
-                |rang, maitresse| {
-                    !maitresse && (bandes == 1 || (rang + droite_d_abord) % 2 == colonne)
-                },
-            );
+            tient &= self.fill_band(rect, couchee, (fine, besoins), |rang, maitresse| {
+                !maitresse && (bandes == 1 || (rang + droite_d_abord) % 2 == colonne)
+            });
         }
+        tient
     }
 
     /// Stacks the chosen windows in a band. `choisir` receives the rank of
@@ -420,9 +466,10 @@ impl Maitre {
         &mut self,
         bande: Rect,
         couchee: bool,
-        fine: bool,
+        (fine, besoins): (bool, Option<&Besoins>),
         choisir: impl Fn(usize, bool) -> bool,
-    ) {
+    ) -> bool {
+        let mut tient = true;
         let mut rangs = [0, 0];
         let mut choisies: Vec<&mut Place> = self
             .places
@@ -435,7 +482,17 @@ impl Maitre {
             .collect();
         let longueur = if couchee { bande.l } else { bande.h };
         let mut poids: Vec<_> = choisies.iter_mut().map(|place| &mut place.poids).collect();
-        let tailles = distribute(longueur, &mut poids, fine);
+        let mut tailles = distribute(longueur, &mut poids, fine);
+        if let Some(besoins) = besoins {
+            let minimums: Vec<_> = choisies
+                .iter()
+                .map(|place| {
+                    let (l, h) = besoins.of(place.fenetre);
+                    if couchee { l } else { h }
+                })
+                .collect();
+            tient = hold(longueur, &mut tailles, &minimums);
+        }
         let mut debut = 0.0;
         for (place, taille) in choisies.into_iter().zip(tailles) {
             place.tuile = if couchee {
@@ -445,6 +502,7 @@ impl Maitre {
             };
             debut += taille;
         }
+        tient
     }
 
     pub(super) fn resize(
@@ -492,9 +550,13 @@ impl Maitre {
                 delta
             }
         };
+        if delta != 0.0 {
+            self.keep_shown_share(zone, regles);
+        }
         for place in self.places.iter_mut().filter(|place| place.maitresse) {
             place.part = (place.part + delta).clamp(0.05, 0.95);
         }
+        let partagee = delta != 0.0;
 
         // Along the column.
         let couchee = orientation.is_horizontal();
@@ -513,6 +575,7 @@ impl Maitre {
         if delta != 0.0 && dans_la_colonne > 1 {
             let moyenne = etendue / dans_la_colonne as f64;
             if regles.redimension_fine {
+                self.keep_shown_weights(rang, couchee);
                 let vers_l_avant = if couchee {
                     (tire_gauche || a_droite) && !a_gauche
                 } else {
@@ -525,6 +588,52 @@ impl Maitre {
             }
         }
         self.redistribute(zone, regles);
+        if partagee {
+            self.keep_shown_share(zone, regles);
+        }
+        if delta != 0.0 && dans_la_colonne > 1 && regles.redimension_fine {
+            self.keep_shown_weights(rang, couchee);
+        }
+    }
+
+    /// When the minimums hold the masters' band, its share becomes the one
+    /// that shows: an edge one drags leaves from where it is seen.
+    fn keep_shown_share(&mut self, zone: &Zone, regles: &ReglesMaitre) {
+        let Some(premiere) = self.first_master_rank().filter(|_| self.contrainte) else {
+            return;
+        };
+        let tuile = self.places[premiere].tuile;
+        let orientation = self.orientation(regles);
+        let part = if orientation.is_horizontal() {
+            tuile.h / zone.utile.h
+        } else if orientation == Orientation::Centre && regles.centre_sur_l_ecran {
+            tuile.l / (zone.ecran.l - (zone.libre.l - zone.utile.l))
+        } else {
+            tuile.l / zone.utile.l
+        };
+        for place in self.places.iter_mut().filter(|place| place.maitresse) {
+            place.part = part.clamp(0.05, 0.95);
+        }
+    }
+
+    /// The same for the weights of the column this window is in.
+    fn keep_shown_weights(&mut self, rang: usize, couchee: bool) {
+        if !self.contrainte {
+            return;
+        }
+        let moi = self.places[rang].clone();
+        let travers = |tuile: &Rect| if couchee { tuile.y } else { tuile.x };
+        let longueur = |tuile: &Rect| if couchee { tuile.l } else { tuile.h };
+        let mut colonne: Vec<_> = self
+            .places
+            .iter_mut()
+            .filter(|p| p.maitresse == moi.maitresse && travers(&p.tuile) == travers(&moi.tuile))
+            .collect();
+        let etendue: f64 = colonne.iter().map(|p| longueur(&p.tuile)).sum();
+        let nombre = colonne.len() as f64;
+        for place in &mut colonne {
+            place.poids = longueur(&place.tuile) * nombre / etendue;
+        }
     }
 
     /// Gives a window what it takes from the following ones of its column, or
@@ -789,6 +898,10 @@ impl Disposition for Maitre {
 
     fn redistribute(&mut self, cadre: Cadre) {
         self.redistribute(cadre.zone, &cadre.regles.maitre);
+    }
+
+    fn constrain(&mut self, minimums: &Arc<Minimums>) {
+        self.minimums = Arc::clone(minimums);
     }
 
     fn swap(&mut self, a: Fenetre, b: Fenetre) {

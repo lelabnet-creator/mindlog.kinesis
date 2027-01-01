@@ -8,9 +8,12 @@
 //! and the view is a camera resting on the tape: its offset is the position
 //! of the start of what it shows.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{Cadre, Coin, Disposition, RaisonFocus, Refus, Zone};
+use super::minimums::{Besoins, hold};
+use super::{Cadre, Coin, Disposition, Minimums, RaisonFocus, Refus, Zone};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
 /// How wide a column may be, as a fraction of the screen: Hyprland's
@@ -187,6 +190,9 @@ struct Colonne {
     vue: Option<Fenetre>,
     /// The tile of each window, in the same order.
     tuiles: Vec<(Fenetre, Rect)>,
+    /// The least its windows need along the primary axis, in pixels.
+    #[serde(skip)]
+    minimum: f64,
 }
 
 impl Colonne {
@@ -197,6 +203,7 @@ impl Colonne {
             largeur,
             vue: None,
             tuiles: Vec::new(),
+            minimum: 0.0,
         }
     }
 }
@@ -222,6 +229,9 @@ pub struct Defilant {
     regles: ReglesDefilant,
     /// Some: the tape does not move anymore, and keeps this offset.
     bloquee: Option<f64>,
+    /// What the windows need at least; the compositor tells it again.
+    #[serde(skip)]
+    minimums: Arc<Minimums>,
 }
 
 impl Defilant {
@@ -272,7 +282,30 @@ impl Defilant {
         if self.regles.plein_sur_une_colonne && self.colonnes.len() == 1 {
             return utile;
         }
-        utile * f64::from(self.colonnes[ci].largeur)
+        utile * f64::from(self.colonnes[ci].largeur) + self.surplus(ci, zone)
+    }
+
+    /// What this column takes beyond its share, for its windows to have what
+    /// they need: the tape grows, nobody else shrinks. Never more than the
+    /// view, where one would not see it whole.
+    fn surplus(&self, ci: usize, zone: &Zone) -> f64 {
+        let utile = self.primaire(zone);
+        let colonne = &self.colonnes[ci];
+        (colonne.minimum.min(utile) - utile * f64::from(colonne.largeur)).max(0.0)
+    }
+
+    /// Notes what each column needs: before any move of the view.
+    fn measure(&mut self, zone: &Zone) {
+        let besoins = Besoins::new(&self.minimums, zone);
+        let couchee = self.regles.sens.horizontal();
+        for colonne in &mut self.colonnes {
+            colonne.minimum = colonne
+                .fenetres
+                .iter()
+                .filter_map(|fenetre| besoins.announced(*fenetre))
+                .map(|(l, h)| if couchee { l } else { h })
+                .fold(0.0, f64::max);
+        }
     }
 
     /// Where this column begins on the tape.
@@ -291,6 +324,9 @@ impl Defilant {
             .map(|colonne| f64::from(colonne.largeur))
             .sum::<f64>()
             * utile
+            + (0..self.colonnes.len())
+                .map(|ci| self.surplus(ci, zone))
+                .sum::<f64>()
     }
 
     /// Moves the view, unless the tape is inhibited.
@@ -334,34 +370,78 @@ impl Defilant {
         }
     }
 
-    /// The box of a row, inside its column.
-    fn box_tuile(&self, ci: usize, ri: usize, zone: &Zone) -> Rect {
-        let bande = self.box_bande(ci, zone);
+    /// Where each row of this column begins, and its size.
+    fn rows(&self, ci: usize, zone: &Zone) -> Vec<(f64, f64)> {
         let secondaire = self.secondaire(zone);
-        let mut pos = 0.0;
-        for taille in &self.colonnes[ci].tailles[..ri] {
-            pos += f64::from(*taille) * secondaire;
+        let colonne = &self.colonnes[ci];
+        let tailles = colonne.tailles.iter().map(|t| f64::from(*t) * secondaire);
+        let mut tailles: Vec<_> = tailles.collect();
+        let besoins = Besoins::new(&self.minimums, zone);
+        let travers = |(l, h)| {
+            if self.regles.sens.horizontal() { h } else { l }
+        };
+        let trop_petite = colonne.fenetres.iter().zip(&tailles).any(|(f, taille)| {
+            let annonce = besoins.announced(*f).map(travers);
+            annonce.is_some_and(|mini| *taille < mini - 0.5)
+        });
+        if trop_petite {
+            let voulues = tailles.clone();
+            besoins.settle(|besoins| {
+                let fenetres = colonne.fenetres.iter();
+                let minimums: Vec<_> = fenetres.map(|f| travers(besoins.of(*f))).collect();
+                tailles.clone_from(&voulues);
+                hold(secondaire, &mut tailles, &minimums)
+            });
         }
-        let taille = f64::from(self.colonnes[ci].tailles[ri]) * secondaire;
-        if self.regles.sens.horizontal() {
-            Rect::new(bande.x, bande.y + pos, bande.l, taille)
-        } else {
-            Rect::new(bande.x + pos, bande.y, taille, bande.h)
+        let mut pos = 0.0;
+        let place = |taille: f64| {
+            let ici = pos;
+            pos += taille;
+            (ici, taille)
+        };
+        tailles.into_iter().map(place).collect()
+    }
+
+    /// The shares of the rows become those that show, when their minimums
+    /// hold them.
+    fn keep_shown_rows(&mut self, ci: usize, zone: &Zone) {
+        let secondaire = self.secondaire(zone);
+        let rangees = self.rows(ci, zone);
+        // Minimums that do not fit may crush a row below what a share can be.
+        if rangees
+            .iter()
+            .any(|(_, h)| *h < f64::from(HAUTEUR_MIN) * secondaire)
+        {
+            return;
+        }
+        for (taille, (_, montree)) in self.colonnes[ci].tailles.iter_mut().zip(rangees) {
+            if (montree - f64::from(*taille) * secondaire).abs() > 0.5 {
+                *taille = (montree / secondaire) as f32;
+            }
         }
     }
 
     /// Redoes the tape, and the box of every window.
     pub(super) fn redistribute(&mut self, zone: &Zone, regles: &ReglesDefilant) {
         self.regles = regles.clone();
+        self.measure(zone);
         self.caler_camera(zone);
         let reprises: Vec<_> = self
             .colonnes
             .iter()
             .enumerate()
             .map(|(ci, colonne)| {
-                (0..colonne.fenetres.len())
-                    .map(|ri| (colonne.fenetres[ri], self.box_tuile(ci, ri, zone)))
-                    .collect::<Vec<_>>()
+                let bande = self.box_bande(ci, zone);
+                let rangees = self.rows(ci, zone).into_iter();
+                let boites = rangees.map(|(pos, taille)| {
+                    if self.regles.sens.horizontal() {
+                        Rect::new(bande.x, bande.y + pos, bande.l, taille)
+                    } else {
+                        Rect::new(bande.x + pos, bande.y, taille, bande.h)
+                    }
+                });
+                let fenetres = colonne.fenetres.iter().copied();
+                fenetres.zip(boites).collect::<Vec<_>>()
             })
             .collect();
         for (tuiles, colonne) in reprises.into_iter().zip(&mut self.colonnes) {
@@ -546,7 +626,8 @@ impl Defilant {
         if derniere && vide {
             // The view goes back by the width of the column that leaves, so
             // that no empty space stays in sight.
-            self.pousser_offset(-(self.primaire(zone) * f64::from(self.colonnes[ci].largeur)));
+            let largeur = self.primaire(zone) * f64::from(self.colonnes[ci].largeur);
+            self.pousser_offset(-(largeur + self.surplus(ci, zone)));
         }
         let partie = self.retirer(ci, ri);
         if partie {
@@ -762,31 +843,42 @@ impl Defilant {
             }
         };
 
+        // An edge one drags leaves from where it is seen.
+        let surplus = self.surplus(ci, zone);
+        if surplus > 0.0 && frac_x != 0.0 {
+            self.colonnes[ci].largeur += (surplus / utile) as f32;
+        }
+        let au_moins = (self.colonnes[ci].minimum.min(utile) / utile) as f32;
+        let au_moins = au_moins.max(LARGEUR_MIN);
+        if plusieurs && frac_y != 0.0 {
+            self.keep_shown_rows(ci, zone);
+        }
+
         let debut = self.debut_bande(ci, zone);
         let fin = debut + self.taille_bande(ci, zone);
         let (sur_ecran_debut, sur_ecran_fin) = (debut - self.offset, fin - self.offset);
         if bord_gauche {
             // The right edge stays where it stands: the view follows.
             let ancienne = self.colonnes[ci].largeur;
-            let mut reel = (ancienne - frac_x).clamp(LARGEUR_MIN, LARGEUR_MAX) - ancienne;
+            let mut reel = (ancienne - frac_x).clamp(au_moins, LARGEUR_MAX) - ancienne;
             if f64::from(reel) * utile > sur_ecran_debut {
                 reel = (sur_ecran_debut / utile) as f32;
             }
             // Hyprland lets the column shrink past its minimum here, down to
             // a negative width; the tape of ours stays a tape.
-            reel = reel.max(LARGEUR_MIN - ancienne);
+            reel = reel.max(au_moins - ancienne);
             if reel != 0.0 {
                 self.colonnes[ci].largeur += reel;
                 self.pousser_offset(f64::from(reel) * utile);
             }
         } else {
             let ancienne = self.colonnes[ci].largeur;
-            let mut reel = (ancienne + frac_x).clamp(LARGEUR_MIN, LARGEUR_MAX) - ancienne;
+            let mut reel = (ancienne + frac_x).clamp(au_moins, LARGEUR_MAX) - ancienne;
             if sur_ecran_fin + f64::from(reel) * utile > utile {
                 reel = ((utile - sur_ecran_fin) / utile) as f32;
             }
             // As on the other edge: the tape of ours stays a tape.
-            reel = reel.max(LARGEUR_MIN - ancienne);
+            reel = reel.max(au_moins - ancienne);
             if reel != 0.0 {
                 self.colonnes[ci].largeur += reel;
             }
@@ -816,10 +908,14 @@ impl Defilant {
                 }
             }
         }
+        if plusieurs && frac_y != 0.0 {
+            self.keep_shown_rows(ci, zone);
+        }
         self.redistribute(zone, regles);
     }
 
     fn center_col(&mut self, ci: usize, zone: &Zone) {
+        self.measure(zone);
         let utile = self.primaire(zone);
         let debut = self.debut_bande(ci, zone);
         let taille = self.taille_bande(ci, zone);
@@ -827,6 +923,7 @@ impl Defilant {
     }
 
     fn fit_col(&mut self, ci: usize, zone: &Zone) {
+        self.measure(zone);
         let utile = self.primaire(zone);
         let debut = self.debut_bande(ci, zone);
         let taille = self.taille_bande(ci, zone);
@@ -880,7 +977,8 @@ impl Defilant {
         self.colonnes[..ci]
             .iter()
             .map(|colonne| zone.utile.l * f64::from(colonne.largeur))
-            .sum()
+            .sum::<f64>()
+            + (0..ci).map(|j| self.surplus(j, zone)).sum::<f64>()
     }
 
     /// The view welcomes the column of the window that took the keyboard,
@@ -1390,6 +1488,10 @@ impl Disposition for Defilant {
 
     fn redistribute(&mut self, cadre: Cadre) {
         self.redistribute(cadre.zone, &cadre.regles.defilant);
+    }
+
+    fn constrain(&mut self, minimums: &Arc<Minimums>) {
+        self.minimums = Arc::clone(minimums);
     }
 
     fn swap(&mut self, a: Fenetre, b: Fenetre) {
