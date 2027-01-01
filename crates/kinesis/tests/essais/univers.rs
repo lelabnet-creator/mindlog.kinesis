@@ -234,6 +234,118 @@ fn around_the_globe_and_seen_from_afar() {
     );
 }
 
+/// The hand turns the ball: by what is beside it, or with the right button
+/// from anywhere. It rests with a screen in front, and stays a ball.
+#[test]
+fn the_hand_turns_the_globe() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("globe", 3));
+    let _fenetres: Vec<_> = (0..3)
+        .zip(["premier", "second", "troisieme"])
+        .map(|(rang, nom)| {
+            banc.press_keys(&[ALT, UN + rang]);
+            settled(&banc);
+            banc.tile(nom)
+        })
+        .collect();
+    banc.press_keys(&[ALT, UN]);
+    settled(&banc);
+    assert_eq!(ask(&banc, "dispatch kinesis.dsp.atlas()"), "ok");
+    settled(&banc);
+    let recul = banc.state().recul;
+    assert!(recul < 0.6);
+    // Every window is with its screen, in front or on a side of it.
+    let toutes_la = || {
+        for nom in ["premier", "second", "troisieme"] {
+            let ecart = f64::from(banc.place(nom)[0]) - banc.state().camera.0;
+            assert!(ecart.abs() < 1500.0, "« {nom} » est à {ecart}");
+        }
+    };
+    for (touche, ecran) in [(DROITE, 2), (DROITE, 3), (GAUCHE, 2), (GAUCHE, 1)] {
+        banc.press_keys(&[ALT, touche]);
+        settled(&banc);
+        assert_eq!(shown(&banc), [ecran]);
+        toutes_la();
+    }
+    let tirer = |bouton: u32, (x, y): (f64, f64), dx: f64, dy: f64| {
+        banc.move_mouse(x, y);
+        banc.button(bouton, true);
+        banc.move_mouse(x + dx / 2.0, y + dy / 2.0);
+        banc.move_mouse(x + dx, y + dy);
+        // At rest before it leaves: no momentum.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        banc.button(bouton, false);
+        settled(&banc);
+        assert!(
+            (banc.state().recul - recul).abs() < 1e-6,
+            "l'atlas s'est fermé"
+        );
+        toutes_la();
+    };
+    let (gauche, droit) = (272, 273);
+    let a_cote = (1100.0, 400.0);
+
+    // By the left button, from beside the ball.
+    let avant = banc.state().camera;
+    tirer(gauche, a_cote, -180.0, 0.0);
+    assert_eq!(shown(&banc), [2]);
+    assert!((banc.state().camera.0 - avant.0 - 1400.0).abs() < 1.0);
+    // By the right one, over a window, which stays where it is; all around.
+    tirer(droit, (640.0, 400.0), -286.0, 0.0);
+    assert_eq!(shown(&banc), [3]);
+    tirer(droit, (640.0, 400.0), -286.0, 0.0);
+    assert_eq!(shown(&banc), [1]);
+    assert!((banc.state().camera.0 - avant.0 - 4200.0).abs() < 1.0);
+    tirer(droit, (640.0, 400.0), 286.0, 0.0);
+    assert_eq!(shown(&banc), [3]);
+    let ou = |nom: &str| {
+        let clients = json(&banc, "clients");
+        let elle = clients.iter().find(|c| c["title"] == nom).cloned();
+        elle.and_then(|c| c["workspace"]["id"].as_i64())
+    };
+    assert_eq!(
+        ["premier", "second", "troisieme"].map(ou),
+        [1, 2, 3].map(Some)
+    );
+    // A single row: nothing above, nothing below.
+    let avant = banc.state().camera;
+    tirer(gauche, a_cote, 0.0, 300.0);
+    assert_eq!(shown(&banc), [3]);
+    assert_eq!(banc.state().camera, avant);
+
+    // A click beside the ball leads nowhere; on it, it goes there.
+    tirer(gauche, a_cote, 0.0, 0.0);
+    assert_eq!(shown(&banc), [3]);
+    banc.move_mouse(640.0, 400.0);
+    banc.button(droit, true);
+    banc.button(droit, false);
+    settled(&banc);
+    assert!((banc.state().recul - 1.0).abs() < 1e-6);
+    assert_eq!(banc.active().as_deref(), Some("troisieme"));
+}
+
+/// Flat, the atlas lets go under the hand, which then leads the view.
+#[test]
+fn the_hand_leads_the_view_over_a_row() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("row", 4));
+    let _une = banc.tile("une");
+    settled(&banc);
+    assert_eq!(ask(&banc, "dispatch kinesis.dsp.atlas()"), "ok");
+    settled(&banc);
+    let recul = banc.state().recul;
+    // One screen further, by the background.
+    let pas = 1400.0 * recul;
+    banc.move_mouse(900.0, 100.0);
+    banc.button(272, true);
+    banc.move_mouse(890.0, 100.0);
+    banc.move_mouse(890.0 - pas, 100.0);
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    banc.button(272, false);
+    settled(&banc);
+    assert!((banc.state().recul - recul).abs() < 1e-6);
+    // The atlas looked at the middle of the four: between 2 and 3.
+    assert!([3, 4].contains(&shown(&banc)[0]), "{:?}", shown(&banc));
+}
+
 /// One rule for every monitor, another for one of them; and a window rule that
 /// names the monitor.
 #[test]

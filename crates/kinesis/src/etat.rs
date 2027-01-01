@@ -1041,7 +1041,8 @@ impl Kinesis {
             x: vise.x - marge.x,
             y: vise.y - marge.y,
         });
-        if !self.leave_view(rang, vise, case) {
+        // A ball comes to rest with a screen in front.
+        if self.ball_of(rang).is_some() || !self.leave_view(rang, vise, case) {
             self.visit_cell(case);
         }
     }

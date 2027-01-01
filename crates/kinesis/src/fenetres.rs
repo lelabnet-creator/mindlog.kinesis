@@ -1359,7 +1359,10 @@ impl Kinesis {
         self.menee = active.or(self.menee);
         let de_la_main = std::mem::take(&mut self.de_la_main);
         self.follow_active_screen();
-        self.unroll_globes();
+        if self.unroll_globes() {
+            // The windows go with their screen to its other side.
+            self.place();
+        }
         self.forget_drifts();
         if nouvelle {
             self.show_active(de_la_main);

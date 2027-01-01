@@ -826,8 +826,9 @@ impl Monde {
 
     /// Unrolls every globe around the screen one is on there: each other one
     /// stands on its closest side. `montres` are the screens the monitors
-    /// show.
-    pub fn unroll(&mut self, montres: &[Numero]) {
+    /// show. True when one of them changed sides.
+    pub fn unroll(&mut self, montres: &[Numero]) -> bool {
+        let mut change = false;
         for montre in montres {
             let Some((bloc, depuis, univers)) = self.universe_of(*montre) else {
                 continue;
@@ -840,10 +841,12 @@ impl Monde {
             };
             for rang in (0..univers.count()).filter(|rang| *rang != depuis) {
                 if let Some(lieu) = self.lieux.get_mut(&univers::join(bloc, rang)) {
-                    lieu.case = univers.nearest(rang, depuis, case);
+                    let la = univers.nearest(rang, depuis, case);
+                    change |= std::mem::replace(&mut lieu.case, la) != la;
                 }
             }
         }
+        change
     }
 
     /// The screen beside the active one, empty or not. Where the screens

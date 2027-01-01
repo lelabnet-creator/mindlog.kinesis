@@ -1757,6 +1757,21 @@ tuile. Une fenêtre flottante par une règle y reste flottante.
 
 - [ ] Conforme
 
+### G33 · La main tourne le globe
+
+**À voir :** `SUPER + ALT + A` sur un moniteur en globe montre la boule. Le fond,
+à côté d'elle, se prend avec le bouton gauche ; le bouton droit ou celui du
+milieu la prend de partout, fenêtres comprises. Elle suit la main, continue un
+peu, et s'arrête avec un écran devant. Une seule rangée ne tourne que de gauche à
+droite.
+
+À la main : un simple clic sur un écran y mène toujours ; à côté de la boule, il
+ne fait rien. Le bouton gauche sur une fenêtre la porte toujours vers un autre
+écran. En rangée et en grille, le même geste déplace la vue, qui rejoint l'écran
+le plus proche.
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

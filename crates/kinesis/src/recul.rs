@@ -75,8 +75,8 @@ pub struct Recul {
     porte: Option<Porte>,
     /// The button whose press was taken: its release is too.
     pub bouton: Option<u32>,
-    /// Where this button went down on a plane without an edge, over no
-    /// window: a click goes there, unless the hand leads the view.
+    /// Where this button went down, with no window in hand: a click goes
+    /// there, unless the hand leads the view.
     vide: Option<Point<f64, Logical>>,
 }
 
@@ -103,14 +103,9 @@ impl Recul {
         self.vide = None;
     }
 
-    /// True while a press over no window may still be a click.
+    /// True while a press without a window in hand may still be a click.
     pub fn may_click(&self) -> bool {
         self.vide.is_some()
-    }
-
-    /// The hand leads the view: its press was not a click.
-    pub fn forget_click(&mut self) {
-        self.vide = None;
     }
 }
 
@@ -457,19 +452,20 @@ impl Kinesis {
             .any(|ressort| ressort.position != ressort.cible)
     }
 
-    /// A press while the windows are told by their titles: it goes to the
-    /// window, or to the screen, and back to one hundred — for a window, once
-    /// released, unless it was carried away. True when taken.
+    /// A press while the windows are told by their titles. The left button
+    /// takes the window under it, to carry it; anywhere else, and with the
+    /// other buttons everywhere, the hand leads the view. Released without a
+    /// move, it is a click: see [`Self::go_from_afar`]. True when taken.
     pub fn press_on_plane(&mut self, bouton: u32, point: Point<f64, Logical>) -> bool {
-        if self.plane_factor(self.mouse_output()) >= TITRES {
+        let rang = self.mouse_output();
+        if self.plane_factor(rang) >= TITRES {
             return false;
         }
-        let point = self.around(self.mouse_output(), point);
-        let visee = self.beneath(point).map(|dessous| dessous.numero);
-        let sans_bord = self.monde.is_boundless(self.screen_on(self.mouse_output()));
-        if visee.is_none() && !sans_bord && self.screen_at(point).is_none() {
-            return false;
-        }
+        let point = self.around(rang, point);
+        let visee = self
+            .beneath(point)
+            .filter(|_| !self.is_off_the_ball(rang))
+            .map(|dessous| dessous.numero);
         self.recul.bouton = Some(bouton);
         self.recul.porte = visee
             .filter(|numero| bouton == crate::entrees::BOUTON_GAUCHE && self.can_carry(*numero))
@@ -482,25 +478,49 @@ impl Kinesis {
         if self.recul.porte.is_some() {
             return true;
         }
-        if visee.is_none() && sans_bord && bouton == crate::entrees::BOUTON_GAUCHE {
-            self.recul.vide = Some(point);
-            self.take_view(bouton, false);
-            return true;
+        self.recul.vide = Some(point);
+        self.take_view(bouton, false);
+        true
+    }
+
+    /// A click from afar goes to the window, or to the screen, and back to
+    /// one hundred. Beside all of them, it does nothing.
+    fn go_from_afar(&mut self, point: Point<f64, Logical>) {
+        let rang = self.mouse_output();
+        if self.is_off_the_ball(rang) {
+            return;
         }
-        match (visee, self.screen_at(point)) {
-            (Some(numero), _) => {
-                self.monde.focus(numero);
-                self.arrange();
-                self.bring_active();
-            }
-            (None, _) if self.monde.is_boundless(self.screen_on(self.mouse_output())) => {
-                self.look_over(point);
-            }
-            (None, Some(case)) => self.visit_cell(case),
-            (None, None) => {}
+        if let Some(dessous) = self.beneath(point) {
+            self.monde.focus(dessous.numero);
+            self.arrange();
+            self.bring_active();
+        } else if self.monde.is_boundless(self.screen_on(rang)) {
+            self.look_over(point);
+        } else if let Some(case) = self.screen_at(point) {
+            self.visit_cell(case);
+        } else {
+            return;
         }
         self.plane_zoom(Pas::A(CENT));
-        true
+    }
+
+    /// The hand that pressed from afar moved: it was no click, it leads the
+    /// view from here. Nothing without such a press.
+    pub fn lead_from_afar(&mut self) {
+        if self.recul.vide.take().is_none() {
+            return;
+        }
+        let rang = self.mouse_output();
+        let ici = self.screen_on(rang);
+        if self.monde.is_boundless(ici) {
+            return;
+        }
+        // The view joins a screen of this monitor once released.
+        self.monde.goto(ici);
+        // A ball turns under the view; flat, the atlas would hold it still.
+        if self.globe_of(rang).is_none() {
+            self.land_atlas(rang);
+        }
     }
 
     /// Brings the view around this point of its plane without an edge.
@@ -543,8 +563,7 @@ impl Kinesis {
             return false;
         };
         if let Some(la) = self.recul.vide.take() {
-            self.look_over(la);
-            self.plane_zoom(Pas::A(CENT));
+            self.go_from_afar(la);
         }
         let Some(porte) = self.recul.porte.take().filter(|_| tenu == bouton) else {
             return true;

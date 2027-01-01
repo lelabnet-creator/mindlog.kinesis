@@ -126,6 +126,27 @@ impl Kinesis {
         })
     }
 
+    /// True when the mouse is beside the ball this output draws: what would
+    /// be there is on its hidden side.
+    pub fn is_off_the_ball(&self, rang: usize) -> bool {
+        let Some(boule) = self.ball_of(rang) else {
+            return false;
+        };
+        let milieu = self.sorties[rang].vue().to_f64().downscale(2.0).to_point();
+        let d = self.mouse_or_center() - milieu;
+        d.x.hypot(d.y) * boule.courbe > FRAC_PI_2
+    }
+
+    /// How much of each axis of the hand turns what this output draws: a ball
+    /// does not roll the way it has a single screen, there is nothing there.
+    pub fn turns_of(&self, rang: usize) -> (f64, f64) {
+        let Some((_, univers)) = self.ball_of(rang).and_then(|_| self.globe_of(rang)) else {
+            return (1.0, 1.0);
+        };
+        let tourne = |tour: u32| if tour > 1 { 1.0 } else { 0.0 };
+        (tourne(univers.columns()), tourne(univers.rows()))
+    }
+
     /// What the flat image covers: each screen once, around the one that
     /// shows.
     fn flat_box(&self, rang: usize) -> Option<Rectangle<f64, Logical>> {

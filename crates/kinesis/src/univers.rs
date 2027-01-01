@@ -192,14 +192,15 @@ impl Kinesis {
 
     /// Keeps the screens of every globe around the ones that show. Not while
     /// a view glides: what it leaves behind would change sides in front of it.
-    pub fn unroll_globes(&mut self) {
+    /// True when a screen changed sides.
+    pub fn unroll_globes(&mut self) -> bool {
         let loin = |une: &crate::sortie::Sortie| une.camera.iter().any(|r| !r.arrive());
         // On the ball every side shows, and a screen only has one place.
         if self.atlas_weight() == 0.0 && self.sorties.iter().any(loin) {
-            return;
+            return false;
         }
         let montres: Vec<_> = (0..self.sorties.len()).map(|r| self.screen_on(r)).collect();
-        self.monde.unroll(&montres);
+        self.monde.unroll(&montres)
     }
 
     /// The globe this monitor shows, and the cell its first screen would have

@@ -659,32 +659,51 @@ impl Kinesis {
         }
         let bougee = ancien != Some(sur_vue);
         // A drag starts beyond the threshold the settings give it.
-        let mut seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse);
-        if self.recul.may_click() {
-            // From afar, a hand that shakes a little still clicks.
-            seuil = seuil.max(4.0) / self.plane_factor(self.mouse_output());
-        }
-        let parti = |depuis: Point<f64, Logical>| {
-            (depuis.x - sur_vue.x).hypot(depuis.y - sur_vue.y) > seuil
+        let seuil = f64::from(self.configuration.reglages.souris.seuil_de_glisse);
+        let parti = |depuis: Point<f64, Logical>, ici: Point<f64, Logical>, seuil: f64| {
+            (depuis.x - ici.x).hypot(depuis.y - ici.y) > seuil
         };
-        if let Some(glisse) = self.glisse.as_mut().filter(|g| !g.partie) {
-            glisse.partie = parti(glisse.souris);
-            if !glisse.partie {
+        if let Some(depuis) = self.glisse.as_ref().filter(|g| !g.partie).map(|g| g.souris) {
+            let partie = if self.recul.may_click() {
+                // From afar, a hand that shakes a little still clicks: the
+                // glass says how far it went, not the plane behind.
+                parti(
+                    self.on_glass(depuis),
+                    self.on_glass(sur_vue),
+                    seuil.max(4.0),
+                )
+            } else {
+                parti(depuis, sur_vue, seuil)
+            };
+            if !partie {
                 return;
             }
-            self.recul.forget_click();
+            let avant = self.souris;
+            self.lead_from_afar();
+            let landed = self.souris != avant;
+            let ici = self.mouse_or_center();
+            if let Some(glisse) = &mut self.glisse {
+                glisse.partie = true;
+                if landed {
+                    // The same place of the glass is another one of the view.
+                    glisse.souris = ici;
+                    return;
+                }
+            }
         }
         if let Some(prise) = self.prise.as_mut().filter(|p| !p.partie) {
-            prise.partie = parti(prise.souris);
+            prise.partie = parti(prise.souris, sur_vue, seuil);
             if !prise.partie {
                 return;
             }
         }
+        let rang = self.mouse_output();
+        let tourne = self.turns_of(rang);
         if let Some(glisse) = &mut self.glisse {
             let (dx, dy) = (glisse.souris.x - sur_vue.x, glisse.souris.y - sur_vue.y);
+            let (dx, dy) = (dx * tourne.0, dy * tourne.1);
             glisse.allure.follow((dx, dy));
             glisse.souris = sur_vue;
-            let rang = self.mouse_output();
             if self.monde.is_boundless(self.screen_on(rang)) {
                 self.shift_view(rang, (dx, dy));
                 return;
