@@ -218,7 +218,7 @@ impl Kinesis {
         }
         let vue = self.view();
         let vue = (vue.x.round() as i32, vue.y.round() as i32);
-        let numero = self.monde.active_screen();
+        let numero = self.active_number();
         let en_mouvement = self.is_moving();
         // The lens moves the state as a change of view does (A11Y-1): the
         // subscribers learn of it at once.
@@ -493,7 +493,7 @@ impl Kinesis {
                 self.sorties[0].camera[1].position,
             ),
             ecran: (self.active_cell().colonne, self.active_cell().ligne),
-            numero: self.monde.active_screen(),
+            numero: self.active_number(),
             sous_mode: self.sous_mode.clone(),
             en_mouvement: self.is_moving(),
             zoom: self.zoom.facteur,

@@ -695,6 +695,11 @@ impl Kinesis {
             .monde
             .screen_of(suivie.numero)
             .unwrap_or(self.monde.active_screen());
+        let mut vu = self.screen_view(ecran);
+        if let Some(place) = self.monde.number_of(suivie.numero) {
+            vu.numero = place;
+            vu.nom = self.screen_name(place).map(str::to_owned);
+        }
         let profil = Profil {
             classe,
             titre,
@@ -711,7 +716,7 @@ impl Kinesis {
             plein: etat.map_or(0, fullscreen_level),
             dit: etat.map_or(0, |etat| suivie.reported(etat)),
             etiquettes: suivie.etiquettes.clone(),
-            ecran: self.screen_view(ecran),
+            ecran: vu,
             groupee: !self.monde.group_of_anywhere(suivie.numero).is_empty(),
         };
         self.configuration.regles.judge(&profil, &suivie.propres)
@@ -824,9 +829,9 @@ impl Kinesis {
         }
     }
 
-    /// The screen where this window will open, and whether to stay here.
+    /// The number where this window will open, and whether to stay here.
     fn destination(&mut self, jugement: &Jugement) -> (u32, bool) {
-        let ici = self.monde.active_screen();
+        let ici = self.active_number();
         let (la, silencieux) = match &jugement.ecran {
             Some((lieu, silencieux)) => (self.screen_number(lieu), *silencieux),
             None => (ici, false),
@@ -870,6 +875,7 @@ impl Kinesis {
         }
 
         let (ecran, _) = self.destination(&jugement);
+        let ecran = self.monde.host(ecran);
         let suivie = &self.fenetres[rang];
         let souris = self.mouse_on_screen();
         // Its own size is not known yet.
@@ -1039,7 +1045,13 @@ impl Kinesis {
     /// Opens a window that just showed itself, the way its rules want.
     fn open_window(&mut self, rang: usize, voulue: (f64, f64)) {
         let jugement = self.judge(&self.fenetres[rang]);
-        let (ecran, ailleurs) = self.destination(&jugement);
+        let (voulu, ailleurs) = self.destination(&jugement);
+        let ecran = self.monde.host(voulu);
+        // Another place of a plane than the one the view is at.
+        let lieu = self.monde.place(voulu).filter(|_| {
+            voulu != self.active_number()
+                && (0..self.sorties.len()).all(|rang| self.shown_number(rang) != voulu)
+        });
         let suivie = &self.fenetres[rang];
         let numero = suivie.numero;
         let parent = self.parent_of(suivie).filter(|_| jugement.ecran.is_none());
@@ -1079,10 +1091,21 @@ impl Kinesis {
         let ici = self.monde.active_screen();
         // On the free plan it opens in front of the eyes, wherever they are;
         // next to its parent, if it has one.
-        let derive = Some(self.drift_on(ecran)).filter(|derive| {
+        let sans_bord = self.monde.is_boundless(ecran);
+        // A special workspace shown there takes it, and is not on the plane.
+        let special = sans_bord && self.monde.shown_special(ecran).is_some();
+        let derive = Some(lieu.unwrap_or_else(|| self.drift_on(ecran))).filter(|derive| {
             let libre = parent.is_none() || jugement.centre || position.is_some();
-            ecran == ici && libre && *derive != PointDuPlan::default()
+            (ecran == ici || sans_bord) && libre && !special && *derive != PointDuPlan::default()
         });
+        // Nobody said where: it goes beside those it would cover.
+        let a_cote = sans_bord
+            && !special
+            && parent.is_none()
+            && position.is_none()
+            && !jugement.centre
+            && !epinglee
+            && plein.is_none();
         self.monde.prepare(ecran);
         let reglage = self.upcoming_rules(ecran, flotte);
         let sien = (reglage != *self.monde.rules()).then_some(reglage);
@@ -1122,6 +1145,10 @@ impl Kinesis {
                 && let Some(boite) = monde.floating_box(numero)
             {
                 monde.set_floating_box(numero, boite.translate(derive.x, derive.y));
+            }
+            if a_cote && let Some(boite) = monde.floating_box(numero) {
+                let boite = monde.free_spot(ecran, boite, numero);
+                monde.set_floating_box(numero, boite);
             }
             if epinglee && monde.active() == Some(numero) {
                 monde.anchor(ancre, PointDuPlan::default());
@@ -1191,7 +1218,10 @@ impl Kinesis {
         self.recentes.push(numero);
         if let Some((adresse, classe, titre)) = dits {
             let nom = match self.monde.workspace_of(numero) {
-                Some(Ok(n)) => self.describe_screen(n).address(),
+                Some(Ok(n)) => {
+                    let place = self.monde.number_of(numero);
+                    self.describe_screen(place.unwrap_or(n)).address()
+                }
                 Some(Err(nom)) => nom,
                 None => self.describe_screen(ecran).address(),
             };
@@ -1290,7 +1320,7 @@ impl Kinesis {
         if self.en_visee {
             return;
         }
-        let actif = self.monde.active_screen();
+        let actif = self.active_number();
         if actif != self.dernier {
             self.precedent = std::mem::replace(&mut self.dernier, actif);
         }
@@ -1410,8 +1440,22 @@ impl Kinesis {
                 pose.boite = pose.boite.translate(sienne.x - vue.x, sienne.y - vue.y);
                 let cadre = Rectangle::new(self.view_of(rang), self.sorties[rang].vue().to_f64());
                 verres.insert(pose.fenetre, cadre);
+            } else if let Some(ecran) = posee.ecran
+                && self.monde.is_boundless(ecran)
+                && (matches!(pose.etat, Etat::Pleine(_))
+                    || self.monde.special_of(pose.fenetre).is_some())
+            {
+                // What covers the plane without an edge covers the view, and
+                // a special workspace opens in front of it.
+                let derive = self.drift_on(ecran);
+                pose.boite = pose.boite.translate(derive.x, derive.y);
             }
         }
+        let derives: BTreeMap<_, _> = self
+            .monde
+            .screens()
+            .map(|(numero, ..)| (numero, self.drift_on(numero)))
+            .collect();
         let active = self.monde.active();
         let teintes = self.configuration.reglages.fenetres.clone();
         let groupes = self.configuration.reglages.groupes.clone();
@@ -1642,8 +1686,11 @@ impl Kinesis {
                 let ecran = posee.ecran.unwrap_or(self.monde.active_screen());
                 let case = self.monde.cell_of(ecran).unwrap_or_default();
                 let coin = self.monde.plan().frame_of(case, vue.into());
+                // It is told where the view shows it, not where the plane
+                // holds it.
+                let derive = derives.get(&ecran).copied().unwrap_or_default();
                 let mut boite = place.boite;
-                boite.loc -= Point::from((coin.x, coin.y)).to_i32_round();
+                boite.loc -= Point::from((coin.x + derive.x, coin.y + derive.y)).to_i32_round();
                 if suivie.x11_boite != Some(boite)
                     && let Some(x11) = suivie.fenetre.x11_surface().cloned()
                     && x11.configure(boite).is_ok()

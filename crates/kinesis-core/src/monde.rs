@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ecran::{Colis, resized};
-use crate::tuiles::{Coin, Refus, Regles};
+use crate::tuiles::{Coin, Rangement, Refus, Regles};
 use crate::univers::{self, Forme, Univers};
 use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, Sens};
 
@@ -226,6 +226,14 @@ impl Monde {
     /// Gives a screen its own settings; none, it takes back those of all.
     pub fn customize(&mut self, numero: Numero, regles: Option<Regles>) {
         let (cadre, reserve) = self.frame(numero);
+        // The plane without an edge has nothing to tile.
+        let regles = match self.plane_of(numero) {
+            Some(_) => Some(Regles {
+                rangement: Rangement::Libre,
+                ..regles.unwrap_or_else(|| self.regles.clone())
+            }),
+            None => regles,
+        };
         if let Some(lieu) = self.lieux.get_mut(&numero)
             && lieu.regles != regles
         {
@@ -464,6 +472,7 @@ impl Monde {
     /// Goes to a screen, creating it if it does not exist: to the right of
     /// the active one, in the first free cell.
     pub fn goto(&mut self, numero: Numero) {
+        let numero = self.host(numero);
         self.prepare(numero);
         self.approach(numero, None);
         self.actif = numero;
@@ -479,8 +488,13 @@ impl Monde {
         }
     }
 
-    /// Creates this screen if it does not exist, without going there.
+    /// Creates this screen if it does not exist, without going there. A
+    /// place of the plane without an edge is on a screen already.
     pub fn prepare(&mut self, numero: Numero) {
+        self.raise_screen(self.host(numero));
+    }
+
+    fn raise_screen(&mut self, numero: Numero) {
         if !self.lieux.contains_key(&numero) {
             self.place_screen(numero, self.cell_for(numero));
         }
@@ -543,6 +557,95 @@ impl Monde {
         (rang < univers.count()).then_some((bloc, rang, *univers))
     }
 
+    /// The plane without an edge this number belongs to, and its block.
+    fn plane_of(&self, numero: Numero) -> Option<(u32, Univers)> {
+        let (bloc, _) = univers::split(numero)?;
+        let univers = self.univers.get(&bloc)?;
+        (univers.forme == Forme::Libre).then_some((bloc, *univers))
+    }
+
+    /// True for the numbers of a plane without an edge.
+    #[must_use]
+    pub fn is_boundless(&self, numero: Numero) -> bool {
+        self.plane_of(numero).is_some()
+    }
+
+    /// The screen that holds this number: the single one of the plane, for
+    /// one of its places; itself, anywhere else.
+    #[must_use]
+    pub fn host(&self, numero: Numero) -> Numero {
+        self.plane_of(numero)
+            .map_or(numero, |(bloc, _)| univers::join(bloc, 0))
+    }
+
+    /// The numbers of the plane this screen is, in order. None for an
+    /// ordinary screen.
+    #[must_use]
+    pub fn places_of(&self, numero: Numero) -> Option<impl Iterator<Item = Numero> + use<>> {
+        let (bloc, univers) = self.plane_of(numero)?;
+        Some((0..univers.places()).map(move |rang| univers::join(bloc, rang)))
+    }
+
+    /// How far this place is from the first one of its plane.
+    #[must_use]
+    pub fn place(&self, numero: Numero) -> Option<Point> {
+        let (_, univers) = self.plane_of(numero)?;
+        let (_, rang) = univers::split(numero)?;
+        (rang < univers.places()).then(|| self.plan.origin(univers.cell(rang)))
+    }
+
+    /// The place of this plane closest to this point, counted from the first
+    /// place. An ordinary screen is its own.
+    #[must_use]
+    pub fn place_near(&self, numero: Numero, la: Point) -> Numero {
+        let Some(places) = self.places_of(numero) else {
+            return numero;
+        };
+        let ecart = |place: &Numero| {
+            let ici = self.place(*place).unwrap_or_default();
+            (ici.x - la.x).hypot(ici.y - la.y)
+        };
+        places
+            .min_by(|a, b| ecart(a).total_cmp(&ecart(b)))
+            .unwrap_or(numero)
+    }
+
+    /// The number one finds this window at: its screen, or the closest place
+    /// of its plane. None if it is pinned.
+    #[must_use]
+    pub fn number_of(&self, fenetre: Fenetre) -> Option<Numero> {
+        let numero = self.screen_of(fenetre)?;
+        if !self.is_boundless(numero) || self.holder_of(fenetre).is_none() {
+            return Some(numero);
+        }
+        let milieu = self.floating_box(fenetre)?.center();
+        let centre = self.frame(numero).0.center();
+        Some(self.place_near(
+            numero,
+            Point {
+                x: milieu.x - centre.x,
+                y: milieu.y - centre.y,
+            },
+        ))
+    }
+
+    /// Moves a floating window, or its group, whoever has the keyboard.
+    pub fn shift(&mut self, fenetre: Fenetre, (dx, dy): (f64, f64)) {
+        if let Some(boite) = self.floating_box(fenetre) {
+            self.set_floating_box(fenetre, boite.translate(dx, dy));
+        }
+    }
+
+    /// The closest place to this box where the window covers no other one of
+    /// this screen: there if it is free, else against one of them, like a
+    /// tile.
+    #[must_use]
+    pub fn free_spot(&self, numero: Numero, boite: Rect, fenetre: Fenetre) -> Rect {
+        self.screen(numero).map_or(boite, |ecran| {
+            ecran.free_spot(boite, fenetre, self.rules_for(numero))
+        })
+    }
+
     /// The universe of this block.
     #[must_use]
     pub fn universe(&self, bloc: u32) -> Option<Univers> {
@@ -553,10 +656,26 @@ impl Monde {
     /// from then on, each in its cell; those over the count are left to
     /// [`Self::surplus`]. True when something changed.
     pub fn set_universe(&mut self, bloc: u32, univers: Option<Univers>) -> bool {
+        let premier = univers::join(bloc, 0);
         let Some(mut univers) = univers else {
-            return self.univers.remove(&bloc).is_some();
+            let avant = self.univers.remove(&bloc);
+            if avant.is_some_and(|avant| avant.forme == Forme::Libre) {
+                self.customize(premier, None);
+            }
+            return avant.is_some();
         };
-        univers.nombre = univers.count();
+        univers.nombre = univers.places();
+        // One more place on a plane does not move the others: the windows
+        // around them would change number.
+        if let Some(avant) = self.plane_of(premier).map(|(_, avant)| avant)
+            && univers.forme == Forme::Libre
+            && univers.colonnes.is_none()
+        {
+            univers.colonnes = avant.colonnes.or(Some(avant.columns()));
+        }
+        // Leaving the plane without an edge, each window goes to the screen
+        // that stands where its place was.
+        let semees = self.sown(premier, univers);
         let avant = self.univers.insert(bloc, univers);
         let siens = (0..).zip((0..univers.count()).map(|rang| univers::join(bloc, rang)));
         // Rows and grids stand where they are told. A free universe is the
@@ -586,9 +705,65 @@ impl Monde {
         }
         change |= !manquants.is_empty();
         for numero in manquants {
-            self.prepare(numero);
+            self.raise_screen(numero);
+        }
+        for (fenetre, vers, pas) in semees {
+            self.shift(fenetre, (pas.x, pas.y));
+            self.carry(fenetre, vers, None);
+        }
+        let avant = avant.map(|avant| avant.forme);
+        if univers.forme == Forme::Libre {
+            // All of them, those it no longer counts too: what was tiled
+            // floats where it stood, before it is gathered.
+            let fin = univers::join(bloc + 1, 0);
+            let tous: Vec<_> = self.lieux.range(premier..fin).map(|(n, _)| *n).collect();
+            for numero in tous {
+                let Some(lieu) = self.lieux.get_mut(&numero) else {
+                    continue;
+                };
+                // Each one stands where its place is, so that its windows
+                // keep their number. Those of a plane already drawn stay.
+                let case = univers::split(numero).map(|(_, rang)| univers.cell_in(bloc, rang));
+                if let Some(case) = case
+                    && (avant != Some(Forme::Libre) || !univers::in_band(bloc, lieu.case))
+                {
+                    lieu.case = case;
+                }
+                let siennes = lieu.regles.clone();
+                self.customize(numero, siennes);
+            }
+        } else if avant == Some(Forme::Libre) {
+            self.customize(premier, None);
         }
         change
+    }
+
+    /// Where the windows of this plane go when it becomes screens, and how
+    /// far each one moves to keep its place there. Nothing for what is a
+    /// screen already, or stays a plane.
+    fn sown(&self, premier: Numero, univers: Univers) -> Vec<(Fenetre, Numero, Point)> {
+        if !self.is_boundless(premier) || univers.forme == Forme::Libre {
+            return Vec::new();
+        }
+        let Some((bloc, _)) = univers::split(premier) else {
+            return Vec::new();
+        };
+        let siennes = self.screen(premier).map(Ecran::windows).unwrap_or_default();
+        let vers = siennes.iter().filter_map(|fenetre| {
+            let place = self.number_of(*fenetre)?;
+            let (_, rang) = univers::split(place)?;
+            let la = self.place(place)?;
+            let vers = univers::join(bloc, rang.min(univers.count() - 1));
+            let pas = Point { x: -la.x, y: -la.y };
+            (vers != premier).then_some((*fenetre, vers, pas))
+        });
+        // A group is carried whole, by the first of its members.
+        let mut tetes = BTreeSet::new();
+        vers.filter(|(fenetre, ..)| {
+            let groupe = self.group_of_anywhere(*fenetre);
+            tetes.insert(groupe.first().copied().unwrap_or(*fenetre))
+        })
+        .collect()
     }
 
     /// The screens of this block over the count of its universe.
@@ -660,16 +835,12 @@ impl Monde {
         }
     }
 
-    /// Goes to the screen beside, with the active window or without it. On a
-    /// free universe, a new screen opens where there is none. False: there is
-    /// nowhere to go.
+    /// Goes to the screen beside, with the active window or without it.
+    /// False: there is nowhere to go. The plane without an edge has a single
+    /// screen: there, it is for the view to move.
     pub fn go_beside(&mut self, sens: Sens, emporter: bool) -> bool {
-        let vers = match self.beside(sens) {
-            Some(vers) => vers,
-            None => match self.open_beside(sens) {
-                Some(vers) => vers,
-                None => return false,
-            },
+        let Some(vers) = self.beside(sens) else {
+            return false;
         };
         let tenue = self.active().filter(|f| emporter && !self.is_pinned(*f));
         if emporter && tenue.is_none() {
@@ -691,22 +862,10 @@ impl Monde {
         true
     }
 
-    /// One more screen in a free universe, beside the active one. An empty
-    /// one opens none: one would leave a trail of them.
-    fn open_beside(&mut self, sens: Sens) -> Option<Numero> {
-        let (_, _, univers) = self.universe_of(self.actif)?;
-        let vide = self.screen(self.actif).is_none_or(Ecran::is_empty);
-        if univers.forme != Forme::Libre || vide {
-            return None;
-        }
-        let (dc, dl) = univers::step(sens);
-        self.create(self.cell_of(self.actif)?.offset(dc, dl))
-    }
-
     /// Exchanges what two screens hold: each keeps its number and its cell.
     pub fn exchange(&mut self, un: Numero, autre: Numero) {
-        self.prepare(un);
-        self.prepare(autre);
+        self.raise_screen(un);
+        self.raise_screen(autre);
         if un == autre {
             return;
         }
@@ -788,6 +947,7 @@ impl Monde {
 
     /// Performs these gestures in another screen, without going there.
     pub fn on_screen(&mut self, numero: Numero, gestes: impl FnOnce(&mut Self)) {
+        let numero = self.host(numero);
         self.prepare(numero);
         let ici = (self.actif, self.epinglee_active.take());
         self.actif = numero;
@@ -913,32 +1073,23 @@ impl Monde {
         ecran.swap_with(autre, &regles);
     }
 
-    /// Creates a screen in a free cell, without going there.
+    /// Creates a screen in a free cell, without going there. None where a
+    /// universe counts the screens.
     pub fn create(&mut self, case: Case) -> Option<Numero> {
         if self.screen_at(case).is_some() {
             return None;
         }
-        let Some((bloc, _, univers)) = self.universe_of(self.actif) else {
-            let numero = (1..).find(|numero| !self.lieux.contains_key(numero))?;
-            self.place_screen(numero, case);
-            return Some(numero);
-        };
-        // Only a free universe grows: the others have as many as asked.
-        if univers.forme != Forme::Libre || univers.count() == univers::AU_PLUS {
+        // A universe has as many as asked.
+        if self.universe_of(self.actif).is_some() {
             return None;
         }
-        let numero = univers::join(bloc, univers.count());
-        if self.lieux.contains_key(&numero) {
-            return None;
-        }
-        let plus = univers.count() + 1;
-        self.univers.entry(bloc).and_modify(|u| u.nombre = plus);
+        let numero = (1..).find(|numero| !self.lieux.contains_key(numero))?;
         self.place_screen(numero, case);
         Some(numero)
     }
 
     /// Goes to the screen of this cell, and creates it if the cell is free.
-    /// In a universe that does not grow, goes to the closest one.
+    /// In a universe, goes to the closest one.
     pub fn visit(&mut self, case: Case) {
         if let Some((bloc, depuis, univers)) = self.universe_of(self.actif)
             && self.screen_at(case).is_none()
@@ -990,7 +1141,11 @@ impl Monde {
     /// Removes an empty, inactive screen, at the user's request.
     pub fn remove_screen(&mut self, numero: Numero) -> bool {
         let vide = self.screen(numero).is_some_and(Ecran::is_empty);
-        vide && numero != self.actif && self.lieux.remove(&numero).is_some()
+        let parti = vide && numero != self.actif && self.lieux.remove(&numero).is_some();
+        if parti {
+            self.venues.retain(|venue| *venue != Venue::Ecran(numero));
+        }
+        parti
     }
 
     /// The windows this screen holds, without order.
@@ -1014,8 +1169,36 @@ impl Monde {
     /// removed. Nothing is lost: tiled, floating and full-screen windows all
     /// cross.
     pub fn evacuate_screen(&mut self, numero: Numero, vers: Numero) {
-        let fenetres = self.windows_of(numero);
-        for fenetre in fenetres {
+        let vers = self.host(vers);
+        if numero == vers {
+            return;
+        }
+        // Gathered on the plane without an edge, they do not move: the cell
+        // they leave is a piece of it.
+        let pas = match (self.cell_of(numero), self.cell_of(vers)) {
+            (Some(ici), Some(la)) if self.host(numero) == vers => {
+                let (ici, la) = (self.plan.origin(ici), self.plan.origin(la));
+                Some((ici.x - la.x, ici.y - la.y))
+            }
+            _ => None,
+        };
+        if pas.is_some() {
+            for special in self.speciaux.values_mut() {
+                if special.moniteur == numero {
+                    special.moniteur = vers;
+                }
+            }
+            if let Some(nom) = self.montrees.remove(&numero) {
+                self.montrees.entry(vers).or_insert(nom);
+            }
+        }
+        for fenetre in self.windows_of(numero) {
+            // The rest of a group came with its first one.
+            if let Some(pas) = pas
+                && self.holder_of(fenetre) == Some(numero)
+            {
+                self.shift(fenetre, pas);
+            }
             self.carry(fenetre, vers, None);
         }
     }
@@ -1210,11 +1393,18 @@ impl Monde {
 
     /// Goes in this direction: to the next window, else to the neighboring
     /// screen, else to the opposite edge. Everything is thus within reach of
-    /// four keys.
+    /// four keys. The plane without an edge has no opposite one: past the
+    /// last window, one stays.
     pub fn navigate(&mut self, sens: Sens) {
         self.epinglee_active = None;
+        let sans_bord = self.is_boundless(self.actif);
         let ecran = self.visible().0;
-        if let Some(voisine) = ecran.neighbor(sens) {
+        let voisine = if sans_bord {
+            ecran.ahead(sens)
+        } else {
+            ecran.neighbor(sens)
+        };
+        if let Some(voisine) = voisine {
             ecran.focus_dispatch(voisine);
         } else if let Some(voisin) = self.neighbor_screen(sens) {
             self.approach(voisin, Some(sens));
@@ -1223,7 +1413,7 @@ impl Monde {
             if let Some(premiere) = ecran.entry_window(sens) {
                 ecran.focus_dispatch(premiere);
             }
-        } else {
+        } else if !sans_bord {
             let ecran = self.current().0;
             if let Some(opposee) = ecran.from_opposite_edge(sens) {
                 ecran.focus_dispatch(opposee);
@@ -1262,6 +1452,7 @@ impl Monde {
     /// Sends a window to another screen, created if needed, without going
     /// there.
     pub fn send_to(&mut self, fenetre: Fenetre, numero: Numero) {
+        let numero = self.host(numero);
         self.prepare(numero);
         self.epinglee_active = None;
         self.carry(fenetre, numero, None);
@@ -1289,6 +1480,13 @@ impl Monde {
             );
         }
         self.epinglee_active = None;
+        // It no longer stands on the plane without an edge, but in front of
+        // it: only where it was around its place remains.
+        if let Some(la) = self.holder_of(fenetre).and(self.number_of(fenetre))
+            && let Some(la) = self.place(la)
+        {
+            self.shift(fenetre, (-la.x, -la.y));
+        }
         let centre = self.frame(self.actif).0.center();
         let Some(colis) = self.detach_from_anywhere(fenetre) else {
             return;
@@ -1380,6 +1578,15 @@ impl Monde {
         let nulle_part = ici.is_none() && special.is_none();
         if nulle_part || ici == Some(vers) || !self.lieux.contains_key(&vers) {
             return;
+        }
+        // It leaves the plane without an edge for a screen: what it keeps is
+        // where it stood around its place.
+        if let Some(ici) = ici
+            && self.is_boundless(ici)
+            && self.host(ici) != vers
+            && let Some(la) = self.number_of(fenetre).and_then(|n| self.place(n))
+        {
+            self.shift(fenetre, (-la.x, -la.y));
         }
         if let Some(colis) = self.detach_from_anywhere(fenetre)
             && let Some(lieu) = self.lieux.get_mut(&vers)

@@ -19,6 +19,7 @@ impl Kinesis {
     /// stay on it: those of a screen it no longer has go to its last one.
     pub fn apply_universes(&mut self) {
         let mut change = false;
+        let mut voulus = Vec::new();
         for rang in 0..self.sorties.len() {
             if self.sorties[rang].miroir {
                 continue;
@@ -26,34 +27,35 @@ impl Kinesis {
             let nom = self.sorties[rang].nom();
             let voulu = self.configuration.regles.universe_of(&nom);
             // Without a rule, no block either: the numbers stay as they were.
-            let Some(mut voulu) = voulu else {
+            let Some(voulu) = voulu else {
                 if let Some(bloc) = self.monde.known_block(&nom) {
                     change |= self.monde.set_universe(bloc, None);
                 }
                 continue;
             };
             let bloc = self.monde.block_of(&nom);
-            if voulu.forme == Forme::Libre {
-                voulu.nombre = voulu.count().max(self.last_used(bloc));
-            }
             change |= self.adopt_screens(rang, bloc, voulu);
+            voulus.push((rang, bloc, voulu));
+        }
+        // Once every monitor has its own screens: one that counts less than
+        // before would otherwise take in those of its neighbor.
+        for (rang, bloc, voulu) in voulus {
+            // What one looked at on a plane is a screen from now on.
+            let vu = self.shown_number(rang);
+            let etait_plan = self.monde.is_boundless(vu);
             change |= self.monde.set_universe(bloc, Some(voulu));
             change |= self.drop_surplus(rang, bloc, voulu);
+            if etait_plan && voulu.forme != Forme::Libre {
+                let dernier = join(bloc, voulu.count() - 1);
+                self.sorties[rang].derive = None;
+                self.show_instead(join(bloc, 0), vu.min(dernier));
+            }
         }
         if change {
             self.derniere_image = None;
             self.arrange();
             self.aim_cameras(true);
         }
-    }
-
-    /// The count a free universe needs to keep the screens that hold a window.
-    fn last_used(&self, bloc: u32) -> u32 {
-        let siens = self.monde.screens().filter_map(|(numero, ..)| {
-            let (autre, rang) = split(numero)?;
-            (autre == bloc && self.monde.occupants_of(numero) > 0).then_some(rang + 1)
-        });
-        siens.max().unwrap_or(0)
     }
 
     /// The screens this monitor has under numbers that are not its own take
@@ -91,6 +93,20 @@ impl Kinesis {
         let surplus = self.monde.surplus(bloc);
         let dernier = join(bloc, univers.count() - 1);
         for numero in &surplus {
+            // Gathered on a plane, the windows do not move, and neither does
+            // the view: it is at the place this screen was.
+            if univers.forme == Forme::Libre
+                && let Some(une) = (0..self.sorties.len()).find(|r| self.screen_on(*r) == *numero)
+            {
+                let plan = self.monde.plan();
+                let coin = |n| plan.origin(self.monde.cell_of(n).unwrap_or_default());
+                let (ici, la, avant) = (coin(*numero), coin(dernier), self.drift_of(une));
+                let derive = kinesis_core::Point {
+                    x: ici.x - la.x + avant.x,
+                    y: ici.y - la.y + avant.y,
+                };
+                self.sorties[une].derive = Some((dernier, derive));
+            }
             self.monde.evacuate_screen(*numero, dernier);
             self.show_instead(*numero, dernier);
             self.monde.remove_screen(*numero);
@@ -127,20 +143,20 @@ impl Kinesis {
     /// from 1. None past the last one.
     pub fn local_screen(&self, rang: u32) -> Option<u32> {
         let (bloc, _, univers) = self.monde.universe_of(self.monde.active_screen())?;
-        (1..=univers.count())
+        (1..=univers.places())
             .contains(&rang)
             .then(|| join(bloc, rang - 1))
     }
 
     /// What a person calls this screen: its rank on its monitor.
     pub fn local_name(&self, numero: u32) -> String {
-        let rang = self.monde.universe_of(numero).map(|(_, rang, _)| rang + 1);
-        rang.unwrap_or(numero).to_string()
+        self.rank_of(numero).unwrap_or(numero).to_string()
     }
 
     /// So many screens further on the same monitor.
     pub fn further_screen(&self, ecart: i32) -> Option<u32> {
-        let (bloc, rang, univers) = self.monde.universe_of(self.monde.active_screen())?;
+        let (bloc, _, univers) = self.monde.universe_of(self.monde.active_screen())?;
+        let (_, rang) = split(self.active_number())?;
         Some(join(bloc, univers.further(rang, ecart)))
     }
 

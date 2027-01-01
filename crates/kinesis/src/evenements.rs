@@ -206,7 +206,7 @@ impl Kinesis {
     /// What can be seen now, without anything that changes once out of twice.
     pub(crate) fn snapshot(&self) -> Instantane {
         let mut un = Instantane {
-            actif: self.monde.active_screen(),
+            actif: self.active_number(),
             sortie: self.focused_output(),
             active: self.monde.active(),
             ..Default::default()
@@ -241,7 +241,8 @@ impl Kinesis {
             if self.monde.is_pinned(suivie.numero) {
                 un.epinglees.insert(numero);
             } else if let Some(workspace) = self.monde.workspace_of(suivie.numero) {
-                let nom = match workspace {
+                let place = self.monde.number_of(suivie.numero);
+                let nom = match workspace.map(|numero| place.unwrap_or(numero)) {
                     Ok(numero) => self.describe_screen(numero).address(),
                     Err(nom) => nom,
                 };
@@ -432,7 +433,7 @@ impl Kinesis {
             .describe_screens()
             .filter_map(|fiche| fiche.numero)
             .collect();
-        let actif = self.monde.active_screen();
+        let actif = self.active_number();
         self.espaces_wlr.reannounce(&compte, actif);
         self.dernier_instantane = maintenant;
         self.monde.clear_special_emptied();

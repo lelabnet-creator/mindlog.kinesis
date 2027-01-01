@@ -274,6 +274,8 @@ pub struct Kinesis {
     pub doigte: Option<crate::gestes::Doigte>,
     /// The edge the mouse rests at (DRI-8).
     pub repos_au_bord: Option<crate::bords::Repos>,
+    /// The window in hand takes the view along an edge of the plane.
+    pub pousse_au_bord: bool,
     /// When the wheel last played a shortcut.
     pub molette: Option<Instant>,
     /// The screen we come from, and the one we are on.
@@ -681,6 +683,7 @@ impl Kinesis {
             doigte: None,
             repetition: None,
             repos_au_bord: None,
+            pousse_au_bord: false,
             molette: None,
             precedent: 1,
             dernier: 1,

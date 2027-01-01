@@ -131,6 +131,14 @@ impl Kinesis {
             return;
         }
         let lieu = match zone {
+            // One view further, and the window in hand with it.
+            Zone::Bord(sens) if self.monde.is_boundless(self.monde.active_screen()) => {
+                self.perform(&Action::AllerACote {
+                    sens,
+                    emporter: false,
+                });
+                None
+            }
             Zone::Bord(sens) => self.monde.neighbor_screen(sens).map(Lieu::Numero),
             Zone::Coin(bas, droite) => {
                 let texte = self.corner_place(bas, droite).to_owned();

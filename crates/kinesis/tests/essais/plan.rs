@@ -1,0 +1,414 @@
+//! The plane without an edge, `universe = "pan"`, judged in Kinesis itself:
+//! one plane per monitor, a view that goes anywhere over it, and the numbers
+//! of the workspaces as places. The gestures are those of driftwm.
+
+use kinesis_banc::Fenetre;
+use kinesis_ipc::EtatFenetre;
+use serde_json::Value;
+
+use crate::banc::{Banc, wait_for};
+use crate::protocoles::reperes::ask;
+
+/// A view and the gap to the next place.
+const PAS: (f64, f64) = (1400.0, 920.0);
+const ALT: u32 = 56;
+const GAUCHE: u32 = 0x110;
+
+fn configuration(univers: &str) -> String {
+    format!(
+        r#"
+        hl.config({{
+          input = {{ follow_mouse = 0 }}, animations = {{ enabled = false }},
+          general = {{ gaps_in = 5, gaps_out = 20, border_size = 1 }},
+        }})
+        hl.workspace_rule({{ workspace = "m[*]", universe = "{univers}", workspaces = 4 }})
+        hl.bind("ALT + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
+        "#
+    )
+}
+
+fn json(banc: &Banc, quoi: &str) -> Value {
+    serde_json::from_str(&ask(banc, &format!("j/{quoi}"))).unwrap()
+}
+
+fn settled(banc: &Banc) {
+    wait_for("la vue est posée", || !banc.state().en_mouvement);
+}
+
+fn faire(banc: &Banc, quoi: &str) {
+    assert_eq!(ask(banc, &format!("dispatch {quoi}")), "ok", "{quoi}");
+    settled(banc);
+}
+
+fn aller(banc: &Banc, numero: u32) {
+    faire(banc, &format!("hl.dsp.focus({{ workspace = {numero} }})"));
+}
+
+/// The place the view is at, as the bar reads it.
+fn actif(banc: &Banc) -> i64 {
+    json(banc, "activeworkspace")["id"].as_i64().unwrap()
+}
+
+/// The place a window is at.
+fn chez(banc: &Banc, nom: &str) -> i64 {
+    let clients = json(banc, "clients");
+    let mut clients = clients.as_array().unwrap().iter();
+    let elle = clients.find(|c| c["title"] == nom).unwrap();
+    elle["workspace"]["id"].as_i64().unwrap()
+}
+
+/// How many windows each place tells.
+fn comptes(banc: &Banc) -> Vec<(i64, i64)> {
+    let espaces = json(banc, "workspaces");
+    let mut dits: Vec<_> = (espaces.as_array().unwrap().iter())
+        .map(|e| (e["id"].as_i64().unwrap(), e["windows"].as_i64().unwrap()))
+        .collect();
+    dits.sort_unstable();
+    dits
+}
+
+fn vue_en(banc: &Banc, (x, y): (f64, f64)) {
+    let camera = banc.state().camera;
+    let la = (camera.0 - x).abs() < 1.5 && (camera.1 - y).abs() < 1.5;
+    assert!(la, "la vue est en {camera:?}, pas en {:?}", (x, y));
+}
+
+/// The window shows whole in the view.
+fn dans_la_vue(banc: &Banc, nom: &str) -> bool {
+    let (camera, [x, y, l, h]) = (banc.state().camera, banc.place(nom).map(f64::from));
+    x >= camera.0 && y >= camera.1 && x + l <= camera.0 + 1280.0 && y + h <= camera.1 + 800.0
+}
+
+fn se_couvrent(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+#[test]
+fn les_numeros_sont_des_lieux_d_un_seul_plan() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _une = banc.window("une", (300, 200));
+    let une = banc.place("une");
+    assert_eq!(comptes(&banc), [(1, 1), (2, 0), (3, 0), (4, 0)]);
+
+    // The third place: under the first, where the grid would have it.
+    aller(&banc, 3);
+    vue_en(&banc, (0.0, PAS.1));
+    assert_eq!(actif(&banc), 3);
+    assert_eq!(json(&banc, "monitors")[0]["activeWorkspace"]["id"], 3);
+    assert_eq!(banc.place("une"), une, "une a suivi la vue");
+
+    // It opens in front of the eyes, and says where it is.
+    let _deux = banc.window("deux", (300, 200));
+    settled(&banc);
+    assert!(dans_la_vue(&banc, "deux"));
+    assert_eq!((chez(&banc, "une"), chez(&banc, "deux")), (1, 3));
+    assert_eq!(comptes(&banc), [(1, 1), (2, 0), (3, 1), (4, 0)]);
+
+    // Going back gives the keyboard to the one there.
+    aller(&banc, 1);
+    vue_en(&banc, (0.0, 0.0));
+    assert_eq!(banc.active().as_deref(), Some("une"));
+
+    // Sent without following, then with the view.
+    faire(
+        &banc,
+        "hl.dsp.window.move({ workspace = 4, follow = false })",
+    );
+    assert_eq!((chez(&banc, "une"), actif(&banc)), (4, 1));
+    // Told as seen from its place, like the window of a hidden screen.
+    let dite = json(&banc, "clients");
+    let dite = dite
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["title"] == "une");
+    let dite = dite.unwrap()["at"].clone();
+    assert_eq!(dite, serde_json::json!([une[0], une[1]]));
+    let partie = banc.place("une");
+    assert_eq!(f64::from(partie[0] - une[0]), PAS.0);
+    assert_eq!(f64::from(partie[1] - une[1]), PAS.1);
+    faire(
+        &banc,
+        "hl.dsp.window.move({ workspace = 2, window = \"title:une\" })",
+    );
+    assert_eq!((chez(&banc, "une"), actif(&banc)), (2, 2));
+    assert!(dans_la_vue(&banc, "une"));
+
+    // One view further, and further still: there is no last one.
+    for pas in 2..6 {
+        faire(
+            &banc,
+            "kinesis.dsp.workspace.beside({ direction = \"right\" })",
+        );
+        vue_en(&banc, (PAS.0 * f64::from(pas), 0.0));
+    }
+    assert_eq!(comptes(&banc).len(), 4, "un espace est né en chemin");
+    // With the window, it goes along.
+    faire(&banc, "hl.dsp.focus({ window = \"title:une\" })");
+    let avant = banc.place("une");
+    faire(
+        &banc,
+        "kinesis.dsp.workspace.beside({ direction = \"up\", with_window = true })",
+    );
+    assert_eq!(f64::from(avant[1] - banc.place("une")[1]), PAS.1);
+    assert!(dans_la_vue(&banc, "une"));
+}
+
+#[test]
+fn de_la_grille_au_plan_et_retour_rien_ne_bouge() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("grid"));
+    let noms = ["a", "b", "c", "d"];
+    let _fenetres: Vec<Fenetre> = [1, 2, 2, 4]
+        .into_iter()
+        .zip(noms)
+        .map(|(numero, nom)| {
+            aller(&banc, numero);
+            banc.tile(nom)
+        })
+        .collect();
+    settled(&banc);
+    let etat = |banc: &Banc| {
+        let places = noms.map(|nom| (banc.place(nom), chez(banc, nom)));
+        (places, actif(banc), banc.active(), comptes(banc))
+    };
+    let avant = etat(&banc);
+    assert_eq!(avant.1, 4);
+    let univers = |nom: &str| {
+        let regle = format!(
+            "eval hl.workspace_rule({{ workspace = 'm[*]', universe = '{nom}', workspaces = 4 }})"
+        );
+        assert_eq!(ask(&banc, &regle), "ok");
+        wait_for("l'univers a changé", || {
+            json(&banc, "monitors")[0]["universe"]["shape"] == nom
+        });
+        settled(&banc);
+    };
+    univers("pan");
+    vue_en(&banc, PAS);
+    assert_eq!(etat(&banc), avant);
+    let flottent = |banc: &Banc| {
+        let etats = banc.state().fenetres;
+        etats.iter().all(|f| f.etat == EtatFenetre::Flottante)
+    };
+    assert!(flottent(&banc));
+    univers("grid");
+    assert_eq!(etat(&banc), avant);
+    assert!(!flottent(&banc));
+}
+
+#[test]
+fn le_clavier_mene_la_vue_de_fenetre_en_fenetre() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _pres = banc.window("pres", (600, 500));
+    // Those that would cover another go beside.
+    let _cote = banc.window("cote", (600, 500));
+    let _encore = banc.window("encore", (600, 500));
+    settled(&banc);
+    let places = ["pres", "cote", "encore"].map(|nom| banc.place(nom));
+    for (i, a) in places.iter().enumerate() {
+        for b in &places[i + 1..] {
+            assert!(!se_couvrent(*a, *b), "{a:?} couvre {b:?}");
+        }
+    }
+    aller(&banc, 2);
+    let _loin = banc.window("loin", (400, 300));
+    faire(
+        &banc,
+        "hl.dsp.window.move({ workspace = 4, window = \"title:loin\" })",
+    );
+    aller(&banc, 1);
+    faire(&banc, "hl.dsp.focus({ window = \"title:pres\" })");
+    // By the arrows alone, the far one is reached, and it takes the middle.
+    let sens = ["right", "down", "right", "down", "right", "down"];
+    for sens in sens {
+        if banc.active().as_deref() == Some("loin") {
+            break;
+        }
+        faire(
+            &banc,
+            &format!("hl.dsp.focus({{ direction = \"{sens}\" }})"),
+        );
+    }
+    let ou = ["pres", "cote", "encore", "loin"].map(|nom| (nom, banc.place(nom)));
+    assert_eq!(banc.active().as_deref(), Some("loin"), "{ou:?}");
+    let (camera, [x, y, l, h]) = (banc.state().camera, banc.place("loin").map(f64::from));
+    assert!((x + l / 2.0 - camera.0 - 640.0).abs() < 2.0);
+    assert!((y + h / 2.0 - camera.1 - 400.0).abs() < 2.0);
+    // Past it, nothing: one does not come around.
+    faire(&banc, "hl.dsp.focus({ direction = \"down\" })");
+    assert_eq!(banc.active().as_deref(), Some("loin"), "{ou:?}");
+
+    // Pushed against the edge of the view, then past it.
+    faire(&banc, "hl.dsp.window.move({ direction = \"right\" })");
+    let bord = banc.place("loin");
+    assert_eq!(banc.state().camera, camera);
+    assert!(f64::from(bord[0] + bord[2]) > camera.0 + 1200.0);
+    faire(&banc, "hl.dsp.window.move({ direction = \"right\" })");
+    vue_en(&banc, (camera.0 + PAS.0, camera.1));
+    assert_eq!(f64::from(banc.place("loin")[0] - bord[0]), PAS.0);
+}
+
+#[test]
+fn le_plein_ecran_couvre_ce_que_l_on_regarde() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    aller(&banc, 4);
+    let _film = banc.window("film", (400, 300));
+    settled(&banc);
+    let avant = banc.place("film");
+    faire(&banc, "hl.dsp.window.fullscreen()");
+    vue_en(&banc, PAS);
+    let (x, y) = (PAS.0 as i32, PAS.1 as i32);
+    assert_eq!(banc.place("film"), [x, y, 1280, 800]);
+    let fenetre = &banc.state().fenetres[0];
+    assert_eq!(fenetre.etat, EtatFenetre::PleinEcran);
+    // Going elsewhere ends it: the plane would be hidden everywhere.
+    aller(&banc, 1);
+    assert_eq!(banc.place("film"), avant);
+    vue_en(&banc, (0.0, 0.0));
+}
+
+#[test]
+fn tout_voir_montre_chaque_fenetre_ou_qu_elle_soit() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _ici = banc.window("ici", (400, 300));
+    for _ in 0..3 {
+        faire(
+            &banc,
+            "kinesis.dsp.workspace.beside({ direction = \"left\" })",
+        );
+    }
+    let _loin = banc.window("loin", (400, 300));
+    settled(&banc);
+    faire(&banc, "kinesis.dsp.atlas()");
+    let recul = banc.state().recul;
+    assert!(recul < 0.35, "{recul}");
+    // Both are on the glass, each on its side: a click goes to the window.
+    banc.move_mouse(1280.0 - 80.0, 400.0);
+    banc.button(GAUCHE, true);
+    banc.button(GAUCHE, false);
+    settled(&banc);
+    assert_eq!(banc.active().as_deref(), Some("ici"));
+    wait_for("la vue est revenue", || {
+        (banc.state().recul - 1.0).abs() < 1e-6
+    });
+    assert!(dans_la_vue(&banc, "ici"));
+
+    // Carried from afar, a window lands where the hand leaves it.
+    faire(&banc, "kinesis.dsp.atlas()");
+    let avant = banc.place("ici");
+    banc.move_mouse(1280.0 - 80.0, 400.0);
+    banc.button(GAUCHE, true);
+    banc.move_mouse(1280.0 - 180.0, 400.0);
+    banc.move_mouse(1280.0 - 280.0, 400.0);
+    banc.button(GAUCHE, false);
+    settled(&banc);
+    let chemin = f64::from(avant[0] - banc.place("ici")[0]) * recul;
+    assert!((chemin - 200.0).abs() < 3.0, "{chemin}");
+    assert_eq!(banc.place("ici")[1], avant[1]);
+}
+
+#[test]
+fn une_fenetre_en_main_emmene_la_vue_au_bord() {
+    let banc = Banc::with_config_and_screens("1280x800", 2, &configuration("pan"));
+    faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-1\" })");
+    let _une = banc.window("une", (300, 200));
+    settled(&banc);
+    let depart = banc.place("une").map(f64::from);
+    let prise = (depart[0] + 150.0, depart[1] + 100.0);
+    let mener = |x: f64, y: f64| {
+        banc.move_mouse(prise.0, prise.1);
+        banc.key(ALT, true);
+        banc.button(GAUCHE, true);
+        banc.move_mouse(f64::midpoint(prise.0, x), f64::midpoint(prise.1, y));
+        banc.move_mouse(x, y);
+    };
+    mener(2.0, 400.0);
+    wait_for("la vue avance", || banc.state().camera.0 < -600.0);
+    // Back from the edge, it stops; the window is still under the mouse.
+    banc.move_mouse(400.0, 400.0);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let camera = banc.state().camera;
+    banc.button(GAUCHE, false);
+    banc.key(ALT, false);
+    settled(&banc);
+    assert_eq!(banc.state().camera, camera);
+    let la = banc.place("une").map(f64::from);
+    let sous = (la[0] + 150.0 - camera.0, la[1] + 100.0 - camera.1);
+    assert!(
+        (sous.0 - 400.0).abs() < 2.0 && (sous.1 - 400.0).abs() < 2.0,
+        "{sous:?}"
+    );
+}
+
+/// Two monitors: two planes. A window sent to the other one lands in front
+/// of who looks there, wherever that is.
+#[test]
+fn chaque_ecran_a_son_plan() {
+    let banc = Banc::with_config_and_screens("1280x800", 2, &configuration("pan"));
+    let montres = || {
+        let moniteurs = json(&banc, "monitors");
+        let moniteurs = moniteurs.as_array().unwrap().iter();
+        moniteurs
+            .map(|m| m["activeWorkspace"]["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-2\" })");
+    aller(&banc, 104);
+    assert_eq!(montres(), [1, 104]);
+    faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-1\" })");
+    aller(&banc, 3);
+    assert_eq!(montres(), [3, 104]);
+    let _une = banc.window("une", (300, 200));
+    settled(&banc);
+    let origine = json(&banc, "clients")[0]["at"].clone();
+    faire(
+        &banc,
+        "hl.dsp.window.move({ monitor = \"KINESIS-2\", follow = false })",
+    );
+    assert_eq!(chez(&banc, "une"), 104);
+    assert_eq!(montres(), [3, 104]);
+    let elle = json(&banc, "clients")[0].clone();
+    assert_eq!(elle["monitor"], 1);
+    assert_eq!(
+        elle["at"][0].as_i64().unwrap() - origine[0].as_i64().unwrap(),
+        1280
+    );
+    assert_eq!(elle["at"][1], origine[1]);
+}
+
+/// A rule sends a window to a place, and a special workspace opens in front
+/// of the view wherever it is.
+#[test]
+fn une_regle_mene_a_un_lieu_et_le_special_s_ouvre_devant_la_vue() {
+    let regle = r#"
+        hl.window_rule({ match = { title = "loin" }, workspace = "4 silent" })
+        hl.window_rule({ match = { title = "suivie" }, workspace = "2" })
+    "#;
+    let configuration = configuration("pan") + regle;
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration);
+    let _loin = banc.window("loin", (300, 200));
+    wait_for("elle est à sa place", || chez(&banc, "loin") == 4);
+    vue_en(&banc, (0.0, 0.0));
+    let _suivie = banc.window("suivie", (300, 200));
+    wait_for("la vue l'a suivie", || actif(&banc) == 2);
+    settled(&banc);
+    assert_eq!(chez(&banc, "suivie"), 2);
+    assert!(dans_la_vue(&banc, "suivie"));
+
+    let avant = banc.place("suivie");
+    faire(
+        &banc,
+        "hl.dsp.window.move({ workspace = \"special:bloc\", follow = false })",
+    );
+    for numero in [3, 4] {
+        aller(&banc, numero);
+        faire(&banc, "hl.dsp.workspace.toggle_special(\"bloc\")");
+        assert!(dans_la_vue(&banc, "suivie"), "au lieu {numero}");
+        faire(&banc, "hl.dsp.workspace.toggle_special(\"bloc\")");
+    }
+    // Taken out of it at the fourth place, it is there.
+    faire(&banc, "hl.dsp.workspace.toggle_special(\"bloc\")");
+    faire(&banc, "hl.dsp.window.move({ workspace = 2 })");
+    assert_eq!(banc.place("suivie"), avant);
+    assert_eq!(actif(&banc), 2);
+}

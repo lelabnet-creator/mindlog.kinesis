@@ -78,6 +78,31 @@ fn follows((a1, a2): (f64, f64), (b1, b2): (f64, f64)) -> bool {
     recouvrement > 0.0 && !inclus && recouvrement <= (a2 - a1).min(b2 - b1) * 0.5
 }
 
+/// The closest window in the quarter of the plane this direction faces, those
+/// straight ahead before those aside, as driftwm does. The four quarters
+/// cover the plane: every window is ahead of one direction, and none is
+/// reached by the opposite of where it stands.
+pub(crate) fn ahead(depart: &Rect, sens: Sens, candidates: &[Candidate]) -> Option<Fenetre> {
+    let ici = depart.center();
+    let detour = |candidate: &Candidate| {
+        let la = candidate.boite.center();
+        let (dx, dy) = (la.x - ici.x, la.y - ici.y);
+        let (avance, travers) = match sens {
+            Sens::Gauche => (-dx, dy),
+            Sens::Droite => (dx, dy),
+            Sens::Haut => (-dy, dx),
+            Sens::Bas => (dy, dx),
+        };
+        let devant = avance > 0.0 && avance >= travers.abs();
+        devant.then_some((avance * avance + travers * travers) / avance)
+    };
+    candidates
+        .iter()
+        .filter_map(|candidate| Some((candidate.fenetre, detour(candidate)?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(fenetre, _)| fenetre)
+}
+
 /// Between floating windows, nothing is against anything: one goes toward the
 /// closest within a cone, or failing that toward the least off-course.
 fn by_angle(depart: &Rect, sens: Sens, candidates: &[Candidate]) -> Option<Fenetre> {

@@ -362,7 +362,9 @@ kinesis.bind(mod .. " + A", dsp.atlas())
 
 -- Un univers par moniteur : `row` (côte à côte), `grid`, `pan` (plan sans
 -- bords) ou `globe` (on en fait le tour), et son nombre d'écrans. Chaque
--- moniteur compte les siens à partir de 1.
+-- moniteur compte les siens à partir de 1. Le plan sans bords n'a pas
+-- d'écrans : toutes les fenêtres y flottent, la vue va partout, et les
+-- numéros sont des lieux où revenir.
 -- hl.workspace_rule({ workspace = "m[*]", universe = "grid", workspaces = 6, columns = 3 })
 -- kinesis.bind(mod .. " + CTRL + right", dsp.workspace.beside({ direction = "right" }))
 

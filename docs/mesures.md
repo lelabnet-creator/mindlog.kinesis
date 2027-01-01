@@ -1,6 +1,6 @@
 # Mesures de référence (P5)
 
-Mesuré le 2026-12-31 18:42:58 UTC, par `cargo xtask measure` — rejouable à l'identique : la
+Mesuré le 2027-01-01 08:03:04 UTC, par `cargo xtask measure` — rejouable à l'identique : la
 commande réécrit ce fichier entier.
 
 La machine d'essai : QEMU q35 sur KVM, quatre processeurs du poste, 2 Gio,
@@ -78,8 +78,8 @@ même dégât coûte la même composition.
 | images perdues, par fenêtre de 6 s | 26.0  | 0.0  | Kinesis bat |
 | latence frappe→écran, borne haute | 16.0 ms | 16.0 ms | égal |
 | CPU au repos | 0.0 % | 0.0 % | égal |
-| mémoire au repos, PSS | 220.3 Mio | 160.3 Mio | Kinesis bat |
-| démarrage, première image | 9.3 s | 4.1 s | Kinesis bat |
+| mémoire au repos, PSS | 220.1 Mio | 161.9 Mio | Kinesis bat |
+| démarrage, première image | 9.5 s | 4.1 s | Kinesis bat |
 
 Le verdict : égal à la tolérance près (10 % ; 25 % pour la latence, dont
 la granularité de QMP écrase la précision), « Kinesis bat » quand il
@@ -93,16 +93,16 @@ Les trois échantillons de chaque chiffre, dans l'ordre pris :
 |---|---|---|
 | temps d'image (ms) | 16.0 / 16.0 / 16.0 | 12.0 / 12.0 / 12.0 |
 | images perdues (par fenêtre de 6 s) | 27.0 / 26.0 / 6.0 | 0.0 / 0.0 / 0.0 |
-| latence (ms) | 16.0 / 17.0 / 16.0 | 16.0 / 17.0 / 16.0 |
-| CPU au repos (%) | 0.0 / 0.0 / 0.0 | 0.5 / 0.0 / 0.0 |
-| mémoire au repos (ko) | 225572.0 / 225557.0 / 225570.0 | 164102.0 / 164101.0 / 164100.0 |
+| latence (ms) | 16.0 / 16.0 / 16.0 | 17.0 / 16.0 / 16.0 |
+| CPU au repos (%) | 0.0 / 0.5 / 0.0 | 0.5 / 0.0 / 0.0 |
+| mémoire au repos (ko) | 225433.0 / 225433.0 / 225434.0 | 165786.0 / 165794.0 / 165793.0 |
 | CPU sous charge (%) | 0.0 / 0.0 / 0.0 | 0.0 / 0.0 / 0.0 |
-| mémoire sous charge (ko) | 217015.0 / 217015.0 / 217015.0 | 194675.0 / 194675.0 / 194675.0 |
-| démarrage (s) | 9.3 / 9.3 / 9.5 | 4.1 / 4.1 / 4.1 |
-| images de l'IPC de Kinesis (images/s) | — | 36.2 |
+| mémoire sous charge (ko) | 214220.0 / 214220.0 / 214220.0 | 195069.0 / 195069.0 / 195068.0 |
+| démarrage (s) | 9.4 / 9.5 / 9.6 | 4.1 / 4.1 / 4.1 |
+| images de l'IPC de Kinesis (images/s) | — | 36.4 |
 
 
-- compteur d'images de Kinesis, sous la charge : 36.2 images/s — la corroboration
+- compteur d'images de Kinesis, sous la charge : 36.4 images/s — la corroboration
 du compteur client.
 - compteur d'images gelé au repos (QUA-1) : côté Kinesis NON gelé ; côté
 Hyprland, rien à lire.

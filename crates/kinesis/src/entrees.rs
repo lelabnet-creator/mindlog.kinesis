@@ -1524,6 +1524,7 @@ impl Kinesis {
         prise.souris = souris;
         self.prise = Some(prise);
         self.arrange();
+        self.watch_carried();
     }
 
     /// A tile carried away starts floating, under the mouse.

@@ -48,6 +48,12 @@ impl Kinesis {
 
     fn keep_favorite(&mut self, nom: &str) -> Result<()> {
         let lieu = self.monde.bookmark();
+        // The plane without an edge holds them all: there, a favorite is the
+        // place one is at.
+        let lieu = match self.monde.is_boundless(lieu.numero) {
+            true => Lieu::bare(self.active_number(), lieu.case),
+            false => lieu,
+        };
         let numero = lieu.numero;
         // The name of another workspace is not up for grabs, unless it is
         // the one of this favorite, which then moves here.
@@ -72,7 +78,11 @@ impl Kinesis {
         let favori = self.favoris.get(nom).cloned();
         let favori = favori.with_context(|| format!("favori inconnu : {nom}"))?;
         self.cache_special_dit();
-        self.monde.recall(&favori.lieu);
+        if self.monde.is_boundless(favori.lieu.numero) {
+            self.go_to(favori.lieu.numero);
+        } else {
+            self.monde.recall(&favori.lieu);
+        }
         self.set_zoom(favori.zoom);
         Ok(())
     }

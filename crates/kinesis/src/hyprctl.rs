@@ -348,7 +348,7 @@ impl Kinesis {
                 reponses::screens_text(&fiches, json)
             }
             "activeworkspace" => {
-                let fiche = self.describe_screen(self.monde.active_screen());
+                let fiche = self.describe_screen(self.active_number());
                 reponses::screen_text(&fiche, json)
             }
             "workspacerules" => {

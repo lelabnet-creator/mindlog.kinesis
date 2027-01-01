@@ -137,7 +137,10 @@ impl Kinesis {
                 self.arret.stop();
                 return Ok(());
             }
-            Action::Naviguer(sens) => self.monde.navigate(*sens),
+            Action::Naviguer(sens) => {
+                self.monde.navigate(*sens);
+                self.bring_active();
+            }
             Action::Favori(geste, nom) => self.play_favorite(*geste, nom)?,
             Action::Aller(Lieu::Special(nom)) => {
                 // The special workspace of the active screen: shown if it was
@@ -153,22 +156,13 @@ impl Kinesis {
                 let numero = self.screen_number(lieu);
                 match self.carried() {
                     // The hand does not let go of its window (QUO-12).
-                    Some(tenue) => {
-                        self.monde.send_to(tenue, numero);
-                        self.monde.focus(tenue);
-                    }
-                    None => {
-                        let deja = numero == self.monde.active_screen();
-                        self.monde.goto(numero);
-                        if deja {
-                            self.come_back();
-                        }
-                    }
+                    Some(tenue) => self.go_with(tenue, numero),
+                    None => self.go_to(numero),
                 }
             }
             Action::AllerACote { sens, emporter } => {
                 self.cache_special_dit();
-                if !self.monde.go_beside(*sens, *emporter) {
+                if !self.pan_beside(*sens, *emporter) && !self.monde.go_beside(*sens, *emporter) {
                     bail!("rien de ce côté");
                 }
             }
@@ -182,7 +176,7 @@ impl Kinesis {
             Action::DeplacerEcran { lieu, moniteur } => {
                 let numero = match lieu {
                     Some(lieu) => self.existing_screen(lieu)?,
-                    None => self.monde.active_screen(),
+                    None => self.active_number(),
                 };
                 let rang = self.output_of_monitor(moniteur)?;
                 if !self.hand_over(numero, rang) {
@@ -203,9 +197,14 @@ impl Kinesis {
             Action::Activer(cible) => {
                 if let Some(fenetre) = self.target_window(cible)? {
                     self.monde.focus(fenetre);
+                    self.bring_active();
                 }
             }
-            Action::Deplacer(sens) => self.monde.move_active(*sens),
+            Action::Deplacer(sens) => {
+                if !self.move_on_plane(*sens) {
+                    self.monde.move_active(*sens);
+                }
+            }
             Action::Echanger(sens) => self.monde.swap(*sens),
             Action::EchangerLaSuivante(avant) => {
                 if let Some(active) = self.monde.active() {
@@ -223,6 +222,7 @@ impl Kinesis {
             Action::Cycler { avant, rangees } => {
                 if let Some(autre) = self.next_window(*avant, *rangees) {
                     self.monde.focus(autre);
+                    self.bring_active();
                 }
             }
             Action::Signaler(cible, signal) => {
@@ -326,7 +326,7 @@ impl Kinesis {
                                     == Some(special)
                             });
                             let numero = self.screen_number(lieu);
-                            self.monde.send_to(fenetre, numero);
+                            self.send_to_number(fenetre, numero);
                             if montree {
                                 let moniteur = self.monitor_name_of(self.monde.active_screen());
                                 self.dit_apres_fenetres("activespecial", &format!(",{moniteur}"));
@@ -336,6 +336,9 @@ impl Kinesis {
                                 );
                             }
                             if *suivre {
+                                if self.monde.is_boundless(numero) {
+                                    self.go_to(numero);
+                                }
                                 self.monde.focus(fenetre);
                                 // The focus follows it: Hyprland says it again
                                 // apart, between the move and the screen change.
@@ -362,7 +365,7 @@ impl Kinesis {
                 let montree = self.monde.special_of(fenetre).is_some_and(|special| {
                     self.monde.shown_special(self.monde.active_screen()) == Some(special)
                 });
-                self.monde.send_to(fenetre, numero);
+                self.send_to_number(fenetre, numero);
                 if montree {
                     let moniteur = self.monitor_name_of(self.monde.active_screen());
                     self.dit_apres_fenetres("activespecial", &format!(",{moniteur}"));
@@ -652,22 +655,36 @@ impl Kinesis {
     fn hand_over(&mut self, numero: u32, vers: usize) -> bool {
         let montre = self.sorties[vers].numero;
         let la_bas = self.monde.universe_of(montre);
-        if la_bas.is_none() && self.monde.universe_of(numero).is_none() {
+        let hote = self.monde.host(numero);
+        if la_bas.is_none() && self.monde.universe_of(hote).is_none() {
             return false;
         }
-        if self.output_for(numero) == vers {
+        if self.output_for(hote) == vers {
             return true;
         }
-        let vide = |n: &u32| self.monde.occupants_of(*n) == 0;
+        let vide = |n: &u32| self.occupants_at(*n) == 0;
         let siens = la_bas
             .into_iter()
-            .flat_map(|(bloc, _, univers)| (0..univers.count()).map(move |rang| join(bloc, rang)));
+            .flat_map(|(bloc, _, univers)| (0..univers.places()).map(move |rang| join(bloc, rang)));
+        let montre = match self.monde.is_boundless(montre) {
+            true => self.shown_number(vers),
+            false => montre,
+        };
         let accueil = std::iter::once(montre).chain(siens).find(vide);
         let accueil = accueil.unwrap_or(montre);
-        let suivre = self.monde.active_screen() == numero;
-        self.monde.evacuate_screen(numero, accueil);
+        let suivre = self.active_number() == numero;
+        if self.monde.is_boundless(numero) || self.monde.is_boundless(accueil) {
+            // From a plane, only what is around this place.
+            for fenetre in self.monde.windows_of(hote) {
+                if self.monde.number_of(fenetre) == Some(numero) {
+                    self.send_to_number(fenetre, accueil);
+                }
+            }
+        } else {
+            self.monde.evacuate_screen(numero, accueil);
+        }
         if suivre {
-            self.monde.goto(accueil);
+            self.go_to(accueil);
         }
         true
     }
@@ -803,15 +820,15 @@ impl Kinesis {
 
     fn existing_screen(&self, lieu: &Lieu) -> Result<u32> {
         let numero = self.find_screen(lieu);
-        let numero = numero.filter(|numero| self.monde.screen(*numero).is_some());
+        let numero = numero.filter(|numero| self.number_exists(*numero));
         numero.context("workspace not found")
     }
 
     /// The screen of the plan the designated monitor shows (AFF-2).
     fn screen_of_monitor(&self, moniteur: &Moniteur) -> Result<u32> {
         match moniteur {
-            Moniteur::Actuel => Ok(self.monde.active_screen()),
-            _ => Ok(self.sorties[self.output_of_monitor(moniteur)?].numero),
+            Moniteur::Actuel => Ok(self.active_number()),
+            _ => Ok(self.shown_number(self.output_of_monitor(moniteur)?)),
         }
     }
 
@@ -838,7 +855,7 @@ impl Kinesis {
 
     /// The output that touches this one on this side, the one that shares
     /// the longest edge with it, like `directionLookup`.
-    fn output_beside(&self, ici: usize, sens: Sens) -> Option<usize> {
+    pub fn output_beside(&self, ici: usize, sens: Sens) -> Option<usize> {
         let boite = |une: &crate::sortie::Sortie| Rectangle::new(une.place(), une.vue());
         let depart: Rectangle<i32, Logical> = boite(&self.sorties[ici]);
         let (coin, bout) = (depart.loc, depart.loc + depart.size);
@@ -875,7 +892,7 @@ impl Kinesis {
     /// The number of the designated screen, even if it does not exist yet.
     /// Nothing, if none carries this name. Nothing goes under 1.
     pub fn find_screen(&self, lieu: &Lieu) -> Option<u32> {
-        let actif = self.monde.active_screen();
+        let actif = self.active_number();
         let relatif = |ecart: i32| actif.saturating_add_signed(ecart).clamp(1, NOMMES - 1);
         Some(match lieu {
             Lieu::Nomme(nom) => {
@@ -890,7 +907,7 @@ impl Kinesis {
                 match (bloc, univers) {
                     // Past the last one, the last one: a rule keeps its window
                     // on the monitor it names.
-                    (Some(bloc), Some(univers)) => join(bloc, (*rang).min(univers.count()) - 1),
+                    (Some(bloc), Some(univers)) => join(bloc, (*rang).min(univers.places()) - 1),
                     _ => *rang,
                 }
             }
@@ -903,17 +920,22 @@ impl Kinesis {
                 .further_screen(*ecart)
                 .unwrap_or_else(|| relatif(*ecart)),
             Lieu::Occupe(ecart) => {
-                let ecrans = self.monde.screens();
+                // The places of a plane count as the screens do.
+                let numeros = self.monde.screens().flat_map(|(numero, ..)| {
+                    let places = self.monde.places_of(numero).map(Vec::from_iter);
+                    places.unwrap_or_else(|| vec![numero])
+                });
                 // A monitor that counts its own screens stays among them, and
                 // those it keeps for a monitor that left.
-                let sien = self
-                    .monde
-                    .universe_of(actif)
-                    .map(|_| self.output_for(actif));
-                let occupes: Vec<_> = ecrans
-                    .filter(|(numero, _, ecran)| *numero == actif || !ecran.is_empty())
-                    .filter(|(n, ..)| sien.is_none_or(|sien| self.output_for(*n) == sien))
-                    .map(|(numero, ..)| numero)
+                let chez = |numero: u32| self.output_for(self.monde.host(numero));
+                let sien = self.rank_of(actif).map(|_| chez(actif));
+                let occupe = |numero: &u32| match self.monde.is_boundless(*numero) {
+                    true => self.occupants_at(*numero) > 0,
+                    false => self.monde.screen(*numero).is_some_and(|e| !e.is_empty()),
+                };
+                let occupes: Vec<_> = numeros
+                    .filter(|numero| *numero == actif || occupe(numero))
+                    .filter(|numero| sien.is_none_or(|sien| chez(*numero) == sien))
                     .collect();
                 let ici = occupes.iter().position(|n| *n == actif).unwrap_or(0);
                 let rang = i64::try_from(ici).unwrap_or(0) + i64::from(*ecart);
@@ -921,9 +943,12 @@ impl Kinesis {
                 occupes[usize::try_from(rang).unwrap_or(0)]
             }
             Lieu::Precedent => self.precedent,
-            Lieu::Vide if self.monde.universe_of(actif).is_some() => {
+            Lieu::Vide if self.rank_of(actif).is_some() => {
                 let siens = (1..=AU_PLUS).map_while(|rang| self.local_screen(rang));
-                let vide = |n: &u32| self.monde.screen(*n).is_none_or(|e| e.is_empty());
+                let vide = |n: &u32| match self.monde.is_boundless(*n) {
+                    true => self.occupants_at(*n) == 0,
+                    false => self.monde.screen(*n).is_none_or(|e| e.is_empty()),
+                };
                 siens.into_iter().find(vide).unwrap_or(actif)
             }
             Lieu::Vide => (1..)
@@ -934,7 +959,7 @@ impl Kinesis {
                 })
                 .unwrap_or(actif),
             Lieu::Special(nom) => {
-                let montree = self.monde.shown_special(actif);
+                let montree = self.monde.shown_special(self.monde.active_screen());
                 if montree == Some(nom.as_str()) {
                     actif
                 } else {

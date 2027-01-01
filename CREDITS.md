@@ -14,7 +14,7 @@ complets sont dans [LICENSES/](LICENSES).
 
 ## Idées, sans code
 
-- [driftwm](https://github.com/malbiruk/driftwm) : le bureau sur plan infini, l'élan, les favoris de lieu, l'essai imbriqué piloté par script.
+- [driftwm](https://github.com/malbiruk/driftwm) : le bureau sur plan infini (l'univers `pan` : la vue comme caméra, la fenêtre la plus proche dans une direction, les voisines poussées, la vue emmenée au bord, les lieux dits comme des espaces), l'élan, les favoris de lieu, l'essai imbriqué piloté par script.
 - [Hyprland](https://github.com/hyprwm/Hyprland) : la référence de comportement et de compatibilité.
 
 ## Clavier

@@ -843,7 +843,8 @@ impl Kinesis {
     fn start_walk(&self) -> Option<Balade> {
         let depuis = self.monde.active_screen();
         let bouts = self.walk_ends(depuis);
-        bouts.iter().any(Option::is_some).then_some(Balade {
+        let sans_bord = self.monde.is_boundless(depuis);
+        (sans_bord || bouts.iter().any(Option::is_some)).then_some(Balade {
             depuis,
             delta: 0.0,
             sens: 0.0,
@@ -860,6 +861,12 @@ impl Kinesis {
         }
         let gestes = self.configuration.reglages.gestes.clone();
         let distance = f64::from(gestes.distance.max(1));
+        if self.monde.is_boundless(balade.depuis) {
+            // No neighbor to go to: the plane slides, as far as one likes.
+            let plan = self.monde.plan();
+            self.slide_view(pas / distance * (plan.largeur + plan.ecart));
+            return;
+        }
         balade.vitesse = (balade.vitesse * balade.points + pas.abs()) / (balade.points + 1.0);
         balade.points += 1.0;
         balade.delta = (balade.delta + pas).clamp(-distance, distance);
@@ -911,6 +918,12 @@ impl Kinesis {
     /// Far enough or fast enough, the view goes to the neighbor; otherwise
     /// it comes back.
     fn end_walk(&mut self, balade: &Balade) {
+        if self.monde.is_boundless(balade.depuis) {
+            if self.monde.active_screen() == balade.depuis {
+                self.settle_view();
+            }
+            return;
+        }
         let gestes = &self.configuration.reglages.gestes;
         let loin = balade.delta.abs() >= f64::from(gestes.distance) * gestes.part_pour_changer;
         let vite = gestes.vitesse_pour_changer != 0

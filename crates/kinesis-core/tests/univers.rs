@@ -1,9 +1,9 @@
 //! The universes: a monitor has its screens, and goes from one to the other
 //! without ever reaching those of another monitor.
 
-use kinesis_core::tuiles::Regles;
+use kinesis_core::tuiles::{Rangement, Regles};
 use kinesis_core::univers::{Forme, Univers};
-use kinesis_core::{Case, Fenetre, Monde, Numero, Plan, Point, Sens};
+use kinesis_core::{Case, Fenetre, Monde, Numero, Plan, Point, Rect, Sens};
 
 const PLAN: Plan = Plan {
     largeur: 1280.0,
@@ -109,19 +109,129 @@ fn a_window_goes_along() {
 }
 
 #[test]
-fn only_a_free_universe_grows() {
+fn no_universe_grows() {
     let case = Case {
         colonne: 7,
         ligne: 7,
     };
-    assert_eq!(monde(Forme::Grille, 4, None).create(case), None);
+    for forme in Forme::TOUTES {
+        assert_eq!(monde(forme, 4, None).create(case), None);
+    }
+}
+
+/// Where a window stands on the plan.
+fn on_the_plan(monde: &Monde, fenetre: Fenetre) -> Rect {
+    let poses = monde.placements(Point::default());
+    poses
+        .iter()
+        .find(|p| p.pose.fenetre == fenetre)
+        .unwrap()
+        .pose
+        .boite
+}
+
+#[test]
+fn the_plane_without_an_edge_is_one_screen_and_its_numbers_are_places() {
     let mut monde = monde(Forme::Libre, 4, None);
-    assert_eq!(monde.create(case), Some(5));
-    assert_eq!(monde.cell_of(5), Some(case));
-    // Told its count again, it takes the surplus back, and it alone.
+    let numeros: Vec<Numero> = monde.screens().map(|e| e.0).collect();
+    assert_eq!(numeros, [1, 101]);
+    assert_eq!(monde.rules_for(1).rangement, Rangement::Libre);
+    // No number, known or not, creates a screen or leaves the monitor.
+    for numero in [2, 3, 4, 50, 103] {
+        monde.goto(numero);
+        assert_eq!(monde.active_screen(), numero / 100 * 100 + 1);
+    }
+    assert_eq!(monde.screens().count(), 2);
+    assert_eq!(monde.places_of(101).unwrap().count(), 4);
+    let pas = PLAN.largeur + PLAN.ecart;
+    assert_eq!(monde.place(2), Some(Point { x: pas, y: 0.0 }));
+    assert_eq!(monde.place(5), None);
+    assert_eq!(
+        monde.place_near(
+            1,
+            Point {
+                x: pas * 0.6,
+                y: 0.0
+            }
+        ),
+        2
+    );
+    assert_eq!(monde.place_near(1, Point { x: -9e6, y: 9e6 }), 3);
+}
+
+#[test]
+fn from_the_grid_to_the_plane_and_back_no_window_moves() {
+    let mut monde = monde(Forme::Grille, 4, None);
+    for (numero, fenetres) in [(1, 1..3), (2, 3..4), (4, 4..7)] {
+        monde.goto(numero);
+        for fenetre in fenetres {
+            monde.open(Fenetre(fenetre), MILIEU, true);
+        }
+    }
+    let toutes = || (1..7).map(Fenetre);
+    let avant: Vec<_> = toutes().map(|f| on_the_plan(&monde, f)).collect();
+    let numeros: Vec<_> = toutes().map(|f| monde.screen_of(f)).collect();
+
     monde.set_universe(0, univers(Forme::Libre, 4, None));
-    assert_eq!(monde.surplus(0), [5]);
-    assert!(monde.surplus(1).is_empty());
+    for numero in monde.surplus(0) {
+        monde.evacuate_screen(numero, 1);
+        monde.goto(1);
+        assert!(monde.remove_screen(numero));
+    }
+    let apres: Vec<_> = toutes().map(|f| on_the_plan(&monde, f)).collect();
+    assert_eq!(apres, avant);
+    assert!(toutes().all(|f| monde.screen_of(f) == Some(1)));
+    assert_eq!(
+        toutes().map(|f| monde.number_of(f)).collect::<Vec<_>>(),
+        numeros
+    );
+
+    monde.set_universe(0, univers(Forme::Grille, 4, None));
+    assert_eq!(
+        toutes().map(|f| monde.screen_of(f)).collect::<Vec<_>>(),
+        numeros
+    );
+    assert_eq!(monde.rules_for(1).rangement, Rangement::Dwindle);
+}
+
+#[test]
+fn a_window_that_leaves_the_plane_keeps_its_place_around_it() {
+    let mut monde = monde(Forme::Libre, 4, None);
+    monde.set_universe(1, univers(Forme::Ligne, 2, None));
+    monde.open_floating(Fenetre(1), (300.0, 200.0));
+    let boite = monde.floating_box(Fenetre(1)).unwrap();
+    let la = monde.place(4).unwrap();
+    monde.shift(Fenetre(1), (la.x, la.y));
+    assert_eq!(monde.number_of(Fenetre(1)), Some(4));
+    monde.send_to(Fenetre(1), 102);
+    assert_eq!(monde.screen_of(Fenetre(1)), Some(102));
+    assert_eq!(monde.floating_box(Fenetre(1)), Some(boite));
+}
+
+#[test]
+fn one_more_place_moves_none_of_the_others() {
+    let mut monde = monde(Forme::Libre, 4, None);
+    let avant: Vec<_> = (1..=4).map(|n| monde.place(n)).collect();
+    for nombre in 5..=10 {
+        assert!(monde.set_universe(0, univers(Forme::Libre, nombre, None)));
+        assert!(!monde.set_universe(0, univers(Forme::Libre, nombre, None)));
+        assert_eq!((1..=4).map(|n| monde.place(n)).collect::<Vec<_>>(), avant);
+    }
+}
+
+#[test]
+fn past_the_last_window_of_the_plane_one_stays() {
+    let mut monde = monde(Forme::Libre, 4, None);
+    for (n, x) in [(1, 0.0), (2, 9000.0)] {
+        monde.open_floating(Fenetre(n), (300.0, 200.0));
+        monde.shift(Fenetre(n), (x, 0.0));
+    }
+    monde.navigate(Sens::Gauche);
+    assert_eq!(monde.active(), Some(Fenetre(1)));
+    monde.navigate(Sens::Gauche);
+    assert_eq!(monde.active(), Some(Fenetre(1)));
+    monde.navigate(Sens::Droite);
+    assert_eq!(monde.active(), Some(Fenetre(2)));
 }
 
 #[test]

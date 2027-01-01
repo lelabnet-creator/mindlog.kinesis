@@ -353,6 +353,14 @@ change. Écarts connus, une fois la règle posée :
    deuxième moniteur), et `localId` donne l'autre. **Décision : accepté.**
 2. **Un écran au-delà du nombre voulu se ferme**, ses fenêtres rejoignent le
    dernier. **Décision : accepté.**
+3. **`universe = "pan"` n'a pas d'écrans, mais un seul plan sans bords.** Les
+   numéros y sont des lieux, là où la grille aurait ses écrans : `hyprctl
+   workspaces`, le socket d'événements et `ext-workspace` continuent de dire des
+   espaces, et une fenêtre est dans celui dont elle est le plus près. Toutes les
+   fenêtres flottent, quel que soit `layout` ; aller ailleurs met fin à un plein
+   écran ; un favori n'y garde que le lieu, pas la place de chaque fenêtre.
+   Passer de la grille au plan, ou l'inverse, ne change le numéro d'aucune
+   fenêtre. **Décision : accepté.**
 
 ## Protocoles restants (PRO-3)
 

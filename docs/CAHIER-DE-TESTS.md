@@ -1657,6 +1657,41 @@ verifier ecran 6
 
 - [ ] Conforme
 
+### G29 · Le plan infini (MLG-849)
+
+**À voir :** plus d'écrans : un seul plan, que la vue parcourt comme une caméra.
+Les fenêtres flottent, et la nouvelle se range à côté de celle qu'elle
+couvrirait. `Alt + 2` mène à un lieu du plan, à droite du premier. Le clavier va
+ensuite de fenêtre en fenêtre et la vue le suit ; l'atlas les montre toutes.
+
+À la main : `Alt + Maj` et le bouton gauche portent une fenêtre ; tenue près d'un
+bord de l'écran, elle emmène la vue. Agrandir une fenêtre collée à une autre
+pousse sa voisine.
+
+```demo
+regler hl.workspace_rule({ workspace = "m[*]", universe = "pan", workspaces = 4 })
+ouvrir a #12343b
+ouvrir b #3b1f2b
+pause 1
+dire Un lieu plus à droite, sur le même plan
+touches alt+2
+verifier ecran 2
+ouvrir c #2b3b1f
+pause 1
+dire Encore plus loin : le plan ne finit pas
+faire kinesis.dsp.workspace.beside({ direction = "right" })
+faire kinesis.dsp.workspace.beside({ direction = "right" })
+pause 1
+dire Tout voir, où que ce soit
+faire kinesis.dsp.atlas()
+pause 3
+faire kinesis.dsp.atlas()
+touches alt+1
+verifier ecran 1
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::grappes::{self, Aimant};
 use crate::tuiles::{Coin, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
-use crate::voisinage::{Candidate, neighbor};
+use crate::voisinage::{Candidate, ahead, neighbor};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
 /// A floating window being dragged does not vanish: this is Hyprland's
@@ -31,6 +31,15 @@ pub(crate) fn resized(boite: &Rect, (dx, dy): (f64, f64), coin: Option<Coin>) ->
     let (x, l) = tirer(boite.x, boite.l, dx, coin.gauche);
     let (y, h) = tirer(boite.y, boite.h, dy, coin.haut);
     Rect::new(x, y, l, h)
+}
+
+/// The magnetism these settings give to the free plan.
+fn magnet(regles: &Regles) -> Aimant {
+    Aimant {
+        seuil: regles.aimant,
+        ecart_x: regles.entre.gauche + regles.entre.droite,
+        ecart_y: regles.entre.haut + regles.entre.bas,
+    }
 }
 
 /// How a window covers its screen.
@@ -1162,6 +1171,17 @@ impl Ecran {
         self.neighbor_from(&self.nav_box(self.active()?)?, sens)
     }
 
+    /// The closest window ahead in this direction, over a plane without an
+    /// edge.
+    pub(crate) fn ahead(&self, sens: Sens) -> Option<Fenetre> {
+        let active = self.active()?;
+        ahead(
+            &self.window_box(active)?,
+            sens,
+            &self.candidates(Some(active)),
+        )
+    }
+
     /// The window of the opposite edge: the one one arrives at by going
     /// around. None if the active one already spans from edge to edge.
     #[must_use]
@@ -1326,11 +1346,16 @@ impl Ecran {
         if self.pleine.is_some_and(|(f, _)| f == active) {
             return;
         }
-        if let Some(boite) = self.floating_mut(active) {
-            *boite = resized(boite, (dx, dy), coin);
+        let porte = self.occupant(active);
+        if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == porte) {
+            let voulue = resized(&self.flottantes[rang].1, (dx, dy), coin);
+            if regles.rangement == Rangement::Libre {
+                grappes::resize(&mut self.flottantes, rang, voulue, &magnet(regles));
+            } else {
+                self.flottantes[rang].1 = voulue;
+            }
             return;
         }
-        let porte = self.occupant(active);
         self.tuiles
             .resize(porte, (dx, dy), coin, &self.zone, regles);
     }
@@ -1361,13 +1386,17 @@ impl Ecran {
         let Some(active) = self.active() else {
             return (0.0, 0.0);
         };
-        let aimant = Aimant {
-            seuil: regles.aimant,
-            ecart_x: regles.entre.gauche + regles.entre.droite,
-            ecart_y: regles.entre.haut + regles.entre.bas,
-        };
         let porte = self.occupant(active);
-        grappes::drag(&mut self.flottantes, porte, delta, retenue, &aimant)
+        grappes::drag(&mut self.flottantes, porte, delta, retenue, &magnet(regles))
+    }
+
+    /// Where this box covers no floating window, as close to it as possible.
+    /// The window itself does not count.
+    pub(crate) fn free_spot(&self, boite: Rect, fenetre: Fenetre, regles: &Regles) -> Rect {
+        let porte = self.occupant(fenetre);
+        let mut autres = self.flottantes.clone();
+        autres.retain(|(autre, _)| *autre != porte);
+        grappes::free_spot(&autres, boite, &magnet(regles))
     }
 
     /// Makes the active one float, or tiles it. `voulue` is the size it asks

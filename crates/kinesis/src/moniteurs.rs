@@ -288,7 +288,15 @@ impl Kinesis {
         let ecran = self.monde.screen(numero);
         let couvert = ecran.is_some_and(|ecran| ecran.fullscreen().is_some());
         match self.sorties[rang].derive {
-            Some((sur, derive)) if sur == numero && !couvert && self.view_roams(numero) => derive,
+            // On the plane without an edge, what covers the screen comes to
+            // where one looks.
+            Some((sur, derive))
+                if sur == numero
+                    && (!couvert || self.monde.is_boundless(numero))
+                    && self.view_roams(numero) =>
+            {
+                derive
+            }
             _ => PointDuPlan::default(),
         }
     }
@@ -375,17 +383,32 @@ impl Kinesis {
         let sous_la_souris = self
             .souris
             .is_some_and(|souris| boite.contains(souris + coin));
-        if rang == self.mouse_output() && sous_la_souris {
+        // Seen from afar, the mouse is not where it seems.
+        let de_pres = self.plane_factor(rang) == 1.0;
+        if rang == self.mouse_output() && de_pres && sous_la_souris {
             return;
         }
         let vue = self.sorties[rang].vue().to_f64();
         let reserve = self.reserves.get(rang).copied().unwrap_or_default();
         let debut = coin + Point::from((reserve.gauche, reserve.haut));
         let fin = coin + Point::from((vue.w - reserve.droite, vue.h - reserve.bas));
-        let pas = PointDuPlan {
+        let mut pas = PointDuPlan {
             x: step_into((boite.loc.x, boite.size.w), (debut.x, fin.x)),
             y: step_into((boite.loc.y, boite.size.h), (debut.y, fin.y)),
         };
+        // The plane without an edge is crossed from window to window: the
+        // one that does not show whole takes the middle.
+        if pas != PointDuPlan::default() && self.monde.is_boundless(numero) {
+            let milieu = |(debut, long): (f64, f64), (d, f): (f64, f64)| {
+                let pas = debut + long / 2.0 - f64::midpoint(d, f);
+                // Larger than the view, it shows its beginning.
+                pas.min(debut - d)
+            };
+            pas = PointDuPlan {
+                x: milieu((boite.loc.x, boite.size.w), (debut.x, fin.x)),
+                y: milieu((boite.loc.y, boite.size.h), (debut.y, fin.y)),
+            };
+        }
         if pas != PointDuPlan::default() {
             let derive = self.drift_of(rang);
             let derive = PointDuPlan {
@@ -561,7 +584,7 @@ impl Kinesis {
         };
         // The window keeps its place in its cell: the hand asks for the way
         // from there, less the margins the two views leave around them.
-        self.monde.send_to(fenetre, numero);
+        self.move_to_view(fenetre, numero, self.drift_of(rang));
         self.monde.focus(fenetre);
         let plan = self.monde.plan();
         let (ici, la) = (plan.margin(vue.into()), plan.margin(neuve.into()));

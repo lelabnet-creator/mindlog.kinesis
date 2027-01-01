@@ -2,10 +2,11 @@
 //! configuration, and `hyprctl` outside. Both read the same records.
 
 use kinesis_config::{Appel, Valeur};
-use kinesis_core::Etat;
 use kinesis_core::tuiles::Rangement;
+use kinesis_core::{Etat, Fenetre as Numero};
 use smithay::input::keyboard::Layout;
 use smithay::reexports::wayland_server::Resource;
+use smithay::utils::{Logical, Point};
 
 use crate::etat::Kinesis;
 use crate::fenetres::{Suivie, fullscreen_level};
@@ -133,7 +134,7 @@ impl Kinesis {
     pub fn describe_window(&self, suivie: &Suivie) -> Option<FicheFenetre> {
         let place = suivie.place?;
         let (classe, titre) = suivie.names();
-        let origine = self.view_frame(suivie).loc;
+        let origine = self.view_frame(suivie).loc + self.aside(suivie.numero);
         let actif = self.monde.active_screen();
         // A pinned one is of its monitor, and of the screen shown there.
         let verre = self.output_of_pinned(suivie.numero);
@@ -144,11 +145,14 @@ impl Kinesis {
         let moniteur = verre.unwrap_or_else(|| self.monitor_rank_of(numero));
         // Its workspace: a screen, or the special it stands in.
         let ecran = match self.monde.workspace_of(suivie.numero) {
-            Some(Ok(n)) => self.describe_screen(n),
+            Some(Ok(n)) => {
+                let place = self.monde.number_of(suivie.numero);
+                self.describe_screen(place.unwrap_or(n))
+            }
             Some(Err(nom)) => self
                 .describe_special(nom.strip_prefix("special:").unwrap_or(&nom))
                 .unwrap_or_else(|| self.describe_screen(numero)),
-            None => self.describe_screen(numero),
+            None => self.describe_screen(verre.map_or(numero, |rang| self.shown_number(rang))),
         };
         let groupe: Vec<String> = self
             .monde
@@ -189,13 +193,37 @@ impl Kinesis {
         })
     }
 
+    /// How far the place of this window is from what its monitor shows. One
+    /// that is not there is told where it would be seen from its place, the
+    /// way a hidden screen tells its own.
+    fn aside(&self, fenetre: Numero) -> Point<i32, Logical> {
+        let numero = self.monde.number_of(fenetre);
+        let numero = numero.filter(|_| self.monde.special_of(fenetre).is_none());
+        let montre =
+            |numero: &u32| (0..self.sorties.len()).any(|r| self.shown_number(r) == *numero);
+        let numero = numero.filter(|numero| !montre(numero));
+        let Some(la) = numero.and_then(|numero| self.monde.place(numero)) else {
+            return Point::default();
+        };
+        let ici = self.drift_on(self.monde.host(numero.unwrap_or_default()));
+        Point::<f64, Logical>::from((la.x - ici.x, la.y - ici.y)).to_i32_round()
+    }
+
     pub fn describe_windows(&self) -> impl Iterator<Item = FicheFenetre> {
         self.fenetres.iter().filter_map(|f| self.describe_window(f))
     }
 
+    /// A screen, or a place of the plane without an edge.
     pub fn describe_screen(&self, numero: u32) -> FicheEcran {
-        let ecran = self.monde.screen(numero);
-        let derniere = ecran.and_then(kinesis_core::Ecran::active);
+        let hote = self.monde.host(numero);
+        let ecran = self.monde.screen(hote);
+        let plein = ecran
+            .and_then(kinesis_core::Ecran::fullscreen)
+            .filter(|(fenetre, _)| {
+                hote == numero && !self.monde.is_boundless(numero)
+                    || self.monde.number_of(*fenetre) == Some(numero)
+            });
+        let derniere = self.last_window_at(numero);
         let derniere = self.fenetres.iter().find(|f| Some(f.numero) == derniere);
         let permanents = &mut self.configuration.regles.persistent();
         FicheEcran {
@@ -204,20 +232,18 @@ impl Kinesis {
                 .screen_name(numero)
                 .map_or_else(|| numero.to_string(), str::to_owned),
             special: false,
-            moniteur: self.monitor_name_of(numero),
-            actif: numero == self.monde.active_screen(),
+            moniteur: self.monitor_name_of(hote),
+            actif: numero == self.active_number(),
             // A group of five counts for one, the way the layout sees them.
-            fenetres: self.monde.occupants_of(numero),
-            plein: ecran
-                .and_then(kinesis_core::Ecran::fullscreen)
-                .map_or(0, |(_, comment)| fullscreen_level(Etat::Pleine(comment))),
+            fenetres: self.occupants_at(numero),
+            plein: plein.map_or(0, |(_, comment)| fullscreen_level(Etat::Pleine(comment))),
             derniere: derniere.map(|f| (Cible::address(f.numero.0), f.names().1)),
             // A favorite is a place one goes back to: empty, it stays listed.
             permanent: permanents.any(|lieu| self.find_screen(&lieu) == Some(numero))
                 || self.favoris.values().any(|f| f.lieu.numero == numero)
-                || self.monde.universe_of(numero).is_some(),
-            local: self.monde.universe_of(numero).map(|(_, rang, _)| rang + 1),
-            rangement: match self.monde.rules_for(numero).rangement {
+                || self.rank_of(numero).is_some(),
+            local: self.rank_of(numero),
+            rangement: match self.monde.rules_for(hote).rangement {
                 Rangement::Dwindle => "dwindle",
                 Rangement::Maitre => "master",
                 Rangement::Defilant => "scrolling",
@@ -262,7 +288,17 @@ impl Kinesis {
     /// lives until its last window closes, empty and hidden or not.
     pub fn describe_screens(&self) -> impl Iterator<Item = FicheEcran> {
         let venues = self.monde.venues().to_vec();
-        venues.into_iter().filter_map(move |venue| match venue {
+        // The places of a plane were born with it.
+        let venues = venues.into_iter().flat_map(|venue| match &venue {
+            Venue::Ecran(numero) => match self.monde.places_of(*numero) {
+                // A screen the plane took in is only one of its places.
+                Some(_) if self.monde.host(*numero) != *numero => Vec::new(),
+                Some(places) => places.map(Venue::Ecran).collect(),
+                None => vec![venue],
+            },
+            Venue::Special(_) => vec![venue],
+        });
+        venues.filter_map(move |venue| match venue {
             Venue::Ecran(numero) => {
                 let fiche = self.describe_screen(numero);
                 (fiche.actif || fiche.permanent || fiche.fenetres > 0).then_some(fiche)
@@ -315,7 +351,7 @@ impl Kinesis {
                     place: (place.x, place.y),
                     echelle: une.echelle(),
                     transform: crate::sortie::write_transform(une.transform()),
-                    actif: self.describe_screen(une.numero),
+                    actif: self.describe_screen(self.shown_number(id)),
                     miroir,
                     univers: self.monde.universe_of(une.numero).map(|(.., u)| u),
                     focused: id == self.focused_output(),
@@ -464,7 +500,7 @@ impl Kinesis {
             fiche.map_or(Valeur::Rien, |fiche| self.window_value(&fiche))
         };
         let ecran = |numero: Option<u32>| {
-            let present = numero.filter(|numero| self.monde.screen(*numero).is_some());
+            let present = numero.filter(|numero| self.number_exists(*numero));
             present.map_or(Valeur::Rien, |n| {
                 self.screen_value(&self.describe_screen(n))
             })
@@ -489,9 +525,9 @@ impl Kinesis {
             "hl.get_workspace_windows" => {
                 self.select_windows(&Valeur::from_fields([("workspace", premier.clone())]))
             }
-            "hl.get_active_workspace" if ici => ecran(Some(self.monde.active_screen())),
+            "hl.get_active_workspace" if ici => ecran(Some(self.active_number())),
             "hl.get_last_workspace" if ici => {
-                ecran(Some(self.precedent).filter(|n| *n != self.monde.active_screen()))
+                ecran(Some(self.precedent).filter(|n| *n != self.active_number()))
             }
             "hl.get_workspace" => match Lieu::parse(premier) {
                 // A special workspace answers with its own record.

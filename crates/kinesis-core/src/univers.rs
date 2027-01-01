@@ -30,7 +30,8 @@ pub enum Forme {
     #[default]
     Ligne,
     Grille,
-    /// Anywhere: the user puts them, and the view stops where it likes.
+    /// No screens: one plane without an edge, where every window floats and
+    /// the view stops where it likes. Its numbers are places on it.
     Libre,
     /// A grid whose edges meet: one goes around it.
     Globe,
@@ -58,7 +59,8 @@ impl Forme {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Univers {
     pub forme: Forme,
-    /// How many screens, from 1 to [`AU_PLUS`].
+    /// How many screens, from 1 to [`AU_PLUS`]; on the plane without an
+    /// edge, how many places.
     pub nombre: u32,
     /// The columns asked for; none, those that suit the number.
     pub colonnes: Option<u32>,
@@ -99,14 +101,27 @@ fn signed(nombre: u32) -> i32 {
 }
 
 impl Univers {
+    /// How many screens stand on the plan: the plane without an edge is a
+    /// single one.
     #[must_use]
     pub fn count(&self) -> u32 {
+        if self.forme == Forme::Libre {
+            1
+        } else {
+            self.places()
+        }
+    }
+
+    /// How many numbers one goes to: the screens, or the places of the plane
+    /// without an edge.
+    #[must_use]
+    pub fn places(&self) -> u32 {
         self.nombre.clamp(1, AU_PLUS)
     }
 
     #[must_use]
     pub fn columns(&self) -> u32 {
-        let nombre = self.count();
+        let nombre = self.places();
         if self.forme == Forme::Ligne {
             return nombre;
         }
@@ -121,10 +136,11 @@ impl Univers {
 
     #[must_use]
     pub fn rows(&self) -> u32 {
-        self.count().div_ceil(self.columns())
+        self.places().div_ceil(self.columns())
     }
 
-    /// Where the screen of this rank stands, from the first one.
+    /// Where the screen of this rank stands, from the first one. A place of
+    /// the plane without an edge is where the screen of a grid would be.
     #[must_use]
     pub fn cell(&self, rang: u32) -> Case {
         let colonnes = self.columns();
@@ -146,7 +162,7 @@ impl Univers {
         let colonne = u32::try_from(case.colonne).ok()?;
         let ligne = u32::try_from(case.ligne).ok()?;
         let rang = ligne.checked_mul(self.columns())?.checked_add(colonne)?;
-        (colonne < self.columns() && rang < self.count()).then_some(rang)
+        (colonne < self.columns() && rang < self.places()).then_some(rang)
     }
 
     /// The screen beside this one, and how many cells further. None at an
@@ -172,7 +188,7 @@ impl Univers {
     /// stop at the ends.
     #[must_use]
     pub fn further(&self, rang: u32, ecart: i32) -> u32 {
-        let (nombre, vise) = (signed(self.count()), signed(rang).saturating_add(ecart));
+        let (nombre, vise) = (signed(self.places()), signed(rang).saturating_add(ecart));
         let vise = if self.forme == Forme::Globe {
             vise.rem_euclid(nombre)
         } else {

@@ -582,7 +582,7 @@ impl GlobalDispatch2<ext_workspace_manager_v1::ExtWorkspaceManagerV1, Kinesis> f
         etat.espaces_wlr.managers.push(manager);
         etat.espaces_wlr.affichage = Some(affichage.clone());
         let ecrans = Espaces::current_screens(etat);
-        let actif = etat.monde.active_screen();
+        let actif = etat.active_number();
         etat.espaces_wlr.reannounce(&ecrans, actif);
     }
 
@@ -603,7 +603,7 @@ impl Dispatch2<ext_workspace_manager_v1::ExtWorkspaceManagerV1, Kinesis> for Ges
     ) {
         match request {
             ext_workspace_manager_v1::Request::Commit => {
-                etat.espaces_wlr.announce_active(etat.monde.active_screen());
+                etat.espaces_wlr.announce_active(etat.active_number());
                 manager.done();
             }
             ext_workspace_manager_v1::Request::Stop => {
@@ -666,7 +666,7 @@ impl Dispatch2<ext_workspace_handle_v1::ExtWorkspaceHandleV1, Kinesis> for Espac
         _: &mut DataInit<'_, Kinesis>,
     ) {
         if let ext_workspace_handle_v1::Request::Activate = request {
-            etat.monde.goto(self.0);
+            etat.go_to(self.0);
             etat.arrange();
         }
     }

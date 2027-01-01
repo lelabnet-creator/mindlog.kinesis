@@ -426,6 +426,10 @@ impl Kinesis {
     /// Hyprland answers; `merite`, false, never.
     pub(crate) fn ask_keyboard(&mut self, numero: Numero, merite: bool) {
         if self.monde.active() == Some(numero) {
+            if merite {
+                self.bring_active();
+                self.arrange();
+            }
             return;
         }
         let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == numero) else {

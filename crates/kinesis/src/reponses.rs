@@ -324,7 +324,7 @@ pub fn monitor_text(m: &FicheMoniteur, json: bool) -> String {
             format!(
                 ",\n    \"universe\": {{ \"shape\": \"{}\", \"workspaces\": {}, \"columns\": {} }}",
                 u.forme.name(),
-                u.count(),
+                u.places(),
                 u.columns()
             )
         });

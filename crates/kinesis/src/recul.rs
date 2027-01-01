@@ -294,13 +294,21 @@ impl Kinesis {
             self.arrange();
             return;
         }
+        let (plan, vue) = (self.monde.plan(), self.sorties[rang].vue().to_f64());
         let boites = self.screen_boxes(rang).into_iter().map(|(.., boite)| boite);
-        let Some(tout) = boites.reduce(Rectangle::merge) else {
+        let montre = self.screen_on(rang);
+        // Without an edge, all there is to see is the windows, wherever they
+        // are.
+        let fenetres = match self.monde.is_boundless(montre) {
+            true => self.plane_extent(montre),
+            false => None,
+        };
+        let marge = if fenetres.is_some() { 0.15 } else { 1.0 };
+        let Some(tout) = fenetres.or_else(|| boites.reduce(Rectangle::merge)) else {
             return;
         };
-        let (plan, vue) = (self.monde.plan(), self.sorties[rang].vue().to_f64());
-        let largeur = tout.size.w + plan.largeur + plan.ecart;
-        let hauteur = tout.size.h + plan.hauteur + plan.ecart;
+        let largeur = tout.size.w + marge * (plan.largeur + plan.ecart);
+        let hauteur = tout.size.h + marge * (plan.hauteur + plan.ecart);
         let niveau = (vue.w / largeur).min(vue.h / hauteur) * CENT;
         let centre = tout.loc + tout.size.downscale(2.0).to_point();
         self.aim_level(niveau.clamp(5.0, 50.0), Some(centre));
@@ -365,7 +373,8 @@ impl Kinesis {
         }
         let point = self.around(self.mouse_output(), point);
         let visee = self.beneath(point).map(|dessous| dessous.numero);
-        if visee.is_none() && self.screen_at(point).is_none() {
+        let sans_bord = self.monde.is_boundless(self.screen_on(self.mouse_output()));
+        if visee.is_none() && !sans_bord && self.screen_at(point).is_none() {
             return false;
         }
         self.recul.bouton = Some(bouton);
@@ -384,12 +393,28 @@ impl Kinesis {
             (Some(numero), _) => {
                 self.monde.focus(numero);
                 self.arrange();
+                self.bring_active();
+            }
+            (None, _) if self.monde.is_boundless(self.screen_on(self.mouse_output())) => {
+                self.look_over(point);
             }
             (None, Some(case)) => self.visit_cell(case),
             (None, None) => {}
         }
         self.plane_zoom(Pas::A(CENT));
         true
+    }
+
+    /// Brings the view around this point of its plane without an edge.
+    fn look_over(&mut self, point: Point<f64, Logical>) {
+        let hote = self.screen_on(self.mouse_output());
+        self.monde.goto(hote);
+        let plan = self.monde.plan();
+        let coin = plan.origin(self.monde.cell_of(hote).unwrap_or_default());
+        self.look_at(PointDuPlan {
+            x: point.x - coin.x - plan.largeur / 2.0,
+            y: point.y - coin.y - plan.hauteur / 2.0,
+        });
     }
 
     /// True for a window that lives on a screen, awake.
@@ -431,6 +456,7 @@ impl Kinesis {
         } else {
             self.monde.focus(porte.numero);
             self.arrange();
+            self.bring_active();
             self.plane_zoom(Pas::A(CENT));
         }
         true
@@ -448,7 +474,11 @@ impl Kinesis {
     /// Leaves the window on the screen under it, new if the place was free.
     fn drop_on_plane(&mut self, porte: Porte) {
         let case = self.cell_under(porte.ici);
-        let vers = self.monde.screen_at(case);
+        let montre = self.screen_on(self.mouse_output());
+        let vers = match self.monde.is_boundless(montre) {
+            true => Some(montre),
+            false => self.monde.screen_at(case),
+        };
         let Some(vers) = vers.or_else(|| self.monde.create(case)) else {
             return;
         };
@@ -478,8 +508,18 @@ impl Kinesis {
         self.monde
             .screens()
             .filter(|(numero, ..)| bloc(*numero) == sien)
-            .map(|(numero, case, _)| {
-                let vue = self.view_size_of(numero).to_f64();
+            .flat_map(|(numero, case, _)| match self.monde.places_of(numero) {
+                // The places of a plane, where the screens of a grid are.
+                Some(places) => places
+                    .filter_map(|place| {
+                        let la = plan.closest(self.monde.place(place)?);
+                        Some((numero, place, case.offset(la.colonne, la.ligne)))
+                    })
+                    .collect(),
+                None => vec![(numero, numero, case)],
+            })
+            .map(|(hote, numero, case)| {
+                let vue = self.view_size_of(hote).to_f64();
                 let coin = plan.frame_of(case, vue.into());
                 (numero, case, Rectangle::new((coin.x, coin.y).into(), vue))
             })
@@ -549,8 +589,10 @@ impl Kinesis {
             }
             let ligne = (f64::from(TEXTE) * textes) as i32 + 2 * MARGE;
             // The lit card says where the window in the hand would land.
-            let vise = porte.map(|porte| self.cell_under(porte.ici));
-            let actif = self.monde.active_screen();
+            let vise = porte
+                .filter(|_| !self.monde.is_boundless(self.screen_on(rang)))
+                .map(|porte| self.cell_under(porte.ici));
+            let actif = self.active_number();
             if let Some(case) = vise.filter(|case| self.monde.screen_at(*case).is_none()) {
                 let vue = une.vue().to_f64();
                 let coin = self.monde.plan().frame_of(case, vue.into());

@@ -328,6 +328,89 @@ pub(crate) fn drag(
     (tenue[0] + dx, tenue[1] + dy)
 }
 
+/// Gives `menee` this box, and has its cluster make room: what stands wholly
+/// past an edge that moves goes with it, so the glue holds and nothing gets
+/// covered. An edge that comes back pulls them along, unless that would push
+/// one over a window that stayed.
+pub(crate) fn resize(
+    fenetres: &mut [(Fenetre, Rect)],
+    menee: usize,
+    voulue: Rect,
+    aimant: &Aimant,
+) {
+    let avant = std::mem::replace(&mut fenetres[menee].1, voulue);
+    if aimant.seuil <= 0.0 {
+        return;
+    }
+    // The glue as it was before.
+    fenetres[menee].1 = avant;
+    let aretes = aretes(fenetres, aimant);
+    let grappe = grappe_de(fenetres.len(), &aretes, menee);
+    fenetres[menee].1 = voulue;
+    for axe in [Axe::X, Axe::Y] {
+        let (debut, fin) = portee(&avant, axe);
+        let (nouveau_debut, nouvelle_fin) = portee(&voulue, axe);
+        for (pas, apres) in [(nouvelle_fin - fin, true), (nouveau_debut - debut, false)] {
+            if pas == 0.0 {
+                continue;
+            }
+            let pousses: Vec<bool> = (fenetres.iter().enumerate())
+                .map(|(i, (_, boite))| {
+                    let (d, f) = portee(boite, axe);
+                    let au_dela = if apres { d >= fin } else { f <= debut };
+                    i != menee && grappe[i] && au_dela
+                })
+                .collect();
+            let mut chemin = [0.0, 0.0];
+            chemin[axe.rang()] = pas;
+            let recule = (pas < 0.0) == apres;
+            if recule && recouvrirait(fenetres, &pousses, &vec![chemin; fenetres.len()]) {
+                continue;
+            }
+            for (i, (_, boite)) in fenetres.iter_mut().enumerate() {
+                if pousses[i] {
+                    *boite = boite.translate(chemin[0], chemin[1]);
+                }
+            }
+        }
+    }
+}
+
+/// The closest place to this box where it covers no window: itself, or
+/// against one of them, at the gap the tiles keep. Itself again if every
+/// place is taken.
+pub(crate) fn free_spot(fenetres: &[(Fenetre, Rect)], boite: Rect, aimant: &Aimant) -> Rect {
+    let couvre = |a: &Rect, b: &Rect| partage(a, b, Axe::X) > 0.0 && partage(a, b, Axe::Y) > 0.0;
+    let libre = |ici: &Rect| !fenetres.iter().any(|(_, autre)| couvre(ici, autre));
+    if libre(&boite) {
+        return boite;
+    }
+    let (l, h) = (boite.l, boite.h);
+    let places = fenetres.iter().flat_map(|(_, autre)| {
+        let droite = autre.right() + aimant.ecart_x;
+        let gauche = autre.x - aimant.ecart_x - l;
+        let bas = autre.bottom() + aimant.ecart_y;
+        let haut = autre.y - aimant.ecart_y - h;
+        // Level with its start, or with its end.
+        [
+            (droite, autre.y),
+            (gauche, autre.y),
+            (autre.x, bas),
+            (autre.x, haut),
+            (droite, autre.bottom() - h),
+            (gauche, autre.bottom() - h),
+            (autre.right() - l, bas),
+            (autre.right() - l, haut),
+        ]
+    });
+    let loin = |ici: &Rect| (ici.x - boite.x).hypot(ici.y - boite.y);
+    places
+        .map(|(x, y)| Rect::new(x, y, l, h))
+        .filter(libre)
+        .min_by(|a, b| loin(a).total_cmp(&loin(b)))
+        .unwrap_or(boite)
+}
+
 #[cfg(test)]
 mod essais {
     use super::*;
@@ -449,5 +532,65 @@ mod essais {
         );
         assert_eq!(boite(&fenetres, 0), Rect::new(105.0, 106.0, 100.0, 80.0));
         assert_eq!(boite(&fenetres, 1), Rect::new(210.0, 100.0, 100.0, 80.0));
+    }
+
+    #[test]
+    fn growing_pushes_the_row_and_shrinking_pulls_it_back() {
+        let mut fenetres = rangee();
+        let avant = fenetres.clone();
+        resize(
+            &mut fenetres,
+            0,
+            Rect::new(100.0, 100.0, 140.0, 80.0),
+            &AIMANT,
+        );
+        assert_eq!(boite(&fenetres, 1).x, 250.0);
+        assert_eq!(boite(&fenetres, 2).x, 360.0);
+        resize(&mut fenetres, 0, avant[0].1, &AIMANT);
+        assert_eq!(fenetres, avant);
+        // By its start, it is the ones before that make room.
+        resize(
+            &mut fenetres,
+            2,
+            Rect::new(300.0, 100.0, 120.0, 80.0),
+            &AIMANT,
+        );
+        assert_eq!(boite(&fenetres, 0).x, 80.0);
+        assert_eq!(boite(&fenetres, 1).x, 190.0);
+    }
+
+    #[test]
+    fn a_resize_never_pulls_one_over_another() {
+        // 1 2
+        // 3-- 4, and 3 goes under 2.
+        let mut fenetres = fenetres(&[
+            Rect::new(0.0, 0.0, 100.0, 80.0),
+            Rect::new(110.0, 0.0, 100.0, 200.0),
+            Rect::new(0.0, 90.0, 100.0, 80.0),
+        ]);
+        resize(&mut fenetres, 0, Rect::new(0.0, 0.0, 60.0, 80.0), &AIMANT);
+        // Pulled by 40, the second would cover the third.
+        assert_eq!(boite(&fenetres, 1).x, 110.0);
+        assert_eq!(boite(&fenetres, 2).x, 0.0);
+    }
+
+    #[test]
+    fn a_resize_leaves_the_others_alone() {
+        let mut fenetres = fenetres(&[
+            Rect::new(0.0, 0.0, 100.0, 80.0),
+            Rect::new(400.0, 0.0, 100.0, 80.0),
+        ]);
+        resize(&mut fenetres, 0, Rect::new(0.0, 0.0, 200.0, 80.0), &AIMANT);
+        assert_eq!(boite(&fenetres, 1).x, 400.0);
+    }
+
+    #[test]
+    fn a_newcomer_goes_beside_what_it_would_cover() {
+        let fenetres = fenetres(&[Rect::new(0.0, 0.0, 100.0, 80.0)]);
+        let libre = Rect::new(300.0, 0.0, 100.0, 80.0);
+        assert_eq!(free_spot(&fenetres, libre, &AIMANT), libre);
+        let dessus = Rect::new(40.0, 10.0, 100.0, 80.0);
+        let posee = free_spot(&fenetres, dessus, &AIMANT);
+        assert_eq!(posee, Rect::new(110.0, 0.0, 100.0, 80.0));
     }
 }
