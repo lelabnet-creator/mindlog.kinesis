@@ -174,6 +174,29 @@
 ---Combien de temps il reste, en millisecondes.
 ---@field indicator_timeout? integer
 
+---Le rangement `free`, le plan libre. `windows.snap` dit de combien une
+---fenêtre doit s'approcher pour s'aimanter.
+---@class kinesis.Free
+---Une fenêtre aimantée ne lâche que quand la souris s'en éloigne d'autant, de
+---0 à 255 pixels de l'écran ; jamais moins que `windows.snap`.
+---@field detach_distance? integer
+---Le milieu d'une fenêtre attire celui d'une autre, et la vue le sien.
+---@field snap_to_centers? boolean
+---Les bords de la vue attirent, et son milieu.
+---@field snap_to_view? boolean
+---Le pas d'une grille qui attire le coin des fenêtres, en pixels logiques :
+---0, aucune.
+---@field grid? integer
+---Des traits montrent sur quoi la fenêtre qu'on traîne s'aligne.
+---@field guides? boolean
+---Les touches qui font taire l'aimant tant qu'on les tient, comme "CTRL" ou
+---"CTRL SHIFT" ; vide, aucune.
+---@field bypass? string
+---Où s'ouvre une fenêtre : au milieu de la vue, contre la fenêtre active,
+---dans la première place libre, sous la souris, ou là où son programme en a
+---eu une la dernière fois. Chaque fois à côté de ce qu'elle couvrirait.
+---@field placement? "center"|"near"|"free"|"pointer"|"last"
+
 ---Les groupes en onglets, `group` chez Hyprland.
 ---@class kinesis.Groups
 ---Une nouvelle fenêtre s'ouvre dans le groupe de l'active.
@@ -518,6 +541,7 @@
 ---@field master? kinesis.Master
 ---@field scrolling? kinesis.Scrolling
 ---@field monocle? kinesis.Monocle
+---@field free? kinesis.Free
 ---@field groups? kinesis.Groups
 ---@field background? kinesis.Background
 ---@field session? kinesis.Session

@@ -94,6 +94,8 @@ pub struct Regles {
     #[serde(default)]
     pub monocle: ReglesMonocle,
     #[serde(default)]
+    pub libre: crate::ReglesLibre,
+    #[serde(default)]
     pub groupes: ReglesGroupes,
 }
 
@@ -134,6 +136,7 @@ impl Default for Regles {
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),
             monocle: ReglesMonocle::default(),
+            libre: crate::ReglesLibre::default(),
             groupes: ReglesGroupes::default(),
         }
     }

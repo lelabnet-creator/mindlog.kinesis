@@ -3,6 +3,7 @@
 mod abonnement;
 mod accessibilite;
 mod affichage;
+mod aimants;
 mod animations;
 mod applications;
 mod banc;

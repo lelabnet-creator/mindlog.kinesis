@@ -160,11 +160,11 @@ fn a_bascule_vers_le_plan_libre_ne_perd_pas_une_position() {
     banc.key(42, true); // SHIFT
     banc.move_mouse(x, y);
     banc.button(0x110, true);
-    banc.move_mouse(x + 40.0, y + 30.0);
+    banc.move_mouse(x + 40.0, y - 40.0);
     banc.button(0x110, false);
     banc.key(42, false);
     banc.key(56, false);
-    let menee = [avant_c[0] + 40, avant_c[1] + 30, avant_c[2], avant_c[3]];
+    let menee = [avant_c[0] + 40, avant_c[1] - 40, avant_c[2], avant_c[3]];
     wait_for("c a suivi la souris", || place_of(&banc, NOMS[2]) == menee);
 
     // A close retiles nothing: the others stay where they were.

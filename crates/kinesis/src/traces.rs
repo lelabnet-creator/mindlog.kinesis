@@ -1,8 +1,8 @@
 //! What Kinesis draws over the plane to say what it is about: where the next
-//! window will open, after `preselect` (DISP-7), and which window `monocle`
-//! shows (DISP-8).
+//! window will open, after `preselect` (DISP-7), which window `monocle` shows
+//! (DISP-8), and what a dragged window lines up with (DISP-9).
 
-use kinesis_core::Rect;
+use kinesis_core::{Guide, Rect};
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::gles::Uniform;
@@ -33,6 +33,7 @@ const PRESENCE: f32 = 0.88;
 #[derive(Debug, Default)]
 pub(crate) struct Traces {
     pub boites: Vec<Trace>,
+    pub guides: Vec<Ligne>,
     pub pastille: Option<Pastille>,
 }
 
@@ -50,8 +51,20 @@ impl Kinesis {
     pub(crate) fn traces(&self) -> Traces {
         Traces {
             boites: self.next_places(),
+            guides: self.alignments(),
             pastille: self.label(),
         }
+    }
+
+    /// What the window in hand lines up with, on the free plan.
+    fn alignments(&self) -> Vec<Ligne> {
+        let reglages = &self.configuration.reglages;
+        if !reglages.libre.guides || self.carried().is_none() || self.magnet_silenced() {
+            return Vec::new();
+        }
+        let couleur = reglages.decor.reperes.couleur;
+        let guides = self.monde.guides(&self.seen_of_screen()).into_iter();
+        guides.map(|guide| Ligne { guide, couleur }).collect()
     }
 
     fn next_places(&self) -> Vec<Trace> {
@@ -137,6 +150,74 @@ impl Trace {
     }
 }
 
+/// A line of the plane.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Ligne {
+    guide: Guide,
+    couleur: reglages::Couleur,
+}
+
+impl Ligne {
+    /// The line on the view, of its rank among the others.
+    pub fn piece(
+        &self,
+        rang: usize,
+        habillage: &Habillage,
+        vue: Point<i32, Physical>,
+        echelle: f64,
+    ) -> Quad {
+        let pixels = |valeur: f64| (valeur * echelle).round() as i32;
+        let large = (echelle.round() as i32).max(1);
+        let Guide {
+            vertical,
+            place,
+            debut,
+            fin,
+        } = self.guide;
+        let (place, debut) = (pixels(place) - large / 2, pixels(debut));
+        let long = (pixels(fin) - debut).max(1);
+        let boite = if vertical {
+            Rectangle::new((place, debut).into(), (large, long).into())
+        } else {
+            Rectangle::new((debut, place).into(), (long, large).into())
+        };
+        let boite = Rectangle::new(boite.loc - vue, boite.size);
+        plate(
+            (0, "guide", rang),
+            habillage,
+            boite,
+            0.0,
+            CONTOUR,
+            self.couleur.0,
+        )
+    }
+}
+
+/// A plain plate of this color, its corners this round.
+fn plate(
+    a_qui: memoire::Proprietaire,
+    habillage: &Habillage,
+    boite: Rectangle<i32, Physical>,
+    rayon: f32,
+    opacite: f32,
+    couleur: [f32; 3],
+) -> Quad {
+    Quad::new(
+        a_qui,
+        habillage.bande.clone(),
+        boite,
+        vec![boite],
+        opacite,
+        vec![
+            Uniform::new("taille", [boite.size.w as f32, boite.size.h as f32]),
+            Uniform::new("rayon", rayon),
+            Uniform::new("puissance", 2.0f32),
+            Uniform::new("coins_bas", 1.0f32),
+            Uniform::new("couleur", couleur),
+        ],
+    )
+}
+
 impl Pastille {
     /// Its text and the plate under it, at the bottom of its screen.
     pub fn pieces(
@@ -179,19 +260,13 @@ impl Pastille {
         {
             pieces.push(Element::Annonce(texte));
         }
-        pieces.push(Element::Ombre(Quad::new(
+        pieces.push(Element::Ombre(plate(
             (0, "pastille", 1),
-            habillage.bande.clone(),
+            habillage,
             plaque,
-            vec![plaque],
+            hauteur as f32 / 2.0,
             PRESENCE * self.alpha,
-            vec![
-                Uniform::new("taille", [plaque.size.w as f32, plaque.size.h as f32]),
-                Uniform::new("rayon", hauteur as f32 / 2.0),
-                Uniform::new("puissance", 2.0f32),
-                Uniform::new("coins_bas", 1.0f32),
-                Uniform::new("couleur", PLAQUE),
-            ],
+            PLAQUE,
         )));
         pieces
     }

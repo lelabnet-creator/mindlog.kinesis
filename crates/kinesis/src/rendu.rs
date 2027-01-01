@@ -1428,6 +1428,10 @@ impl Scene<'_> {
     /// What is about to happen, over the windows.
     fn trace_elements(&self, elements: &mut Vec<Element>) {
         if let Some(habillage) = self.habillage {
+            let guides = self.traces.guides.iter().enumerate();
+            elements.extend(guides.map(|(rang, ligne)| {
+                Element::Ombre(ligne.piece(rang, habillage, self.vue, self.echelle))
+            }));
             elements.extend(self.traces.boites.iter().flat_map(|trace| {
                 let pieces = trace.pieces(habillage, self.decor, self.vue, self.echelle);
                 pieces.map(Element::Ombre)

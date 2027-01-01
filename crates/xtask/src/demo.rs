@@ -317,6 +317,9 @@ fn timestamp() -> String {
 }
 
 /// A Kinesis open for one test.
+/// What is held to carry a window by any of its points.
+const MAIN: &[&str] = &["alt", "maj"];
+
 struct Scene<'a> {
     bac: &'a Bac,
     options: Options,
@@ -327,6 +330,8 @@ struct Scene<'a> {
     vue: Option<(f64, f64)>,
     /// The places kept by `retenir`.
     retenues: Vec<(String, [i32; 4])>,
+    /// `amener` left a window in hand, for the image.
+    en_main: bool,
 }
 
 impl Drop for Scene<'_> {
@@ -354,6 +359,7 @@ impl<'a> Scene<'a> {
             muet,
             vue: None,
             retenues: Vec::new(),
+            en_main: false,
         })
     }
 
@@ -493,7 +499,14 @@ impl<'a> Scene<'a> {
                     (Ok(x), Ok(y)) if mots.len() == 4 => ([x, y], 2),
                     _ => (self.middle(mots.first().context("il manque un nom")?)?, 1),
                 };
-                self.drag(&["alt", "maj"], depart, [nombre(rang)?, nombre(rang + 1)?])?;
+                self.drag(MAIN, depart, [nombre(rang)?, nombre(rang + 1)?])?;
+            }
+            // The same, still in hand for the image of the scene.
+            "amener" => {
+                let depart = self.middle(mots.first().context("il manque un nom")?)?;
+                let geste = [nombre(1)?, nombre(2)?];
+                self.en_main = true;
+                self.lead(MAIN, depart, &[(geste, 0.0)])?;
             }
             // A window carried against the right edge, held there so many
             // seconds, then brought back to the middle.
@@ -556,12 +569,17 @@ impl<'a> Scene<'a> {
         }
     }
 
-    fn capture(&self, fichier: &Path) {
+    fn capture(&mut self, fichier: &Path) {
         // The image of a scene at rest: the last opening is over.
         let _ = self.settle();
         std::thread::sleep(Duration::from_millis(900));
         if let Err(erreur) = self.request(&Demande::Capture(fichier.to_owned())) {
             println!("  capture manquée : {erreur:#}");
+        }
+        if std::mem::take(&mut self.en_main)
+            && let Err(erreur) = self.let_go(MAIN)
+        {
+            println!("  fenêtre restée en main : {erreur:#}");
         }
     }
 
@@ -665,7 +683,7 @@ impl<'a> Scene<'a> {
         let (l, _) = self.view_size()?;
         let bord = [l - 1.0 - x, 0.0];
         let retour = [l / 2.0 - x, 0.0];
-        self.drag_through(&["alt", "maj"], [x, y], &[(bord, pause), (retour, 0.0)])
+        self.drag_through(MAIN, [x, y], &[(bord, pause), (retour, 0.0)])
     }
 
     /// The same, by several points counted from the first one, with a rest
@@ -673,18 +691,32 @@ impl<'a> Scene<'a> {
     fn drag_through(
         &self,
         tenues: &[&str],
-        [x, y]: [f64; 2],
+        depart: [f64; 2],
         etapes: &[([f64; 2], f64)],
     ) -> Result<()> {
+        self.lead(tenues, depart, etapes)?;
+        self.let_go(tenues)?;
+        self.rest(0.6);
+        Ok(())
+    }
+
+    fn let_go(&self, tenues: &[&str]) -> Result<()> {
+        self.press(false)?;
+        self.hold(tenues, false)
+    }
+
+    fn hold(&self, tenues: &[&str], enfoncee: bool) -> Result<()> {
+        for touche in tenues {
+            let code = key_code(touche)?;
+            self.request(&Demande::Touche { code, enfoncee })?;
+        }
+        Ok(())
+    }
+
+    /// The way there, without letting go.
+    fn lead(&self, tenues: &[&str], [x, y]: [f64; 2], etapes: &[([f64; 2], f64)]) -> Result<()> {
         self.move_mouse(x, y)?;
-        let tenir = |enfoncee: bool| -> Result<()> {
-            for touche in tenues {
-                let code = key_code(touche)?;
-                self.request(&Demande::Touche { code, enfoncee })?;
-            }
-            Ok(())
-        };
-        tenir(true)?;
+        self.hold(tenues, true)?;
         self.press(true)?;
         const PAS: i32 = 50;
         let [mut ax, mut ay] = [0.0, 0.0];
@@ -698,9 +730,6 @@ impl<'a> Scene<'a> {
             // What it waits for takes its time, seen or not.
             std::thread::sleep(Duration::from_secs_f64(pause.clamp(0.0, 30.0)));
         }
-        self.press(false)?;
-        tenir(false)?;
-        self.rest(0.6);
         Ok(())
     }
 

@@ -205,6 +205,8 @@ pub struct Kinesis {
     /// What a program wants to say, and when it fades away.
     pub avis: Option<Annonce>,
     pub fin_de_l_avis: Option<RegistrationToken>,
+    /// Where the last window of each program stood on the free plan (DISP-9).
+    pub(crate) dernieres: BTreeMap<String, (f64, f64)>,
     /// Which window `monocle` shows, told for a while (DISP-8).
     pub(crate) indicateur: crate::monocle::Indicateur,
     /// The faults of the last reading of the configuration.
@@ -680,6 +682,7 @@ impl Kinesis {
             avis: None,
             fin_de_l_avis: None,
             indicateur: crate::monocle::Indicateur::default(),
+            dernieres: BTreeMap::new(),
             fautes: Vec::new(),
             maison: None,
             public: None,

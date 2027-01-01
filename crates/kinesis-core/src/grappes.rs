@@ -7,8 +7,64 @@
 //! ahead when the drag comes toward them, sideways when it slides along
 //! them, and torn off when it pulls too far. The clusters live nowhere:
 //! they are recomputed at every move from the boxes alone.
+//!
+//! A window also lines up with the middle of another, with the view and
+//! with a grid (DISP-9). Once caught, it takes a longer pull to let go than
+//! it took to catch it: a hand that hesitates does not make it shiver.
 
-use crate::{Fenetre, Rect};
+use serde::{Deserialize, Serialize};
+
+use crate::{Fenetre, Marges, Rect};
+
+/// What the free plan attracts a window to, beyond the edges of the others.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReglesLibre {
+    /// How far the mouse must go from a caught window before it lets go, in
+    /// pixels. Never less than the distance it is caught at.
+    #[serde(rename = "detach_distance")]
+    pub decrochage: f64,
+    /// The middle of a window attracts the middle of another.
+    #[serde(rename = "snap_to_centers")]
+    pub centres: bool,
+    /// The edges and the middle of the view attract.
+    #[serde(rename = "snap_to_view")]
+    pub vue: bool,
+    /// The step of a grid that attracts the corner of a window. Zero, none.
+    #[serde(rename = "grid")]
+    pub grille: f64,
+}
+
+impl Default for ReglesLibre {
+    fn default() -> Self {
+        Self {
+            decrochage: 20.0,
+            centres: true,
+            vue: true,
+            grille: 0.0,
+        }
+    }
+}
+
+/// What one sees of a screen while dragging over it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Vue {
+    /// What is seen, counted from the corner of the screen.
+    pub cadre: Rect,
+    /// How much of the plane a pixel of the glass covers.
+    pub pixel: f64,
+}
+
+/// A line two boxes share, to be drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Guide {
+    /// It runs from top to bottom.
+    pub vertical: bool,
+    /// Where it stands on the axis it crosses.
+    pub place: f64,
+    pub debut: f64,
+    pub fin: f64,
+}
 
 /// The magnetism of the free plan.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,6 +72,16 @@ pub(crate) struct Aimant {
     /// How close an edge must come to snap onto another, in pixels. Zero,
     /// nothing attracts anything.
     pub seuil: f64,
+    /// How far from where it was caught a window is let go.
+    pub decrochage: f64,
+    pub centres: bool,
+    pub grille: f64,
+    /// What is seen: what is out of it attracts nothing.
+    pub vu: Option<Rect>,
+    /// The gap the tiles keep to the edges of the view, if those attract.
+    pub bords: Option<Marges>,
+    /// The border around a window, out of its box.
+    pub bordure: f64,
     /// The gap kept, on x, between the facing edges of two glued windows:
     /// the one the layouts leave between two tiles.
     pub ecart_x: f64,
@@ -212,8 +278,46 @@ fn alignement(boite: &Rect, autre: &Rect, axe: Axe, aimant: &Aimant) -> Option<f
         a2 - d2,         // their ends together
     ]
     .into_iter()
+    .chain(
+        aimant
+            .centres
+            .then_some(f64::midpoint(a1, a2) - f64::midpoint(d1, d2)),
+    )
     .filter(|d| d.abs() <= aimant.seuil)
     .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+}
+
+/// The same against the view: its edges, those the tiles keep to, and its
+/// middle.
+fn against_view(boite: &Rect, axe: Axe, aimant: &Aimant) -> Option<f64> {
+    let (vue, bords) = (aimant.vu?, aimant.bords?);
+    let dedans = vue.inset(bords);
+    let (d1, d2) = portee(boite, axe);
+    let (v1, v2) = portee(&vue.inset(aimant.bordure.into()), axe);
+    let (b1, b2) = portee(&dedans, axe);
+    let milieu = f64::midpoint(v1, v2) - f64::midpoint(d1, d2);
+    [b1 - d1, b2 - d2, v1 - d1, v2 - d2]
+        .into_iter()
+        .chain(aimant.centres.then_some(milieu))
+        .filter(|d| d.abs() <= aimant.seuil)
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+}
+
+/// The closest line of the grid, for the start of this box.
+fn against_grid(boite: &Rect, axe: Axe, aimant: &Aimant) -> Option<f64> {
+    if aimant.grille < 1.0 {
+        return None;
+    }
+    let (debut, _) = portee(boite, axe);
+    let ligne = (debut / aimant.grille).round() * aimant.grille;
+    Some(ligne - debut).filter(|d| d.abs() <= aimant.seuil)
+}
+
+/// True if one sees some of this box, or if nobody said what is seen.
+fn seen(boite: &Rect, aimant: &Aimant) -> bool {
+    aimant
+        .vu
+        .is_none_or(|vue| partage(boite, &vue, Axe::X) > 0.0 && partage(boite, &vue, Axe::Y) > 0.0)
 }
 
 /// True if the cluster, moved by these steps, would cover one of the
@@ -236,9 +340,10 @@ fn recouvrirait(fenetres: &[(Fenetre, Rect)], grappe: &[bool], pas: &[[f64; 2]])
     false
 }
 
-/// The best snap of this box on each axis, against every window outside
-/// the cluster: the glued ones already follow it, and a glue being pulled
-/// must be left to tear.
+/// The best snap of this box on each axis, against every window one sees
+/// outside the cluster — the glued ones already follow it, and a glue being
+/// pulled must be left to tear — and against the view. The grid only speaks
+/// when nothing else does.
 fn aimantation(
     fenetres: &[(Fenetre, Rect)],
     grappe: &[bool],
@@ -246,17 +351,24 @@ fn aimantation(
     aimant: &Aimant,
 ) -> [Option<f64>; 2] {
     let mut mieux: [Option<f64>; 2] = [None, None];
+    let retient = |mieux: &mut [Option<f64>; 2], axe: Axe, trouve: Option<f64>| {
+        let rang = axe.rang();
+        if trouve.is_some_and(|d| mieux[rang].is_none_or(|tenue| d.abs() < tenue.abs())) {
+            mieux[rang] = trouve;
+        }
+    };
     for (i, (_, autre)) in fenetres.iter().enumerate() {
-        if grappe[i] {
+        if grappe[i] || !seen(autre, aimant) {
             continue;
         }
         for axe in [Axe::X, Axe::Y] {
-            let trouve = alignement(boite, autre, axe, aimant);
-            let rang = axe.rang();
-            if trouve.is_some_and(|d| mieux[rang].is_none_or(|tenue| d.abs() < tenue.abs())) {
-                mieux[rang] = trouve;
-            }
+            retient(&mut mieux, axe, alignement(boite, autre, axe, aimant));
         }
+    }
+    for axe in [Axe::X, Axe::Y] {
+        retient(&mut mieux, axe, against_view(boite, axe, aimant));
+        let rang = axe.rang();
+        mieux[rang] = mieux[rang].or_else(|| against_grid(boite, axe, aimant));
     }
     mieux
 }
@@ -270,7 +382,8 @@ fn aimantation(
 /// gesture, zero at the first one; the new one is returned. The window is
 /// judged from where the mouse alone would have put it: a mouse going a
 /// pixel at a time would otherwise be brought back at every move, and
-/// never get away from an alignment.
+/// never get away from an alignment. One that is caught stays so until the
+/// mouse is farther than `decrochage`, or close to something else.
 pub(crate) fn drag(
     fenetres: &mut [(Fenetre, Rect)],
     menee: Fenetre,
@@ -291,14 +404,20 @@ pub(crate) fn drag(
     let grappe = grappe_de(fenetres.len(), &aretes, rang);
     // The snap that glued it made the neighbor one of the cluster: it no
     // longer attracts. Until the mouse has caught up with that snap, or
-    // gone back past the threshold, the glue itself holds the window.
+    // gone back too far, the glue itself holds the window.
     let mut tenue = [0.0, 0.0];
+    let mut gardee = [None, None];
     for axe in [Axe::X, Axe::Y] {
         let r = axe.rang();
         let collee = aretes
             .iter()
             .any(|&(i, j, a)| a == axe && (i == rang || j == rang));
-        if collee && libre[r] * retenue[r] < 0.0 && libre[r].abs() <= aimant.seuil {
+        if retenue[r] == 0.0 || libre[r].abs() > aimant.decrochage.max(aimant.seuil) {
+            continue;
+        }
+        if !collee {
+            gardee[r] = Some(-libre[r]);
+        } else if libre[r] * retenue[r] < 0.0 {
             tenue[r] = -libre[r];
             libre[r] = 0.0;
         }
@@ -306,9 +425,7 @@ pub(crate) fn drag(
     let boite = fenetres[rang].1.translate(libre[0], libre[1]);
     let mut mieux = aimantation(fenetres, &grappe, &boite, aimant);
     for r in [0, 1] {
-        if tenue[r] != 0.0 {
-            mieux[r] = None;
-        }
+        mieux[r] = mieux[r].or(gardee[r]).filter(|_| tenue[r] == 0.0);
     }
     let suivre = |(dx, dy): (f64, f64)| {
         let mouvement = (libre[0] + dx, libre[1] + dy);
@@ -326,6 +443,58 @@ pub(crate) fn drag(
         }
     }
     (tenue[0] + dx, tenue[1] + dy)
+}
+
+/// The lines this box shares with the windows one sees and with the middle
+/// of the view, each as long as what it joins.
+pub(crate) fn guides(fenetres: &[(Fenetre, Rect)], menee: Fenetre, aimant: &Aimant) -> Vec<Guide> {
+    let mut guides: Vec<Guide> = Vec::new();
+    let Some((_, boite)) = fenetres.iter().find(|(f, _)| *f == menee) else {
+        return guides;
+    };
+    let mut joint = |axe: Axe, place: f64, autre: &Rect| {
+        let (a1, a2) = portee(boite, axe.other());
+        let (b1, b2) = portee(autre, axe.other());
+        let (debut, fin) = (a1.min(b1), a2.max(b2));
+        let vertical = axe == Axe::X;
+        let meme = |g: &&mut Guide| g.vertical == vertical && (g.place - place).abs() < 0.5;
+        if let Some(guide) = guides.iter_mut().find(meme) {
+            (guide.debut, guide.fin) = (guide.debut.min(debut), guide.fin.max(fin));
+        } else {
+            guides.push(Guide {
+                vertical,
+                place,
+                debut,
+                fin,
+            });
+        }
+    };
+    let pareil = |a: f64, b: f64| (a - b).abs() < 0.5;
+    for axe in [Axe::X, Axe::Y] {
+        let (d1, d2) = portee(boite, axe);
+        let milieu = f64::midpoint(d1, d2);
+        for (autre, place) in fenetres {
+            if *autre == menee || !seen(place, aimant) {
+                continue;
+            }
+            let (a1, a2) = portee(place, axe);
+            for bord in [d1, d2] {
+                if pareil(bord, a1) || pareil(bord, a2) {
+                    joint(axe, bord, place);
+                }
+            }
+            if aimant.centres && pareil(milieu, f64::midpoint(a1, a2)) {
+                joint(axe, milieu, place);
+            }
+        }
+        if let (Some(vue), Some(_), true) = (aimant.vu, aimant.bords, aimant.centres) {
+            let (v1, v2) = portee(&vue, axe);
+            if pareil(milieu, f64::midpoint(v1, v2)) {
+                joint(axe, milieu, &vue);
+            }
+        }
+    }
+    guides
 }
 
 /// Gives `menee` this box, and has its cluster make room: what stands wholly
@@ -377,9 +546,10 @@ pub(crate) fn resize(
 }
 
 /// The closest place to this box where it covers no window: itself, or
-/// against one of them, at the gap the tiles keep. Itself again if every
-/// place is taken.
+/// against one of them, at the gap the tiles keep, rather where one sees all
+/// of it. Itself again if every place is taken.
 pub(crate) fn free_spot(fenetres: &[(Fenetre, Rect)], boite: Rect, aimant: &Aimant) -> Rect {
+    let cachee = |ici: &Rect| aimant.vu.is_some_and(|vue| ici.clamped_to(&vue) != *ici);
     let couvre = |a: &Rect, b: &Rect| partage(a, b, Axe::X) > 0.0 && partage(a, b, Axe::Y) > 0.0;
     let libre = |ici: &Rect| !fenetres.iter().any(|(_, autre)| couvre(ici, autre));
     if libre(&boite) {
@@ -407,8 +577,44 @@ pub(crate) fn free_spot(fenetres: &[(Fenetre, Rect)], boite: Rect, aimant: &Aima
     places
         .map(|(x, y)| Rect::new(x, y, l, h))
         .filter(libre)
-        .min_by(|a, b| loin(a).total_cmp(&loin(b)))
+        .min_by(|a, b| {
+            let d_abord = cachee(a).cmp(&cachee(b));
+            d_abord.then(loin(a).total_cmp(&loin(b)))
+        })
         .unwrap_or(boite)
+}
+
+/// How many windows a free place is looked for beside: beyond, one of them
+/// has one.
+const VOISINES: usize = 64;
+
+/// The first place of this size free in `dedans`, in the order one reads:
+/// against its edges, or against a window.
+pub(crate) fn first_free(
+    fenetres: &[(Fenetre, Rect)],
+    (l, h): (f64, f64),
+    dedans: Rect,
+    aimant: &Aimant,
+) -> Option<Rect> {
+    let couvre = |a: &Rect, b: &Rect| partage(a, b, Axe::X) > 0.0 && partage(a, b, Axe::Y) > 0.0;
+    let vues: Vec<Rect> = (fenetres.iter().map(|(_, boite)| *boite))
+        .filter(|boite| couvre(boite, &dedans))
+        .collect();
+    let (mut xs, mut ys) = (vec![dedans.x], vec![dedans.y]);
+    for boite in vues.iter().take(VOISINES) {
+        xs.extend([boite.x, boite.right() + aimant.ecart_x]);
+        ys.extend([boite.y, boite.bottom() + aimant.ecart_y]);
+    }
+    xs.retain(|x| *x >= dedans.x && x + l <= dedans.right());
+    ys.retain(|y| *y >= dedans.y && y + h <= dedans.bottom());
+    for cotes in [&mut xs, &mut ys] {
+        cotes.sort_by(f64::total_cmp);
+        cotes.dedup();
+    }
+    let places = ys.iter().flat_map(|y| xs.iter().map(move |x| (*x, *y)));
+    places
+        .map(|(x, y)| Rect::new(x, y, l, h))
+        .find(|ici| !vues.iter().any(|autre| couvre(ici, autre)))
 }
 
 #[cfg(test)]
@@ -419,6 +625,12 @@ mod essais {
     /// tiles between two glued windows.
     const AIMANT: Aimant = Aimant {
         seuil: 8.0,
+        decrochage: 20.0,
+        centres: true,
+        grille: 0.0,
+        vu: None,
+        bords: None,
+        bordure: 0.0,
         ecart_x: 10.0,
         ecart_y: 10.0,
     };
@@ -526,8 +738,7 @@ mod essais {
             (0.0, 0.0),
             &Aimant {
                 seuil: 0.0,
-                ecart_x: 10.0,
-                ecart_y: 10.0,
+                ..AIMANT
             },
         );
         assert_eq!(boite(&fenetres, 0), Rect::new(105.0, 106.0, 100.0, 80.0));
@@ -592,5 +803,29 @@ mod essais {
         let dessus = Rect::new(40.0, 10.0, 100.0, 80.0);
         let posee = free_spot(&fenetres, dessus, &AIMANT);
         assert_eq!(posee, Rect::new(110.0, 0.0, 100.0, 80.0));
+        // Rather where one sees it.
+        let vue = Aimant {
+            vu: Some(Rect::new(0.0, 0.0, 200.0, 400.0)),
+            ..AIMANT
+        };
+        let posee = free_spot(&fenetres, dessus, &vue);
+        assert_eq!(posee, Rect::new(0.0, 90.0, 100.0, 80.0));
+    }
+
+    #[test]
+    fn the_first_free_place_reads_like_a_page() {
+        let dedans = Rect::new(20.0, 20.0, 500.0, 400.0);
+        let cherche =
+            |boites: &[Rect], taille| first_free(&fenetres(boites), taille, dedans, &AIMANT);
+        let taille = (200.0, 150.0);
+        let coin = Rect::new(20.0, 20.0, 200.0, 150.0);
+        assert_eq!(cherche(&[], taille), Some(coin));
+        let a_droite = Rect::new(230.0, 20.0, 200.0, 150.0);
+        assert_eq!(cherche(&[coin], taille), Some(a_droite));
+        let dessous = Rect::new(20.0, 180.0, 200.0, 150.0);
+        assert_eq!(cherche(&[coin, a_droite], taille), Some(dessous));
+        // Full, or too small for it: none.
+        assert_eq!(cherche(&[dedans], taille), None);
+        assert_eq!(cherche(&[], (501.0, 10.0)), None);
     }
 }

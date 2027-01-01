@@ -147,15 +147,15 @@ fn a_window_dragged_near_another_snaps_and_drags_it() {
 
     // Bringing a back, so its right edge lands within the capture of the
     // gap: it is caught and set exactly at the gap from b's left edge —
-    // the aligned edges stand face to face, ten pixels apart.
+    // the one of two tiles: their borders stand ten pixels apart.
     let (x, y) = centre(a_tiree);
     tire(&banc, x, y, 306.0, 0.0);
-    let a_collee = [56, 42, 611, 756];
+    let a_collee = [52, 42, 611, 756];
     wait_for("a s'est aimantée au bord de b", || {
         places_de(&banc, &["a"]).as_deref() == Some(&[a_collee])
     });
     assert_eq!(
-        place_of(&banc, "a")[0] + place_of(&banc, "a")[2] + 10,
+        place_of(&banc, "a")[0] + place_of(&banc, "a")[2] + 14,
         place_of(&banc, "b")[0],
         "le bord droit de a n'est pas à l'écart du bord gauche de b"
     );
@@ -164,23 +164,23 @@ fn a_window_dragged_near_another_snaps_and_drags_it() {
     let (x, y) = centre(a_collee);
     tire(&banc, x, y, 20.0, 20.0);
     wait_for("b a suivi la fenêtre aimantée", || {
-        places_de(&banc, &["a", "b"]).as_deref() == Some(&[[76, 62, 611, 756], [697, 62, 611, 756]])
+        places_de(&banc, &["a", "b"]).as_deref() == Some(&[[72, 62, 611, 756], [697, 62, 611, 756]])
     });
 
     // Torn off again, then brought back slowly: caught four pixels ahead
     // of the mouse, it stays there without pushing b.
-    let (x, y) = centre([76, 62, 611, 756]);
+    let (x, y) = centre([72, 62, 611, 756]);
     tire(&banc, x, y, -300.0, 0.0);
-    let (x, y) = centre([-224, 62, 611, 756]);
+    let (x, y) = centre([-228, 62, 611, 756]);
     traine(&banc, x, y, 296);
     wait_for("a, traînée lentement, s'est aimantée", || {
-        places_de(&banc, &["a", "b"]).as_deref() == Some(&[[76, 62, 611, 756], [697, 62, 611, 756]])
+        places_de(&banc, &["a", "b"]).as_deref() == Some(&[[72, 62, 611, 756], [697, 62, 611, 756]])
     });
 
     // A command is exact: the glued neighbor stays where it is.
     instance.ouvre(r#"hl.dsp.window.move({ relative = true, x = 3, y = 5 })"#);
     wait_for("a est allée au pixel demandé", || {
-        places_de(&banc, &["a", "b"]).as_deref() == Some(&[[79, 67, 611, 756], [697, 62, 611, 756]])
+        places_de(&banc, &["a", "b"]).as_deref() == Some(&[[75, 67, 611, 756], [697, 62, 611, 756]])
     });
 
     // Nobody lost along the way.

@@ -25,6 +25,8 @@ pub struct Reglages {
     #[serde(rename = "scrolling")]
     pub defilant: ReglesDefilant,
     pub monocle: Monocle,
+    #[serde(rename = "free")]
+    pub libre: Libre,
     #[serde(rename = "groups")]
     pub groupes: Groupes,
     #[serde(rename = "background")]
@@ -52,6 +54,65 @@ pub struct Reglages {
     #[serde(rename = "render")]
     pub rendu: Rendu,
     pub permissions: Permissions,
+}
+
+/// The free plan: what attracts a window one drags, and where a new one goes
+/// (DISP-9). How close it must come is `windows.snap`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Libre {
+    /// How far the mouse must go from a caught window before it lets go, in
+    /// pixels of the glass. Never less than `windows.snap`.
+    #[serde(rename = "detach_distance")]
+    pub decrochage: u8,
+    #[serde(rename = "snap_to_centers")]
+    pub centres: bool,
+    #[serde(rename = "snap_to_view")]
+    pub vue: bool,
+    /// The step of the grid, in logical pixels. Zero, there is none.
+    #[serde(rename = "grid")]
+    pub grille: u16,
+    /// Lines show what the window lines up with.
+    pub guides: bool,
+    /// The modifiers that silence the magnet while they are held.
+    #[serde(rename = "bypass")]
+    pub sans_aimant: String,
+    pub placement: Placement,
+}
+
+impl Default for Libre {
+    fn default() -> Self {
+        Self {
+            decrochage: 20,
+            centres: true,
+            vue: true,
+            grille: 0,
+            guides: true,
+            sans_aimant: "CTRL".into(),
+            placement: Placement::Centre,
+        }
+    }
+}
+
+/// Where a new window of the free plan goes. Each time, beside what it would
+/// cover if there is room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Placement {
+    /// In the middle of what one sees.
+    #[serde(rename = "center")]
+    Centre,
+    /// Against the active window.
+    #[serde(rename = "near")]
+    Pres,
+    /// In the first free place one sees, as one reads.
+    #[serde(rename = "free")]
+    Vide,
+    /// Under the mouse.
+    #[serde(rename = "pointer")]
+    Souris,
+    /// Where its program last had one.
+    #[serde(rename = "last")]
+    Derniere,
 }
 
 /// The `monocle` layout: what one goes through, and what says where one is
@@ -374,8 +435,7 @@ pub struct Fenetres {
     pub autour: u8,
     /// The capture distance of the free plan magnetism (DRI-3), in pixels:
     /// how close the edge of a dragged window must come to another's before
-    /// they snap together, and how far a glued one must be pulled before it
-    /// tears off. Zero, no magnetism; the tiled layouts never look at it.
+    /// they snap together. Zero, no magnetism; the tiled layouts never look at it.
     #[serde(rename = "snap")]
     pub aimant: u8,
     /// No tile is smaller than what its window announces it needs, as long
@@ -438,6 +498,12 @@ impl Reglages {
             dwindle: self.dwindle.clone(),
             maitre: self.maitre.clone(),
             defilant: self.defilant.clone(),
+            libre: kinesis_core::ReglesLibre {
+                decrochage: self.libre.decrochage.into(),
+                centres: self.libre.centres,
+                vue: self.libre.vue,
+                grille: self.libre.grille.into(),
+            },
             monocle: tuiles::ReglesMonocle {
                 boucle: self.monocle.boucle,
             },
@@ -1239,6 +1305,7 @@ impl Default for Reglages {
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),
             monocle: Monocle::default(),
+            libre: Libre::default(),
             groupes: Groupes::default(),
             fond: Fond::default(),
             session: Session::default(),
@@ -1456,7 +1523,7 @@ impl Default for Fenetres {
             bordure: 2,
             entre: 5,
             autour: 20,
-            aimant: 8,
+            aimant: 12,
             clavier_sur_demande: false,
             minimums_tenus: true,
             patience: 150,

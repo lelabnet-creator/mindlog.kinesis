@@ -132,6 +132,31 @@ L'ancienne reste dessous, entière, jusqu'au bout : le fond ne se voit jamais en
 
 Une étiquette, « 03 / 07 — titre », dit en bas de l'écran actif quelle fenêtre on voit. Elle vient quand la fenêtre change ou quand on choisit `monocle`, reste `monocle.indicator_timeout` millisecondes, et s'efface seule. Avec une seule fenêtre elle ne vient pas. `monocle.indicator = false` s'en passe. Elle ne montre pas l'icône du programme : Kinesis ne lit pas encore les icônes.
 
+Sur le plan libre, une fenêtre traînée à moins de `windows.snap` pixels (12) s'aimante :
+
+| À quoi | Réglage |
+|---|---|
+| aux bords d'une autre fenêtre, à l'écart des tuiles ou bord à bord | toujours |
+| au milieu d'une autre fenêtre | `free.snap_to_centers` |
+| aux bords de la vue, avec ou sans l'écart des tuiles, et à son milieu | `free.snap_to_view` |
+| à une grille, quand rien d'autre n'attire | `free.grid`, le pas en pixels ; 0, aucune |
+
+Une fois prise, elle ne lâche que si la souris s'éloigne de `free.detach_distance` pixels (20) : une main qui hésite entre les deux ne la fait pas trembler. Les distances se comptent sur l'écran, même de près. Ce qu'on ne voit pas n'attire rien. Une fenêtre déjà collée qu'on reprend en main suit la souris tout de suite, comme avant, et sa voisine reste.
+
+`free.bypass`, Ctrl par défaut, fait taire l'aimant tant qu'on tient la touche. `free.guides` montre par des traits sur quoi la fenêtre s'aligne.
+
+`free.placement` dit où s'ouvre une fenêtre :
+
+| Valeur | Place |
+|---|---|
+| `"center"` (défaut) | au milieu de la vue |
+| `"near"` | contre la fenêtre active |
+| `"free"` | la première place libre de la vue, en lisant par rangées |
+| `"pointer"` | sous la souris |
+| `"last"` | là où le programme a eu sa dernière fenêtre, si on y voit ; gardé d'une session à l'autre |
+
+Chaque fois, elle se met à côté de ce qu'elle couvrirait, de préférence là où on la voit entière. Une règle qui dit sa place, une fenêtre parente ou le plein écran passent avant. « Dans le groupe actif » viendra avec les groupes du plan libre.
+
 ## Choix
 
 - **Valeurs par défaut.** Celles d'Hyprland, que les duels vérifient : `master.ratio = 0.55`, `dwindle.smart_split = false`. Les valeurs de la spécification (0,60, `true`) sont des réglages.

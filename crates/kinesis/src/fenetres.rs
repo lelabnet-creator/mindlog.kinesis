@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use kinesis_core::tuiles::{Rangement, Regles as Reglage};
 use kinesis_core::{
-    Ancre, Case, Etat, Fenetre as Numero, Monde, Plein, Point as PointDuPlan, Rect,
+    Ancre, Case, Etat, Fenetre as Numero, Monde, Plein, Point as PointDuPlan, Rect, Vue,
 };
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
@@ -29,7 +29,7 @@ use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData};
 
 use crate::etat::Kinesis;
 use crate::hl::{Action, Prise};
-use crate::reglages::{Animations, BandeGroupe, CouleurAlpha, Reglages};
+use crate::reglages::{Animations, BandeGroupe, CouleurAlpha, Placement, Reglages};
 use crate::regles::{self, EcranVu, Effet, Jugement, Profil};
 use crate::reperes::Reperes;
 use crate::vie::{Entree, Teinte, Vie, Voyage};
@@ -1117,6 +1117,71 @@ impl Kinesis {
         true
     }
 
+    /// What one sees of the active screen, counted from its corner.
+    pub(crate) fn seen_of_screen(&self) -> Vue {
+        let rang = self.focused_output();
+        Vue {
+            cadre: self.seen_from(rang, self.drift_of(rang)),
+            pixel: 1.0 / self.plane_factor(rang),
+        }
+    }
+
+    /// What this output shows of a screen it looks at from there.
+    fn seen_from(&self, rang: usize, derive: PointDuPlan) -> Rect {
+        let vue = self.sorties[rang].vue().to_f64();
+        let marge = self.monde.plan().margin(vue.into());
+        Rect::new(marge.x + derive.x, marge.y + derive.y, vue.w, vue.h)
+    }
+
+    /// Where this box goes on the free plan, one seeing this much of it: the
+    /// place the settings want, beside what it would cover.
+    fn settle(
+        &self,
+        (ecran, numero): (u32, Numero),
+        boite: Rect,
+        vue: Rect,
+        voisine: Option<Rect>,
+    ) -> Rect {
+        let placement = self.configuration.reglages.libre.placement;
+        let (l, h) = (boite.l, boite.h);
+        let voulue = match placement {
+            Placement::Centre => None,
+            Placement::Vide => {
+                if let Some(libre) = self.monde.first_free(ecran, boite, numero, vue) {
+                    return libre;
+                }
+                None
+            }
+            Placement::Pres => voisine.map(|voisine| Rect::new(voisine.x, voisine.y, l, h)),
+            Placement::Souris => (ecran == self.monde.active_screen())
+                .then(|| Rect::around(self.mouse_on_screen(), l, h).clamped_to(&vue)),
+            Placement::Derniere => {
+                let suivie = self.fenetres.iter().find(|f| f.numero == numero);
+                let classe = suivie.map(|suivie| suivie.names().0);
+                let place = classe.and_then(|classe| self.dernieres.get(&classe));
+                let boite = place.map(|(x, y)| Rect::new(*x, *y, l, h));
+                // Not where nobody would see it.
+                boite.filter(|boite| vue.contains(boite.center()))
+            }
+        };
+        self.monde
+            .free_spot(ecran, voulue.unwrap_or(boite), numero, Some(vue))
+    }
+
+    /// A window of the free plan closes: its program will have the next one
+    /// there, if the settings want it.
+    fn note_last_place(&mut self, numero: Numero) {
+        let libre = self
+            .monde
+            .screen_of(numero)
+            .filter(|e| self.free_screen(*e));
+        if let Some(boite) = libre.and_then(|_| self.monde.floating_box(numero))
+            && let Some(suivie) = self.fenetres.iter().find(|f| f.numero == numero)
+        {
+            self.dernieres.insert(suivie.names().0, (boite.x, boite.y));
+        }
+    }
+
     /// Opens a window that just showed itself, the way its rules want.
     fn open_window(&mut self, rang: usize, voulue: (f64, f64)) {
         let jugement = self.judge(&self.fenetres[rang]);
@@ -1176,8 +1241,15 @@ impl Kinesis {
             let libre = parent.is_none() || jugement.centre || position.is_some();
             (ecran == ici || sans_bord) && libre && !special && *derive != PointDuPlan::default()
         });
+        let vue = self.seen_from(
+            self.output_for(ecran),
+            lieu.unwrap_or_else(|| self.drift_on(ecran)),
+        );
+        let voisine = self.monde.active();
+        let voisine = voisine.filter(|active| self.monde.screen_of(*active) == Some(ecran));
+        let voisine = voisine.and_then(|active| self.monde.floating_box(active));
         // Nobody said where: it goes beside those it would cover.
-        let a_cote = sans_bord
+        let a_cote = (sans_bord || self.free_screen(ecran))
             && !special
             && parent.is_none()
             && position.is_none()
@@ -1224,10 +1296,6 @@ impl Kinesis {
             {
                 monde.set_floating_box(numero, boite.translate(derive.x, derive.y));
             }
-            if a_cote && let Some(boite) = monde.floating_box(numero) {
-                let boite = monde.free_spot(ecran, boite, numero);
-                monde.set_floating_box(numero, boite);
-            }
             if d_office {
                 monde.set_matter_of_course(numero, true);
             }
@@ -1256,6 +1324,15 @@ impl Kinesis {
             if let Some(avant) = avant.filter(|_| muette && ecran == ici) {
                 self.monde.focus_hovered(avant);
             }
+        }
+        // A tab has the place of its group.
+        let seule = self.monde.group_of_anywhere(numero).len() < 2;
+        if a_cote
+            && seule
+            && let Some(boite) = self.monde.floating_box(numero)
+        {
+            let boite = self.settle((ecran, numero), boite, vue, voisine);
+            self.monde.set_floating_box(numero, boite);
         }
         let etat = match plein {
             Some(plein) => Etat::Pleine(plein),
@@ -1358,6 +1435,7 @@ impl Kinesis {
             }
             Some(_) if !montre => {
                 self.leave_image(numero);
+                self.note_last_place(numero);
                 self.recentes.retain(|recente| *recente != numero);
                 self.monde.close(numero);
                 self.arrange();
@@ -1393,6 +1471,7 @@ impl Kinesis {
             return;
         };
         self.leave_image(self.fenetres[rang].numero);
+        self.note_last_place(self.fenetres[rang].numero);
         let suivie = self.fenetres.remove(rang);
         if suivie.ouverte.is_some() {
             self.emit_event("closewindow", &suivie.event_address());

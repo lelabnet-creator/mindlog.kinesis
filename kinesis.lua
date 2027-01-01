@@ -20,9 +20,8 @@ kinesis.config({
     gaps_out = 20, -- vide entre les tuiles et le bord de l'écran
     -- L'aimantation du plan libre (DRI-3) : distance, en pixels, sous
     -- laquelle le bord d'une fenêtre glissée s'aimante au bord d'une
-    -- voisine — et au-delà de laquelle une fenêtre collée s'arrache. 0
-    -- l'éteint ; les autres plans n'y sont pas soumis.
-    snap = 8,
+    -- voisine. 0 l'éteint ; les autres plans n'y sont pas soumis.
+    snap = 12,
     -- Une fenêtre qui demande le clavier le reçoit ; faux, elle devient
     -- seulement urgente, comme avec `misc.focus_on_activate` d'Hyprland.
     focus_on_request = false,
@@ -76,6 +75,15 @@ kinesis.config({
     transition = "fade", -- ou "slide", "scale", "none" ; la durée est celle de l'animation "monocle"
     indicator = true, -- dit « 03 / 07 — titre » quand la fenêtre change
     indicator_timeout = 1200, -- ms avant qu'il s'efface
+  },
+  free = { -- le plan libre
+    detach_distance = 20, -- une fenêtre aimantée ne lâche que quand la souris est à cette distance
+    snap_to_centers = true, -- le milieu d'une fenêtre attire celui d'une autre
+    snap_to_view = true, -- les bords et le milieu de la vue attirent
+    grid = 0, -- pas d'une grille qui attire, en pixels ; 0, aucune
+    guides = true, -- des traits montrent sur quoi la fenêtre s'aligne
+    bypass = "CTRL", -- tenue, cette touche fait taire l'aimant
+    placement = "center", -- où s'ouvre une fenêtre ; ou "near", "free", "pointer", "last"
   },
   groups = { -- les onglets
     auto_group = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active

@@ -1951,6 +1951,45 @@ verifier active b
 
 - [ ] Conforme
 
+### G41 · Plan libre : des guides montrent l'alignement (DISP-9)
+
+**À voir :** A, amenée sous B, s'aimante à son bord gauche, et un trait montre
+sur quoi elle s'aligne. À la main : `Alt + Maj + glisser` ; une fois prise,
+elle ne lâche que si la souris s'éloigne vraiment ; `Ctrl` tenu fait taire
+l'aimant et les traits.
+
+```demo
+configurer kinesis.config({ windows = { layout = "free" } })
+ouvrir a #12343b
+faire hl.dsp.window.resize({ x = 320, y = 200 })
+ouvrir b #3b1f2b
+faire hl.dsp.window.resize({ x = 420, y = 240 })
+faire hl.dsp.window.move({ x = 700, y = 80 })
+faire hl.dsp.focus({ window = "class:a" })
+faire hl.dsp.window.move({ x = 60, y = 520 })
+dire A vient sous B : un trait dit quand elles s'alignent
+amener a 632 0
+```
+
+- [ ] Conforme
+
+### G42 · Plan libre : la première place libre (DISP-9)
+
+**À voir :** A est à droite ; B s'ouvre dans la première place libre, en haut à
+gauche, à côté de A et sans la couvrir.
+
+```demo
+configurer kinesis.config({ windows = { layout = "free" }, free = { placement = "free" } })
+ouvrir a #12343b
+faire hl.dsp.window.resize({ x = 560, y = 330 })
+faire hl.dsp.window.move({ x = 690, y = 240 })
+pause 0.5
+ouvrir b #3b1f2b
+verifier fenetres 2
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

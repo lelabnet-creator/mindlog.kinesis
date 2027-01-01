@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use crate::grappes::{self, Aimant};
+use crate::grappes::{self, Aimant, Guide, Vue};
 use crate::tuiles::{Coin, Minimums, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
 use crate::voisinage::{Candidate, ahead, neighbor};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
@@ -52,12 +52,30 @@ fn sort_for_reading(boites: &mut [(Fenetre, Rect)]) {
     }
 }
 
-/// The magnetism these settings give to the free plan.
-fn magnet(regles: &Regles) -> Aimant {
+/// How far from the edge of the screen the box of a tile stands.
+fn framed(regles: &Regles) -> Marges {
+    let (autour, bordure) = (regles.autour, regles.bordure);
+    Marges {
+        haut: autour.haut + bordure,
+        droite: autour.droite + bordure,
+        bas: autour.bas + bordure,
+        gauche: autour.gauche + bordure,
+    }
+}
+
+/// The magnetism these settings give to the free plan, seen from there.
+fn magnet(regles: &Regles, vue: Option<&Vue>) -> Aimant {
+    let pixel = vue.map_or(1.0, |vue| vue.pixel);
     Aimant {
-        seuil: regles.aimant,
-        ecart_x: regles.entre.gauche + regles.entre.droite,
-        ecart_y: regles.entre.haut + regles.entre.bas,
+        seuil: regles.aimant * pixel,
+        decrochage: regles.libre.decrochage * pixel,
+        centres: regles.libre.centres,
+        grille: regles.libre.grille,
+        vu: vue.map(|vue| vue.cadre),
+        bords: regles.libre.vue.then(|| framed(regles)),
+        bordure: regles.bordure,
+        ecart_x: regles.entre.gauche + regles.entre.droite + 2.0 * regles.bordure,
+        ecart_y: regles.entre.haut + regles.entre.bas + 2.0 * regles.bordure,
     }
 }
 
@@ -398,7 +416,7 @@ impl Ecran {
             let boite = if premiere_fois {
                 boite
             } else {
-                let libre = grappes::free_spot(&posees, boite, &magnet(regles));
+                let libre = grappes::free_spot(&posees, boite, &magnet(regles, None));
                 // Better one over another than one nobody sees.
                 let vue = self.zone.ecran.contains(libre.center());
                 if vue { libre } else { boite }
@@ -1543,7 +1561,7 @@ impl Ecran {
         if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == porte) {
             let voulue = resized(&self.flottantes[rang].1, (dx, dy), coin);
             if regles.rangement == Rangement::Libre {
-                grappes::resize(&mut self.flottantes, rang, voulue, &magnet(regles));
+                grappes::resize(&mut self.flottantes, rang, voulue, &magnet(regles, None));
             } else {
                 self.flottantes[rang].1 = voulue;
             }
@@ -1571,7 +1589,15 @@ impl Ecran {
     ///
     /// `retenue` is what the magnet added at the previous move of the same
     /// gesture, zero at first; the one to hand to the next is returned.
-    pub fn drag(&mut self, delta: (f64, f64), retenue: (f64, f64), regles: &Regles) -> (f64, f64) {
+    /// `vue` is what one sees of this screen: what is out of it attracts
+    /// nothing.
+    pub fn drag(
+        &mut self,
+        delta: (f64, f64),
+        retenue: (f64, f64),
+        vue: Option<&Vue>,
+        regles: &Regles,
+    ) -> (f64, f64) {
         if regles.rangement != Rangement::Libre {
             self.push(delta);
             return (0.0, 0.0);
@@ -1580,16 +1606,57 @@ impl Ecran {
             return (0.0, 0.0);
         };
         let porte = self.occupant(active);
-        grappes::drag(&mut self.flottantes, porte, delta, retenue, &magnet(regles))
+        grappes::drag(
+            &mut self.flottantes,
+            porte,
+            delta,
+            retenue,
+            &magnet(regles, vue),
+        )
     }
 
-    /// Where this box covers no floating window, as close to it as possible.
-    /// The window itself does not count.
-    pub(crate) fn free_spot(&self, boite: Rect, fenetre: Fenetre, regles: &Regles) -> Rect {
+    /// The lines the active window shares with what one sees of the free
+    /// plan.
+    #[must_use]
+    pub fn guides(&self, vue: &Vue, regles: &Regles) -> Vec<Guide> {
+        let active = self.active().filter(|_| regles.aimant > 0.0);
+        let active = active.filter(|_| regles.rangement == Rangement::Libre);
+        active.map_or_else(Vec::new, |active| {
+            let aimant = magnet(regles, Some(vue));
+            grappes::guides(&self.flottantes, self.occupant(active), &aimant)
+        })
+    }
+
+    /// The first free place for this window in what one sees of this screen,
+    /// at the size of this box.
+    pub(crate) fn first_free(
+        &self,
+        boite: Rect,
+        fenetre: Fenetre,
+        vue: Rect,
+        regles: &Regles,
+    ) -> Option<Rect> {
         let porte = self.occupant(fenetre);
         let mut autres = self.flottantes.clone();
         autres.retain(|(autre, _)| *autre != porte);
-        grappes::free_spot(&autres, boite, &magnet(regles))
+        let dedans = vue.inset(framed(regles));
+        grappes::first_free(&autres, (boite.l, boite.h), dedans, &magnet(regles, None))
+    }
+
+    /// Where this box covers no floating window, as close to it as possible.
+    /// The window itself does not count. Rather where this view shows it.
+    pub(crate) fn free_spot(
+        &self,
+        boite: Rect,
+        fenetre: Fenetre,
+        vue: Option<Rect>,
+        regles: &Regles,
+    ) -> Rect {
+        let porte = self.occupant(fenetre);
+        let mut autres = self.flottantes.clone();
+        autres.retain(|(autre, _)| *autre != porte);
+        let vue = vue.map(|cadre| Vue { cadre, pixel: 1.0 });
+        grappes::free_spot(&autres, boite, &magnet(regles, vue.as_ref()))
     }
 
     /// Makes the active one float, or tiles it. `voulue` is the size it asks

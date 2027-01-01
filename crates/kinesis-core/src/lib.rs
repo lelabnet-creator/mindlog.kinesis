@@ -22,6 +22,7 @@ mod voisinage;
 pub use cases::{Case, Plan};
 pub use ecran::{Ecran, Etat, Plein, Pose};
 pub use geometrie::{Marges, Point, Rect, Sens};
+pub use grappes::{Guide, ReglesLibre, Vue};
 pub use monde::{Ancre, Favori, Monde, Numero, Posee, Venue, Visee};
 pub use voisinage::{Candidate, neighbor};
 

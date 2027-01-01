@@ -1568,12 +1568,25 @@ impl Kinesis {
             if place.is_some_and(|place| place.etat == Etat::Rangee) {
                 self.detach_tile(prise.souris);
             }
-            prise.retenue = self.monde.drag((delta.x, delta.y), prise.retenue);
+            if self.magnet_silenced() {
+                let (dx, dy) = std::mem::take(&mut prise.retenue);
+                self.monde.push((delta.x - dx, delta.y - dy));
+            } else {
+                let vue = self.seen_of_screen();
+                prise.retenue = self.monde.drag((delta.x, delta.y), prise.retenue, &vue);
+            }
         }
         prise.souris = souris;
         self.prise = Some(prise);
         self.arrange();
         self.watch_carried();
+    }
+
+    /// True while the modifiers that silence the magnet of the free plan are
+    /// held.
+    pub(crate) fn magnet_silenced(&self) -> bool {
+        let voulus = Modificateurs::from_text(&self.configuration.reglages.libre.sans_aimant);
+        self.read_modifiers().include(voulus)
     }
 
     /// A tile carried away starts floating, under the mouse.

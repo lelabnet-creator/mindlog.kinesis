@@ -53,6 +53,11 @@ impl Modificateurs {
         }))
     }
 
+    /// True if all of these are among them. Of none, never.
+    pub fn include(self, autres: Self) -> bool {
+        autres.0 != 0 && self.0 & autres.0 == autres.0
+    }
+
     /// Ctrl and Alt, which lead to a console with F1 to F12.
     pub fn lead_to_console(self) -> bool {
         self.0 & 12 == 12

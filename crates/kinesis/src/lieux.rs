@@ -328,7 +328,7 @@ impl Kinesis {
         let la = vue.map_or(la, |rang| self.drift_of(rang));
         if let Some(boite) = self.monde.floating_box(fenetre) {
             let boite = boite.translate(la.x - avant.x, la.y - avant.y);
-            let boite = self.monde.free_spot(hote, boite, fenetre);
+            let boite = self.monde.free_spot(hote, boite, fenetre, None);
             self.monde.set_floating_box(fenetre, boite);
         }
     }
@@ -376,7 +376,7 @@ impl Kinesis {
     /// one, as close as possible to where it landed.
     pub fn beside_the_others(&self, ecran: u32, boite: Rect, fenetre: Numero) -> Rect {
         if self.monde.is_boundless(ecran) {
-            self.monde.free_spot(ecran, boite, fenetre)
+            self.monde.free_spot(ecran, boite, fenetre, None)
         } else {
             boite
         }

@@ -3,13 +3,14 @@
 //! with whoever drags one of its members — until the pull tears it off.
 
 use kinesis_core::tuiles::{Rangement, Regles};
-use kinesis_core::{Ecran, Fenetre, Marges, Rect};
+use kinesis_core::{Ecran, Fenetre, Guide, Marges, Rect, ReglesLibre, Vue};
 
 const ECRAN: Rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
 
 fn libre() -> Regles {
     Regles {
         rangement: Rangement::Libre,
+        bordure: 0.0,
         ..Regles::default()
     }
 }
@@ -29,7 +30,7 @@ fn paire(a: Rect, b: Rect) -> Ecran {
 
 /// A drag of the mouse in one motion.
 fn tire(ecran: &mut Ecran, delta: (f64, f64), regles: &Regles) {
-    ecran.drag(delta, (0.0, 0.0), regles);
+    ecran.drag(delta, (0.0, 0.0), None, regles);
 }
 
 /// The same, as a real mouse makes it: a pixel at a time.
@@ -37,7 +38,7 @@ fn traine(ecran: &mut Ecran, (dx, dy): (i32, i32), regles: &Regles) {
     let mut retenue = (0.0, 0.0);
     for _ in 0..dx.abs().max(dy.abs()) {
         let pas = (f64::from(dx.signum()), f64::from(dy.signum()));
-        retenue = ecran.drag(pas, retenue, regles);
+        retenue = ecran.drag(pas, retenue, None, regles);
     }
 }
 
@@ -278,7 +279,7 @@ fn the_clusters_survive_the_gestures() {
 }
 
 /// A real mouse moves a pixel at a time: an aligned window lets go once
-/// the mouse has gone past the threshold, and is back under it.
+/// the mouse has gone past the distance of release, and is back under it.
 #[test]
 fn a_slow_drag_gets_away_from_an_alignment() {
     let regles = libre();
@@ -291,7 +292,9 @@ fn a_slow_drag_gets_away_from_an_alignment() {
     traine(&mut ecran, (0, 8), &regles);
     assert_eq!(boite(&ecran, 1), Rect::new(100.0, 200.0, 100.0, 80.0));
     traine(&mut ecran, (0, 20), &regles);
-    assert_eq!(boite(&ecran, 1), Rect::new(100.0, 220.0, 100.0, 80.0));
+    assert_eq!(boite(&ecran, 1), Rect::new(100.0, 200.0, 100.0, 80.0));
+    traine(&mut ecran, (0, 21), &regles);
+    assert_eq!(boite(&ecran, 1), Rect::new(100.0, 221.0, 100.0, 80.0));
 }
 
 /// Approached slowly, the neighbor is caught at the gap, waits for the
@@ -305,7 +308,7 @@ fn a_slow_drag_glues_waits_then_pushes() {
     );
     let mut retenue = (0.0, 0.0);
     for pas in 1..=60 {
-        retenue = ecran.drag((1.0, 0.0), retenue, &regles);
+        retenue = ecran.drag((1.0, 0.0), retenue, None, &regles);
         let souris = 100.0 + f64::from(pas);
         let (a, b) = if souris < 132.0 {
             (souris, 250.0) // on its way
@@ -330,13 +333,16 @@ fn a_slow_drag_taken_back_lets_go() {
     );
     let mut retenue = (0.0, 0.0);
     for _ in 0..35 {
-        retenue = ecran.drag((1.0, 0.0), retenue, &regles);
+        retenue = ecran.drag((1.0, 0.0), retenue, None, &regles);
     }
     assert_eq!(boite(&ecran, 1).x, 140.0);
     for _ in 0..15 {
-        retenue = ecran.drag((-1.0, 0.0), retenue, &regles);
+        retenue = ecran.drag((-1.0, 0.0), retenue, None, &regles);
     }
-    assert_eq!(boite(&ecran, 1).x, 120.0);
+    // Twenty pixels away: still held.
+    assert_eq!(boite(&ecran, 1).x, 140.0);
+    retenue = ecran.drag((-1.0, 0.0), retenue, None, &regles);
+    assert_eq!(boite(&ecran, 1).x, 119.0);
     assert_eq!(boite(&ecran, 2).x, 250.0);
     assert_eq!(retenue, (0.0, 0.0));
 }
@@ -349,4 +355,211 @@ fn a_push_is_exact_on_the_free_plan() {
     ecran.push((3.0, 5.0));
     assert_eq!(boite(&ecran, 1), Rect::new(103.0, 105.0, 100.0, 80.0));
     assert_eq!(boite(&ecran, 2), Rect::new(210.0, 100.0, 100.0, 80.0));
+}
+
+const VUE: Vue = Vue {
+    cadre: ECRAN,
+    pixel: 1.0,
+};
+
+/// Drags a pixel at a time over this view, and gives where the window was at
+/// each of them.
+fn suit(ecran: &mut Ecran, pas: (f64, f64), fois: usize, vue: &Vue, regles: &Regles) -> Vec<Rect> {
+    let mut retenue = (0.0, 0.0);
+    let passages = (0..fois).map(|_| {
+        retenue = ecran.drag(pas, retenue, Some(vue), regles);
+        boite(ecran, 1)
+    });
+    passages.collect()
+}
+
+/// Caught at twelve, let go at twenty: a hand that goes back and forth
+/// between the two does not make the window shiver.
+#[test]
+fn a_hand_that_hesitates_does_not_shake_the_window() {
+    let regles = Regles {
+        aimant: 12.0,
+        ..libre()
+    };
+    let mut ecran = paire(
+        Rect::new(100.0, 400.0, 100.0, 80.0),
+        Rect::new(700.0, 200.0, 100.0, 80.0),
+    );
+    let mut retenue = (0.0, 0.0);
+    let mut souris = 400.0;
+    let mut va = |ecran: &mut Ecran, dy: f64| {
+        retenue = ecran.drag((0.0, dy), retenue, None, &regles);
+        souris += dy;
+        (souris, boite(ecran, 1).y)
+    };
+    // Ten pixels under the other, it stands at 290.
+    while va(&mut ecran, -1.0).0 > 296.0 {}
+    assert_eq!(boite(&ecran, 1).y, 290.0);
+    for dy in [3.0, -2.0, 6.0, -4.0, 5.0, -6.0, 12.0] {
+        let (souris, ici) = va(&mut ecran, dy);
+        assert_eq!(ici, 290.0, "la souris à {souris}");
+    }
+    assert_eq!(va(&mut ecran, 1.0), (311.0, 311.0));
+    // Gone: it takes coming back to twelve to be caught again.
+    assert_eq!(va(&mut ecran, -8.0), (303.0, 303.0));
+    assert_eq!(va(&mut ecran, -1.0), (302.0, 290.0));
+}
+
+#[test]
+fn the_middles_the_view_and_the_grid_attract() {
+    let mut regles = libre();
+    // A small one, on its way under the middle of a large one.
+    let deux = || {
+        paire(
+            Rect::new(500.0, 600.0, 60.0, 50.0),
+            Rect::new(300.0, 100.0, 300.0, 200.0),
+        )
+    };
+    let mut ecran = deux();
+    tire(&mut ecran, (-75.0, 0.0), &regles);
+    assert_eq!(boite(&ecran, 1).center().x, 450.0);
+    regles.libre.centres = false;
+    let mut ecran = deux();
+    tire(&mut ecran, (-75.0, 0.0), &regles);
+    assert_eq!(boite(&ecran, 1).x, 425.0);
+
+    // The view: its middle, the edge the tiles keep to, its own edge.
+    regles.libre.centres = true;
+    let seule = |x: f64| {
+        let mut ecran = Ecran::new(ECRAN, Marges::default(), &regles);
+        ecran.open_floating(Fenetre(1), (100.0, 80.0), &regles);
+        ecran.set_floating_box(Fenetre(1), Rect::new(x, 150.0, 100.0, 80.0));
+        ecran
+    };
+    for (depart, attendu) in [(584.0, 590.0), (26.0, 20.0), (-5.0, 0.0), (1185.0, 1180.0)] {
+        let mut ecran = seule(depart + 1.0);
+        ecran.drag((-1.0, 0.0), (0.0, 0.0), Some(&VUE), &regles);
+        assert_eq!(boite(&ecran, 1).x, attendu, "depuis {depart}");
+    }
+    let sans_vue = Regles {
+        libre: ReglesLibre {
+            vue: false,
+            ..ReglesLibre::default()
+        },
+        ..libre()
+    };
+    let mut ecran = seule(585.0);
+    ecran.drag((-1.0, 0.0), (0.0, 0.0), Some(&VUE), &sans_vue);
+    assert_eq!(boite(&ecran, 1).x, 584.0);
+
+    // The grid, where nothing else speaks.
+    let grille = Regles {
+        libre: ReglesLibre {
+            grille: 50.0,
+            ..ReglesLibre::default()
+        },
+        ..libre()
+    };
+    let mut ecran = seule(300.0);
+    ecran.drag((44.0, 21.0), (0.0, 0.0), Some(&VUE), &grille);
+    assert_eq!(boite(&ecran, 1), Rect::new(350.0, 171.0, 100.0, 80.0));
+}
+
+/// What one does not see attracts nothing, and the distances are those of
+/// the glass: seen twice as large, half as far on the plane.
+#[test]
+fn only_what_is_seen_attracts_from_the_distance_one_sees() {
+    let regles = libre();
+    let deux = |x: f64| {
+        paire(
+            Rect::new(600.0, 300.0, 100.0, 80.0),
+            Rect::new(x, 700.0, 130.0, 80.0),
+        )
+    };
+    let proche = |mut ecran: Ecran, vue: Vue| {
+        ecran.drag((7.0, 0.0), (0.0, 0.0), Some(&vue), &regles);
+        boite(&ecran, 1).x
+    };
+    assert_eq!(proche(deux(612.0), VUE), 612.0);
+    let pres = Vue { pixel: 0.5, ..VUE };
+    assert_eq!(proche(deux(612.0), pres), 607.0);
+    let haut = Vue {
+        cadre: Rect::new(-100.0, 0.0, 1280.0, 600.0),
+        ..VUE
+    };
+    assert_eq!(proche(deux(612.0), haut), 607.0);
+}
+
+#[test]
+fn the_guides_join_what_lines_up() {
+    let regles = libre();
+    let ecran = paire(
+        Rect::new(200.0, 400.0, 100.0, 80.0),
+        Rect::new(200.0, 100.0, 300.0, 120.0),
+    );
+    let gauche = Guide {
+        vertical: true,
+        place: 200.0,
+        debut: 100.0,
+        fin: 480.0,
+    };
+    assert_eq!(ecran.guides(&VUE, &regles), [gauche]);
+    let milieu = paire(
+        Rect::new(590.0, 360.0, 100.0, 80.0),
+        Rect::new(20.0, 20.0, 50.0, 50.0),
+    );
+    let places: Vec<_> = milieu.guides(&VUE, &regles);
+    assert_eq!(places.len(), 2);
+    assert!(places.iter().all(|g| g.debut == 0.0));
+    assert_eq!((places[0].place, places[1].place), (640.0, 400.0));
+    // Nothing attracts: nothing to show.
+    let eteint = Regles {
+        aimant: 0.0,
+        ..libre()
+    };
+    assert!(ecran.guides(&VUE, &eteint).is_empty());
+}
+
+/// Whatever the hand does, a window never stands farther from the mouse than
+/// the distance it is let go at.
+#[test]
+fn a_window_stays_within_reach_of_the_mouse() {
+    let mut hasard = Hasard(0x51ed_270b_9a3c_7f11);
+    let regles = Regles {
+        aimant: 12.0,
+        ..libre()
+    };
+    for partie in 0..40 {
+        let mut ecran = Ecran::new(ECRAN, Marges::default(), &regles);
+        for fenetre in 1..=8u64 {
+            let (l, h) = (60.0 + hasard.real(200.0), 50.0 + hasard.real(150.0));
+            ecran.open_floating(Fenetre(fenetre), (l, h), &regles);
+            let boite = Rect::new(hasard.real(ECRAN.l - l), hasard.real(ECRAN.h - h), l, h);
+            ecran.set_floating_box(Fenetre(fenetre), boite);
+        }
+        ecran.focus(Fenetre(1));
+        let depart = boite(&ecran, 1);
+        let (mut x, mut y) = (depart.x, depart.y);
+        let mut retenue = (0.0, 0.0);
+        for pas in 0..300 {
+            let delta = (hasard.real(9.0) - 4.5, hasard.real(9.0) - 4.5);
+            (x, y) = (x + delta.0, y + delta.1);
+            retenue = ecran.drag(delta, retenue, Some(&VUE), &regles);
+            let ici = boite(&ecran, 1);
+            let loin = (ici.x - x).abs().max((ici.y - y).abs());
+            assert!(loin <= 20.001, "partie {partie}, pas {pas} : à {loin}");
+        }
+    }
+}
+
+#[test]
+fn hasty_or_slow_a_drag_ends_at_the_same_place() {
+    let regles = libre();
+    let depart = || {
+        paire(
+            Rect::new(100.0, 300.0, 100.0, 80.0),
+            Rect::new(600.0, 500.0, 130.0, 90.0),
+        )
+    };
+    let mut lente = depart();
+    let chemin = suit(&mut lente, (1.0, 0.0), 300, &VUE, &regles);
+    assert_eq!(chemin.len(), 300);
+    let mut vive = depart();
+    vive.drag((300.0, 0.0), (0.0, 0.0), Some(&VUE), &regles);
+    assert_eq!(boite(&lente, 1), boite(&vive, 1));
 }

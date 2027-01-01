@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::ecran::{Colis, resized};
 use crate::tuiles::{Coin, Minimums, Rangement, Refus, Regles};
 use crate::univers::{self, Forme, Univers};
-use crate::{Case, Ecran, Etat, Fenetre, Marges, Plan, Plein, Point, Pose, Rect, Sens};
+use crate::{Case, Ecran, Etat, Fenetre, Guide, Marges, Plan, Plein, Point, Pose, Rect, Sens, Vue};
 
 /// The number of a virtual screen, the workspace number for Hyprland.
 pub type Numero = u32;
@@ -690,12 +690,32 @@ impl Monde {
 
     /// The closest place to this box where the window covers no other one of
     /// this screen: there if it is free, else against one of them, like a
-    /// tile.
+    /// tile, rather where this view shows all of it.
     #[must_use]
-    pub fn free_spot(&self, numero: Numero, boite: Rect, fenetre: Fenetre) -> Rect {
+    pub fn free_spot(
+        &self,
+        numero: Numero,
+        boite: Rect,
+        fenetre: Fenetre,
+        vue: Option<Rect>,
+    ) -> Rect {
         self.screen(numero).map_or(boite, |ecran| {
-            ecran.free_spot(boite, fenetre, self.rules_for(numero))
+            ecran.free_spot(boite, fenetre, vue, self.rules_for(numero))
         })
+    }
+
+    /// The first place free for this window in what one sees of this screen,
+    /// at the size of this box, in the order one reads.
+    #[must_use]
+    pub fn first_free(
+        &self,
+        numero: Numero,
+        boite: Rect,
+        fenetre: Fenetre,
+        vue: Rect,
+    ) -> Option<Rect> {
+        let ecran = self.screen(numero)?;
+        ecran.first_free(boite, fenetre, vue, self.rules_for(numero))
     }
 
     /// The universe of this block.
@@ -1812,13 +1832,36 @@ impl Monde {
 
     /// Drags the active one with the mouse: see [`Ecran::drag`]. A pinned
     /// one belongs to no plan, nothing attracts it.
-    pub fn drag(&mut self, delta: (f64, f64), retenue: (f64, f64)) -> (f64, f64) {
+    pub fn drag(&mut self, delta: (f64, f64), retenue: (f64, f64), vue: &Vue) -> (f64, f64) {
         if self.epinglee_active.is_some() {
             self.push(delta);
             return (0.0, 0.0);
         }
         let (ecran, regles) = self.visible();
-        ecran.drag(delta, retenue, &regles)
+        ecran.drag(delta, retenue, Some(vue), &regles)
+    }
+
+    /// The lines the active window shares with what one sees of the active
+    /// screen, on the plane.
+    #[must_use]
+    pub fn guides(&self, vue: &Vue) -> Vec<Guide> {
+        let Some((ecran, _)) = self.shown().filter(|_| self.epinglee_active.is_none()) else {
+            return Vec::new();
+        };
+        let regles = self.rules_for(self.actif);
+        let case = self.cell_of(self.actif).unwrap_or_default();
+        let origine = self.plan.origin(case);
+        let mut guides = ecran.guides(vue, regles);
+        for guide in &mut guides {
+            let (place, long) = match guide.vertical {
+                true => (origine.x, origine.y),
+                false => (origine.y, origine.x),
+            };
+            guide.place += place;
+            guide.debut += long;
+            guide.fin += long;
+        }
+        guides
     }
 
     pub fn toggle_float(&mut self, voulue: (f64, f64), souris: Point) {
