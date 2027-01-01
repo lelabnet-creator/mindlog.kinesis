@@ -502,6 +502,7 @@ impl Kinesis {
                 let avant = self.recentes.iter().find(|n| Some(**n) != active);
                 decrire(self.fenetres.iter().find(|f| Some(&f.numero) == avant))
             }
+            "kinesis.get_islands" => self.islands_value(),
             "hl.get_windows" => self.select_windows(premier),
             "hl.get_workspace_windows" => {
                 self.select_windows(&Valeur::from_fields([("workspace", premier.clone())]))

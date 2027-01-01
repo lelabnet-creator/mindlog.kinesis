@@ -52,6 +52,9 @@ struct Gardee {
     /// Where the last window of each program stood on the free plan.
     #[serde(default)]
     dernieres: BTreeMap<String, (f64, f64)>,
+    /// The islands put aside under their name.
+    #[serde(default)]
+    ilots: crate::ilots::Gardes,
 }
 
 /// A window, and how to have it back.
@@ -194,6 +197,7 @@ impl Kinesis {
         self.dernier = self.monde.active_screen();
         self.noms.extend(gardee.noms);
         self.dernieres = gardee.dernieres;
+        self.ilots_gardes = gardee.ilots;
         // One start for all the windows of a process.
         let mut meneuses: BTreeMap<u32, Numero> = BTreeMap::new();
         let mut a_lancer = Vec::new();
@@ -326,6 +330,7 @@ impl Kinesis {
                 .filter(|choisi| *choisi == self.configuration.reglages.fenetres.rangement),
             rangements: self.rangements_choisis.clone(),
             dernieres: self.dernieres.clone(),
+            ilots: self.ilots_gardes.clone(),
             fenetres: vives.chain(endormies).collect(),
             monde: self.monde.clone(),
         }

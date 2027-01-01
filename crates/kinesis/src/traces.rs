@@ -1,6 +1,7 @@
 //! What Kinesis draws over the plane to say what it is about: where the next
 //! window will open, after `preselect` (DISP-7), which window `monocle` shows
-//! (DISP-8), and what a dragged window lines up with (DISP-9).
+//! (DISP-8), what a dragged window lines up with (DISP-9), and the frame of an
+//! island (DISP-10).
 
 use kinesis_core::{Guide, Rect};
 use smithay::backend::renderer::element::Kind;
@@ -28,19 +29,24 @@ const DU_BORD: f64 = 28.0;
 const ENCRE: [f32; 3] = [0.93, 0.95, 0.96];
 const PLAQUE: [f32; 3] = [0.06, 0.08, 0.09];
 const PRESENCE: f32 = 0.88;
+const ILOT: &str = "ilot";
+/// The name of an island: how high, and how far over its frame.
+const TITRE: f64 = 26.0;
+const AU_DESSUS: f64 = 6.0;
 
 /// What is drawn over the windows now.
 #[derive(Debug, Default)]
 pub(crate) struct Traces {
     pub boites: Vec<Trace>,
     pub guides: Vec<Ligne>,
-    pub pastille: Option<Pastille>,
+    pub pastilles: Vec<Pastille>,
 }
 
-/// A box of the plane, filled lightly and outlined.
+/// A box of the plane, outlined, and filled lightly but for an island.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Trace {
     quoi: &'static str,
+    rang: usize,
     boite: Rect,
     couleur: reglages::Couleur,
 }
@@ -49,21 +55,29 @@ impl Kinesis {
     /// What to draw over the windows now. Nothing most of the time, and then
     /// it costs nothing.
     pub(crate) fn traces(&self) -> Traces {
+        let (mut boites, mut pastilles) = self.island_frames();
+        boites.extend(self.next_places());
+        pastilles.extend(self.label());
         Traces {
-            boites: self.next_places(),
+            boites,
             guides: self.alignments(),
-            pastille: self.label(),
+            pastilles,
         }
     }
 
     /// What the window in hand lines up with, on the free plan.
     fn alignments(&self) -> Vec<Ligne> {
         let reglages = &self.configuration.reglages;
-        if !reglages.libre.guides || self.carried().is_none() || self.magnet_silenced() {
+        let entier = self.island_in_hand().is_some();
+        let en_main = entier || self.carried().is_some();
+        if !reglages.libre.guides || !en_main || self.magnet_silenced() {
             return Vec::new();
         }
         let couleur = reglages.decor.reperes.couleur;
-        let guides = self.monde.guides(&self.seen_of_screen()).into_iter();
+        let guides = self
+            .monde
+            .guides(&self.seen_of_screen(), entier)
+            .into_iter();
         guides.map(|guide| Ligne { guide, couleur }).collect()
     }
 
@@ -79,6 +93,7 @@ impl Kinesis {
         prochaine
             .map(|boite| Trace {
                 quoi: "prochaine",
+                rang: 0,
                 boite,
                 couleur: self.configuration.reglages.decor.reperes.couleur,
             })
@@ -88,6 +103,16 @@ impl Kinesis {
 }
 
 impl Trace {
+    /// The frame of an island, of its rank among the others.
+    pub fn outline(rang: usize, boite: Rect, couleur: reglages::Couleur) -> Self {
+        Self {
+            quoi: ILOT,
+            rang,
+            boite,
+            couleur,
+        }
+    }
+
     /// Its pieces on the view, from the closest to the farthest.
     pub fn pieces(
         &self,
@@ -95,7 +120,7 @@ impl Trace {
         decor: &reglages::Decor,
         vue: Point<i32, Physical>,
         echelle: f64,
-    ) -> [Quad; 2] {
+    ) -> Vec<Quad> {
         let pixels = |valeur: f64| (valeur * echelle).round() as i32;
         let coin = Point::from((pixels(self.boite.x), pixels(self.boite.y))) - vue;
         let bout = Point::from((pixels(self.boite.right()), pixels(self.boite.bottom()))) - vue;
@@ -116,7 +141,7 @@ impl Trace {
             )),
         );
         let contour = Quad::new(
-            (0, self.quoi, 0),
+            (0, self.quoi, 2 * self.rang),
             habillage.repere.clone(),
             autour,
             autour.subtract_rect(dedans),
@@ -133,7 +158,7 @@ impl Trace {
             ],
         );
         let fond = Quad::new(
-            (0, self.quoi, 1),
+            (0, self.quoi, 2 * self.rang + 1),
             habillage.bande.clone(),
             boite,
             vec![boite],
@@ -146,7 +171,11 @@ impl Trace {
                 Uniform::new("couleur", self.couleur.0),
             ],
         );
-        [contour, fond]
+        // A frame hides nothing of the windows it goes around.
+        if self.quoi == ILOT {
+            return vec![contour];
+        }
+        vec![contour, fond]
     }
 }
 
@@ -219,7 +248,17 @@ fn plate(
 }
 
 impl Pastille {
-    /// Its text and the plate under it, at the bottom of its screen.
+    /// The name of an island, over the corner of its frame.
+    pub fn above(rang: usize, cadre: Rect, texte: String) -> Self {
+        Self {
+            texte,
+            libre: cadre,
+            sur: Some(rang),
+            alpha: 1.0,
+        }
+    }
+
+    /// Its text and the plate under it, where it stands.
     pub fn pieces(
         &self,
         moteur: &mut Moteur,
@@ -228,23 +267,31 @@ impl Pastille {
         echelle: f64,
     ) -> Vec<Element> {
         let pixels = |valeur: f64| (valeur * echelle).round() as i32;
-        let (marge, hauteur) = (pixels(MARGE), pixels(HAUTEUR));
-        let place = pixels(self.libre.l) - 4 * marge;
+        let haute = if self.sur.is_some() { TITRE } else { HAUTEUR };
+        let (marge, hauteur) = (pixels(MARGE), pixels(haute));
+        let place = (pixels(self.libre.l) - 4 * marge).max(pixels(160.0));
         let lettres = self.texte.chars().count() as i32;
         let largeur = (lettres * text_step(CORPS, echelle).0).min(place);
         let milieu = Point::from((
             pixels(self.libre.center().x),
             pixels(self.libre.bottom() - DU_BORD) - hauteur,
         ));
-        let plaque = Rectangle::new(
-            milieu - vue - Point::from((largeur / 2 + marge, 0)),
-            Size::from((largeur + 2 * marge, hauteur)),
-        );
+        let coin = if self.sur.is_some() {
+            // Over the frame, and still seen when the frame goes higher.
+            let bord = pixels(AU_DESSUS);
+            let coin = Point::from((pixels(self.libre.x), pixels(self.libre.y)));
+            let coin = coin - vue - Point::from((0, hauteur + bord));
+            Point::from((coin.x.max(bord), coin.y.max(bord)))
+        } else {
+            milieu - vue - Point::from((largeur / 2 + marge, 0))
+        };
+        let plaque = Rectangle::new(coin, Size::from((largeur + 2 * marge, hauteur)));
+        let rang = self.sur.map_or(0, |rang| 2 * rang + 2);
         let mut pieces = Vec::new();
         let nombres = (self.texte.chars().map(u32::from))
             .chain([largeur as u32, hauteur as u32, (echelle as f32).to_bits()])
             .collect();
-        let dessin = memoire::drawing((0, "pastille", 0), nombres, || {
+        let dessin = memoire::drawing((0, "pastille", rang), nombres, || {
             texte_bande(&self.texte, ENCRE, CORPS, largeur, hauteur, echelle)
         });
         if let Some((dessin, lieu)) = dessin
@@ -261,7 +308,7 @@ impl Pastille {
             pieces.push(Element::Annonce(texte));
         }
         pieces.push(Element::Ombre(plate(
-            (0, "pastille", 1),
+            (0, "pastille", rang + 1),
             habillage,
             plaque,
             hauteur as f32 / 2.0,

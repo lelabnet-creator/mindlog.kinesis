@@ -445,6 +445,20 @@ pub(crate) fn drag(
     (tenue[0] + dx, tenue[1] + dy)
 }
 
+/// This window and those glued to it, one through the other.
+pub(crate) fn cluster(
+    fenetres: &[(Fenetre, Rect)],
+    menee: Fenetre,
+    aimant: &Aimant,
+) -> Vec<Fenetre> {
+    let Some(rang) = fenetres.iter().position(|(f, _)| *f == menee) else {
+        return Vec::new();
+    };
+    let grappe = grappe_de(fenetres.len(), &aretes(fenetres, aimant), rang);
+    let prises = fenetres.iter().zip(grappe).filter(|(_, prise)| *prise);
+    prises.map(|((fenetre, _), _)| *fenetre).collect()
+}
+
 /// The lines this box shares with the windows one sees and with the middle
 /// of the view, each as long as what it joins.
 pub(crate) fn guides(fenetres: &[(Fenetre, Rect)], menee: Fenetre, aimant: &Aimant) -> Vec<Guide> {

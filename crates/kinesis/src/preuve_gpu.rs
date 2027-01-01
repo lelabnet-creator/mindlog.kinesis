@@ -435,7 +435,14 @@ fn the_semaphores_are_used_again() {
             .create_shared((64, 64), CLIENT, &rangements)
             .unwrap();
         let mut apres: Option<OwnedFd> = None;
-        for _ in 0..500 {
+        for image in 0..500 {
+            // A card behind its work keeps a semaphore for each image not yet
+            // drawn: it is given the time, and only what is never used again
+            // counts.
+            if image % 100 == 0 {
+                let attente = wgpu::PollType::wait_indefinitely();
+                banc.carte.appareil.poll(attente).unwrap();
+            }
             // Each image waits for the one before.
             let emprunt = Emprunt {
                 tampon: &cible,

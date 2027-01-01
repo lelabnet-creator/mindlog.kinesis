@@ -142,6 +142,7 @@ impl Kinesis {
                 self.bring_active();
             }
             Action::Favori(geste, nom) => self.play_favorite(*geste, nom)?,
+            Action::Ilot(ordre) => self.order_island(ordre)?,
             Action::Aller(Lieu::Special(nom)) => {
                 // The special workspace of the active screen: shown if it was
                 // not, and left alone if it was, like `changeWorkspace`.

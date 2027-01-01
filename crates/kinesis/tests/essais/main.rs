@@ -34,6 +34,7 @@ mod hote;
 mod hyprctl;
 mod hyprctlbinaire;
 mod hyprdesk;
+mod ilots;
 mod interactions;
 mod lettres;
 mod libre;

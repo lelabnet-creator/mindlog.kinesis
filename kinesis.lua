@@ -83,7 +83,8 @@ kinesis.config({
     grid = 0, -- pas d'une grille qui attire, en pixels ; 0, aucune
     guides = true, -- des traits montrent sur quoi la fenêtre s'aligne
     bypass = "CTRL", -- tenue, cette touche fait taire l'aimant
-    placement = "center", -- où s'ouvre une fenêtre ; ou "near", "free", "pointer", "last"
+    placement = "center", -- où s'ouvre une fenêtre ; ou "near", "free", "pointer", "last", "island"
+    island_frame = "touched", -- quand le cadre d'un îlot se voit ; ou "never", "active", "always"
   },
   groups = { -- les onglets
     auto_group = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active
@@ -394,6 +395,12 @@ kinesis.bind(mod .. " + A", dsp.atlas())
 -- kinesis.bind(mod .. " + CTRL + right", dsp.workspace.beside({ direction = "right" }))
 -- Cet écran change de disposition, et retrouve chacune comme il l'a laissée :
 -- kinesis.bind(mod .. " + CTRL + L", dsp.workspace.layout({ name = "next" }))
+
+-- Un îlot (DISP-10) : des fenêtres du plan libre qui vont ensemble, sous un
+-- nom, rangées entre elles ou non.
+-- kinesis.bind(mod .. " + I", dsp.island.create({ name = "travail", from = "visible" }))
+-- kinesis.bind(mod .. " + CTRL + I", dsp.island.layout({ layout = "next" }))
+-- kinesis.bind(mod .. " + CTRL + SHIFT + mouse:272", dsp.island.drag(), { mouse = true })
 
 -- Un programme retient la souris (un jeu, une machine virtuelle) : la
 -- libérer. Un clic dans sa fenêtre la lui rend (QUO-11).

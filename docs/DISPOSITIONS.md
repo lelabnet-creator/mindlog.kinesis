@@ -155,7 +155,42 @@ Une fois prise, elle ne lâche que si la souris s'éloigne de `free.detach_dista
 | `"pointer"` | sous la souris |
 | `"last"` | là où le programme a eu sa dernière fenêtre, si on y voit ; gardé d'une session à l'autre |
 
-Chaque fois, elle se met à côté de ce qu'elle couvrirait, de préférence là où on la voit entière. Une règle qui dit sa place, une fenêtre parente ou le plein écran passent avant. « Dans le groupe actif » viendra avec les groupes du plan libre.
+Chaque fois, elle se met à côté de ce qu'elle couvrirait, de préférence là où on la voit entière. Une règle qui dit sa place, une fenêtre parente ou le plein écran passent avant.
+
+## Les îlots du plan libre
+
+Un îlot est un groupe spatial : des fenêtres qui vont ensemble, sous un nom, où qu'elles soient sur le plan (`kinesis-core/src/ecran/ilots.rs`). Le mot « groupe » reste aux onglets, comme chez Hyprland.
+
+| | Onglets (`group`) | Aimant | Îlot (`island`) |
+|---|---|---|---|
+| Ce qui le fait | une commande | deux bords qui se touchent | une commande |
+| Ce qui le défait | une commande | un geste assez franc | une commande, ou sa dernière fenêtre qui part |
+| Les fenêtres | à la même place, une seule visible | collées | n'importe où |
+| Une session à l'autre | oui | rien à garder | oui |
+
+Aimanter ne groupe pas, grouper n'aimante pas. `hl.dsp.window.drag()` traîne une fenêtre d'un îlot seule ; `kinesis.dsp.island.drag()` traîne l'îlot entier, qui s'aimante par son cadre.
+
+Par `kinesis.dsp.island.…`, sur l'îlot nommé par `name`, sinon celui de la fenêtre active :
+
+| Commande | Effet |
+|---|---|
+| `create({ name, from })` | un îlot de la fenêtre active, des fenêtres aimantées à elle (`snapped`) ou de celles qu'on voit (`visible`) |
+| `join`, `leave` | la fenêtre y entre, en sort |
+| `rename({ to })`, `dissolve()` | change son nom ; le défait sans bouger ses fenêtres |
+| `move`, `resize`, `center` | le tout ensemble |
+| `layout({ layout })` | range ses fenêtres dans son cadre |
+| `focus` | y mène le clavier et la vue |
+| `save`, `restore`, `forget` | garde l'îlot tel qu'il est, le refait, l'oublie |
+
+**Rangé**, un îlot partage son cadre comme un écran sa place : mêmes layouts, mêmes réglages, mêmes messages `hl.dsp.layout("…")`, mêmes gestes pour tirer un bord ou déplacer une fenêtre. Seul l'écart du bord de l'écran (`gaps_out`) n'y est pas. Traîner l'une de ses fenêtres traîne l'îlot ; `leave` l'en sort. `layout = "free"` rend à chacune sa place et sa taille d'avant.
+
+Une bande défilante ne montre que les colonnes qui tiennent entières dans le cadre, et la fenêtre active : Kinesis ne coupe pas une fenêtre au bord d'un îlot.
+
+**Gardé** par `save`, un îlot revient avec ses fenêtres, ou avec d'autres du même programme si elles ont été fermées. Il ne lance rien : celles qui manquent laissent leur place.
+
+Une fenêtre envoyée sur un autre écran quitte son îlot. Un écran qui change de disposition garde ses îlots de côté, et les retrouve au retour du plan libre.
+
+`free.placement = "island"` ouvre une fenêtre contre l'active et dans son îlot. `free.island_frame` dit quand le cadre et le nom se voient : `"touched"` (défaut), tant qu'on le tient et un moment après y avoir touché ; `"active"`, `"always"` ou `"never"`.
 
 ## Choix
 

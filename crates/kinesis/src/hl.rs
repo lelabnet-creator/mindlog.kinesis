@@ -186,6 +186,8 @@ pub enum Action {
         lieu: Lieu,
         voulu: Bascule,
     },
+    /// What one asks of an island of the free plan (DISP-10).
+    Ilot(crate::ilots::Ordre),
     /// The mouse goes free of the program that holds it (QUO-11).
     LibererSouris,
     Recharger,
@@ -197,6 +199,8 @@ pub enum Prise {
     Fenetre,
     Coin,
     Vue,
+    /// The whole island of the window.
+    Ilot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,7 +332,7 @@ impl Cible {
         Some(adresse.checked_sub(ADRESSES)? >> 8)
     }
 
-    fn parse(table: &Valeur) -> Lu<Self> {
+    pub fn parse(table: &Valeur) -> Lu<Self> {
         match table.field("window") {
             None => Ok(Self::Active),
             Some(fenetre) => Self::designated(fenetre),
@@ -466,6 +470,10 @@ impl Action {
                 Cible::Active => action,
                 cible => Self::Sur(cible, Box::new(action)),
             },
+            Self::Ilot(ref ordre) => match ordre.target(premier)? {
+                Cible::Active => action,
+                cible => Self::Sur(cible, Box::new(action)),
+            },
             _ => action,
         })
     }
@@ -586,6 +594,7 @@ impl Action {
             }),
             "release_pointer" => Self::LibererSouris,
             "pan" => Self::Prendre(Prise::Vue),
+            "island.drag" => Self::Prendre(Prise::Ilot),
             // The favorites of place (DRI-4), ours alone.
             "bookmark.save" | "bookmark.go" | "bookmark.forget" => {
                 let favori = texte()?;
@@ -800,7 +809,13 @@ impl Action {
                 };
                 Self::EchangerMoniteurs(lu("monitor1")?, lu("monitor2")?)
             }
-            _ => return Err(Refus::PlusTard(ticket_for(nom, ACTIONS))),
+            _ => {
+                let geste = nom.strip_prefix("island.").unwrap_or_default();
+                match crate::ilots::Ordre::parse(geste, premier)? {
+                    Some(ordre) => Self::Ilot(ordre),
+                    None => return Err(Refus::PlusTard(ticket_for(nom, ACTIONS))),
+                }
+            }
         })
     }
 }

@@ -8,7 +8,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use kinesis_core::tuiles::{Rangement, Regles};
-use kinesis_core::{Ecran, Fenetre, Marges, Point, Rect, Sens};
+use kinesis_core::{Choix, Ecran, Fenetre, GesteIlot, Marges, Point, Rect, Sens};
 use kinesis_motion::Ressort;
 
 const ZONE: Rect = Rect::new(0.0, 0.0, 2560.0, 1440.0);
@@ -52,6 +52,58 @@ fn screen(nombre: u64, regles: &Regles) -> Ecran {
         ecran.open(Fenetre(fenetre), point(fenetre), regles, true);
     }
     ecran
+}
+
+/// All the windows of the free plan in one island, loose or tiled.
+fn islands() {
+    println!("\n| Îlot | Fenêtres | Places | Traîner | Redimensionner | Ranger |");
+    println!("|---|---:|---:|---:|---:|---:|");
+    let micro = |duree: Duration| format!("{:.1}", duree.as_secs_f64() * 1e6);
+    let regles = Regles {
+        rangement: Rangement::Libre,
+        ..Regles::default()
+    };
+    let ranger = |rangement| GesteIlot::Ranger(None, Some(rangement));
+    for rangement in [None, Some(Rangement::Dwindle), Some(Rangement::Monocle)] {
+        for nombre in NOMBRES {
+            let mut ecran = screen(nombre, &regles);
+            let tout = Choix::Vues(Rect::new(-1e6, -1e6, 2e6, 2e6));
+            let creer = GesteIlot::Creer("tout".into(), tout);
+            ecran.island(&creer, &regles).unwrap();
+            if let Some(rangement) = rangement {
+                ecran.island(&ranger(rangement), &regles).unwrap();
+            }
+            let places = median(
+                || ecran.clone(),
+                |ecran| {
+                    black_box(ecran.placements(&regles));
+                },
+            );
+            let trainer = median(
+                || ecran.clone(),
+                |ecran| {
+                    ecran.drag_island("tout", (3.0, 2.0), (0.0, 0.0), None, &regles);
+                },
+            );
+            let tirer = GesteIlot::Agrandir(None, (12.0, 8.0));
+            let tirer = median(
+                || ecran.clone(),
+                |ecran| ecran.island(&tirer, &regles).unwrap(),
+            );
+            let changer = median(
+                || ecran.clone(),
+                |ecran| ecran.island(&ranger(Rangement::Maitre), &regles).unwrap(),
+            );
+            let nom = rangement.map_or("sans", Rangement::name);
+            println!(
+                "| {nom} | {nombre} | {} | {} | {} | {} |",
+                micro(places),
+                micro(trainer),
+                micro(tirer),
+                micro(changer),
+            );
+        }
+    }
 }
 
 fn main() {
@@ -108,6 +160,7 @@ fn main() {
             );
         }
     }
+    islands();
     println!("\n| Ressorts | Une image |\n|---:|---:|");
     for nombre in NOMBRES {
         // Position and size: four springs for each window.

@@ -59,3 +59,21 @@ Garder le layout quitté ne se mesure pas : à 100 fenêtres, changer prend 32 �
 ## Après les tailles minimales (DISP-3, 2027-01-01)
 
 Sans fenêtre exigeante : ouvrir une fenêtre dans la bande passe de 10 à 16 µs à 100 fenêtres, et de 0,7 à 1,1 ms à 1000. Les autres gestes ne bougent pas.
+
+## Les îlots du plan libre (DISP-10, 2027-01-01)
+
+Toutes les fenêtres dans un seul îlot, sans disposition ou rangées. « Ranger » : passer l'îlot à master.
+
+| Îlot | Fenêtres | Places | Traîner | Redimensionner | Ranger |
+|---|---:|---:|---:|---:|---:|
+| sans | 10 | 0.1 | 0.1 | 0.1 | 1.1 |
+| sans | 100 | 2.0 | 4.1 | 3.0 | 38.1 |
+| sans | 1000 | 110.4 | 300.1 | 206.4 | 2555.9 |
+| dwindle | 10 | 0.2 | 0.4 | 0.3 | 1.2 |
+| dwindle | 100 | 2.2 | 6.0 | 4.5 | 53.6 |
+| dwindle | 1000 | 112.3 | 334.2 | 231.4 | 4531.7 |
+| monocle | 10 | 0.2 | 0.3 | 0.2 | 1.2 |
+| monocle | 100 | 4.3 | 3.8 | 2.5 | 53.8 |
+| monocle | 1000 | 312.6 | 218.5 | 116.7 | 4652.3 |
+
+Un plan libre sans îlot coûte comme avant. À 1000 fenêtres dans le même îlot, seul « Ranger » approche une image à 144 Hz, et il n'a lieu qu'une fois.

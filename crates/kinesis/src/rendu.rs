@@ -1342,8 +1342,10 @@ impl Scene<'_> {
         self.departed_menus(moteur, &mut elements);
         self.layers_in_order(moteur, &mut elements, true);
         self.x11_menu_elements(moteur, &mut elements);
-        if let (Some(pastille), Some(habillage)) = (&self.traces.pastille, self.habillage) {
-            elements.extend(pastille.pieces(moteur, habillage, self.vue, self.echelle));
+        if let Some(habillage) = self.habillage {
+            for pastille in &self.traces.pastilles {
+                elements.extend(pastille.pieces(moteur, habillage, self.vue, self.echelle));
+            }
         }
         self.trace_elements(&mut elements);
         self.windows_in_order(moteur, &mut elements, |scene, moteur, rang, visibles| {
@@ -1434,7 +1436,7 @@ impl Scene<'_> {
             }));
             elements.extend(self.traces.boites.iter().flat_map(|trace| {
                 let pieces = trace.pieces(habillage, self.decor, self.vue, self.echelle);
-                pieces.map(Element::Ombre)
+                pieces.into_iter().map(Element::Ombre)
             }));
         }
     }

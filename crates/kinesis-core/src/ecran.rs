@@ -1,14 +1,20 @@
 //! A virtual screen: its windows, tiled, floating or fullscreen, some
 //! tabbed together in a group.
 
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use crate::grappes::{self, Aimant, Guide, Vue};
 use crate::tuiles::{Coin, Minimums, RaisonFocus, Rangement, Refus, Regles, Tuiles, Zone};
 use crate::voisinage::{Candidate, ahead, neighbor};
 use crate::{Fenetre, Marges, Point, Rect, Sens};
+
+mod ilots;
+
+use ilots::Ilot;
+pub use ilots::{Choix, GesteIlot, IlotGarde, IlotVu};
 
 /// A floating window being dragged does not vanish: this is Hyprland's
 /// minimum.
@@ -223,6 +229,9 @@ pub struct Ecran {
     /// The layouts this screen had, each as it was left.
     #[serde(default)]
     gardes: BTreeMap<Rangement, Garde>,
+    /// The spatial groups of the free plan.
+    #[serde(default)]
+    ilots: Vec<Ilot>,
     /// What the windows need at least: a group counts for its largest member.
     #[serde(skip)]
     minimums: Arc<Minimums>,
@@ -256,6 +265,11 @@ impl Ecran {
             for (_, boite) in self.flottantes.iter_mut().chain(gardees) {
                 (boite.x, boite.y) = (dx(boite), dy(boite));
             }
+            let origine = Rect::default();
+            let pas = (dx(&origine), dy(&origine));
+            if pas != (0.0, 0.0) {
+                self.shift_islands(pas);
+            }
         }
         self.zone = Zone::new(ecran, reserve, regles);
         if self.tuiles.layout_kind() == regles.rangement {
@@ -263,6 +277,7 @@ impl Ecran {
         } else {
             self.change_layout(regles);
         }
+        self.relayout_islands(regles);
     }
 
     /// Tells what each window needs at least, without gaps nor border. The
@@ -282,6 +297,7 @@ impl Ecran {
         self.minimums = siens;
         self.tuiles.constrain(&self.minimums);
         self.tuiles.redistribute(&self.zone, regles);
+        self.relayout_islands(regles);
     }
 
     /// Leaves a layout for another, and keeps the one it leaves.
@@ -561,6 +577,7 @@ impl Ecran {
     /// Makes `nouvelle` carry the place `ancienne` carried.
     fn rename_carrier(&mut self, ancienne: Fenetre, nouvelle: Fenetre) {
         self.tuiles.replace(ancienne, nouvelle);
+        self.rename_in_islands(ancienne, nouvelle);
         for garde in self.gardes.values_mut() {
             match garde {
                 Garde::Tuiles(tuiles) => tuiles.pass_place(ancienne, nouvelle),
@@ -653,6 +670,7 @@ impl Ecran {
     /// Gives up the tile or the box of this window, and remembers what it
     /// measured if it floated.
     fn give_place_up(&mut self, fenetre: Fenetre, regles: &Regles) {
+        self.leave_island(fenetre);
         self.dessus.retain(|f| *f != fenetre);
         if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
             let (_, boite) = self.flottantes.remove(rang);
@@ -723,8 +741,9 @@ impl Ecran {
         self.recentes.push(fenetre);
         // The layout may want to bring the window into view.
         if !deja_la {
-            self.tuiles
-                .focus(Some(self.occupant(fenetre)), raison, &self.zone);
+            let porte = self.occupant(fenetre);
+            self.tuiles.focus(Some(porte), raison, &self.zone);
+            self.focus_in_island(porte, raison);
         }
     }
 
@@ -737,8 +756,14 @@ impl Ecran {
     }
 
     /// Lays a floating window at this box, over the plan's own choice: the
-    /// compositor's rules of placement, and the tests.
+    /// compositor's rules of placement, and the tests. One its island tiles
+    /// takes the island there.
     pub fn set_floating_box(&mut self, fenetre: Fenetre, boite: Rect) {
+        if let Some(ilot) = self.island_tiling(fenetre) {
+            let ici = self.floating_box(fenetre).unwrap_or(boite);
+            self.carry_island(ilot, (boite.x - ici.x, boite.y - ici.y));
+            return;
+        }
         if let Some(place) = self.floating_mut(fenetre) {
             *place = boite;
         }
@@ -767,6 +792,14 @@ impl Ecran {
         if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == fenetre) {
             let flottante = self.flottantes.remove(rang);
             self.flottantes.push(flottante);
+        }
+        // The tiles of an island come along, under it.
+        if let Some(ilot) = self.island_tiling(fenetre) {
+            let avec = |(f, _): &(Fenetre, Rect)| self.island_tiling(*f) == Some(ilot);
+            let (siennes, mut pile): (Vec<_>, Vec<_>) =
+                self.flottantes.iter().copied().partition(avec);
+            pile.extend(siennes);
+            self.flottantes = pile;
         }
     }
 
@@ -916,6 +949,7 @@ impl Ecran {
             return;
         }
         self.dessus.retain(|f| *f != fenetre);
+        self.leave_island(fenetre);
         if self.is_floating(fenetre) {
             self.flottantes.retain(|(f, _)| *f != fenetre);
             return;
@@ -1449,6 +1483,7 @@ impl Ecran {
             .filter(|(_, fenetre)| {
                 let tuile = self.occupant(**fenetre);
                 seule.is_none_or(|seule| seule == tuile || self.is_floating(tuile))
+                    && !self.hidden_by_island(tuile, true)
             })
             .filter_map(|(recence, fenetre)| {
                 Some(Candidate {
@@ -1470,6 +1505,9 @@ impl Ecran {
         };
         if self.pleine.is_some_and(|(f, _)| f == active) {
             return false;
+        }
+        if self.move_in_island(self.occupant(active), sens) {
+            return true;
         }
         let libre = self.zone.libre.inset(regles.bordure.into());
         if let Some(boite) = self.floating_mut(active) {
@@ -1529,6 +1567,10 @@ impl Ecran {
         if self.is_floating(active) != self.is_floating(autre) {
             return false;
         }
+        let (porte, autre_porte) = (self.occupant(active), self.occupant(autre));
+        if let Some(fait) = self.swap_in_island(porte, autre_porte) {
+            return fait;
+        }
         let rang = |f| {
             let porte = self.occupant(f);
             self.flottantes.iter().position(|(g, _)| *g == porte)
@@ -1558,10 +1600,16 @@ impl Ecran {
             return;
         }
         let porte = self.occupant(active);
+        if self.resize_in_island(porte, (dx, dy), coin) {
+            return;
+        }
         if let Some(rang) = self.flottantes.iter().position(|(f, _)| *f == porte) {
             let voulue = resized(&self.flottantes[rang].1, (dx, dy), coin);
             if regles.rangement == Rangement::Libre {
-                grappes::resize(&mut self.flottantes, rang, voulue, &magnet(regles, None));
+                let aimant = magnet(regles, None);
+                self.with_bodies(porte, false, regles.bordure, |corps, rang| {
+                    grappes::resize(corps, rang, voulue, &aimant);
+                });
             } else {
                 self.flottantes[rang].1 = voulue;
             }
@@ -1575,9 +1623,9 @@ impl Ecran {
     /// that, whatever the layout.
     pub fn push(&mut self, (dx, dy): (f64, f64)) {
         if let Some(active) = self.active()
-            && let Some(boite) = self.floating_mut(active)
+            && let Some(boite) = self.floating_box(active)
         {
-            *boite = boite.translate(dx, dy);
+            self.set_floating_box(active, boite.translate(dx, dy));
         }
     }
 
@@ -1606,25 +1654,32 @@ impl Ecran {
             return (0.0, 0.0);
         };
         let porte = self.occupant(active);
-        grappes::drag(
-            &mut self.flottantes,
-            porte,
-            delta,
-            retenue,
-            &magnet(regles, vue),
-        )
+        self.drag_body(porte, false, delta, retenue, vue, regles)
     }
 
-    /// The lines the active window shares with what one sees of the free
-    /// plan.
+    /// The lines the active window, or its whole island, shares with what
+    /// one sees of the free plan.
     #[must_use]
-    pub fn guides(&self, vue: &Vue, regles: &Regles) -> Vec<Guide> {
+    pub fn guides(&self, vue: &Vue, entier: bool, regles: &Regles) -> Vec<Guide> {
         let active = self.active().filter(|_| regles.aimant > 0.0);
         let active = active.filter(|_| regles.rangement == Rangement::Libre);
         active.map_or_else(Vec::new, |active| {
             let aimant = magnet(regles, Some(vue));
-            grappes::guides(&self.flottantes, self.occupant(active), &aimant)
+            let porte = self.occupant(active);
+            let (corps, rang) = self.bodies_around(porte, entier, regles.bordure);
+            rang.map_or_else(Vec::new, |rang| {
+                grappes::guides(&corps, corps[rang].0, &aimant)
+            })
         })
+    }
+
+    /// What a window one places must not cover.
+    fn others_than(&self, porte: Fenetre, regles: &Regles) -> Vec<(Fenetre, Rect)> {
+        let (mut autres, rang) = self.bodies_around(porte, false, regles.bordure);
+        if let Some(rang) = rang {
+            autres.remove(rang);
+        }
+        autres
     }
 
     /// The first free place for this window in what one sees of this screen,
@@ -1637,8 +1692,7 @@ impl Ecran {
         regles: &Regles,
     ) -> Option<Rect> {
         let porte = self.occupant(fenetre);
-        let mut autres = self.flottantes.clone();
-        autres.retain(|(autre, _)| *autre != porte);
+        let autres = self.others_than(porte, regles);
         let dedans = vue.inset(framed(regles));
         grappes::first_free(&autres, (boite.l, boite.h), dedans, &magnet(regles, None))
     }
@@ -1653,8 +1707,7 @@ impl Ecran {
         regles: &Regles,
     ) -> Rect {
         let porte = self.occupant(fenetre);
-        let mut autres = self.flottantes.clone();
-        autres.retain(|(autre, _)| *autre != porte);
+        let autres = self.others_than(porte, regles);
         let vue = vue.map(|cadre| Vue { cadre, pixel: 1.0 });
         grappes::free_spot(&autres, boite, &magnet(regles, vue.as_ref()))
     }
@@ -1725,7 +1778,7 @@ impl Ecran {
     /// center nor pushing it off the screen.
     pub(crate) fn set_size(&mut self, fenetre: Fenetre, (l, h): (f64, f64), regles: &Regles) {
         let cadre = self.zone.libre.inset(regles.bordure.into());
-        if self.grouped_behind(fenetre) {
+        if self.grouped_behind(fenetre) || self.is_tiled_in_island(fenetre) {
             return;
         }
         if let Some(boite) = self.floating_mut(fenetre) {
@@ -1741,9 +1794,9 @@ impl Ecran {
     pub fn recenter(&mut self) {
         let milieu = self.zone.libre.center();
         if let Some(active) = self.active()
-            && let Some(boite) = self.floating_mut(active)
+            && let Some(boite) = self.floating_box(active)
         {
-            *boite = Rect::around(milieu, boite.l, boite.h);
+            self.set_floating_box(active, Rect::around(milieu, boite.l, boite.h));
         }
     }
 
@@ -1760,6 +1813,8 @@ impl Ecran {
         let a_activer = if self.tuiles.one_at_a_time() && message.trim() == "focus last" {
             // Which one was seen before is the affair of the screen.
             self.monocle_before()
+        } else if let Some(rendu) = active.and_then(|a| self.message_to_island(a, message)) {
+            rendu?
         } else {
             self.tuiles
                 .handle_message(active, message, &self.zone, regles)?
@@ -1847,7 +1902,8 @@ impl Ecran {
         }
         for (fenetre, boite) in &self.flottantes {
             let boite = boite.pixel_snapped();
-            let cachee = self.pleine.is_some() && !self.dessus.contains(fenetre);
+            let cachee = (self.pleine.is_some() && !self.dessus.contains(fenetre))
+                || self.hidden_by_island(*fenetre, false);
             // A group that floats (the free plan keeps it whole): one box,
             // the visible member on top, the others behind it, out of the
             // render and of the keyboard.

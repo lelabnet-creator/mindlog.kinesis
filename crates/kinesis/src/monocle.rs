@@ -36,8 +36,11 @@ pub(crate) struct Indicateur {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Pastille {
     pub texte: String,
-    /// The room it stands at the bottom of, on the plan.
+    /// The room it stands at the bottom of, on the plan; or the frame it
+    /// stands on, at its corner.
     pub libre: Rect,
+    /// Its rank among the labels of the frames; none, at the bottom.
+    pub sur: Option<usize>,
     pub alpha: f32,
 }
 
@@ -180,6 +183,7 @@ impl Kinesis {
         Some(Pastille {
             texte: label_text(rang, total, &nom),
             libre,
+            sur: None,
             alpha,
         })
     }

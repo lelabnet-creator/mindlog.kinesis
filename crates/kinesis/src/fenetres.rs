@@ -1152,7 +1152,9 @@ impl Kinesis {
                 }
                 None
             }
-            Placement::Pres => voisine.map(|voisine| Rect::new(voisine.x, voisine.y, l, h)),
+            Placement::Pres | Placement::Ilot => {
+                voisine.map(|voisine| Rect::new(voisine.x, voisine.y, l, h))
+            }
             Placement::Souris => (ecran == self.monde.active_screen())
                 .then(|| Rect::around(self.mouse_on_screen(), l, h).clamped_to(&vue)),
             Placement::Derniere => {
@@ -1247,6 +1249,10 @@ impl Kinesis {
         );
         let voisine = self.monde.active();
         let voisine = voisine.filter(|active| self.monde.screen_of(*active) == Some(ecran));
+        let ilot = voisine.and_then(|active| self.monde.island_of(active));
+        let ilot = ilot
+            .filter(|_| self.configuration.reglages.libre.placement == Placement::Ilot)
+            .map(|(nom, _)| nom);
         let voisine = voisine.and_then(|active| self.monde.floating_box(active));
         // Nobody said where: it goes beside those it would cover.
         let a_cote = (sans_bord || self.free_screen(ecran))
@@ -1333,6 +1339,9 @@ impl Kinesis {
         {
             let boite = self.settle((ecran, numero), boite, vue, voisine);
             self.monde.set_floating_box(numero, boite);
+            if let Some(ilot) = ilot {
+                self.monde.join_island(&ilot, numero);
+            }
         }
         let etat = match plein {
             Some(plein) => Etat::Pleine(plein),
@@ -1756,8 +1765,11 @@ impl Kinesis {
                 epinglee: self.monde.anchor_of(pose.fenetre) == Some(Ancre::Vue),
             };
             let avant = suivie.place.replace(place);
-            if groupee || avant.is_some_and(|avant| avant.etat != place.etat) {
-                // It floats at the size we chose for it, or its group.
+            let rangee = self.monde.island_of(pose.fenetre);
+            let rangee = rangee.is_some_and(|(_, rangee)| rangee);
+            if groupee || rangee || avant.is_some_and(|avant| avant.etat != place.etat) {
+                // It floats at the size we chose for it, or its group, or the
+                // island that tiles it.
                 suivie.imposee = true;
             }
             let libre = place.etat == Etat::Flottante && !suivie.imposee;
@@ -1947,6 +1959,13 @@ impl Kinesis {
             && let Some(suivie) = self.by_number(active)
         {
             suivie.imposee = true;
+        }
+    }
+
+    /// The same, for all these.
+    pub(crate) fn impose_sizes(&mut self, fenetres: &[Numero]) {
+        for suivie in &mut self.fenetres {
+            suivie.imposee |= fenetres.contains(&suivie.numero);
         }
     }
 

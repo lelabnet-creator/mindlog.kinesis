@@ -1990,6 +1990,72 @@ verifier fenetres 2
 
 - [ ] Conforme
 
+### G43 · Plan libre : un îlot se déplace en entier (DISP-10)
+
+**À voir :** A et B, éloignées, sont de l'îlot « travail » : un cadre les
+entoure et dit son nom. L'îlot glisse vers la gauche d'une pièce ; C, qui n'en
+est pas, ne bouge pas. Le cadre s'efface un peu après.
+
+```demo
+configurer kinesis.config({ windows = { layout = "free" } })
+ouvrir a #12343b
+faire hl.dsp.window.resize({ x = 300, y = 200 })
+ouvrir b #3b1f2b
+faire hl.dsp.window.resize({ x = 260, y = 240 })
+ouvrir c #2b3b1f
+faire hl.dsp.window.resize({ x = 220, y = 160 })
+pause 0.5
+faire hl.dsp.focus({ window = "class:a" })
+faire hl.dsp.window.move({ x = 340, y = 90 })
+faire hl.dsp.focus({ window = "class:b" })
+faire hl.dsp.window.move({ x = 700, y = 300 })
+faire hl.dsp.focus({ window = "class:c" })
+faire hl.dsp.window.move({ x = 1020, y = 600 })
+faire kinesis.dsp.island.create({ name = "travail", window = "class:a" })
+faire kinesis.dsp.island.join({ name = "travail", window = "class:b" })
+pause 0.5
+dire L'îlot « travail » part à gauche, C reste
+faire kinesis.dsp.island.move({ name = "travail", x = -200, y = 0, relative = true })
+pause 0.6
+```
+
+- [ ] Conforme
+
+### G44 · Plan libre : un îlot range ses fenêtres (DISP-10)
+
+**À voir :** A, B et C se partagent le cadre de l'îlot « travail » : une
+maîtresse et deux à sa droite. D, qui n'en est pas, reste où elle est.
+
+```demo
+configurer kinesis.config({ windows = { layout = "free" } })
+ouvrir d #3b3320
+faire hl.dsp.window.resize({ x = 300, y = 200 })
+ouvrir a #12343b
+faire hl.dsp.window.resize({ x = 300, y = 200 })
+ouvrir b #3b1f2b
+faire hl.dsp.window.resize({ x = 260, y = 240 })
+ouvrir c #2b3b1f
+faire hl.dsp.window.resize({ x = 300, y = 160 })
+pause 0.5
+faire hl.dsp.focus({ window = "class:d" })
+faire hl.dsp.window.move({ x = 900, y = 560 })
+faire hl.dsp.focus({ window = "class:a" })
+faire hl.dsp.window.move({ x = 100, y = 100 })
+faire hl.dsp.focus({ window = "class:b" })
+faire hl.dsp.window.move({ x = 520, y = 90 })
+faire hl.dsp.focus({ window = "class:c" })
+faire hl.dsp.window.move({ x = 480, y = 400 })
+faire kinesis.dsp.island.create({ name = "travail", window = "class:a" })
+faire kinesis.dsp.island.join({ name = "travail", window = "class:b" })
+faire kinesis.dsp.island.join({ name = "travail", window = "class:c" })
+pause 0.5
+faire kinesis.dsp.island.layout({ name = "travail", layout = "master" })
+pause 0.6
+verifier fenetres 4
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

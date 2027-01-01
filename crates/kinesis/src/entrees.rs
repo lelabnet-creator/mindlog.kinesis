@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use kinesis_core::Etat;
+use kinesis_core::GesteIlot;
 use kinesis_core::Plein;
 use kinesis_core::tuiles::Coin;
 use smithay::backend::input::{AxisSource, ButtonState, InputTime, KeyState};
@@ -1438,7 +1439,8 @@ impl Kinesis {
         let Some(place) = self.active_window().and_then(|suivie| suivie.place) else {
             return;
         };
-        if matches!(place.etat, Etat::Pleine(_)) {
+        let seule = sorte == Prise::Ilot && self.monde.island_of(dessous.numero).is_none();
+        if matches!(place.etat, Etat::Pleine(_)) || seule {
             return;
         }
         self.impose_size();
@@ -1563,6 +1565,8 @@ impl Kinesis {
             let (x, y) = prise.axes;
             self.monde
                 .resize((delta.x * x, delta.y * y), Some(prise.coin));
+        } else if prise.sorte == Prise::Ilot {
+            self.drag_island(&mut prise, (delta.x, delta.y));
         } else {
             let place = self.active_window().and_then(|suivie| suivie.place);
             if place.is_some_and(|place| place.etat == Etat::Rangee) {
@@ -1580,6 +1584,23 @@ impl Kinesis {
         self.prise = Some(prise);
         self.arrange();
         self.watch_carried();
+    }
+
+    /// The mouse moved by so much, a whole island in hand.
+    fn drag_island(&mut self, prise: &mut FenetrePrise, (dx, dy): (f64, f64)) {
+        let Some((nom, _)) = self.monde.island_of(prise.numero) else {
+            return;
+        };
+        let muet = self.magnet_silenced();
+        let (rx, ry) = prise.retenue;
+        prise.retenue = if muet {
+            let pas = (dx - rx, dy - ry);
+            let _ = self.monde.island(&GesteIlot::Deplacer(Some(nom), pas));
+            (0.0, 0.0)
+        } else {
+            let vue = self.seen_of_screen();
+            self.monde.drag_island(&nom, (dx, dy), prise.retenue, &vue)
+        };
     }
 
     /// True while the modifiers that silence the magnet of the free plan are
@@ -1629,7 +1650,10 @@ impl Kinesis {
                 // Let go over a free plan, it floats there like the others.
                 self.monde.set_matter_of_course(prise.numero, true);
             }
-            if encore && lachee && self.drop_into_group(&prise) {
+            // Its island came along: it was not that window one brought.
+            let menait = self.monde.island_of(prise.numero);
+            let menait = menait.is_some_and(|(_, range)| range);
+            if encore && lachee && !menait && self.drop_into_group(&prise) {
                 // The group gave it a place.
             } else if venue {
                 self.settle_beside(prise.numero);

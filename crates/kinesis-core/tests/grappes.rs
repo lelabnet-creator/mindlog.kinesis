@@ -498,12 +498,12 @@ fn the_guides_join_what_lines_up() {
         debut: 100.0,
         fin: 480.0,
     };
-    assert_eq!(ecran.guides(&VUE, &regles), [gauche]);
+    assert_eq!(ecran.guides(&VUE, false, &regles), [gauche]);
     let milieu = paire(
         Rect::new(590.0, 360.0, 100.0, 80.0),
         Rect::new(20.0, 20.0, 50.0, 50.0),
     );
-    let places: Vec<_> = milieu.guides(&VUE, &regles);
+    let places: Vec<_> = milieu.guides(&VUE, false, &regles);
     assert_eq!(places.len(), 2);
     assert!(places.iter().all(|g| g.debut == 0.0));
     assert_eq!((places[0].place, places[1].place), (640.0, 400.0));
@@ -512,7 +512,7 @@ fn the_guides_join_what_lines_up() {
         aimant: 0.0,
         ..libre()
     };
-    assert!(ecran.guides(&VUE, &eteint).is_empty());
+    assert!(ecran.guides(&VUE, false, &eteint).is_empty());
 }
 
 /// Whatever the hand does, a window never stands farther from the mouse than

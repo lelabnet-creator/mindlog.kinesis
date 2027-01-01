@@ -40,6 +40,7 @@ mod globe;
 mod hl;
 mod hote;
 mod hyprctl;
+mod ilots;
 mod lease;
 mod lettres;
 mod lieux;

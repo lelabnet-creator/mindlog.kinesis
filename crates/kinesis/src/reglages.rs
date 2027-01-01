@@ -78,6 +78,25 @@ pub struct Libre {
     #[serde(rename = "bypass")]
     pub sans_aimant: String,
     pub placement: Placement,
+    /// When the frame of an island shows, with its name.
+    #[serde(rename = "island_frame")]
+    pub cadre_ilot: CadreIlot,
+}
+
+/// When the frame of an island shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum CadreIlot {
+    #[serde(rename = "never")]
+    Jamais,
+    /// While the hand holds it or a window of it, and for a moment after an
+    /// action on it.
+    #[serde(rename = "touched")]
+    Touche,
+    /// As long as the active window is of it.
+    #[serde(rename = "active")]
+    Actif,
+    #[serde(rename = "always")]
+    Toujours,
 }
 
 impl Default for Libre {
@@ -90,6 +109,7 @@ impl Default for Libre {
             guides: true,
             sans_aimant: "CTRL".into(),
             placement: Placement::Centre,
+            cadre_ilot: CadreIlot::Touche,
         }
     }
 }
@@ -113,6 +133,9 @@ pub enum Placement {
     /// Where its program last had one.
     #[serde(rename = "last")]
     Derniere,
+    /// Against the active window, and into its island.
+    #[serde(rename = "island")]
+    Ilot,
 }
 
 /// The `monocle` layout: what one goes through, and what says where one is

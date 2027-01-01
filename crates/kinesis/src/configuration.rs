@@ -495,6 +495,8 @@ impl Configuration {
             }
             "hl.config" => self.apply_hl_config(appel)?,
             "kinesis.get_config" => return self.reglages.read(&texte(0)?).map_err(Refus::Faute),
+            // Before the session, there is no window yet.
+            "kinesis.get_islands" => return Ok(Valeur::list([])),
             "hl.get_config" => {
                 return Ok(self.value_of(&texte(0)?).unwrap_or(Valeur::Rien));
             }
@@ -1344,7 +1346,8 @@ impl Kinesis {
         let questions = envoi.clone();
         let interroger = move |appel: &Appel| {
             // The rest only depends on the configuration itself.
-            if !appel.nom.starts_with("hl.get_") || appel.nom == "hl.get_config" {
+            let vivante = appel.nom.starts_with("hl.get_") || appel.nom == "kinesis.get_islands";
+            if !vivante || appel.nom == "hl.get_config" {
                 return None;
             }
             let (reponse, attente) = mpsc::channel();

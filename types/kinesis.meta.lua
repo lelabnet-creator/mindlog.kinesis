@@ -195,7 +195,12 @@
 ---Où s'ouvre une fenêtre : au milieu de la vue, contre la fenêtre active,
 ---dans la première place libre, sous la souris, ou là où son programme en a
 ---eu une la dernière fois. Chaque fois à côté de ce qu'elle couvrirait.
----@field placement? "center"|"near"|"free"|"pointer"|"last"
+---`island` l'ouvre contre l'active et dans son îlot.
+---@field placement? "center"|"near"|"free"|"pointer"|"last"|"island"
+---Quand le cadre et le nom d'un îlot se voient : jamais, tant qu'on le tient
+---et un moment après y avoir touché, tant que la fenêtre active en est, ou
+---toujours.
+---@field island_frame? "never"|"touched"|"active"|"always"
 
 ---Les groupes en onglets, `group` chez Hyprland.
 ---@class kinesis.Groups
@@ -640,6 +645,86 @@ function kinesis.dsp.bookmark.go(name) end
 ---@return HL.Dispatcher
 function kinesis.dsp.bookmark.forget(name) end
 
+---Les îlots du plan libre (DISP-10) : des fenêtres qui vont ensemble, sous un
+---nom, où qu'elles soient. Ni des onglets, ni des fenêtres aimantées : on fait
+---un îlot, et il reste, d'une session à l'autre. Une fenêtre n'est que d'un
+---îlot ; vide, il disparaît. Sans `name`, c'est celui de la fenêtre active.
+kinesis.dsp.island = {}
+
+---Fait un îlot de la fenêtre active (`active`, le défaut), de celles qui lui
+---sont aimantées aussi (`snapped`), ou de toutes celles qu'on voit (`visible`).
+---@param options string|{ name: string, from?: "active"|"snapped"|"visible", window?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.create(options) end
+
+---La fenêtre entre dans cet îlot, et quitte le sien.
+---@param options string|{ name: string, window?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.join(options) end
+
+---La fenêtre quitte son îlot.
+---@param options? { window?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.leave(options) end
+
+---@param options { to: string, name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.rename(options) end
+
+---Il n'y a plus d'îlot ; ses fenêtres restent où elles sont.
+---@param options? string|{ name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.dissolve(options) end
+
+---Pose l'îlot à cette place de l'écran, ou le pousse d'autant (`relative`).
+---@param options { x: number, y: number, relative?: boolean, name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.move(options) end
+
+---Donne cette taille à l'îlot, ou l'agrandit d'autant (`relative`) : ses
+---fenêtres suivent en proportion, ou se partagent le cadre s'il les range.
+---@param options { x: number, y: number, relative?: boolean, name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.resize(options) end
+
+---Met l'îlot au milieu de ce qu'on voit.
+---@param options? string|{ name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.center(options) end
+
+---Range les fenêtres de l'îlot dans son cadre, comme un écran les siennes.
+---`free` leur rend la place et la taille d'avant ; `next` et `prev` font le
+---tour des dispositions.
+---@param options { layout: "dwindle"|"master"|"scrolling"|"monocle"|"free"|"next"|"prev", name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.layout(options) end
+
+---Donne le clavier à la dernière fenêtre active de l'îlot, et y mène la vue.
+---@param options string|{ name: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.focus(options) end
+
+---Garde l'îlot tel qu'il est, sous son nom, d'une session à l'autre.
+---@param options? string|{ name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.save(options) end
+
+---Refait l'îlot gardé sous ce nom, sur l'écran actif. Une fenêtre fermée
+---depuis est remplacée par une autre du même programme, s'il y en a une.
+---@param options string|{ name: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.restore(options) end
+
+---Oublie l'îlot gardé sous ce nom.
+---@param options string|{ name: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.forget(options) end
+
+---Traîne tout l'îlot de la fenêtre sous la souris. À donner à `kinesis.bind`
+---avec l'option `mouse = true`.
+---@return HL.Dispatcher
+function kinesis.dsp.island.drag() end
+
 ---Les gestes de fenêtre : ceux de `hl.dsp.window`, et la veille (DRI-5).
 kinesis.dsp.window = hl.dsp.window
 
@@ -691,3 +776,17 @@ function kinesis.config(settings) end
 ---@param path string
 ---@return any
 function kinesis.get_config(path) end
+
+---@class kinesis.Island
+---@field name string
+---@field layout "dwindle"|"master"|"scrolling"|"monocle"|"free"
+---@field active boolean la fenêtre active en est
+---@field windows string[] leurs adresses
+---@field x number sur le plan
+---@field y number
+---@field width number
+---@field height number
+
+---Les îlots de l'écran actif.
+---@return kinesis.Island[]
+function kinesis.get_islands() end

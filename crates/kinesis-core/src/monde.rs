@@ -11,7 +11,10 @@ use std::sync::Arc;
 use crate::ecran::{Colis, resized};
 use crate::tuiles::{Coin, Minimums, Rangement, Refus, Regles};
 use crate::univers::{self, Forme, Univers};
-use crate::{Case, Ecran, Etat, Fenetre, Guide, Marges, Plan, Plein, Point, Pose, Rect, Sens, Vue};
+use crate::{
+    Case, Ecran, Etat, Fenetre, GesteIlot, Guide, IlotGarde, IlotVu, Marges, Plan, Plein, Point,
+    Pose, Rect, Sens, Vue,
+};
 
 /// The number of a virtual screen, the workspace number for Hyprland.
 pub type Numero = u32;
@@ -1841,17 +1844,87 @@ impl Monde {
         ecran.drag(delta, retenue, Some(vue), &regles)
     }
 
-    /// The lines the active window shares with what one sees of the active
-    /// screen, on the plane.
+    /// Does what one asks of an island of the active screen.
+    pub fn island(&mut self, geste: &GesteIlot) -> Result<(), Refus> {
+        let (ecran, regles) = self.visible();
+        ecran.island(geste, &regles)
+    }
+
+    /// An island of the active screen, to have it again later.
+    pub fn saved_island(&self, nom: Option<&str>) -> Result<IlotGarde, Refus> {
+        let (ecran, _) = self.shown().ok_or(Refus::Etat("aucun écran"))?;
+        ecran.saved_island(nom)
+    }
+
+    /// Makes this island again on the active screen: see
+    /// [`Ecran::restore_island`].
+    pub fn restore_island(
+        &mut self,
+        garde: &IlotGarde,
+        qui: &[(Fenetre, Fenetre)],
+    ) -> Result<(), Refus> {
+        let (ecran, regles) = self.visible();
+        ecran.restore_island(garde, qui, &regles)
+    }
+
+    /// The islands of the active screen, each where it is on the plane.
     #[must_use]
-    pub fn guides(&self, vue: &Vue) -> Vec<Guide> {
+    pub fn islands(&self) -> Vec<IlotVu> {
+        let Some((ecran, _)) = self.shown() else {
+            return Vec::new();
+        };
+        let case = self.cell_of(self.actif).unwrap_or_default();
+        let origine = self.plan.origin(case);
+        let mut ilots = ecran.islands(self.rules_for(self.actif));
+        for ilot in &mut ilots {
+            ilot.cadre = ilot.cadre.translate(origine.x, origine.y);
+        }
+        ilots
+    }
+
+    /// The island of this window, and whether it tiles it.
+    #[must_use]
+    pub fn island_of(&self, fenetre: Fenetre) -> Option<(String, bool)> {
+        let ecrans = self.screens().map(|(.., ecran)| ecran);
+        let ecrans = ecrans.chain(self.speciaux.values().map(|special| &special.ecran));
+        { ecrans }.find_map(|ecran| {
+            let nom = ecran.island_of(fenetre)?;
+            Some((nom.to_owned(), ecran.is_tiled_in_island(fenetre)))
+        })
+    }
+
+    /// This window joins this island of its screen.
+    pub fn join_island(&mut self, nom: &str, fenetre: Fenetre) {
+        let ecrans = self.lieux.values_mut().map(|lieu| &mut lieu.ecran);
+        let ecrans = ecrans.chain(self.speciaux.values_mut().map(|s| &mut s.ecran));
+        for ecran in ecrans.filter(|ecran| ecran.contains(fenetre)) {
+            ecran.join_island(nom, fenetre);
+        }
+    }
+
+    /// Carries an island by its frame: see [`Self::drag`].
+    pub fn drag_island(
+        &mut self,
+        nom: &str,
+        delta: (f64, f64),
+        retenue: (f64, f64),
+        vue: &Vue,
+    ) -> (f64, f64) {
+        let (ecran, regles) = self.visible();
+        ecran.drag_island(nom, delta, retenue, Some(vue), &regles)
+    }
+
+    /// The lines the active window, or its whole island, shares with what
+    /// one sees of the active screen, on the plane.
+    #[must_use]
+    pub fn guides(&self, vue: &Vue, entier: bool) -> Vec<Guide> {
         let Some((ecran, _)) = self.shown().filter(|_| self.epinglee_active.is_none()) else {
             return Vec::new();
         };
         let regles = self.rules_for(self.actif);
         let case = self.cell_of(self.actif).unwrap_or_default();
         let origine = self.plan.origin(case);
-        let mut guides = ecran.guides(vue, regles);
+        let mut guides = ecran.guides(vue, entier, regles);
         for guide in &mut guides {
             let (place, long) = match guide.vertical {
                 true => (origine.x, origine.y),
