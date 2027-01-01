@@ -103,6 +103,9 @@ Par `hl.dsp.layout("…")`, en plus des messages d'Hyprland :
 | dwindle | `resetratios` | chaque coupe revient à `dwindle.ratio` |
 | master | `weight +0.2`, `weight exact 1.5`, `weight reset` | la part de la fenêtre active dans sa colonne, 1 étant la moyenne ; jamais moins de 0,2 |
 | scrolling | `colresize 800px`, `colresize +50px` | une largeur en pixels, écarts compris ; elle reste la même sur un autre écran |
+| monocle | `focus 3`, `focus -1` | la troisième fenêtre, la dernière |
+| monocle | `focus last` | la fenêtre vue juste avant |
+| monocle | `cyclenext noloop`, `cycleprev noloop` | s'arrête au bout de la liste ; `monocle.wrap = false` en fait la règle |
 
 Après `preselect`, un voile montre la place de la prochaine fenêtre : celle qu'elle prendra, calculée en l'ouvrant pour de faux. `preselect none` y renonce, `dwindle.split_preview = false` ne montre rien.
 
@@ -115,6 +118,19 @@ Après `preselect`, un voile montre la place de la prochaine fenêtre : celle qu
 | `"smart"` | se centre si aucune voisine ne tient à côté d'elle, sans montrer de vide au bout de la bande |
 
 `scrolling.adjacent_preview` garde visibles, au bord, autant de pixels des colonnes voisines. Une colonne aussi large que l'écran leur cède cette place. À 0, le défaut, rien ne change.
+
+En monocle, `monocle.transition` dit comment une fenêtre prend la place d'une autre :
+
+| Valeur | La fenêtre qui arrive |
+|---|---|
+| `"fade"` (défaut) | apparaît par-dessus l'autre |
+| `"slide"` | apparaît en glissant du côté où elle est dans la liste |
+| `"scale"` | apparaît en grandissant un peu |
+| `"none"` | est là tout de suite |
+
+L'ancienne reste dessous, entière, jusqu'au bout : le fond ne se voit jamais entre les deux. La durée est celle de l'animation `monocle`, 160 ms, que `hl.animation({ leaf = "monocle", … })` change ; elle n'hérite pas de `global`. Sans animations, tout est immédiat.
+
+Une étiquette, « 03 / 07 — titre », dit en bas de l'écran actif quelle fenêtre on voit. Elle vient quand la fenêtre change ou quand on choisit `monocle`, reste `monocle.indicator_timeout` millisecondes, et s'efface seule. Avec une seule fenêtre elle ne vient pas. `monocle.indicator = false` s'en passe. Elle ne montre pas l'icône du programme : Kinesis ne lit pas encore les icônes.
 
 ## Choix
 

@@ -216,3 +216,35 @@ fn the_neighbors_of_the_active_column_show() {
     near(tile(&ecran, 1).x, 0.0);
     near(tile(&ecran, 2).x, 960.0);
 }
+
+#[test]
+fn monocle_goes_by_number_by_memory_and_stops_at_the_end() {
+    let mut regles = rules(Rangement::Monocle);
+    let mut ecran = open_all(&regles, 4);
+    let va = |ecran: &mut Ecran, message: &str, regles: &Regles| {
+        let fait = ecran.handle_message(message, regles).is_ok();
+        let (fenetre, rang, total, _) = ecran.monocle_position().unwrap();
+        assert_eq!((fenetre.0, total), (rang as u64, 4));
+        assert_eq!(ecran.active(), Some(fenetre));
+        fait.then_some(fenetre.0)
+    };
+    assert_eq!(va(&mut ecran, "focus 2", &regles), Some(2));
+    assert_eq!(va(&mut ecran, "focus last", &regles), Some(4));
+    assert_eq!(va(&mut ecran, "focus last", &regles), Some(2));
+    assert_eq!(va(&mut ecran, "focus -1", &regles), Some(4));
+    for refusee in ["focus 0", "focus 5", "focus -5", "focus", "focus deux"] {
+        assert_eq!(va(&mut ecran, refusee, &regles), None, "{refusee}");
+    }
+    assert_eq!(va(&mut ecran, "cyclenext noloop", &regles), Some(4));
+    assert_eq!(va(&mut ecran, "cyclenext", &regles), Some(1));
+    regles.monocle.boucle = false;
+    assert_eq!(va(&mut ecran, "cycleprev", &regles), Some(1));
+    assert_eq!(va(&mut ecran, "cyclenext", &regles), Some(2));
+    // The one that closes gives way to the one seen before.
+    ecran.close(Fenetre(2), &regles);
+    assert_eq!(ecran.active(), Some(Fenetre(1)));
+    // Alone, there is none before.
+    let mut seule = open_all(&regles, 1);
+    seule.handle_message("focus last", &regles).unwrap();
+    assert_eq!(seule.active(), Some(Fenetre(1)));
+}

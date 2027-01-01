@@ -1551,6 +1551,7 @@ impl Kinesis {
             .screens()
             .map(|(numero, ..)| (numero, self.drift_on(numero)))
             .collect();
+        let passages = self.monocle_passages(&poses);
         let active = self.monde.active();
         let teintes = self.configuration.reglages.fenetres.clone();
         let groupes = self.configuration.reglages.groupes.clone();
@@ -1580,8 +1581,8 @@ impl Kinesis {
         // Who has another size to draw, and who goes elsewhere.
         let (mut dites, mut partants) = (Vec::new(), Vec::new());
         // From the lowest to the highest: the order in which we place them is
-        // the one of the pile.
-        for (hauteur, posee) in poses.iter().enumerate() {
+        // the one of the pile. From 1: an image may be left under the lowest.
+        for (hauteur, posee) in (1..).zip(&poses) {
             let pose = &posee.pose;
             let Some(suivie) = self.fenetres.iter_mut().find(|f| f.numero == pose.fenetre) else {
                 // A sleeping window (DRI-5): its image alone is placed.
@@ -1752,6 +1753,9 @@ impl Kinesis {
                         suivie.retenue = None;
                         vie.move_to(boite, coin, voyage, animations, maintenant);
                     }
+                    if let Some(passage) = passages.get(&suivie.numero) {
+                        vie.relay(passage.origin(boite), maintenant);
+                    }
                     vie.dress(presence, bordure, ombre.into(), animations, maintenant);
                     if est_active && !suivie.actif {
                         vie.focus(maintenant);
@@ -1807,6 +1811,7 @@ impl Kinesis {
         self.await_windows(dites);
         self.drop_awaited();
         self.send_off(partants, maintenant);
+        self.follow_monocle();
     }
 
     /// Those that go elsewhere leave together: at once, or when the last one

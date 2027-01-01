@@ -46,6 +46,7 @@ mod lieux;
 mod memoire;
 mod menus_x11;
 mod moniteurs;
+mod monocle;
 mod moteur;
 mod partage;
 mod peripheriques;

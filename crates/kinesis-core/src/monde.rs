@@ -1908,6 +1908,15 @@ impl Monde {
         }
     }
 
+    /// What `monocle` shows on the active screen ([`Ecran::monocle_position`]),
+    /// its room counted on the plan.
+    #[must_use]
+    pub fn monocle_position(&self) -> Option<(Fenetre, usize, usize, Rect)> {
+        let (fenetre, rang, total, libre) = self.shown()?.0.monocle_position()?;
+        let origine = self.plan.origin(self.cell_of(self.actif)?);
+        Some((fenetre, rang, total, libre.translate(origine.x, origine.y)))
+    }
+
     /// True when one chose in advance on which side of the active window the
     /// next one opens.
     #[must_use]

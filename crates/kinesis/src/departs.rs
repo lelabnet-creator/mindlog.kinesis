@@ -351,7 +351,10 @@ impl Kinesis {
         }
         self.departs
             .retain_mut(|depart| depart.advance(animations, maintenant));
-        en_route || !self.departs.is_empty() || self.births_run(maintenant)
+        en_route
+            || !self.departs.is_empty()
+            || self.births_run(maintenant)
+            || self.label_fades(maintenant)
     }
 
     /// Every menu and every layer, with the place of its image.
@@ -435,7 +438,6 @@ impl Kinesis {
 
     pub fn keep_window_image(&mut self, numero: kinesis_core::Fenetre) {
         let animations = &self.configuration.reglages.animations;
-        let echelle = self.sorties[self.window_output(numero)].echelle();
         let Some(suivie) = self.fenetres.iter().find(|f| f.numero == numero) else {
             return;
         };
@@ -458,16 +460,69 @@ impl Kinesis {
         let Some(place) = seen.filter(|_| !retenue) else {
             return;
         };
-        let place = Place {
-            epinglee: false,
-            ..suivie.place_now(place)
-        };
-        let source = place.boite.to_f64();
+        let source = suivie.place_now(place).boite.to_f64();
         let but = leaf(animations, "windowsOut").map_or(source, |recit| {
             let style = suivie.jugement.animation.as_deref();
             let ecran = self.view_frame(suivie).to_f64();
             away_box(source, style.unwrap_or(&recit.style), ecran)
         });
+        let maintenant = Instant::now();
+        let trajet = Trajet::between(source, but, "windowsOut", maintenant);
+        let voile = Trajet::between(1.0, 0.0, "fadeOut", maintenant);
+        if !self.send_image_off(numero, None, trajet, voile) {
+            return;
+        }
+        if let Some(suivie) = self.by_number(numero) {
+            // Its end may be told again before it is forgotten.
+            suivie.partie = true;
+        }
+    }
+
+    /// Leaves the image of a window that `monocle` hides under the one that
+    /// takes its place, at `hauteur`, until that one is there.
+    pub fn leave_image_under(
+        &mut self,
+        numero: kinesis_core::Fenetre,
+        hauteur: usize,
+        decalage: Point<f64, Logical>,
+    ) {
+        let Some(suivie) = self.fenetres.iter().find(|f| f.numero == numero) else {
+            return;
+        };
+        let Some(place) = suivie.place else {
+            return;
+        };
+        let source = suivie.place_now(place).boite.to_f64();
+        let but = Rectangle::new(source.loc + decalage, source.size);
+        // It fades only if one sees through it: the background would show
+        // between two opaque windows that both fade.
+        let fin = if suivie.is_translucent() { 0.0 } else { 0.999 };
+        let maintenant = Instant::now();
+        let trajet = Trajet::between(source, but, "monocle", maintenant);
+        let voile = Trajet::between(1.0, fin, "monocle", maintenant);
+        self.send_image_off(numero, Some(hauteur), trajet, voile);
+    }
+
+    /// Takes the image of a window that shows, and sends it along this way.
+    fn send_image_off(
+        &mut self,
+        numero: kinesis_core::Fenetre,
+        hauteur: Option<usize>,
+        trajet: Trajet<Boite>,
+        voile: Trajet<f32>,
+    ) -> bool {
+        let echelle = self.sorties[self.window_output(numero)].echelle();
+        let Some(suivie) = self.fenetres.iter().find(|f| f.numero == numero) else {
+            return false;
+        };
+        let Some(place) = suivie.place else {
+            return false;
+        };
+        let place = Place {
+            epinglee: false,
+            ..suivie.place_now(place)
+        };
+        let source = place.boite.to_f64();
         let decor = &self.configuration.reglages.decor;
         // Its border, its band and its shadow leave with it.
         let marge = i32::from(decor.ombre.actif)
@@ -495,31 +550,27 @@ impl Kinesis {
             moteur, habillage, None, decor, suivie, place, &membres, vue, echelle,
         );
         let Some(image) = paint(moteur, &pieces, taille, echelle) else {
-            return;
+            return false;
         };
-        let maintenant = Instant::now();
         let flou = (decor.flou.actif && suivie.is_translucent()).then(Default::default);
         let depart = Depart {
             plan: Plan::Fenetre {
-                hauteur: suivie.hauteur,
+                hauteur: hauteur.unwrap_or(suivie.hauteur),
                 etat: place.etat,
             },
             sortie: 1,
             image,
             entiere: entiere.to_f64(),
             source,
-            trajet: Trajet::between(source, but, "windowsOut", maintenant),
-            voile: Trajet::between(1.0, 0.0, "fadeOut", maintenant),
+            trajet,
+            voile,
             flou,
             moment: source,
             alpha: 1.0,
         };
         self.departs.push(depart);
         self.redraw();
-        if let Some(suivie) = self.by_number(numero) {
-            // Its end may be told again before it is forgotten.
-            suivie.partie = true;
-        }
+        true
     }
 
     fn keep_surface_image(&mut self, surface: &WlSurface) {

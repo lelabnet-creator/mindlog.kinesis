@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::moteur::{Cible, Moteur, Texture};
 use crate::moteur::{Peinte, Peinture};
 use crate::nuance;
-use crate::traces::Trace;
+use crate::traces::Traces;
 use anyhow::{Context, Result, anyhow};
 use kinesis_core::{Fenetre as Numero, Plan};
 use smithay::backend::allocator::Fourcc;
@@ -1200,7 +1200,7 @@ pub(crate) struct Scene<'a> {
     animations: &'a reglages::Animations,
     annonce: Option<&'a annonce::Dessin>,
     /// What is about to happen, over the windows.
-    traces: &'a [Trace],
+    traces: &'a Traces,
     /// The desktop layers, fixed in front of the view.
     couches: Vec<CoucheMontree>,
     /// The candidate window of the input method, on the plane (QUO-8).
@@ -1234,7 +1234,7 @@ impl<'a> Scene<'a> {
         recul: Option<&'a crate::recul::VueReculee>,
         animations: &'a reglages::Animations,
         annonce: Option<&'a annonce::Dessin>,
-        traces: &'a [Trace],
+        traces: &'a Traces,
         couches: Vec<CoucheMontree>,
         candidats: Option<(WlSurface, Rectangle<i32, Logical>)>,
         verrouille: bool,
@@ -1342,6 +1342,9 @@ impl Scene<'_> {
         self.departed_menus(moteur, &mut elements);
         self.layers_in_order(moteur, &mut elements, true);
         self.x11_menu_elements(moteur, &mut elements);
+        if let (Some(pastille), Some(habillage)) = (&self.traces.pastille, self.habillage) {
+            elements.extend(pastille.pieces(moteur, habillage, self.vue, self.echelle));
+        }
         self.trace_elements(&mut elements);
         self.windows_in_order(moteur, &mut elements, |scene, moteur, rang, visibles| {
             // Each window is told what stands under it, for the blur that
@@ -1425,7 +1428,7 @@ impl Scene<'_> {
     /// What is about to happen, over the windows.
     fn trace_elements(&self, elements: &mut Vec<Element>) {
         if let Some(habillage) = self.habillage {
-            elements.extend(self.traces.iter().flat_map(|trace| {
+            elements.extend(self.traces.boites.iter().flat_map(|trace| {
                 let pieces = trace.pieces(habillage, self.decor, self.vue, self.echelle);
                 pieces.map(Element::Ombre)
             }));

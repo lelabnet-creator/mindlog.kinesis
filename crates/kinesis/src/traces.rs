@@ -1,18 +1,40 @@
-//! What Kinesis draws over the plane to say what is about to happen: where
-//! the next window will open, after `preselect` (DISP-7).
+//! What Kinesis draws over the plane to say what it is about: where the next
+//! window will open, after `preselect` (DISP-7), and which window `monocle`
+//! shows (DISP-8).
 
 use kinesis_core::Rect;
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::gles::Uniform;
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
-use crate::decor::{Habillage, Quad, rayon_contenu};
+use crate::decor::{Habillage, Quad, rayon_contenu, text_step, texte_bande};
 use crate::etat::Kinesis;
-use crate::reglages;
+use crate::monocle::Pastille;
+use crate::moteur::Moteur;
+use crate::rendu::Element;
+use crate::{memoire, reglages};
 
 /// How much of the plane the fill hides.
 const VOILE: f32 = 0.16;
 const CONTOUR: f32 = 0.9;
 const EPAISSEUR: f64 = 2.0;
+
+/// The label of `monocle`, in logical pixels.
+const CORPS: u32 = 14;
+const HAUTEUR: f64 = 34.0;
+const MARGE: f64 = 16.0;
+const DU_BORD: f64 = 28.0;
+const ENCRE: [f32; 3] = [0.93, 0.95, 0.96];
+const PLAQUE: [f32; 3] = [0.06, 0.08, 0.09];
+const PRESENCE: f32 = 0.88;
+
+/// What is drawn over the windows now.
+#[derive(Debug, Default)]
+pub(crate) struct Traces {
+    pub boites: Vec<Trace>,
+    pub pastille: Option<Pastille>,
+}
 
 /// A box of the plane, filled lightly and outlined.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,9 +45,16 @@ pub(crate) struct Trace {
 }
 
 impl Kinesis {
-    /// The traces to draw now. None most of the time, and then it costs
-    /// nothing.
-    pub(crate) fn traces(&self) -> Vec<Trace> {
+    /// What to draw over the windows now. Nothing most of the time, and then
+    /// it costs nothing.
+    pub(crate) fn traces(&self) -> Traces {
+        Traces {
+            boites: self.next_places(),
+            pastille: self.label(),
+        }
+    }
+
+    fn next_places(&self) -> Vec<Trace> {
         if !self.monde.direction_chosen() {
             return Vec::new();
         }
@@ -105,5 +134,65 @@ impl Trace {
             ],
         );
         [contour, fond]
+    }
+}
+
+impl Pastille {
+    /// Its text and the plate under it, at the bottom of its screen.
+    pub fn pieces(
+        &self,
+        moteur: &mut Moteur,
+        habillage: &Habillage,
+        vue: Point<i32, Physical>,
+        echelle: f64,
+    ) -> Vec<Element> {
+        let pixels = |valeur: f64| (valeur * echelle).round() as i32;
+        let (marge, hauteur) = (pixels(MARGE), pixels(HAUTEUR));
+        let place = pixels(self.libre.l) - 4 * marge;
+        let lettres = self.texte.chars().count() as i32;
+        let largeur = (lettres * text_step(CORPS, echelle).0).min(place);
+        let milieu = Point::from((
+            pixels(self.libre.center().x),
+            pixels(self.libre.bottom() - DU_BORD) - hauteur,
+        ));
+        let plaque = Rectangle::new(
+            milieu - vue - Point::from((largeur / 2 + marge, 0)),
+            Size::from((largeur + 2 * marge, hauteur)),
+        );
+        let mut pieces = Vec::new();
+        let nombres = (self.texte.chars().map(u32::from))
+            .chain([largeur as u32, hauteur as u32, (echelle as f32).to_bits()])
+            .collect();
+        let dessin = memoire::drawing((0, "pastille", 0), nombres, || {
+            texte_bande(&self.texte, ENCRE, CORPS, largeur, hauteur, echelle)
+        });
+        if let Some((dessin, lieu)) = dessin
+            && let Ok(texte) = MemoryRenderBufferRenderElement::from_buffer(
+                moteur,
+                (plaque.loc + Point::from((marge, 0)) + lieu).to_f64(),
+                &dessin,
+                Some(self.alpha),
+                None,
+                None,
+                Kind::Unspecified,
+            )
+        {
+            pieces.push(Element::Annonce(texte));
+        }
+        pieces.push(Element::Ombre(Quad::new(
+            (0, "pastille", 1),
+            habillage.bande.clone(),
+            plaque,
+            vec![plaque],
+            PRESENCE * self.alpha,
+            vec![
+                Uniform::new("taille", [plaque.size.w as f32, plaque.size.h as f32]),
+                Uniform::new("rayon", hauteur as f32 / 2.0),
+                Uniform::new("puissance", 2.0f32),
+                Uniform::new("coins_bas", 1.0f32),
+                Uniform::new("couleur", PLAQUE),
+            ],
+        )));
+        pieces
     }
 }

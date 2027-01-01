@@ -71,6 +71,12 @@ kinesis.config({
     wrap_swap = true, -- swapcol fait le tour de la bande
     adjacent_preview = 0, -- pixels des colonnes voisines qui restent visibles au bord
   },
+  monocle = {
+    wrap = true, -- après la dernière fenêtre, la première
+    transition = "fade", -- ou "slide", "scale", "none" ; la durée est celle de l'animation "monocle"
+    indicator = true, -- dit « 03 / 07 — titre » quand la fenêtre change
+    indicator_timeout = 1200, -- ms avant qu'il s'efface
+  },
   groups = { -- les onglets
     auto_group = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active
     insert_after_current = true, -- elle se met après l'onglet montré ; sinon, à la fin

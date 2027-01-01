@@ -24,6 +24,7 @@ pub struct Reglages {
     pub maitre: ReglesMaitre,
     #[serde(rename = "scrolling")]
     pub defilant: ReglesDefilant,
+    pub monocle: Monocle,
     #[serde(rename = "groups")]
     pub groupes: Groupes,
     #[serde(rename = "background")]
@@ -51,6 +52,51 @@ pub struct Reglages {
     #[serde(rename = "render")]
     pub rendu: Rendu,
     pub permissions: Permissions,
+}
+
+/// The `monocle` layout: what one goes through, and what says where one is
+/// (DISP-8).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Monocle {
+    /// After the last window comes the first.
+    #[serde(rename = "wrap")]
+    pub boucle: bool,
+    /// How a window takes the place of another. How long it lasts is the
+    /// leaf `monocle` of the animations.
+    pub transition: Relais,
+    /// Says which window one sees, among how many, when it changes.
+    #[serde(rename = "indicator")]
+    pub indicateur: bool,
+    /// How long it stays, in milliseconds.
+    #[serde(rename = "indicator_timeout")]
+    pub duree: u32,
+}
+
+impl Default for Monocle {
+    fn default() -> Self {
+        Self {
+            boucle: true,
+            transition: Relais::Fondu,
+            indicateur: true,
+            duree: 1200,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Relais {
+    /// It appears over the other.
+    #[serde(rename = "fade")]
+    Fondu,
+    /// The same, coming from the side it is on in the list.
+    #[serde(rename = "slide")]
+    Glisse,
+    /// The same, growing a little.
+    #[serde(rename = "scale")]
+    Echelle,
+    #[serde(rename = "none")]
+    Aucun,
 }
 
 /// Who draws (DISP-6, docs/WGPU.md). Read at the start: a session keeps the
@@ -392,6 +438,9 @@ impl Reglages {
             dwindle: self.dwindle.clone(),
             maitre: self.maitre.clone(),
             defilant: self.defilant.clone(),
+            monocle: tuiles::ReglesMonocle {
+                boucle: self.monocle.boucle,
+            },
             groupes: ReglesGroupes {
                 automatique: self.groupes.automatique,
                 apres_courante: self.groupes.apres_courante,
@@ -1189,6 +1238,7 @@ impl Default for Reglages {
             },
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),
+            monocle: Monocle::default(),
             groupes: Groupes::default(),
             fond: Fond::default(),
             session: Session::default(),

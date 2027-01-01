@@ -426,6 +426,19 @@ change. Écarts connus, une fois la règle posée :
 2. **Après `preselect`, l'endroit choisi se voit.** Hyprland ne montre rien.
    `dwindle.split_preview = false` fait de même. **Décision : accepté.**
 
+## Monocle (DISP-8)
+
+1. **Une fenêtre prend la place d'une autre en fondu, et une étiquette dit
+   laquelle on voit.** Hyprland change d'un coup et ne dit rien.
+   `monocle.transition = "none"` et `monocle.indicator = false` font de même.
+   **Décision : accepté.**
+2. **Kinesis comprend en plus** `focus N`, `focus last`, et `noloop` après
+   `cyclenext` et `cycleprev`. **Décision : accepté**, rien de ce
+   qu'Hyprland comprend ne change de sens.
+3. **L'étiquette ne montre pas l'icône du programme.** Kinesis ne lit pas les
+   icônes. **Décision : écart gardé**, le titre suffit à reconnaître la
+   fenêtre.
+
 ## Second moteur de rendu (DISP-6)
 
 1. **wgpu n'annonce pas les tampons vidéo NV12 et voisins** aux clients, que

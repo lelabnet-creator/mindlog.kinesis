@@ -89,6 +89,14 @@ pub fn leaf(animations: &Animations, nom: &str) -> Option<Recit> {
         if let Some(dite) = animations.feuilles.get(feuille) {
             break dite;
         }
+        // Ours, and no affair of `global`: it must not slow one down.
+        if feuille == "monocle" {
+            let recit = Recit {
+                vitesse: 1.6,
+                ..Recit::default()
+            };
+            return Some(slowed(recit, animations.slowness()));
+        }
         // The turning gradients wait to be asked for.
         if matches!(feuille, "borderangle" | "shadowangle" | "glowangle") {
             return None;

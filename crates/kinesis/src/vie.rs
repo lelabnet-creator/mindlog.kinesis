@@ -193,6 +193,12 @@ impl Vie {
         }
     }
 
+    /// It takes the place of another, coming from this box.
+    pub fn relay(&mut self, de: Boite, maintenant: Instant) {
+        self.boite = Trajet::between(de, self.boite.target(), "monocle", maintenant);
+        self.voile = Trajet::between(0.0, 1.0, "monocle", maintenant);
+    }
+
     /// True if the plan has it there already.
     pub fn goes_to(&self, boite: Boite, coin: Point<f64, Logical>) -> bool {
         self.coin == coin && self.boite.target() == boite

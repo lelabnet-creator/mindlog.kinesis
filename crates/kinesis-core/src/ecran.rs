@@ -1690,9 +1690,13 @@ impl Ecran {
     pub fn handle_message(&mut self, message: &str, regles: &Regles) -> Result<(), Refus> {
         // The layouts know a group by the member that carries its tile.
         let active = self.active().map(|active| self.occupant(active));
-        let a_activer = self
-            .tuiles
-            .handle_message(active, message, &self.zone, regles)?;
+        let a_activer = if self.tuiles.one_at_a_time() && message.trim() == "focus last" {
+            // Which one was seen before is the affair of the screen.
+            self.monocle_before()
+        } else {
+            self.tuiles
+                .handle_message(active, message, &self.zone, regles)?
+        };
         if let Some(fenetre) = a_activer {
             // Hyprland focuses it for a hard reason: the scrolling tape
             // welcomes the column again.
@@ -1716,6 +1720,26 @@ impl Ecran {
         }
         let mut recentes = self.recentes.iter().rev().map(|f| self.occupant(*f));
         recentes.find(|f| self.tuiles.tile_of(*f).is_some())
+    }
+
+    /// In `monocle`, the tile seen before the one that shows; or the one
+    /// that shows, if something that floats has the keyboard.
+    fn monocle_before(&self) -> Option<Fenetre> {
+        let active = self.active().map(|active| self.occupant(active));
+        let mut recentes = self.recentes.iter().rev().map(|f| self.occupant(*f));
+        recentes.find(|f| Some(*f) != active && self.tuiles.tile_of(*f).is_some())
+    }
+
+    /// In `monocle`, the window that shows, its rank from 1, how many there
+    /// are, and the room they share.
+    #[must_use]
+    pub fn monocle_position(&self) -> Option<(Fenetre, usize, usize, Rect)> {
+        let montree = self.monocle_shown()?;
+        let tuiles = self.tuiles.tiles();
+        let rang = tuiles.iter().position(|(f, _)| *f == montree)? + 1;
+        let visible = self.group_of(montree).map(|(_, groupe)| groupe.courant());
+        let visible = visible.unwrap_or(montree);
+        Some((visible, rang, tuiles.len(), self.zone.libre))
     }
 
     /// The windows and their place, from the lowest to the highest.

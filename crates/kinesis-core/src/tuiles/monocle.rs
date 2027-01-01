@@ -8,6 +8,20 @@ use serde::{Deserialize, Serialize};
 use super::{Cadre, Disposition, Refus, Zone};
 use crate::{Fenetre, Point, Rect};
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReglesMonocle {
+    /// After the last window comes the first.
+    #[serde(rename = "wrap")]
+    pub boucle: bool,
+}
+
+impl Default for ReglesMonocle {
+    fn default() -> Self {
+        Self { boucle: true }
+    }
+}
+
 /// The windows, in the order one goes through them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Monocle {
@@ -47,29 +61,52 @@ impl Monocle {
         }
     }
 
-    /// The window after this one, or before it, going around.
+    /// The window after this one, or before it, going around if `boucle`.
     #[must_use]
-    pub fn next(&self, fenetre: Fenetre, avant: bool) -> Option<Fenetre> {
+    pub fn next(&self, fenetre: Fenetre, avant: bool, boucle: bool) -> Option<Fenetre> {
         let combien = self.fenetres.len();
         let rang = self.rank(fenetre)?;
+        let au_bout = rang == if avant { combien - 1 } else { 0 };
+        if au_bout && !boucle {
+            return None;
+        }
         let pas = if avant { 1 } else { combien - 1 };
         Some(self.fenetres[(rang + pas) % combien]).filter(|suivante| *suivante != fenetre)
     }
 
-    /// `cyclenext` and `cycleprev`, the only messages there are.
+    /// `cyclenext` and `cycleprev`, as Hyprland, and `focus` with a number:
+    /// 1 is the first window, -1 the last.
     pub fn handle_message(
         &self,
         active: Option<Fenetre>,
         mot: &str,
+        arguments: &[&str],
+        regles: &ReglesMonocle,
     ) -> Result<Option<Fenetre>, Refus> {
+        let argument = arguments.first().copied().unwrap_or("");
         let avant = match mot {
             "cyclenext" => true,
             "cycleprev" => false,
-            _ => return Err(Refus::Argument("cyclenext ou cycleprev est attendu")),
+            "focus" => {
+                let nombre: isize = argument.parse().map_err(|_| Refus::Argument("numéro"))?;
+                let rang = match nombre {
+                    1.. => usize::try_from(nombre - 1).ok(),
+                    _ => self.fenetres.len().checked_sub(nombre.unsigned_abs()),
+                };
+                let fenetre = rang.and_then(|rang| self.fenetres.get(rang)).copied();
+                let fenetre = fenetre.filter(|_| nombre != 0);
+                return fenetre
+                    .map(Some)
+                    .ok_or(Refus::Etat("aucune fenêtre à ce numéro"));
+            }
+            _ => {
+                return Err(Refus::Argument("cyclenext, cycleprev ou focus est attendu"));
+            }
         };
+        let boucle = regles.boucle && argument != "noloop";
         // From a floating window, the first of the pile.
         Ok(match active.filter(|active| self.rank(*active).is_some()) {
-            Some(active) => self.next(active, avant),
+            Some(active) => self.next(active, avant, boucle),
             None => self.fenetres.first().copied(),
         })
     }
@@ -127,9 +164,9 @@ impl Disposition for Monocle {
         &mut self,
         active: Option<Fenetre>,
         mot: &str,
-        _arguments: &[&str],
-        _cadre: Cadre,
+        arguments: &[&str],
+        cadre: Cadre,
     ) -> Result<Option<Fenetre>, Refus> {
-        Self::handle_message(self, active, mot)
+        Self::handle_message(self, active, mot, arguments, &cadre.regles.monocle)
     }
 }

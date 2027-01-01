@@ -162,6 +162,18 @@
 ---Combien de pixels des colonnes voisines restent visibles au bord.
 ---@field adjacent_preview? number
 
+---Le rangement `monocle` : une fenêtre à la fois.
+---@class kinesis.Monocle
+---Après la dernière fenêtre, la première.
+---@field wrap? boolean
+---Comment une fenêtre prend la place d'une autre. La durée est celle de
+---l'animation `monocle` : 160 ms, sauf si `hl.animation` en dit une autre.
+---@field transition? "fade"|"slide"|"scale"|"none"
+---Dit quelle fenêtre on voit, et parmi combien, quand elle change.
+---@field indicator? boolean
+---Combien de temps il reste, en millisecondes.
+---@field indicator_timeout? integer
+
 ---Les groupes en onglets, `group` chez Hyprland.
 ---@class kinesis.Groups
 ---Une nouvelle fenêtre s'ouvre dans le groupe de l'active.
@@ -505,6 +517,7 @@
 ---@field dwindle? kinesis.Dwindle
 ---@field master? kinesis.Master
 ---@field scrolling? kinesis.Scrolling
+---@field monocle? kinesis.Monocle
 ---@field groups? kinesis.Groups
 ---@field background? kinesis.Background
 ---@field session? kinesis.Session

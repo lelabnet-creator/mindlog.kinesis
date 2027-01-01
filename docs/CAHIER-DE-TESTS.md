@@ -1927,6 +1927,30 @@ verifier fenetres 3
 
 - [ ] Conforme
 
+### G40 · Monocle : où l'on est (DISP-8)
+
+**À voir :** chaque fenêtre apparaît en fondu sur la précédente. Une étiquette
+en bas de l'écran dit laquelle on voit, « 02 / 04 — Fenêtre b », et s'efface
+seule.
+
+```demo
+configurer kinesis.config({ monocle = { indicator_timeout = 2500 } })
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+ouvrir d #241f3b
+faire hl.dsp.layout({ name = "monocle" })
+pause 1
+faire hl.dsp.layout("cyclenext")
+pause 1
+faire hl.dsp.layout("focus last")
+pause 1
+faire hl.dsp.layout("focus 2")
+verifier active b
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

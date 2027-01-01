@@ -19,7 +19,7 @@ pub use disposition::{Cadre, Disposition};
 pub use dwindle::{Cote, Dwindle, ReglesDwindle};
 pub use maitre::{Maitre, Orientation, ReglesMaitre, StatutNouvelle, VoisinageNouvelle};
 pub use minimums::Minimums;
-pub use monocle::Monocle;
+pub use monocle::{Monocle, ReglesMonocle};
 pub use scrolling::{Ajustement, Defilant, Largeur, ReglesDefilant, SensBande};
 
 use crate::{Fenetre, Marges, Point, Rect, Sens};
@@ -92,6 +92,8 @@ pub struct Regles {
     pub maitre: ReglesMaitre,
     pub defilant: ReglesDefilant,
     #[serde(default)]
+    pub monocle: ReglesMonocle,
+    #[serde(default)]
     pub groupes: ReglesGroupes,
 }
 
@@ -131,6 +133,7 @@ impl Default for Regles {
             dwindle: ReglesDwindle::default(),
             maitre: ReglesMaitre::default(),
             defilant: ReglesDefilant::default(),
+            monocle: ReglesMonocle::default(),
             groupes: ReglesGroupes::default(),
         }
     }

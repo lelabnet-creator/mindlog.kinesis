@@ -31,7 +31,7 @@ const ANIMATIONS: &str = "global windows windowsIn windowsOut windowsMove layers
     layersOut fade fadeIn fadeOut fadeSwitch fadeShadow fadeDim fadeGlow fadeLayers fadeLayersIn \
     fadeLayersOut fadePopups fadePopupsIn fadePopupsOut fadeDpms border borderangle workspaces \
     workspacesIn workspacesOut specialWorkspace specialWorkspaceIn specialWorkspaceOut zoomFactor \
-    monitorAdded";
+    monitorAdded monocle";
 
 /// A text that is not one does not count.
 const SENS: &str = "mot left,right,up,down,l,r,u,d,t,b";
