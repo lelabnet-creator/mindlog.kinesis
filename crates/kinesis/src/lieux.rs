@@ -16,7 +16,7 @@ use kinesis_core::{Fenetre as Numero, Point as PointDuPlan, Rect, Sens};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::etat::Kinesis;
+use crate::etat::{FenetrePrise, Kinesis};
 
 /// How close to the edge of the monitor a window in hand takes the view
 /// along, in pixels, and how fast at the edge itself, in pixels per second.
@@ -82,8 +82,9 @@ impl Kinesis {
     }
 
     /// Goes to this number. On the plane without an edge, the view glides to
-    /// the place, and the keyboard to the last window used there; with none,
-    /// it stays where it is.
+    /// the place, or to the last window used there if the place does not show
+    /// it whole, and the keyboard to this window; with none, it stays where
+    /// it is.
     pub fn go_to(&mut self, numero: u32) {
         let Some(la) = self.place_at(numero) else {
             let deja = numero == self.monde.active_screen();
@@ -102,6 +103,10 @@ impl Kinesis {
             self.monde.focus(derniere);
         }
         self.look_at(la);
+        if derniere.is_some() {
+            self.bring_active();
+            self.arrange();
+        }
     }
 
     /// A window that covers a plane covers what one looks at: going
@@ -134,8 +139,26 @@ impl Kinesis {
     pub fn bring_active(&mut self) {
         if self.monde.is_boundless(self.monde.active_screen()) {
             self.arrange();
-            self.show_active();
+            self.show_active(false);
         }
+    }
+
+    /// Leads the view right over the active window, seen whole already or
+    /// not. False where there are screens, and for a window that is in front
+    /// of the view.
+    pub fn center_view(&mut self) -> bool {
+        let hote = self.monde.active_screen();
+        let active = self.monde.active();
+        let posee = active.is_some_and(|f| {
+            self.monde.screen_of(f) == Some(hote) && self.monde.special_of(f).is_none()
+        });
+        let couvert = self.monde.screen(hote).and_then(|e| e.fullscreen());
+        if !self.monde.is_boundless(hote) || !posee || couvert.is_some() {
+            return false;
+        }
+        self.arrange();
+        self.lead_to_active(true);
+        true
     }
 
     /// One view further on the plane, with the active window or without it.
@@ -270,6 +293,30 @@ impl Kinesis {
             self.monde.free_spot(ecran, boite, fenetre)
         } else {
             boite
+        }
+    }
+
+    /// True when the hand brought this window to a plane from another monitor.
+    pub fn comes_from_elsewhere(&self, prise: &FenetrePrise) -> bool {
+        let ici = self.monde.screen_of(prise.numero);
+        ici.is_some_and(|ici| {
+            self.monde.is_boundless(ici) && prise.depuis.is_some_and(|depuis| depuis != ici)
+        })
+    }
+
+    /// A window that just came to the plane, where it was let go: beside
+    /// those it would cover, and the view follows it there.
+    pub fn settle_beside(&mut self, fenetre: Numero) {
+        let (Some(ecran), Some(boite)) = (
+            self.monde.screen_of(fenetre),
+            self.monde.floating_box(fenetre),
+        ) else {
+            return;
+        };
+        let libre = self.beside_the_others(ecran, boite, fenetre);
+        if libre != boite {
+            self.monde.set_floating_box(fenetre, libre);
+            self.bring_active();
         }
     }
 

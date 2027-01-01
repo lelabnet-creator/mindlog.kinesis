@@ -1342,19 +1342,21 @@ impl Kinesis {
             }
         }
         self.grant_keyboard();
-        let mut nouvelle = false;
-        if let Some(active) = self.monde.active()
+        let active = self.monde.active();
+        if let Some(active) = active
             && self.recentes.first() != Some(&active)
         {
             self.recentes.retain(|recente| *recente != active);
             self.recentes.insert(0, active);
-            nouvelle = true;
         }
+        let nouvelle = active.is_some() && active != self.menee;
+        self.menee = active.or(self.menee);
+        let de_la_main = std::mem::take(&mut self.de_la_main);
         self.follow_active_screen();
         self.unroll_globes();
         self.forget_drifts();
         if nouvelle {
-            self.show_active();
+            self.show_active(de_la_main);
         }
         // The reduced motion of the accessibility (A11Y-1): the cameras pose
         // themselves on their screen this very image — no glide, no

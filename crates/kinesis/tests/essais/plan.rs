@@ -596,3 +596,146 @@ fn la_configuration_passe_avant_le_plan() {
     settled(&grille);
     assert_eq!(regard(&grille), ((0.0, 0.0), 1.0));
 }
+
+/// How far the middle of a window is from the middle of the view.
+fn ecart(banc: &Banc, nom: &str) -> (f64, f64) {
+    let (camera, [x, y, l, h]) = (banc.state().camera, banc.place(nom).map(f64::from));
+    (
+        x + l / 2.0 - camera.0 - 640.0,
+        y + h / 2.0 - camera.1 - 400.0,
+    )
+}
+
+fn au_milieu(banc: &Banc, nom: &str, quand: &str) {
+    let (x, y) = ecart(banc, nom);
+    assert!(x.abs() < 2.0 && y.abs() < 2.0, "{quand} : {x} {y}");
+}
+
+/// A window half out of the view is led to its middle whoever names it: the
+/// mouse that happens to be over it, or a number, changes nothing.
+#[test]
+fn la_vue_se_centre_sur_la_fenetre_demandee() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _ici = banc.window("ici", (400, 300));
+    let _bord = banc.window("bord", (400, 300));
+    faire(&banc, "hl.dsp.focus({ window = \"title:ici\" })");
+    faire(
+        &banc,
+        "hl.dsp.window.move({ x = 1100, y = 100, window = \"title:bord\" })",
+    );
+    assert_eq!(banc.place("bord"), [1100, 100, 400, 300]);
+    let demander = |nom: &str| {
+        faire(
+            &banc,
+            &format!("hl.dsp.focus({{ window = \"title:{nom}\" }})"),
+        );
+    };
+    demander("ici");
+    vue_en(&banc, (0.0, 0.0));
+    banc.move_mouse(1150.0, 150.0);
+    settled(&banc);
+    demander("bord");
+    au_milieu(&banc, "bord", "la souris était dessus");
+
+    // By its number, the last window used there.
+    aller(&banc, 4);
+    assert_eq!(chez(&banc, "bord"), 1);
+    aller(&banc, 1);
+    assert_eq!(banc.active().as_deref(), Some("bord"));
+    au_milieu(&banc, "bord", "par son numéro");
+
+    // Seen whole, nothing moves, unless one asks: the view goes, and the
+    // windows stay where they are.
+    mener(&banc, (-60.0, 40.0));
+    settled(&banc);
+    let (camera, places) = (banc.state().camera, ["ici", "bord"].map(|n| banc.place(n)));
+    demander("bord");
+    vue_en(&banc, camera);
+    faire(&banc, "hl.dsp.window.center()");
+    au_milieu(&banc, "bord", "centrée");
+    assert_eq!(["ici", "bord"].map(|n| banc.place(n)), places);
+
+    // The end of a window gives the keyboard to another: it shows.
+    let autre = banc.window("autre", (400, 300));
+    settled(&banc);
+    mener(&banc, (-500.0, -400.0));
+    settled(&banc);
+    drop(autre);
+    wait_for("l'autre est fermée", || banc.state().fenetres.len() == 2);
+    settled(&banc);
+    let active = banc.active().unwrap();
+    assert!(dans_la_vue(&banc, &active), "{active} hors de la vue");
+}
+
+/// A click on a window half out does not move it from under the mouse.
+#[test]
+fn un_clic_ne_fait_pas_bouger_la_vue() {
+    let banc = Banc::with_config_and_screens("1280x800", 1, &configuration("pan"));
+    let _ici = banc.window("ici", (400, 300));
+    let _bord = banc.window("bord", (400, 300));
+    faire(&banc, "hl.dsp.focus({ window = \"title:ici\" })");
+    faire(
+        &banc,
+        "hl.dsp.window.move({ x = 1100, y = 100, window = \"title:bord\" })",
+    );
+    assert_eq!(banc.place("bord"), [1100, 100, 400, 300]);
+    faire(&banc, "hl.dsp.focus({ window = \"title:ici\" })");
+    banc.move_mouse(1150.0, 150.0);
+    banc.button(GAUCHE, true);
+    banc.button(GAUCHE, false);
+    wait_for("elle a le clavier", || {
+        banc.active().as_deref() == Some("bord")
+    });
+    settled(&banc);
+    vue_en(&banc, (0.0, 0.0));
+}
+
+/// Brought from another monitor, by a shortcut or by the hand, tiled there
+/// or not, a window covers none of those of the plane.
+#[test]
+fn une_fenetre_d_un_autre_ecran_se_pose_a_cote() {
+    let plan = configuration("pan").replace("m[*]", "m[KINESIS-1]");
+    for a_la_main in [false, true] {
+        for flottante in [false, true] {
+            let ligne = r#"
+                hl.workspace_rule({ workspace = "m[KINESIS-2]", universe = "row", workspaces = 4 })
+            "#;
+            let regles = format!("{plan}{ligne}");
+            let banc = Banc::with_config_and_screens("1280x800", 2, &regles);
+            faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-1\" })");
+            let _a = banc.window("a", (500, 400));
+            let _b = banc.window("b", (500, 300));
+            settled(&banc);
+            faire(&banc, "hl.dsp.focus({ monitor = \"KINESIS-2\" })");
+            let _c = banc.window("c", (600, 400));
+            settled(&banc);
+            let flotte = || {
+                let clients = json(&banc, "clients");
+                let mut clients = clients.as_array().unwrap().iter();
+                clients.find(|c| c["title"] == "c").unwrap()["floating"] == true
+            };
+            if flotte() != flottante {
+                faire(&banc, "hl.dsp.window.float()");
+            }
+            assert_eq!(flotte(), flottante);
+            if a_la_main {
+                banc.move_mouse(1920.0, 400.0);
+                banc.key(ALT, true);
+                banc.button(GAUCHE, true);
+                for pas in 1..=20 {
+                    banc.move_mouse(1920.0 - 64.0 * f64::from(pas), 400.0);
+                }
+                banc.button(GAUCHE, false);
+                banc.key(ALT, false);
+            } else {
+                faire(&banc, "hl.dsp.window.move({ monitor = \"KINESIS-1\" })");
+            }
+            settled(&banc);
+            let quoi = format!("à la main {a_la_main}, flottante {flottante}");
+            assert!(chez(&banc, "c") <= 4, "{quoi} : restée");
+            let [a, b, c] = ["a", "b", "c"].map(|nom| banc.place(nom));
+            let couvre = se_couvrent(a, c) || se_couvrent(b, c);
+            assert!(!couvre, "{quoi} : {c:?} couvre {a:?} ou {b:?}");
+        }
+    }
+}

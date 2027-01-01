@@ -435,6 +435,9 @@ impl Dispatch2<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, Kin
                 }
                 etat.monde.focus(numero);
                 etat.arrange();
+                // It may have had it already, out of the view.
+                etat.bring_active();
+                etat.arrange();
             }
             zwlr_foreign_toplevel_handle_v1::Request::Close => {
                 if let Some(suivie) = etat.fenetres.iter().find(|f| f.numero == numero) {

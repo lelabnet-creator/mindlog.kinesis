@@ -486,7 +486,13 @@ impl Kinesis {
                 }
                 self.anchor_active(*ancre);
             }
-            Action::Centrer => self.monde.recenter(),
+            // A plane without an edge has no middle: the view goes to the
+            // window, and what is around it stays around it.
+            Action::Centrer => {
+                if !self.center_view() {
+                    self.monde.recenter();
+                }
+            }
             Action::Grouper => {
                 let Some(active) = self.monde.active() else {
                     return Ok(());

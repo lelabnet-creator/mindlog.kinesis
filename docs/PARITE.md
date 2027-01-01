@@ -369,6 +369,13 @@ change. Écarts connus, une fois la règle posée :
    L'action `"workspace"` y mène la vue de la même façon, à la vitesse
    `gestures.plane_speed` et non selon `gestures.distance`.
    **Décision : accepté.**
+5. **Sur ce plan, la vue va à la fenêtre demandée** (MLG-858) : par un raccourci,
+   la barre, son numéro ou la fermeture d'une autre, celle qui ne se voit pas
+   entière prend le milieu de la vue. Une fenêtre déjà entière ne fait rien
+   bouger, ni celle que la main désigne. `window.center` mène la vue à la
+   fenêtre, là où Hyprland déplace la fenêtre : ses voisines restent autour
+   d'elle. Amenée d'un autre moniteur, même à la souris, une fenêtre se pose à
+   côté de celles qu'elle couvrirait (MLG-859). **Décision : accepté.**
 
 ## Protocoles restants (PRO-3)
 

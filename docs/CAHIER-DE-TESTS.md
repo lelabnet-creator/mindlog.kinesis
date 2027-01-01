@@ -1730,6 +1730,17 @@ verifier ecran 1
 
 - [ ] Conforme
 
+### G31 · La vue va à la fenêtre demandée (MLG-858, MLG-859)
+
+À la main, sur un plan infini, avec un second écran en tuiles : laisser une
+fenêtre à moitié hors de la vue, puis l'appeler par un raccourci, par la barre
+et par son numéro. **À voir :** elle vient au milieu, même si la souris est
+dessus. Un clic sur elle ne fait rien bouger ; `SUPER + C` la met au milieu sans
+déplacer ses voisines. Glisser une fenêtre depuis l'autre écran et la lâcher sur
+une autre : elle se pose à côté, et la vue la montre.
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

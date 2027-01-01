@@ -111,6 +111,8 @@ pub struct FenetrePrise {
     pub retenue: (f64, f64),
     /// The mouse went beyond the threshold of a drag.
     pub partie: bool,
+    /// The screen it was taken from, once it crossed to another monitor.
+    pub depuis: Option<u32>,
 }
 
 /// The frames of one output: those the card composed, and those the
@@ -304,6 +306,12 @@ pub struct Kinesis {
     pub rangement_choisi: Option<crate::reglages::Rangement>,
     /// The shown windows, from the last active to the oldest.
     pub recentes: Vec<kinesis_core::Fenetre>,
+    /// The window the view was led to last: another one that gets the
+    /// keyboard, even by the end of this one, has to come into the view.
+    pub menee: Option<kinesis_core::Fenetre>,
+    /// The hand that points at a window just gave it the keyboard: the
+    /// plane does not move under it.
+    pub de_la_main: bool,
     /// A gesture bears on another window than the active one: nothing is
     /// placed before its end.
     pub en_visee: bool,
@@ -634,6 +642,8 @@ impl Kinesis {
             memoire: crate::reprise::Memoire::default(),
             rangement_choisi: None,
             recentes: Vec::new(),
+            menee: None,
+            de_la_main: false,
             en_visee: false,
             surface,
             sorties: vec![sortie_principale],

@@ -826,6 +826,7 @@ impl Kinesis {
                 .is_none_or(|f| !f.jugement.sans_survol && !f.jugement.sans_clavier)
         {
             self.monde.focus_hovered(dessous.numero);
+            self.de_la_main = true;
             self.arrange();
         }
         let dessous = match vise {
@@ -1048,6 +1049,7 @@ impl Kinesis {
                 // that held the keyboard gives it back.
                 self.clavier_de_couche = None;
                 self.monde.focus(dessous.numero);
+                self.de_la_main = true;
                 self.arrange();
                 // On the image of a sleeping window (DRI-5), the click
                 // starts its program again.
@@ -1368,6 +1370,7 @@ impl Kinesis {
             return;
         };
         self.monde.focus(dessous.numero);
+        self.de_la_main = true;
         self.arrange();
         // Taken by its tab, a window leaves its group.
         if sorte == Prise::Fenetre
@@ -1380,6 +1383,7 @@ impl Kinesis {
                 let place = self.mouse_on_screen();
                 self.monde.move_out_of_group(membre, None, place);
                 self.monde.focus(membre);
+                self.de_la_main = true;
                 self.arrange();
                 dessous.numero = membre;
             }
@@ -1401,6 +1405,7 @@ impl Kinesis {
             rangee: place.etat == Etat::Rangee,
             retenue: (0.0, 0.0),
             partie: seuil == 0,
+            depuis: None,
         });
     }
 
@@ -1423,6 +1428,7 @@ impl Kinesis {
             return;
         }
         self.monde.focus(numero);
+        self.de_la_main = true;
         self.arrange();
         let place = self.active_window().and_then(|suivie| suivie.place);
         let Some(place) = place.filter(|place| !matches!(place.etat, Etat::Pleine(_))) else {
@@ -1448,6 +1454,7 @@ impl Kinesis {
             retenue: (0.0, 0.0),
             // The client waited for its own threshold.
             partie: true,
+            depuis: None,
         });
     }
 
@@ -1459,6 +1466,7 @@ impl Kinesis {
         };
         self.clavier_de_couche = None;
         self.monde.focus(numero);
+        self.de_la_main = true;
         self.arrange();
         let Some(place) = self.active_window().and_then(|suivie| suivie.place) else {
             return false;
@@ -1476,6 +1484,7 @@ impl Kinesis {
             retenue: (0.0, 0.0),
             // An edge has no click to tell from a drag.
             partie: true,
+            depuis: None,
         });
         if let Some(suivie) = self.by_number(numero) {
             suivie.barre_tenue = Some(bouton);
@@ -1553,8 +1562,11 @@ impl Kinesis {
             let lachee = prise.sorte == Prise::Fenetre
                 && prise.partie
                 && place.is_some_and(|place| place.etat == Etat::Flottante);
+            let venue = encore && lachee && self.comes_from_elsewhere(&prise);
             if encore && lachee && self.drop_into_group(&prise) {
                 // The group gave it a place.
+            } else if venue {
+                self.settle_beside(prise.numero);
             } else if encore
                 && prise.rangee
                 && place.is_some_and(|place| place.etat == Etat::Flottante)

@@ -352,7 +352,7 @@ impl Kinesis {
         let rang = self.focused_output();
         if self.sorties[rang].derive.take().is_some() {
             self.derniere_image = None;
-            self.show_active();
+            self.show_active(false);
         }
     }
 
@@ -367,7 +367,38 @@ impl Kinesis {
     /// On the free plan, a window can be anywhere: the one that just got the
     /// keyboard comes into the view, by as little as it takes. One the mouse
     /// is on is seen already, and nothing moves under a hand.
-    pub fn show_active(&mut self) {
+    ///
+    /// On the plane without an edge, where the mouse happens to be says
+    /// nothing: a shortcut or the bar may name a window that is half out.
+    /// There, only the hand that chose it (`de_la_main`) keeps the view.
+    pub fn show_active(&mut self, de_la_main: bool) {
+        let rang = self.focused_output();
+        // Seen from afar, the mouse is not where it seems.
+        let de_pres = self.plane_factor(rang) == 1.0;
+        let retenue = if self.monde.is_boundless(self.screen_on(rang)) {
+            de_la_main
+        } else {
+            rang == self.mouse_output() && self.mouse_on_active(rang)
+        };
+        if !de_pres || !retenue {
+            self.lead_to_active(false);
+        }
+    }
+
+    /// True when the mouse is over the active window, once the view of this
+    /// output is settled.
+    fn mouse_on_active(&self, rang: usize) -> bool {
+        let but = self.target_of(rang);
+        let coin = Point::<f64, Logical>::from((but.x, but.y));
+        let place = self.active_window().and_then(|suivie| suivie.place);
+        place
+            .zip(self.souris)
+            .is_some_and(|(p, souris)| p.boite.to_f64().contains(souris + coin))
+    }
+
+    /// Leads the view to the active window, if it does not show whole; in
+    /// any case when asked to. Never while something is in the hand.
+    pub fn lead_to_active(&mut self, toujours: bool) {
         let rang = self.focused_output();
         let numero = self.screen_on(rang);
         if !self.free_screen(numero) || self.glisse.is_some() || self.prise.is_some() {
@@ -380,14 +411,6 @@ impl Kinesis {
         let boite = place.boite.to_f64();
         let but = self.target_of(rang);
         let coin = Point::<f64, Logical>::from((but.x, but.y));
-        let sous_la_souris = self
-            .souris
-            .is_some_and(|souris| boite.contains(souris + coin));
-        // Seen from afar, the mouse is not where it seems.
-        let de_pres = self.plane_factor(rang) == 1.0;
-        if rang == self.mouse_output() && de_pres && sous_la_souris {
-            return;
-        }
         let vue = self.sorties[rang].vue().to_f64();
         let reserve = self.reserves.get(rang).copied().unwrap_or_default();
         let debut = coin + Point::from((reserve.gauche, reserve.haut));
@@ -398,7 +421,8 @@ impl Kinesis {
         };
         // The plane without an edge is crossed from window to window: the
         // one that does not show whole takes the middle.
-        if pas != PointDuPlan::default() && self.monde.is_boundless(numero) {
+        let entiere = pas == PointDuPlan::default() && !toujours;
+        if !entiere && self.monde.is_boundless(numero) {
             let milieu = |(debut, long): (f64, f64), (d, f): (f64, f64)| {
                 let pas = debut + long / 2.0 - f64::midpoint(d, f);
                 // Larger than the view, it shows its beginning.
@@ -584,12 +608,14 @@ impl Kinesis {
         };
         // The window keeps its place in its cell: the hand asks for the way
         // from there, less the margins the two views leave around them.
+        let depuis = self.monde.active_screen();
         self.move_to_view(fenetre, numero, self.drift_of(rang));
         self.monde.focus(fenetre);
         let plan = self.monde.plan();
         let (ici, la) = (plan.margin(vue.into()), plan.margin(neuve.into()));
         if let Some(prise) = &mut self.prise {
             prise.souris += Point::from((ici.x - la.x, ici.y - la.y));
+            prise.depuis.get_or_insert(depuis);
         }
         self.arrange();
         true

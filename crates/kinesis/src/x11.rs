@@ -327,6 +327,7 @@ impl Kinesis {
             retenue: (0.0, 0.0),
             // The client asked for it: it is a drag already.
             partie: true,
+            depuis: None,
         });
     }
 
