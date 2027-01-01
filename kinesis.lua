@@ -43,6 +43,7 @@ kinesis.config({
     split_width_multiplier = 1.0, -- coupe côte à côte si la largeur dépasse la hauteur fois ce nombre
     ratio = 1.0, -- part de la première moitié, de 0.1 à 1.9
     ratio_to_new = false,
+    split_preview = true, -- après preselect, montre où s'ouvrira la prochaine fenêtre
   },
   master = {
     ratio = 0.55, -- part de la zone maîtresse
@@ -60,14 +61,15 @@ kinesis.config({
   },
   scrolling = {
     direction = "right", -- où la bande court ; ou "left", "down", "up"
-    column_width = 0.5, -- largeur d'une nouvelle colonne, en part de l'écran
+    column_width = 0.5, -- largeur d'une nouvelle colonne, en part de l'écran ; ou "800px"
     column_widths = "0.333, 0.5, 0.667, 1.0", -- celles que colresize +conf et -conf parcourent
-    fit_method = 1, -- 1 : la colonne active tient dans la vue ; 0 : elle se centre
+    fit_method = 1, -- 1 : la colonne active tient dans la vue ; 0 : elle se centre ; "smart" : elle ne se centre que si aucune voisine ne tient à côté
     follow_focus = 1, -- 0 : la vue ne suit jamais le focus ; 2 : elle suit toujours
     follow_min_visible = 0.4, -- part d'une fenêtre qui doit être visible pour que le focus la suive
     fullscreen_on_one_column = true, -- une colonne seule occupe tout l'écran
     wrap_focus = true, -- le focus entre colonnes fait le tour de la bande
     wrap_swap = true, -- swapcol fait le tour de la bande
+    adjacent_preview = 0, -- pixels des colonnes voisines qui restent visibles au bord
   },
   groups = { -- les onglets
     auto_group = true, -- une nouvelle fenêtre s'ouvre dans le groupe de l'active

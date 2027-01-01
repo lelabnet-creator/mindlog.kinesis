@@ -1680,6 +1680,12 @@ impl Ecran {
         }
     }
 
+    /// True when one chose in advance on which side the next window opens.
+    #[must_use]
+    pub fn direction_chosen(&self) -> bool {
+        self.tuiles.direction_chosen()
+    }
+
     /// A `hl.dsp.layout` message.
     pub fn handle_message(&mut self, message: &str, regles: &Regles) -> Result<(), Refus> {
         // The layouts know a group by the member that carries its tile.

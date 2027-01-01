@@ -679,7 +679,7 @@ impl Kinesis {
     }
 
     /// The settings this screen will have when one more window is there.
-    fn upcoming_rules(&self, numero: u32, flottante: bool) -> Reglage {
+    pub(crate) fn upcoming_rules(&self, numero: u32, flottante: bool) -> Reglage {
         let mut vu = self.screen_view(numero);
         if flottante {
             vu.flottantes += 1;

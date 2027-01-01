@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::moteur::{Cible, Moteur, Texture};
 use crate::moteur::{Peinte, Peinture};
 use crate::nuance;
+use crate::traces::Trace;
 use anyhow::{Context, Result, anyhow};
 use kinesis_core::{Fenetre as Numero, Plan};
 use smithay::backend::allocator::Fourcc;
@@ -358,6 +359,7 @@ impl Kinesis {
             // flip is the decision alone, the bench has no display engine
             // to ask the rhythm of.
             self.rendus[rang].dechirure = dechirure && self.surface.en_memoire();
+            let traces = self.traces();
             let scene = Scene {
                 espace: &self.espace,
                 fenetres: &self.fenetres,
@@ -386,6 +388,7 @@ impl Kinesis {
                 } else {
                     None
                 },
+                traces: &traces,
                 couches: self.layers_of(rang),
                 candidats: candidats.clone(),
                 verrouille: self.verrouille,
@@ -1036,6 +1039,7 @@ impl Kinesis {
         };
         let une = &self.sorties[rang];
         let (taille, echelle, transform) = (une.vue_pixels(), une.echelle(), une.transform());
+        let traces = self.traces();
         let scene = Scene::de_capture(
             &self.espace,
             &self.fenetres,
@@ -1050,6 +1054,7 @@ impl Kinesis {
             recul.as_ref(),
             &self.configuration.reglages.animations,
             annonce,
+            &traces,
             couches,
             self.candidates(),
             self.verrouille,
@@ -1194,6 +1199,8 @@ pub(crate) struct Scene<'a> {
     /// The declared animations (REN-1): what the menus fade in along.
     animations: &'a reglages::Animations,
     annonce: Option<&'a annonce::Dessin>,
+    /// What is about to happen, over the windows.
+    traces: &'a [Trace],
     /// The desktop layers, fixed in front of the view.
     couches: Vec<CoucheMontree>,
     /// The candidate window of the input method, on the plane (QUO-8).
@@ -1227,6 +1234,7 @@ impl<'a> Scene<'a> {
         recul: Option<&'a crate::recul::VueReculee>,
         animations: &'a reglages::Animations,
         annonce: Option<&'a annonce::Dessin>,
+        traces: &'a [Trace],
         couches: Vec<CoucheMontree>,
         candidats: Option<(WlSurface, Rectangle<i32, Logical>)>,
         verrouille: bool,
@@ -1253,6 +1261,7 @@ impl<'a> Scene<'a> {
             recul,
             animations,
             annonce,
+            traces,
             couches,
             candidats,
             verrouille,
@@ -1333,6 +1342,7 @@ impl Scene<'_> {
         self.departed_menus(moteur, &mut elements);
         self.layers_in_order(moteur, &mut elements, true);
         self.x11_menu_elements(moteur, &mut elements);
+        self.trace_elements(&mut elements);
         self.windows_in_order(moteur, &mut elements, |scene, moteur, rang, visibles| {
             // Each window is told what stands under it, for the blur that
             // shows them through (REN-1).
@@ -1390,6 +1400,7 @@ impl Scene<'_> {
                 scene.window_elements(moteur, suivie, place, &[], &mut pieces);
             }
             scene.x11_menu_elements(moteur, &mut pieces);
+            scene.trace_elements(&mut pieces);
             scene.windows_in_order(moteur, &mut pieces, |scene, moteur, rang, visibles| {
                 let (suivie, place) = visibles[rang];
                 let mut pieces = Vec::new();
@@ -1408,6 +1419,16 @@ impl Scene<'_> {
                 elements.extend(globe.roll(moteur, &habillage.globe, &a_plat, ecran.0, ecran.1));
             }
             _ => elements.extend(a_plat),
+        }
+    }
+
+    /// What is about to happen, over the windows.
+    fn trace_elements(&self, elements: &mut Vec<Element>) {
+        if let Some(habillage) = self.habillage {
+            elements.extend(self.traces.iter().flat_map(|trace| {
+                let pieces = trace.pieces(habillage, self.decor, self.vue, self.echelle);
+                pieces.map(Element::Ombre)
+            }));
         }
     }
 

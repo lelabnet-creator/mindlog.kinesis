@@ -1898,6 +1898,42 @@ impl Monde {
         Some(pose.boite)
     }
 
+    /// What the active screen shows: a special workspace, or its own.
+    fn shown(&self) -> Option<(&Ecran, bool)> {
+        let special = self.montrees.get(&self.actif);
+        let special = special.and_then(|nom| self.speciaux.get(nom));
+        match special {
+            Some(special) => Some((&special.ecran, true)),
+            None => Some((self.screen(self.actif)?, false)),
+        }
+    }
+
+    /// True when one chose in advance on which side of the active window the
+    /// next one opens.
+    #[must_use]
+    pub fn direction_chosen(&self) -> bool {
+        self.shown()
+            .is_some_and(|(ecran, _)| ecran.direction_chosen())
+    }
+
+    /// The place on the plan of the next window of the active screen, under
+    /// these settings.
+    #[must_use]
+    pub fn preview_next(&self, regles: &Regles, souris: Point) -> Option<Rect> {
+        let prochaine = Fenetre(u64::MAX);
+        let (ecran, special) = self.shown()?;
+        let boite = if special {
+            let mut essai = ecran.clone();
+            essai.open(prochaine, souris, regles, true);
+            let poses = essai.placements(regles);
+            poses.iter().find(|pose| pose.fenetre == prochaine)?.boite
+        } else {
+            self.preview_open(self.actif, regles, prochaine, souris)?
+        };
+        let origine = self.plan.origin(self.cell_of(self.actif)?);
+        Some(boite.translate(origine.x, origine.y))
+    }
+
     pub fn recenter(&mut self) {
         self.visible().0.recenter();
     }

@@ -105,6 +105,8 @@
 ---@field ratio? number
 ---La part va à la nouvelle fenêtre, où qu'elle soit.
 ---@field ratio_to_new? boolean
+---Après `preselect`, montre où s'ouvrira la prochaine fenêtre.
+---@field split_preview? boolean
 
 ---Le rangement `master` : une grande fenêtre, et les autres en pile.
 ---@class kinesis.Master
@@ -135,14 +137,16 @@
 ---@class kinesis.Scrolling
 ---Dans quel sens la bande court, et où vont les nouvelles fenêtres.
 ---@field direction? "right"|"left"|"down"|"up"
----La largeur d'une nouvelle colonne, en part de l'écran, de 0,1 à 1.
----@field column_width? number
+---La largeur d'une nouvelle colonne, en part de l'écran, de 0,1 à 1, ou en
+---pixels, comme "800px".
+---@field column_width? number|string
 ---Les largeurs que `colresize +conf` et `-conf` parcourent, séparées par des
----virgules, comme "0.333, 0.5, 0.667, 1.0".
+---virgules, comme "0.333, 0.5, 800px, 1.0".
 ---@field column_widths? string
 ---Comment la colonne de la fenêtre active entre dans la vue : 0 la centre,
----1 l'y fait tenir sans bouger plus qu'il faut.
----@field fit_method? 0|1|"center"|"fit"
+---1 l'y fait tenir sans bouger plus qu'il faut, 2 fait de même si une
+---voisine tient à côté d'elle, et la centre sinon.
+---@field fit_method? 0|1|2|"center"|"fit"|"smart"
 ---Si la vue suit le focus : 0 jamais, 1 si la fenêtre n'est pas assez
 ---visible, 2 comme 1, sans rien demander aux clics.
 ---@field follow_focus? integer
@@ -155,6 +159,8 @@
 ---@field wrap_focus? boolean
 ---`swapcol` fait le tour de la bande.
 ---@field wrap_swap? boolean
+---Combien de pixels des colonnes voisines restent visibles au bord.
+---@field adjacent_preview? number
 
 ---Les groupes en onglets, `group` chez Hyprland.
 ---@class kinesis.Groups

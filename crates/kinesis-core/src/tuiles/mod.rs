@@ -20,7 +20,7 @@ pub use dwindle::{Cote, Dwindle, ReglesDwindle};
 pub use maitre::{Maitre, Orientation, ReglesMaitre, StatutNouvelle, VoisinageNouvelle};
 pub use minimums::Minimums;
 pub use monocle::Monocle;
-pub use scrolling::{Ajustement, Defilant, ReglesDefilant, SensBande};
+pub use scrolling::{Ajustement, Defilant, Largeur, ReglesDefilant, SensBande};
 
 use crate::{Fenetre, Marges, Point, Rect, Sens};
 
@@ -433,6 +433,12 @@ impl Tuiles {
     #[must_use]
     pub fn one_at_a_time(&self) -> bool {
         self.layout().is_some_and(Disposition::one_at_a_time)
+    }
+
+    /// True when one chose in advance on which side the next window opens.
+    #[must_use]
+    pub fn direction_chosen(&self) -> bool {
+        self.layout().is_some_and(Disposition::direction_chosen)
     }
 
     /// Swaps the places of two windows.

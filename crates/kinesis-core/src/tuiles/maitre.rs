@@ -8,6 +8,9 @@ use super::minimums::{Besoins, hold, hold_first};
 use super::{Cadre, Coin, Disposition, Minimums, Refus, Regles, Zone, closest_tile};
 use crate::{Fenetre, Point, Rect, Sens};
 
+/// The least a window keeps of its column, against the average.
+const POIDS_MIN: f64 = 0.2;
+
 /// Where the master area stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Orientation {
@@ -334,6 +337,21 @@ impl Maitre {
         }
     }
 
+    /// The orientation that shows: too small a stack does not surround a
+    /// centered master.
+    fn shown_orientation(&self, regles: &ReglesMaitre) -> Orientation {
+        let pile = self.places.len() - self.master_count();
+        match self.orientation(regles) {
+            Orientation::Centre if pile < regles.pile_pour_centrer => {
+                match regles.a_defaut_de_centre {
+                    Orientation::Centre => Orientation::Gauche,
+                    autre => autre,
+                }
+            }
+            autre => autre,
+        }
+    }
+
     /// The most the masters, or the others, need across their band.
     fn need_across(&self, maitresse: bool, couchee: bool, besoins: Option<&Besoins>) -> f64 {
         let Some(besoins) = besoins else { return 0.0 };
@@ -356,15 +374,8 @@ impl Maitre {
         let part = self.places[premiere].part;
         let maitresses = self.master_count();
         let pile = self.places.len() - maitresses;
-        let voulue = self.orientation(regles);
-        let centre = voulue == Orientation::Centre && pile >= regles.pile_pour_centrer;
-        let orientation = match voulue {
-            Orientation::Centre if !centre => match regles.a_defaut_de_centre {
-                Orientation::Centre => Orientation::Gauche,
-                autre => autre,
-            },
-            autre => autre,
-        };
+        let orientation = self.shown_orientation(regles);
+        let centre = orientation == Orientation::Centre;
 
         let couchee = orientation.is_horizontal();
         let des_maitresses = self.need_across(true, couchee, besoins);
@@ -636,6 +647,63 @@ impl Maitre {
         }
     }
 
+    /// Gives a window this share of its column, 1 being the average; the
+    /// others keep their proportions. `voulu` receives the one it shows.
+    fn weigh(
+        &mut self,
+        rang: usize,
+        voulu: impl Fn(f64) -> f64,
+        regles: &ReglesMaitre,
+    ) -> Result<(), Refus> {
+        let (colonne, mut tailles) = self.column_of(rang, regles);
+        let etendue: f64 = tailles.iter().sum();
+        let nombre = tailles.len() as f64;
+        if colonne.len() < 2 || etendue <= 0.0 {
+            return Err(Refus::Etat("seule dans sa colonne"));
+        }
+        for taille in &mut tailles {
+            *taille *= nombre / etendue;
+        }
+        let ici = colonne.iter().position(|autre| *autre == rang);
+        let ici = ici.unwrap_or_default();
+        let avant = tailles.remove(ici);
+        let moi = voulu(avant).clamp(POIDS_MIN, nombre - POIDS_MIN * (nombre - 1.0));
+        for taille in &mut tailles {
+            *taille *= (nombre - moi) / (nombre - avant);
+        }
+        let au_moins = vec![POIDS_MIN; tailles.len()];
+        hold(nombre - moi, &mut tailles, &au_moins);
+        tailles.insert(ici, moi);
+        let mut reste = nombre;
+        for (place, (taille, autre)) in tailles.iter().zip(colonne).enumerate() {
+            // Without fine resizing, a weight counts against what is left.
+            let moyenne = if regles.redimension_fine {
+                1.0
+            } else {
+                reste / (nombre - place as f64)
+            };
+            self.places[autre].poids = taille / moyenne;
+            reste -= taille;
+        }
+        Ok(())
+    }
+
+    /// The windows of the column this one is in, and the size of each.
+    fn column_of(&self, rang: usize, regles: &ReglesMaitre) -> (Vec<usize>, Vec<f64>) {
+        let couchee = self.shown_orientation(regles).is_horizontal();
+        let travers = |tuile: &Rect| if couchee { tuile.y } else { tuile.x };
+        let moi = &self.places[rang];
+        let colonne = self.places.iter().enumerate().filter(|(_, autre)| {
+            autre.maitresse == moi.maitresse && travers(&autre.tuile) == travers(&moi.tuile)
+        });
+        colonne
+            .map(|(rang, place)| {
+                let Rect { l, h, .. } = place.tuile;
+                (rang, if couchee { l } else { h })
+            })
+            .unzip()
+    }
+
     /// Gives a window what it takes from the following ones of its column, or
     /// the preceding ones, without shrinking any below a fifth of the
     /// average.
@@ -819,6 +887,21 @@ impl Maitre {
                 let place = &mut self.places[premiere];
                 let part = if exacte { part } else { place.part + part };
                 place.part = part.clamp(0.05, 0.95);
+            }
+            "weight" => {
+                let active = active.ok_or(SANS_ACTIVE)?;
+                let rang = self.rank_of(active).ok_or(SANS_ACTIVE)?;
+                if argument == "reset" {
+                    for autre in self.column_of(rang, regles).0 {
+                        self.places[autre].poids = 1.0;
+                    }
+                } else {
+                    let exact = argument == "exact";
+                    let valeur = arguments.get(usize::from(exact)).copied().unwrap_or("");
+                    let poids: f64 = valeur.parse().map_err(|_| Refus::Argument("poids"))?;
+                    let voulu = |avant: f64| if exact { poids } else { avant + poids };
+                    self.weigh(rang, voulu, regles)?;
+                }
             }
             "rollnext" | "rollprev" => {
                 let active = active.ok_or(SANS_ACTIVE)?;

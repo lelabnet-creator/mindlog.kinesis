@@ -98,6 +98,11 @@ pub trait Disposition {
         false
     }
 
+    /// True when one chose in advance on which side the next window opens.
+    fn direction_chosen(&self) -> bool {
+        false
+    }
+
     /// A `hl.dsp.layout` message. Returns the window to focus, if it changes.
     fn handle_message(
         &mut self,

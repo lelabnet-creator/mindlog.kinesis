@@ -417,6 +417,15 @@ change. Écarts connus, une fois la règle posée :
    `windows.sync_timeout = 0` fait de même. **Décision : accepté**
    (spécification du 2027-01-01).
 
+## Messages des layouts (DISP-7)
+
+1. **Kinesis en comprend de plus qu'Hyprland** : `balance`, `resetratios`,
+   `weight`, les largeurs en pixels (`800px`) et `fit_method = "smart"`.
+   Hyprland les refuse. **Décision : accepté**, rien de ce qu'Hyprland
+   comprend ne change de sens.
+2. **Après `preselect`, l'endroit choisi se voit.** Hyprland ne montre rien.
+   `dwindle.split_preview = false` fait de même. **Décision : accepté.**
+
 ## Second moteur de rendu (DISP-6)
 
 1. **wgpu n'annonce pas les tampons vidéo NV12 et voisins** aux clients, que

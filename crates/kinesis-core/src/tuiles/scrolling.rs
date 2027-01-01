@@ -8,9 +8,10 @@
 //! and the view is a camera resting on the tape: its offset is the position
 //! of the start of what it shows.
 
+use std::fmt;
 use std::sync::Arc;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::minimums::{Besoins, hold};
 use super::{Cadre, Coin, Disposition, Minimums, RaisonFocus, Refus, Zone};
@@ -68,8 +69,91 @@ impl SensBande {
     }
 }
 
+/// A width one asks for: a share of the view, or pixels, gaps included. In a
+/// file: a number, or a text like `"800px"`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Largeur {
+    Part(f64),
+    Pixels(f64),
+}
+
+impl Largeur {
+    /// Reads `0.5` or `800px`.
+    #[must_use]
+    pub fn read(texte: &str) -> Option<Self> {
+        let texte = texte.trim();
+        let (nombre, unite): (_, fn(f64) -> Self) = match texte.strip_suffix("px") {
+            Some(nombre) => (nombre.trim_end(), Self::Pixels),
+            None => (texte, Self::Part),
+        };
+        let nombre: f64 = nombre.parse().ok()?;
+        nombre.is_finite().then(|| unite(nombre))
+    }
+
+    /// What it is of a view this long. Pixels stay between the allowed
+    /// shares; a share is for the caller to clamp.
+    fn share(self, utile: f64) -> f32 {
+        match self {
+            Self::Part(part) => part as f32,
+            Self::Pixels(pixels) => {
+                let part = pixels / utile.max(1.0);
+                part.clamp(f64::from(LARGEUR_MIN), f64::from(LARGEUR_MAX)) as f32
+            }
+        }
+    }
+
+    /// The same, a share being kept between these bounds.
+    fn clamped(self, au_moins: f32, au_plus: f32) -> Self {
+        match self {
+            Self::Part(part) => Self::Part(part.clamp(au_moins.into(), au_plus.into())),
+            pixels @ Self::Pixels(_) => pixels,
+        }
+    }
+}
+
+impl From<f64> for Largeur {
+    fn from(part: f64) -> Self {
+        Self::Part(part)
+    }
+}
+
+impl Serialize for Largeur {
+    fn serialize<S: Serializer>(&self, vers: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Part(part) => vers.serialize_f64(*part),
+            Self::Pixels(pixels) => vers.collect_str(&format_args!("{pixels}px")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Largeur {
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        struct Lecture;
+        impl serde::de::Visitor<'_> for Lecture {
+            type Value = Largeur;
+            fn expecting(&self, dicte: &mut fmt::Formatter) -> fmt::Result {
+                dicte.write_str("une part de l'écran, ou des pixels comme \"800px\"")
+            }
+            fn visit_f64<E: serde::de::Error>(self, part: f64) -> Result<Largeur, E> {
+                Ok(Largeur::Part(part))
+            }
+            fn visit_i64<E: serde::de::Error>(self, part: i64) -> Result<Largeur, E> {
+                Ok(Largeur::Part(part as f64))
+            }
+            fn visit_u64<E: serde::de::Error>(self, part: u64) -> Result<Largeur, E> {
+                Ok(Largeur::Part(part as f64))
+            }
+            fn visit_str<E: serde::de::Error>(self, texte: &str) -> Result<Largeur, E> {
+                let refus = || E::invalid_value(serde::de::Unexpected::Str(texte), &self);
+                Largeur::read(texte).ok_or_else(refus)
+            }
+        }
+        source.deserialize_any(Lecture)
+    }
+}
+
 /// How the view welcomes the column of the focused window: Hyprland's
-/// `scrolling:focus_fit_method`, kept as its number (0 or 1).
+/// `scrolling:focus_fit_method`, kept as its number (0 or 1), and one more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Ajustement(pub u8);
 
@@ -78,27 +162,32 @@ impl Ajustement {
     pub const CENTRER: u8 = 0;
     /// The column is brought inside the view, without moving more.
     pub const AJUSTER: u8 = 1;
+    /// As the last one if a neighbor shows beside the column, centered
+    /// otherwise, without showing what lies past the ends of the tape.
+    pub const SELON_LA_PLACE: u8 = 2;
 }
 
-/// Accepts the number of Hyprland (`0` or `1`) or its name (`center`, `fit`).
+/// Accepts the number (`0`, `1` or `2`) or its name (`center`, `fit`, `smart`).
 fn ajustement_de<'de, D: Deserializer<'de>>(desir: D) -> Result<u8, D::Error> {
     struct Nombre;
     impl serde::de::Visitor<'_> for Nombre {
         type Value = u8;
         fn expecting(&self, dicte: &mut std::fmt::Formatter) -> std::fmt::Result {
-            dicte.write_str("0, 1, \"center\" ou \"fit\"")
+            dicte.write_str("0, 1, 2, \"center\", \"fit\" ou \"smart\"")
         }
         fn visit_u64<E: serde::de::Error>(self, nombre: u64) -> Result<u8, E> {
-            u8::try_from(nombre)
-                .map_err(|_| E::invalid_value(serde::de::Unexpected::Unsigned(nombre), &"0 ou 1"))
+            u8::try_from(nombre).map_err(|_| {
+                E::invalid_value(serde::de::Unexpected::Unsigned(nombre), &"0, 1 ou 2")
+            })
         }
         fn visit_str<E: serde::de::Error>(self, texte: &str) -> Result<u8, E> {
             match texte {
                 "center" => Ok(0),
                 "fit" => Ok(1),
+                "smart" => Ok(2),
                 autre => Err(E::invalid_value(
                     serde::de::Unexpected::Str(autre),
-                    &"\"center\" ou \"fit\"",
+                    &"\"center\", \"fit\" ou \"smart\"",
                 )),
             }
         }
@@ -112,15 +201,17 @@ pub struct ReglesDefilant {
     /// In which direction the tape runs, and where the new windows appear.
     #[serde(rename = "direction")]
     pub sens: SensBande,
-    /// The width of a new column, as a fraction of the screen, from 0.1 to 1.
+    /// The width of a new column, as a fraction of the screen, from 0.1 to 1,
+    /// or in pixels.
     #[serde(rename = "column_width")]
-    pub largeur: f64,
+    pub largeur: Largeur,
     /// The widths `colresize +conf` and `-conf` cycle through, comma
-    /// separated, like `0.333, 0.5, 0.667, 1.0`.
+    /// separated, like `0.333, 0.5, 800px, 1.0`.
     #[serde(rename = "column_widths")]
     pub largeurs: String,
     /// How the column of the focused window enters the view: 0 centers it,
-    /// 1 fits it in without moving more than needed.
+    /// 1 fits it in without moving more than needed, 2 fits it in if a
+    /// neighbor shows beside it, and centers it otherwise.
     #[serde(deserialize_with = "ajustement_de")]
     #[serde(rename = "fit_method")]
     pub ajustement: u8,
@@ -141,13 +232,17 @@ pub struct ReglesDefilant {
     /// `swapcol` wraps around the tape.
     #[serde(rename = "wrap_swap")]
     pub boucle_echange: bool,
+    /// How much of the columns on both sides of the active one shows at
+    /// least, in pixels. Zero shows nothing more, as Hyprland.
+    #[serde(rename = "adjacent_preview", default)]
+    pub apercu: f64,
 }
 
 impl Default for ReglesDefilant {
     fn default() -> Self {
         Self {
             sens: SensBande::default(),
-            largeur: 0.5,
+            largeur: Largeur::Part(0.5),
             largeurs: "0.333, 0.5, 0.667, 1.0".to_owned(),
             ajustement: Ajustement::AJUSTER,
             suivre_focus: 1,
@@ -155,21 +250,22 @@ impl Default for ReglesDefilant {
             plein_sur_une_colonne: true,
             boucle_focus: true,
             boucle_echange: true,
+            apercu: 0.0,
         }
     }
 }
 
 /// The widths `colresize +conf` and `-conf` cycle through, as Hyprland reads
 /// them: separated by commas, clamped, and the default ones if none survives.
-fn largeurs_configurees(regles: &ReglesDefilant) -> Vec<f32> {
-    let lues: Vec<f32> = regles
+fn largeurs_configurees(regles: &ReglesDefilant) -> Vec<Largeur> {
+    let lues: Vec<_> = regles
         .largeurs
         .split(',')
-        .filter_map(|morceau| morceau.trim().parse::<f64>().ok())
-        .map(|largeur| largeur.clamp(f64::from(LARGEUR_MIN), f64::from(LARGEUR_MAX)) as f32)
+        .filter_map(Largeur::read)
+        .map(|largeur| largeur.clamped(LARGEUR_MIN, LARGEUR_MAX))
         .collect();
     if lues.is_empty() {
-        return vec![0.333, 0.5, 0.667, 1.0];
+        return [0.333, 0.5, 0.667, 1.0].map(Largeur::Part).to_vec();
     }
     lues
 }
@@ -185,6 +281,10 @@ struct Colonne {
     tailles: Vec<f32>,
     /// The share of the screen the column takes, along the primary axis.
     largeur: f32,
+    /// The pixels one asked for, and the share they made: they hold as long
+    /// as nothing else changes the share, and on a screen of another size.
+    #[serde(default)]
+    pixels: Option<(f64, f32)>,
     /// The last window of this column that had the keyboard: the focus
     /// between columns comes back to it.
     vue: Option<Fenetre>,
@@ -196,14 +296,35 @@ struct Colonne {
 }
 
 impl Colonne {
-    fn nouveau(fenetre: Fenetre, largeur: f32) -> Self {
-        Self {
+    fn nouveau(fenetre: Fenetre, largeur: Largeur, utile: f64) -> Self {
+        let mut colonne = Self {
             fenetres: vec![fenetre],
             tailles: vec![1.0],
-            largeur,
+            largeur: 0.0,
+            pixels: None,
             vue: None,
             tuiles: Vec::new(),
             minimum: 0.0,
+        };
+        colonne.widen(largeur, utile);
+        colonne
+    }
+
+    /// Gives it this width, in a view this long.
+    fn widen(&mut self, voulue: Largeur, utile: f64) {
+        self.largeur = voulue.share(utile);
+        self.pixels = match voulue {
+            Largeur::Pixels(pixels) => Some((pixels, self.largeur)),
+            Largeur::Part(_) => None,
+        };
+    }
+
+    /// Keeps the pixels one asked for, if nobody changed the width since.
+    fn follow_pixels(&mut self, utile: f64) {
+        if let Some((pixels, part)) = self.pixels.take()
+            && part == self.largeur
+        {
+            self.widen(Largeur::Pixels(pixels), utile);
         }
     }
 }
@@ -282,7 +403,27 @@ impl Defilant {
         if self.regles.plein_sur_une_colonne && self.colonnes.len() == 1 {
             return utile;
         }
-        utile * f64::from(self.colonnes[ci].largeur) + self.surplus(ci, zone)
+        self.plain_size(ci, zone) + self.surplus(ci, zone)
+    }
+
+    /// What this column takes by its share alone. It leaves room for what
+    /// one wants to see of its neighbors.
+    fn plain_size(&self, ci: usize, zone: &Zone) -> f64 {
+        let utile = self.primaire(zone);
+        let voulue = utile * f64::from(self.colonnes[ci].largeur);
+        let (avant, apres) = self.peeks(ci, zone);
+        if avant + apres > 0.0 {
+            voulue.min(utile - avant - apres)
+        } else {
+            voulue
+        }
+    }
+
+    /// How much of the columns before and after this one must show.
+    fn peeks(&self, ci: usize, zone: &Zone) -> (f64, f64) {
+        let apercu = self.regles.apercu.clamp(0.0, self.primaire(zone) / 4.0);
+        let si = |voisine: bool| if voisine { apercu } else { 0.0 };
+        (si(ci > 0), si(ci + 1 < self.colonnes.len()))
     }
 
     /// What this column takes beyond its share, for its windows to have what
@@ -291,11 +432,15 @@ impl Defilant {
     fn surplus(&self, ci: usize, zone: &Zone) -> f64 {
         let utile = self.primaire(zone);
         let colonne = &self.colonnes[ci];
-        (colonne.minimum.min(utile) - utile * f64::from(colonne.largeur)).max(0.0)
+        (colonne.minimum.min(utile) - self.plain_size(ci, zone)).max(0.0)
     }
 
     /// Notes what each column needs: before any move of the view.
     fn measure(&mut self, zone: &Zone) {
+        let utile = self.primaire(zone);
+        for colonne in &mut self.colonnes {
+            colonne.follow_pixels(utile);
+        }
         let besoins = Besoins::new(&self.minimums, zone);
         let couchee = self.regles.sens.horizontal();
         for colonne in &mut self.colonnes {
@@ -318,6 +463,9 @@ impl Defilant {
         let utile = self.primaire(zone);
         if self.regles.plein_sur_une_colonne && self.colonnes.len() == 1 {
             return utile;
+        }
+        if self.regles.apercu > 0.0 {
+            return self.debut_bande(self.colonnes.len(), zone);
         }
         self.colonnes
             .iter()
@@ -503,8 +651,8 @@ impl Defilant {
     }
 
     /// The width of a new column.
-    fn largeur_par_defaut(regles: &ReglesDefilant) -> f32 {
-        regles.largeur.clamp(0.1, 1.0) as f32
+    fn largeur_par_defaut(regles: &ReglesDefilant) -> Largeur {
+        regles.largeur.clamped(0.1, LARGEUR_MAX)
     }
 
     /// Tiles a new window in a column of its own, just after the one of
@@ -521,7 +669,8 @@ impl Defilant {
         }
         let ici = sur.and_then(|sur| self.colonne_de(sur));
         let rang = ici.map_or(self.colonnes.len(), |ici| ici + 1);
-        let colonne = Colonne::nouveau(fenetre, Self::largeur_par_defaut(regles));
+        let utile = self.primaire(zone);
+        let colonne = Colonne::nouveau(fenetre, Self::largeur_par_defaut(regles), utile);
         self.colonnes.insert(rang, colonne);
         self.fit_col(rang, zone);
         self.redistribute(zone, regles);
@@ -612,8 +761,15 @@ impl Defilant {
     }
 
     /// A column of its own, put in this place of the tape.
-    fn planter_colonne(&mut self, rang: usize, fenetre: Fenetre, regles: &ReglesDefilant) {
-        let colonne = Colonne::nouveau(fenetre, Self::largeur_par_defaut(regles));
+    fn planter_colonne(
+        &mut self,
+        rang: usize,
+        fenetre: Fenetre,
+        zone: &Zone,
+        regles: &ReglesDefilant,
+    ) {
+        let utile = self.primaire(zone);
+        let colonne = Colonne::nouveau(fenetre, Self::largeur_par_defaut(regles), utile);
         self.colonnes.insert(rang.min(self.colonnes.len()), colonne);
     }
 
@@ -626,8 +782,7 @@ impl Defilant {
         if derniere && vide {
             // The view goes back by the width of the column that leaves, so
             // that no empty space stays in sight.
-            let largeur = self.primaire(zone) * f64::from(self.colonnes[ci].largeur);
-            self.pousser_offset(-(largeur + self.surplus(ci, zone)));
+            self.pousser_offset(-(self.plain_size(ci, zone) + self.surplus(ci, zone)));
         }
         let partie = self.retirer(ci, ri);
         if partie {
@@ -772,7 +927,7 @@ impl Defilant {
                         let rang = souris.map_or(0, |souris| self.rang_sur(la, souris));
                         self.ajouter_dans(la, fenetre, rang);
                     }
-                    None => self.planter_colonne(0, fenetre, regles),
+                    None => self.planter_colonne(0, fenetre, zone, regles),
                 }
                 let ici = self.colonne_de(fenetre).unwrap_or(0);
                 self.center_or_fit(ici, zone);
@@ -795,7 +950,7 @@ impl Defilant {
                         let rang = souris.map_or(0, |souris| self.rang_sur(la, souris));
                         self.ajouter_dans(la, fenetre, rang);
                     }
-                    None => self.planter_colonne(self.colonnes.len(), fenetre, regles),
+                    None => self.planter_colonne(self.colonnes.len(), fenetre, zone, regles),
                 }
                 let ici = self.colonne_de(fenetre).unwrap_or(0);
                 self.center_or_fit(ici, zone);
@@ -845,8 +1000,10 @@ impl Defilant {
 
         // An edge one drags leaves from where it is seen.
         let surplus = self.surplus(ci, zone);
-        if surplus > 0.0 && frac_x != 0.0 {
-            self.colonnes[ci].largeur += (surplus / utile) as f32;
+        let montree = self.plain_size(ci, zone);
+        let retenue = montree < utile * f64::from(self.colonnes[ci].largeur);
+        if (surplus > 0.0 || retenue) && frac_x != 0.0 {
+            self.colonnes[ci].largeur = ((montree + surplus) / utile) as f32;
         }
         let au_moins = (self.colonnes[ci].minimum.min(utile) / utile) as f32;
         let au_moins = au_moins.max(LARGEUR_MIN);
@@ -927,7 +1084,14 @@ impl Defilant {
         let utile = self.primaire(zone);
         let debut = self.debut_bande(ci, zone);
         let taille = self.taille_bande(ci, zone);
-        let (lo, hi) = (debut - utile + taille, debut);
+        let (avant, apres) = self.peeks(ci, zone);
+        let (lo, hi) = (debut - utile + taille + apres, debut - avant);
+        // A column held to what its neighbors leave fills it to a rounding.
+        let (lo, hi) = if avant + apres > 0.0 && (lo - hi).abs() < 0.01 {
+            (hi, hi)
+        } else {
+            (lo, hi)
+        };
         if lo > hi {
             // The column is wider than the view: centered, it shows at
             // least its middle.
@@ -938,11 +1102,25 @@ impl Defilant {
     }
 
     fn center_or_fit(&mut self, ci: usize, zone: &Zone) {
-        if self.regles.ajustement == Ajustement::CENTRER {
-            self.center_col(ci, zone);
-        } else {
-            self.fit_col(ci, zone);
+        match self.regles.ajustement {
+            Ajustement::CENTRER => self.center_col(ci, zone),
+            Ajustement::SELON_LA_PLACE if !self.shows_with_a_neighbor(ci, zone) => {
+                self.center_col(ci, zone);
+                let fin = (self.etendue(zone) - self.primaire(zone)).max(0.0);
+                self.regler_offset(self.offset.clamp(0.0, fin));
+            }
+            _ => self.fit_col(ci, zone),
         }
+    }
+
+    /// True if the view is long enough for this column and one beside it,
+    /// or if it has none.
+    fn shows_with_a_neighbor(&self, ci: usize, zone: &Zone) -> bool {
+        let taille = |j| self.taille_bande(j, zone);
+        let a_cote = |j: &usize| j.abs_diff(ci) == 1;
+        let mut voisines = (0..self.colonnes.len()).filter(a_cote).peekable();
+        voisines.peek().is_none()
+            || voisines.any(|j| taille(ci) + taille(j) <= self.primaire(zone) + 1.0)
     }
 
     /// True if the column stands entirely in the view.
@@ -974,6 +1152,9 @@ impl Defilant {
     /// sums the widths over `USABLE.w`, whatever the direction of the tape,
     /// and the vertical tapes keep this overshoot.
     fn somme_avant(&self, ci: usize, zone: &Zone) -> f64 {
+        if self.regles.apercu > 0.0 {
+            return self.debut_bande(ci, zone);
+        }
         self.colonnes[..ci]
             .iter()
             .map(|colonne| zone.utile.l * f64::from(colonne.largeur))
@@ -1092,47 +1273,49 @@ impl Defilant {
             },
             "colresize" => {
                 let (ci, _) = place()?;
+                let utile = self.primaire(zone);
                 if argument == "all" {
                     let valeur = arguments
                         .get(1)
-                        .and_then(|v| v.trim().parse::<f32>().ok())
+                        .and_then(|v| Largeur::read(v))
                         .ok_or(Refus::Argument("largeur"))?;
                     for colonne in &mut self.colonnes {
-                        colonne.largeur = valeur;
+                        colonne.widen(valeur, utile);
                     }
                 } else if argument == "+conf" || argument == "-conf" {
                     let largeurs = largeurs_configurees(regles);
                     let largeur = self.colonnes[ci].largeur;
-                    self.colonnes[ci].largeur = if argument == "+conf" {
+                    let essais = largeurs.iter();
+                    let voulue = if argument == "+conf" {
                         // The next configured width above, or back to the
                         // first one.
-                        largeurs
-                            .iter()
-                            .find(|essai| **essai > largeur)
+                        essais
                             .copied()
+                            .find(|essai| essai.share(utile) > largeur)
                             .unwrap_or(largeurs[0])
                     } else {
                         // The next configured width below, or back to the
                         // last one.
-                        largeurs
-                            .iter()
-                            .rev()
-                            .find(|essai| **essai < largeur)
+                        essais
                             .copied()
-                            .unwrap_or(*largeurs.last().unwrap_or(&1.0))
+                            .rev()
+                            .find(|essai| essai.share(utile) < largeur)
+                            .unwrap_or(largeurs[largeurs.len() - 1])
                     };
+                    self.colonnes[ci].widen(voulue, utile);
                 } else if argument.starts_with(['+', '-']) {
-                    let Some(delta) = plus_ou_moins(argument) else {
-                        return Err(Refus::Argument("largeur"));
-                    };
-                    self.colonnes[ci].largeur += delta as f32;
+                    match Largeur::read(argument).ok_or(Refus::Argument("largeur"))? {
+                        Largeur::Part(delta) => self.colonnes[ci].largeur += delta as f32,
+                        Largeur::Pixels(delta) => {
+                            let avant = utile * f64::from(self.colonnes[ci].largeur);
+                            let voulue = Largeur::Pixels((avant + delta).round());
+                            self.colonnes[ci].widen(voulue, utile);
+                        }
+                    }
                 } else {
                     // Without a sign, the width becomes this one.
-                    let valeur = argument
-                        .trim()
-                        .parse::<f32>()
-                        .map_err(|_| Refus::Argument("largeur"))?;
-                    self.colonnes[ci].largeur = valeur;
+                    let valeur = Largeur::read(argument).ok_or(Refus::Argument("largeur"))?;
+                    self.colonnes[ci].widen(valeur, utile);
                 }
                 self.borner_largeur(ci);
                 self.center_or_fit(ci, zone);
@@ -1141,7 +1324,8 @@ impl Defilant {
                 "active" => {
                     let (ci, _) = place()?;
                     self.colonnes[ci].largeur = 1.0;
-                    self.regler_offset(self.somme_avant(ci, zone));
+                    let avant = self.somme_avant(ci, zone);
+                    self.regler_offset(avant - self.peeks(ci, zone).0);
                 }
                 "all" => {
                     let part = 1.0 / self.colonnes.len() as f32;
@@ -1399,7 +1583,7 @@ impl Defilant {
             Some(rang) => rang,
             None => self.colonnes.len(),
         };
-        self.planter_colonne(rang, fenetre, regles);
+        self.planter_colonne(rang, fenetre, zone, regles);
         let ici = self.colonne_de(fenetre).unwrap_or(0);
         self.center_or_fit(ici, zone);
     }

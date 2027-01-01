@@ -136,7 +136,7 @@ fn random_settings(rangement: Rangement, hasard: &mut Hasard) -> (Regles, String
             let direction = hasard.among(&["right", "left", "down", "up"]);
             d.sens = SensBande::from_name(direction).unwrap();
             let largeur = hasard.among(&[0.5, 0.3, 0.8]);
-            d.largeur = largeur;
+            d.largeur = largeur.into();
             let largeurs = hasard.among(&["0.333, 0.5, 0.667, 1.0", "0.4, 0.9"]);
             d.largeurs = largeurs.to_owned();
             let ajustement = hasard.under(2) as u8;

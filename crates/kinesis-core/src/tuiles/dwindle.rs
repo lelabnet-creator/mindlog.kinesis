@@ -51,6 +51,13 @@ pub struct ReglesDwindle {
     /// The share goes to the new window, wherever it is.
     #[serde(rename = "ratio_to_new")]
     pub part_a_la_nouvelle: bool,
+    /// After `preselect`, shows where the next window will open.
+    #[serde(rename = "split_preview", default = "shown")]
+    pub apercu: bool,
+}
+
+fn shown() -> bool {
+    true
 }
 
 impl Default for ReglesDwindle {
@@ -64,6 +71,7 @@ impl Default for ReglesDwindle {
             forme: 1.0,
             part: 1.0,
             part_a_la_nouvelle: false,
+            apercu: true,
         }
     }
 }
@@ -172,6 +180,28 @@ impl Noeud {
         match self.at(chemin) {
             Self::Partage(partage) => Some(partage),
             Self::Feuille(_) => None,
+        }
+    }
+
+    /// Gives every window below the same area, and returns how many there are.
+    fn balance(&mut self) -> usize {
+        match self {
+            Self::Feuille(_) => 1,
+            Self::Partage(partage) => {
+                let [a, b] = partage.enfants.each_mut().map(Self::balance);
+                partage.part = clamp_share(2.0 * a as f64 / (a + b) as f64);
+                a + b
+            }
+        }
+    }
+
+    /// Gives every split below this share.
+    fn share_all(&mut self, part: f32) {
+        if let Self::Partage(partage) = self {
+            partage.part = part;
+            for enfant in &mut partage.enfants {
+                enfant.share_all(part);
+            }
         }
     }
 
@@ -592,7 +622,18 @@ impl Dwindle {
             };
             return Ok(());
         }
+        if let ("balance" | "resetratios", Some(racine)) = (mot, &mut self.racine) {
+            if mot == "balance" {
+                racine.balance();
+            } else {
+                racine.share_all(clamp_share(regles.part));
+            }
+            self.redistribute(zone, regles);
+            return Ok(());
+        }
         let connu = [
+            "balance",
+            "resetratios",
             "togglesplit",
             "swapsplit",
             "rotatesplit",
@@ -731,6 +772,10 @@ impl Disposition for Dwindle {
 
     fn resize(&mut self, fenetre: Fenetre, delta: (f64, f64), coin: Option<Coin>, cadre: Cadre) {
         self.resize(fenetre, delta, coin, cadre.zone, &cadre.regles.dwindle);
+    }
+
+    fn direction_chosen(&self) -> bool {
+        self.direction.is_some()
     }
 
     fn handle_message(

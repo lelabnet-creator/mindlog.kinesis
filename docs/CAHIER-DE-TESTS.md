@@ -1888,6 +1888,45 @@ verifier fenetres 3
 
 - [ ] Conforme
 
+### G38 · Où s'ouvrira la prochaine fenêtre (DISP-7)
+
+**À voir :** un rectangle voilé en haut de la fenêtre active : la prochaine
+fenêtre s'ouvre exactement là. Puis l'arbre s'équilibre : quatre fenêtres de
+même surface. Pour finir, l'aperçu se montre à gauche de la dernière.
+
+```demo
+ouvrir a #12343b
+ouvrir b #3b1f2b
+faire hl.dsp.layout("preselect up")
+pause 2
+ouvrir c #2b2f12
+ouvrir d #241f3b
+faire hl.dsp.layout("balance")
+pause 1
+faire hl.dsp.layout("preselect left")
+verifier fenetres 4
+```
+
+- [ ] Conforme
+
+### G39 · Les colonnes voisines dépassent au bord (DISP-7)
+
+**À voir :** la colonne du milieu est centrée, large de 800 pixels ; ses deux
+voisines se voient de chaque côté.
+
+```demo
+configurer kinesis.config({ scrolling = { column_width = "800px", fit_method = "smart", adjacent_preview = 40 } })
+ouvrir a #12343b
+ouvrir b #3b1f2b
+ouvrir c #2b2f12
+faire kinesis.dsp.workspace.layout({ name = "scrolling" })
+faire hl.dsp.focus({ direction = "left" })
+pause 1
+verifier fenetres 3
+```
+
+- [ ] Conforme
+
 ## H. Pas encore codé
 
 La suite du lot 6 : repères, niveaux d'animation,

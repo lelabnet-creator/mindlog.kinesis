@@ -93,6 +93,29 @@ N'attendent personne : une fenêtre qui s'ouvre, une fenêtre flottante qui choi
 
 `windows.sync_timeout = 0` laisse chacun partir à son heure, comme Hyprland.
 
+## Ce qu'on demande à un layout
+
+Par `hl.dsp.layout("…")`, en plus des messages d'Hyprland :
+
+| Layout | Message | Effet |
+|---|---|---|
+| dwindle | `balance` | toutes les fenêtres prennent la même surface |
+| dwindle | `resetratios` | chaque coupe revient à `dwindle.ratio` |
+| master | `weight +0.2`, `weight exact 1.5`, `weight reset` | la part de la fenêtre active dans sa colonne, 1 étant la moyenne ; jamais moins de 0,2 |
+| scrolling | `colresize 800px`, `colresize +50px` | une largeur en pixels, écarts compris ; elle reste la même sur un autre écran |
+
+Après `preselect`, un voile montre la place de la prochaine fenêtre : celle qu'elle prendra, calculée en l'ouvrant pour de faux. `preselect none` y renonce, `dwindle.split_preview = false` ne montre rien.
+
+`scrolling.fit_method` dit comment la colonne active entre dans la vue :
+
+| Valeur | La colonne active |
+|---|---|
+| `"fit"` (défaut) | vient jusqu'au bord d'où elle arrive, sans bouger plus : les modes « minimal » et « edge » de la spécification |
+| `"center"` | se centre toujours |
+| `"smart"` | se centre si aucune voisine ne tient à côté d'elle, sans montrer de vide au bout de la bande |
+
+`scrolling.adjacent_preview` garde visibles, au bord, autant de pixels des colonnes voisines. Une colonne aussi large que l'écran leur cède cette place. À 0, le défaut, rien ne change.
+
 ## Choix
 
 - **Valeurs par défaut.** Celles d'Hyprland, que les duels vérifient : `master.ratio = 0.55`, `dwindle.smart_split = false`. Les valeurs de la spécification (0,60, `true`) sont des réglages.

@@ -1,6 +1,6 @@
 //! What every layout upholds, whatever the gestures.
 
-use kinesis_core::tuiles::{Coin, Orientation, Rangement, Regles, SensBande};
+use kinesis_core::tuiles::{Coin, Largeur, Orientation, Rangement, Regles, SensBande};
 use kinesis_core::{Ecran, Etat, Fenetre, Marges, Plein, Point, Rect, Sens};
 
 const ZONE: Rect = Rect::new(100.0, -50.0, 1920.0, 1080.0);
@@ -74,7 +74,7 @@ fn shake(rangement: Rangement, graine: u64) {
             x: ZONE.x + hasard.real(ZONE.l),
             y: ZONE.y + hasard.real(ZONE.h),
         };
-        let geste = hasard.below(10);
+        let geste = hasard.below(11);
         match geste {
             0..3 if ouvertes.len() < 9 => {
                 ouvertes.push(Fenetre(tour));
@@ -99,6 +99,16 @@ fn shake(rangement: Rangement, graine: u64) {
                 ecran.resize(d, coin, &regles);
             }
             8 => ecran.toggle_float((500.0, 400.0), souris, &regles),
+            9 => {
+                let message = [
+                    "balance",
+                    "resetratios",
+                    "weight +0.4",
+                    "weight exact 5",
+                    "weight reset",
+                ][hasard.below(5) as usize];
+                let _ = ecran.handle_message(message, &regles);
+            }
             _ => {
                 if let Some(voisine) = ecran.neighbor(sens) {
                     ecran.focus(voisine);
@@ -175,8 +185,15 @@ fn secoue_la_bande(graine: u64) {
         SensBande::Bas,
         SensBande::Haut,
     ][graine as usize % 4];
-    regles.defilant.largeur = [0.5, 0.3, 0.7][graine as usize % 3];
-    regles.defilant.ajustement = (graine % 2) as u8;
+    regles.defilant.largeur = [
+        0.5.into(),
+        0.3.into(),
+        0.7.into(),
+        Largeur::Pixels(700.0),
+        1.0.into(),
+    ][graine as usize % 5];
+    regles.defilant.ajustement = (graine % 3) as u8;
+    regles.defilant.apercu = [0.0, 24.0][graine as usize / 3 % 2];
     regles.defilant.suivre_focus = [0, 1, 2][graine as usize % 3];
     regles.defilant.plein_sur_une_colonne = graine.is_multiple_of(3);
     let mut ecran = Ecran::new(ZONE, Marges::default(), &regles);
@@ -187,7 +204,7 @@ fn secoue_la_bande(graine: u64) {
             x: ZONE.x + hasard.real(ZONE.l),
             y: ZONE.y + hasard.real(ZONE.h),
         };
-        let geste = hasard.below(10);
+        let geste = hasard.below(11);
         match geste {
             0..3 if ouvertes.len() < 9 => {
                 ouvertes.push(Fenetre(tour));
@@ -212,6 +229,16 @@ fn secoue_la_bande(graine: u64) {
                 ecran.resize(d, coin, &regles);
             }
             8 => ecran.toggle_float((500.0, 400.0), souris, &regles),
+            9 => {
+                let message = [
+                    "colresize 640px",
+                    "colresize +90px",
+                    "colresize +conf",
+                    "fit active",
+                    "fit visible",
+                ][hasard.below(5) as usize];
+                let _ = ecran.handle_message(message, &regles);
+            }
             _ => {
                 if let Some(voisine) = ecran.neighbor(sens) {
                     ecran.focus_dispatch(voisine);
@@ -243,7 +270,7 @@ fn the_view_follows_the_focus() {
         rangement: Rangement::Defilant,
         ..Regles::default()
     };
-    regles.defilant.largeur = 0.5;
+    regles.defilant.largeur = 0.5.into();
     let mut ecran = Ecran::new(ZONE, Marges::default(), &regles);
     for fenetre in 1..=4 {
         ecran.open(Fenetre(fenetre), ZONE.center(), &regles, true);
