@@ -307,11 +307,15 @@ impl Kinesis {
         rang.map_or_else(PointDuPlan::default, |rang| self.drift_of(rang))
     }
 
-    /// True where the view stops anywhere: over the free plan, and in a free
-    /// universe whatever the layout.
+    /// True where the view stops anywhere: on the plane without an edge
+    /// whatever the layout, and over the free plan of a screen no universe
+    /// counts. In a row, a grid or a globe, a screen has neighbors: the view
+    /// stands on one or on the other, never between them.
     pub fn view_roams(&self, numero: u32) -> bool {
-        let univers = self.monde.universe_of(numero);
-        self.free_screen(numero) || univers.is_some_and(|(.., u)| u.forme == Forme::Libre)
+        match self.monde.universe_of(numero) {
+            Some((.., univers)) => univers.forme == Forme::Libre,
+            None => self.free_screen(numero),
+        }
     }
 
     /// Leaves the view of this output there, on the free plan. It belongs to
@@ -401,7 +405,8 @@ impl Kinesis {
     pub fn lead_to_active(&mut self, toujours: bool) {
         let rang = self.focused_output();
         let numero = self.screen_on(rang);
-        if !self.free_screen(numero) || self.glisse.is_some() || self.prise.is_some() {
+        let libre = self.free_screen(numero) && self.view_roams(numero);
+        if !libre || self.glisse.is_some() || self.prise.is_some() {
             return;
         }
         let place = self.active_window().and_then(|suivie| suivie.place);

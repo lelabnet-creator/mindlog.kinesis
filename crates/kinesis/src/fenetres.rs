@@ -1166,8 +1166,14 @@ impl Kinesis {
                 boite.filter(|boite| vue.contains(boite.center()))
             }
         };
-        self.monde
-            .free_spot(ecran, voulue.unwrap_or(boite), numero, Some(vue))
+        let voulue = voulue.unwrap_or(boite);
+        let libre = self.monde.free_spot(ecran, voulue, numero, Some(vue));
+        // Beside the others is the next screen, where there is one: over them
+        // then, a step aside.
+        if !self.monde.goes_past_edges(ecran) && libre.clamped_to(&vue) != libre {
+            return self.monde.cascaded(ecran, voulue, numero);
+        }
+        libre
     }
 
     /// A window of the free plan closes: its program will have the next one
@@ -1507,6 +1513,9 @@ impl Kinesis {
         self.judge_windows();
         self.tell_minimums();
         self.fit_screens();
+        if self.prise.is_none() {
+            self.monde.gather_strays();
+        }
         self.place();
         let active = self.active_window().map(|suivie| suivie.fenetre.clone());
         for suivie in &self.fenetres {

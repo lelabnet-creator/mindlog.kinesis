@@ -707,6 +707,41 @@ impl Monde {
         })
     }
 
+    /// True where the free plan goes past the edges of the screen: on the
+    /// plane without an edge, and where no universe counts the screens. In a
+    /// row, a grid or a globe, a neighbor begins there.
+    #[must_use]
+    pub fn goes_past_edges(&self, numero: Numero) -> bool {
+        self.universe_of(numero)
+            .is_none_or(|(.., univers)| univers.forme == Forme::Libre)
+    }
+
+    /// This box whole in what the bars leave of this screen, its corner on no
+    /// other window's.
+    #[must_use]
+    pub fn cascaded(&self, numero: Numero, boite: Rect, fenetre: Fenetre) -> Rect {
+        let (cadre, reserve) = self.frame(numero);
+        self.screen(numero).map_or(boite, |ecran| {
+            ecran.cascaded(boite, fenetre, cadre.inset(reserve))
+        })
+    }
+
+    /// Brings back the windows of the free plan that stand out of a screen
+    /// that has neighbors.
+    pub fn gather_strays(&mut self) {
+        let numeros: Vec<_> = self.lieux.keys().copied().collect();
+        for numero in numeros {
+            let regles = self.rules_for(numero);
+            if regles.rangement != Rangement::Libre || self.goes_past_edges(numero) {
+                continue;
+            }
+            let (regles, (cadre, reserve)) = (regles.clone(), self.frame(numero));
+            if let Some(lieu) = self.lieux.get_mut(&numero) {
+                lieu.ecran.gather_strays(cadre.inset(reserve), &regles);
+            }
+        }
+    }
+
     /// The first place free for this window in what one sees of this screen,
     /// at the size of this box, in the order one reads.
     #[must_use]

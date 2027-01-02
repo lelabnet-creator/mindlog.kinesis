@@ -432,3 +432,76 @@ fn the_room_of_a_drawer_goes_away_with_it() {
     wait_for("la place est rendue", || largeur() == entiere);
     assert_eq!(ecran(), ("row".into(), 4.into(), "master".into()));
 }
+
+/// The free plan on a screen that has neighbors: the windows stay on it, and
+/// so does the view, whichever way one comes back.
+fn keeps_to_its_screen(univers: &str) {
+    let libre = configuration(univers, 4).replace("\"dwindle\"", "\"free\"");
+    let banc = Banc::with_config_and_screens("1280x800", 1, &libre);
+    let dispatch = |quoi: &str| {
+        assert_eq!(ask(&banc, &format!("dispatch {quoi}")), "ok", "{quoi}");
+        settled(&banc);
+    };
+    let camera = || {
+        let (x, y) = banc.state().camera;
+        (x.round(), y.round())
+    };
+    let dedans = |nom: &str| {
+        let ([x, y, l, h], (cx, cy)) = (banc.place(nom), camera());
+        let (x, y) = (f64::from(x) - cx, f64::from(y) - cy);
+        x >= 0.0 && y >= 0.0 && x + f64::from(l) <= 1280.0 && y + f64::from(h) <= 800.0
+    };
+    let noms = ["a", "b", "c", "d", "e"];
+    let ici = camera();
+    // More than the screen holds side by side.
+    let mut ouvertes = Vec::new();
+    for nom in noms {
+        ouvertes.push(banc.window(nom, (700, 500)));
+        settled(&banc);
+        assert_eq!(camera(), ici, "{univers} : ouvrir {nom} a mené la vue");
+    }
+    let places: Vec<_> = noms.iter().map(|nom| banc.place(nom)).collect();
+    for (rang, nom) in noms.iter().enumerate() {
+        assert!(dedans(nom), "{univers} : {nom} déborde, {:?}", places[rang]);
+        let meme = places.iter().filter(|p| p[..2] == places[rang][..2]);
+        assert_eq!(meme.count(), 1, "{univers} : {nom} en cache une autre");
+    }
+
+    // Away and back, by number and by direction: the same view.
+    let mut vues = Vec::new();
+    for n in 1..=4 {
+        dispatch(&format!("hl.dsp.focus({{ workspace = {n} }})"));
+        assert_eq!(shown(&banc), [n], "{univers}");
+        vues.push(camera());
+    }
+    assert_eq!(vues[0], ici, "{univers} : le 1 n'est plus à sa place");
+    for (n, vue) in [1, 2, 3, 4].iter().zip(&vues).rev() {
+        dispatch(&format!("hl.dsp.focus({{ workspace = {n} }})"));
+        assert_eq!(camera(), *vue, "{univers} : retour au {n}");
+    }
+    let voisin = "kinesis.dsp.workspace.beside({ direction =";
+    dispatch(&format!("{voisin} \"right\" }})"));
+    assert_eq!((shown(&banc), camera()), (vec![2], vues[1]), "{univers}");
+    dispatch(&format!("{voisin} \"left\" }})"));
+    assert_eq!((shown(&banc), camera()), (vec![1], ici), "{univers}");
+
+    // One left far away comes back whole, and the view did not go there.
+    dispatch("hl.dsp.window.move({ x = 300, y = 2000, relative = true, window = \"class:e\" })");
+    wait_for("e est revenue", || dedans("e"));
+    assert_eq!(camera(), ici, "{univers} : la vue a suivi e");
+}
+
+#[test]
+fn the_free_plan_keeps_to_its_screen_in_a_row() {
+    keeps_to_its_screen("row");
+}
+
+#[test]
+fn the_free_plan_keeps_to_its_screen_in_a_grid() {
+    keeps_to_its_screen("grid");
+}
+
+#[test]
+fn the_free_plan_keeps_to_its_screen_on_a_globe() {
+    keeps_to_its_screen("globe");
+}

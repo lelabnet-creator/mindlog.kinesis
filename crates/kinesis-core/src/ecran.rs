@@ -19,6 +19,8 @@ pub use ilots::{Choix, GesteIlot, IlotGarde, IlotVu};
 /// A floating window being dragged does not vanish: this is Hyprland's
 /// minimum.
 const MINIMUM: f64 = 20.0;
+/// How far aside a window goes of one that has its very place.
+const MARCHE: f64 = 32.0;
 
 /// This floating box, grown by `dx` and `dy` pixels, pulling this corner.
 pub(crate) fn resized(boite: &Rect, (dx, dy): (f64, f64), coin: Option<Coin>) -> Rect {
@@ -1710,6 +1712,52 @@ impl Ecran {
         let autres = self.others_than(porte, regles);
         let vue = vue.map(|cadre| Vue { cadre, pixel: 1.0 });
         grappes::free_spot(&autres, boite, &magnet(regles, vue.as_ref()))
+    }
+
+    /// This box whole in `dedans`, its corner on no other window's: one that
+    /// opened at the same place would hide it exactly.
+    pub(crate) fn cascaded(&self, boite: Rect, fenetre: Fenetre, dedans: Rect) -> Rect {
+        let porte = self.occupant(fenetre);
+        let mut ici = boite.clamped_to(&dedans);
+        let prise = |ici: &Rect| {
+            self.flottantes.iter().any(|(f, autre)| {
+                *f != porte
+                    && (autre.x - ici.x).abs() < MARCHE / 2.0
+                    && (autre.y - ici.y).abs() < MARCHE / 2.0
+            })
+        };
+        // As many steps as windows: one of them is free, or there is no room.
+        for _ in 0..self.flottantes.len() {
+            if !prise(&ici) {
+                break;
+            }
+            let pas = ici.translate(MARCHE, MARCHE);
+            // Past an edge, it starts again at the other one.
+            ici.x = if pas.right() > dedans.right() { dedans.x } else { pas.x };
+            ici.y = if pas.bottom() > dedans.bottom() { dedans.y } else { pas.y };
+        }
+        ici
+    }
+
+    /// Brings back into `dedans` what stands for the most part out of it: on
+    /// a screen among others, one would only see it from its neighbor.
+    pub(crate) fn gather_strays(&mut self, dedans: Rect, regles: &Regles) {
+        let loin = |boite: &Rect| !dedans.contains(boite.center());
+        for ilot in self.islands(regles) {
+            if ilot.rangement.is_some() && loin(&ilot.cadre) {
+                let la = ilot.cadre.clamped_to(&dedans);
+                let pas = (la.x - ilot.cadre.x, la.y - ilot.cadre.y);
+                let _ = self.island(&GesteIlot::Deplacer(Some(ilot.nom), pas), regles);
+            }
+        }
+        let egarees = self.flottantes.iter().filter(|(_, boite)| loin(boite));
+        let egarees: Vec<_> = egarees.copied().collect();
+        for (fenetre, boite) in egarees {
+            if self.island_tiling(fenetre).is_none() {
+                let la = self.cascaded(boite, fenetre, dedans);
+                self.set_floating_box(fenetre, la);
+            }
+        }
     }
 
     /// Makes the active one float, or tiles it. `voulue` is the size it asks
