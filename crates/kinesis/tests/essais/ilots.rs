@@ -1,9 +1,13 @@
 //! The islands of the free plan (DISP-10): windows that go together under a
 //! name. Hyprland has none: no duel here.
 
+use std::io::{BufRead, BufReader};
+use std::time::Duration;
+
 use kinesis_banc::{Fenetre, Taille};
 
 use crate::banc::{Banc, wait_for};
+use crate::moniteurs::Instance;
 use crate::reprise::{ECRITURE, ouvre};
 
 const CONFIGURATION: &str = include_str!("../../../../kinesis.lua");
@@ -294,6 +298,10 @@ fn an_island_has_a_color_of_its_own() {
     assert!(refus.contains("#rrggbb"), "{refus}");
     let etat = banc.state().ilots;
     assert_eq!(etat[0].couleur, "#102030");
+    let dits = crate::configuration::request(&banc, "j/islands");
+    let dits: serde_json::Value = serde_json::from_str(&dits).unwrap();
+    assert_eq!(dits[0]["color"], "#102030");
+    assert_eq!(dits[0]["windows"].as_array().unwrap().len(), 2);
     // Put aside, it comes back with it.
     island(&banc, "save", "name = 'travail'");
     std::thread::sleep(ECRITURE);
@@ -359,4 +367,31 @@ fn the_name_of_an_island_is_a_handle() {
         (milieu[0] - 640.0).abs() < 2.0 && (milieu[1] - 400.0).abs() < 2.0,
         "{milieu:?}"
     );
+}
+
+#[test]
+fn a_right_click_on_its_name_asks_the_desktop() {
+    let (banc, _fenetres) = on_the_plane();
+    let bureau = Instance::from_bench(&banc).listen();
+    bureau
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let click = |ici: [f64; 2]| {
+        banc.move_mouse(ici[0], ici[1]);
+        banc.button(0x111, true);
+        banc.button(0x111, false);
+    };
+    let [x, y, ..] = banc.place("a");
+    let (cx, cy) = banc.state().camera;
+    let coin = [f64::from(x) - cx, f64::from(y) - cy];
+    // Beside the name: nobody is asked anything.
+    click([coin[0] - 60.0, coin[1] - 60.0]);
+    click([coin[0] + 20.0, coin[1] - 24.0]);
+    let nom = banc.state().ilots[0].nom.clone();
+    let mut dits = BufReader::new(bureau).lines().map(Result::unwrap);
+    let dit = dits
+        .find(|ligne| ligne.starts_with("island>>edit"))
+        .unwrap();
+    assert_eq!(dit, format!("island>>edit,{nom}"));
+    assert!(banc.active().is_some_and(|nom| nom == "a" || nom == "b"));
 }

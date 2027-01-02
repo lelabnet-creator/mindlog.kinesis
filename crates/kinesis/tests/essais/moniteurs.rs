@@ -17,11 +17,11 @@ use crate::banc::{Banc, Image, wait_for};
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Kinesis's request socket, the way `hyprctl` reaches it.
-struct Instance(PathBuf);
+pub(crate) struct Instance(PathBuf);
 
 impl Instance {
     /// Kinesis's one, in the bench's folder.
-    fn from_bench(banc: &Banc) -> Self {
+    pub(crate) fn from_bench(banc: &Banc) -> Self {
         let mut instances = fs::read_dir(banc.dossier.join("hypr")).unwrap().flatten();
         let instance = instances
             .find(|instance| {
@@ -45,6 +45,11 @@ impl Instance {
     }
 
     /// `j/monitors`: the monitors, as JSON.
+    /// What is told to whoever listens, from now on.
+    pub(crate) fn listen(&self) -> UnixStream {
+        UnixStream::connect(self.0.join(".socket2.sock")).unwrap()
+    }
+
     fn monitors(&self) -> Vec<Value> {
         serde_json::from_str(&self.request("j/monitors")).unwrap()
     }

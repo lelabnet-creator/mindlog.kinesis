@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use kinesis_core::Posee;
-use kinesis_core::{Etat, Fenetre as Numero, Rect};
+use kinesis_core::{Etat, Fenetre as Numero, Marges, Rect};
 use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point, Rectangle};
@@ -43,6 +43,8 @@ pub(crate) struct Pastille {
     pub sur: Option<usize>,
     /// The color of its plate; none, the dark one.
     pub couleur: Option<[f32; 3]>,
+    /// What the bars take of the view: a name one is to grab stops there.
+    pub barres: Marges,
     pub alpha: f32,
 }
 
@@ -184,6 +186,7 @@ impl Kinesis {
         let nom = if titre.is_empty() { classe } else { titre };
         Some(Pastille {
             couleur: None,
+            barres: Marges::default(),
             texte: label_text(rang, total, &nom),
             libre,
             sur: None,

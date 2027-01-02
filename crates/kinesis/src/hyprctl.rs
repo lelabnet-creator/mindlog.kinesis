@@ -263,6 +263,8 @@ const ENTIERES: &[&str] = &[
     "submap",
     "status",
     "deprecated-config",
+    // Ours alone: what `kinesis.get_islands()` says to a script.
+    "islands",
 ];
 
 /// Those of which only the beginning counts, in the order Hyprland tries
@@ -351,6 +353,7 @@ impl Kinesis {
                 let fiche = self.describe_screen(self.active_number());
                 reponses::screen_text(&fiche, json)
             }
+            "islands" => self.islands_json(),
             "workspacerules" => {
                 reponses::screen_rules_text(&self.configuration.regles.ecrans, json)
             }

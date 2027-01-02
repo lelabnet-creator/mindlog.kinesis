@@ -195,7 +195,9 @@ Une fenêtre envoyée sur un autre écran quitte son îlot. Un écran qui change
 
 `free.placement = "island"` ouvre une fenêtre contre l'active et dans son îlot. `free.island_frame` dit quand le cadre et le nom se voient : `"always"` (défaut), `"touched"`, tant qu'on le tient et un moment après y avoir touché, `"active"` ou `"never"`. Le cadre passe sous les fenêtres, le nom par-dessus, et garde sa taille de loin.
 
-**Le nom est une poignée**, de près comme de loin : le glisser déplace l'îlot, un clic y mène (en entier, sur le plan sans bords), un clic droit émet l'événement `island>>edit,<nom>`, que le bureau attend pour le renommer. Seul un globe vu de loin n'a pas de poignées.
+**Le nom est une poignée**, de près comme de loin : le glisser déplace l'îlot, un clic y mène (en entier, sur le plan sans bords), un clic droit émet l'événement `island>>edit,<nom>`, que le bureau attend pour le renommer. Seul un globe vu de loin n'a pas de poignées. Un îlot qui dépasse de l'écran garde son nom sous la barre, à portée de main.
+
+`hyprctl islands` donne ceux de l'écran actif en JSON : nom, couleur, disposition, adresses de leurs fenêtres.
 
 ## La carte du plan
 

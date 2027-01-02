@@ -3,7 +3,7 @@
 //! (DISP-8), what a dragged window lines up with (DISP-9), and the frame of an
 //! island (DISP-10).
 
-use kinesis_core::{Guide, Rect};
+use kinesis_core::{Guide, Marges, Rect};
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::gles::Uniform;
@@ -254,8 +254,15 @@ fn plate(
 
 impl Pastille {
     /// The name of an island, over the corner of its frame.
-    pub fn above(rang: usize, cadre: Rect, texte: String, couleur: [f32; 3]) -> Self {
+    pub fn above(
+        rang: usize,
+        cadre: Rect,
+        texte: String,
+        couleur: [f32; 3],
+        barres: Marges,
+    ) -> Self {
         Self {
+            barres,
             texte,
             couleur: Some(couleur),
             libre: cadre,
@@ -288,11 +295,14 @@ impl Pastille {
         let marge = pixels(MARGE);
         let (hauteur, largeur) = self.sizes(echelle, textes);
         let coin = if self.sur.is_some() {
-            // Over the frame, and still seen when the frame goes higher.
+            // Over the frame, and still in reach when the frame goes higher.
             let bord = pixels(AU_DESSUS);
             let coin = Point::from((sur_plan(self.libre.x), sur_plan(self.libre.y)));
             let coin = coin - vue - Point::from((0, hauteur + bord));
-            Point::from((coin.x.max(bord), coin.y.max(bord)))
+            Point::from((
+                coin.x.max(pixels(self.barres.gauche) + bord),
+                coin.y.max(pixels(self.barres.haut) + bord),
+            ))
         } else {
             let milieu = Point::from((
                 sur_plan(self.libre.center().x),
@@ -351,5 +361,30 @@ impl Pastille {
             self.couleur.unwrap_or(PLAQUE),
         )));
         pieces
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_stays_in_reach_under_the_bar() {
+        let barres = Marges {
+            haut: 36.0,
+            ..Marges::default()
+        };
+        let plaque = |y: f64, textes: f64| {
+            let cadre = Rect::new(100.0, y, 400.0, 900.0);
+            let nom = Pastille::above(0, cadre, "veille".into(), [0.0; 3], barres);
+            nom.plate(Point::default(), textes, textes)
+        };
+        // Room over the frame: right there.
+        let libre = plaque(200.0, 1.0);
+        assert!(libre.loc.y > 100 && libre.loc.y + libre.size.h <= 200);
+        // The frame goes over the top: the name stops under the bar, whose
+        // height grows with the scale of the output.
+        assert!((36..50).contains(&plaque(-300.0, 1.0).loc.y));
+        assert!((72..100).contains(&plaque(-300.0, 2.0).loc.y));
     }
 }

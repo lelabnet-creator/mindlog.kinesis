@@ -386,9 +386,10 @@ impl Kinesis {
         recul: Option<&VueReculee>,
     ) -> (Vec<Trace>, Vec<Pastille>) {
         let montres = self.shown_islands(rang, recul).into_iter().enumerate();
+        let barres = self.reserves.get(rang).copied().unwrap_or_default();
         let habille = |(rang, (_, cadre, ilot)): (usize, (u32, Rect, IlotVu))| {
             let couleur = Couleur(shade(&ilot, rang));
-            let pastille = Pastille::above(rang, cadre, title(&ilot), couleur.0);
+            let pastille = Pastille::above(rang, cadre, title(&ilot), couleur.0, barres);
             (Trace::outline(rang, cadre, couleur), pastille)
         };
         montres.map(habille).unzip()
@@ -473,9 +474,10 @@ impl Kinesis {
         let souris = self.on_glass(self.mouse_or_center());
         let souris: Point<i32, Physical> = souris.to_physical(textes).to_i32_round();
         let montres = self.shown_islands(rang, recul.as_ref()).into_iter();
+        let barres = self.reserves.get(rang).copied().unwrap_or_default();
         { montres.enumerate() }
             .find(|(rang, (_, cadre, ilot))| {
-                let pastille = Pastille::above(*rang, *cadre, title(ilot), [0.0; 3]);
+                let pastille = Pastille::above(*rang, *cadre, title(ilot), [0.0; 3], barres);
                 pastille.plate(vue, echelle, textes).contains(souris)
             })
             .map(|(_, (ecran, _, ilot))| (ecran, ilot))
@@ -622,6 +624,23 @@ impl Kinesis {
             .collect();
         let libre = TEINTES.iter().find(|teinte| !prises.contains(teinte));
         *libre.unwrap_or(&TEINTES[prises.len() % TEINTES.len()])
+    }
+
+    /// `hyprctl islands`, always as JSON: those of the active screen, and the
+    /// addresses of their windows as `hyprctl clients` writes them.
+    pub(crate) fn islands_json(&self) -> String {
+        let ilots = self.monde.islands().into_iter().enumerate();
+        let ilots = ilots.map(|(rang, ilot)| {
+            let fenetres = ilot.membres.iter().map(|f| Cible::address(f.0));
+            serde_json::json!({
+                "name": ilot.nom,
+                "color": written(shade(&ilot, rang)),
+                "layout": ilot.rangement.unwrap_or(Rangement::Libre).name(),
+                "active": ilot.actif,
+                "windows": fenetres.collect::<Vec<_>>(),
+            })
+        });
+        serde_json::Value::from_iter(ilots).to_string()
     }
 
     /// `kinesis.get_islands()`: those of the active screen.
