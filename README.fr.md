@@ -12,12 +12,12 @@ On ne change pas de bureau, on s'y déplace.
 
 ![Kinesis à 75 % : un écran virtuel et ses trois fenêtres rangées au milieu, ses voisins au bord de la vue](docs/images/plane.png)
 
-> **Logiciel jeune.** Kinesis tourne dans une fenêtre, et en session complète
-> dans une machine virtuelle. Il n'est pas encore validé comme session de tous
-> les jours sur une vraie machine, NVIDIA compris. Il n'y a pas de paquet.
-> À essayer, pas encore à adopter.
+> **Logiciel jeune.** Kinesis tourne dans une fenêtre, en session complète dans
+> une machine virtuelle et, depuis janvier 2027, en vraie session sur le poste
+> de son auteur (NVIDIA). Un seul poste ne vaut pas validation, et aucun paquet
+> n'est publié. À essayer, pas encore à adopter.
 
-[L'idée](#lidée) · [hyprdesk](#kinesis-et-hyprdesk) · [Smithay](#kinesis-et-smithay) · [Hyprland](#compatible-avec-hyprland) · [Essayer](#essayer) · [État](#état)
+[L'idée](#lidée) · [Rangements](#rangements-et-îlots) · [hyprdesk](#kinesis-et-hyprdesk) · [Smithay](#kinesis-et-smithay) · [Hyprland](#compatible-avec-hyprland) · [Essayer](#essayer) · [État](#état)
 
 ## L'idée
 
@@ -35,10 +35,41 @@ application parce qu'on se souvient d'où elle est.
   fenêtres laisse place aux titres, puis à une carte de l'ensemble.
 - **L'atlas** (`Alt + A` dans le bac à sable) montre tous les écrans d'un coup,
   en miniatures vivantes. Une fenêtre s'y porte de l'un à l'autre.
+- **Chaque moniteur a son univers :** une rangée, une grille, un plan sans bords
+  ou un globe dont on fait le tour, avec son propre nombre d'écrans, comptés à
+  partir de 1 :
+  `hl.workspace_rule({ workspace = "m[DP-1]", universe = "globe", workspaces = 6 })`.
+  Sur le plan sans bords, il n'y a plus d'écrans : les fenêtres flottent, la vue
+  va partout, et les numéros sont des lieux où revenir.
 - **Le mouvement tient en un réglage :** calme, vivant ou cinéma. La frappe
   n'attend jamais une animation, et une fenêtre immobile est parfaitement nette.
 
 ![L'atlas : trois écrans virtuels et leurs fenêtres, parmi les places libres du plan](docs/images/atlas.png)
+
+![L'atlas d'un globe : les écrans font le tour d'une boule, l'actif devant](docs/images/globe.png)
+
+## Rangements et îlots
+
+Cinq rangements : `dwindle`, `master`, défilant, monocle et le plan libre.
+Chaque écran a le sien (`Alt + Ctrl + L` passe au suivant), et retrouve chacun
+tel qu'il l'a laissé.
+
+- **Les tuiles respectent leurs fenêtres.** Tant qu'il y a la place, aucune ne
+  descend sous la taille minimale que demande son programme. Quand le partage
+  change, elles changent de taille ensemble, dans la même image.
+- **Sur le plan libre, les fenêtres s'aimantent** entre elles, à la vue ou à une
+  grille. Des traits montrent sur quoi elles s'alignent, et `Ctrl` tenu fait
+  taire l'aimant.
+- **Un îlot est un groupe de fenêtres avec un nom et une couleur** (`Alt + I`).
+  Il se déplace d'un bloc, par son nom, et peut ranger ses fenêtres avec son
+  propre rangement. Gardé, il revient plus tard avec ses fenêtres.
+- **Une petite carte du plan** (`Alt + N`) montre ce qui est hors de la vue ; un
+  clic y mène.
+
+![Le plan libre : deux îlots, « code » rangé en master et « docs » ; la carte, dans le coin, en montre un troisième, hors de la vue](docs/images/islands.png)
+
+Tout ce qu'on peut demander à un rangement est dans
+[docs/DISPOSITIONS.md](docs/DISPOSITIONS.md).
 
 ## Kinesis et hyprdesk
 
@@ -72,7 +103,7 @@ compositeur, et Kinesis n'existerait pas sans elle.
 | Vient de Smithay | Ajouté par Kinesis |
 |---|---|
 | Protocoles Wayland, surfaces, menus, sièges | Le plan, la caméra, les écrans virtuels, la navigation |
-| Accès DRM/KMS et EGL, rendu GLES, suivi des dommages | Rangements, groupes, décors, flou, shaders, zoom sémantique, atlas |
+| Accès DRM/KMS et EGL, rendu GLES, suivi des dommages | Le moteur de rendu wgpu, rangements, groupes, décors, flou, shaders, zoom sémantique, atlas |
 | La base du gestionnaire de fenêtres XWayland | Configuration Lua, base de réglages, IPC, `hyprctl` |
 | | Les protocoles que Smithay ne sert pas, écrits à la main |
 
@@ -82,6 +113,12 @@ deux bibliothèques C par du Rust : la crate `xkbcommon` est réécrite sur
 `evdev`. **Aucun C, C++ ni assembleur n'est compilé ou lié**, et
 `cargo xtask purity` le vérifie ; seuls les pilotes graphiques du système sont
 chargés à l'exécution.
+
+GLES dessine par défaut. Un second moteur de rendu, sur
+[wgpu](https://github.com/gfx-rs/wgpu) et Vulkan, donne la même image :
+`kinesis.config({ render = { backend = "wgpu" } })`, lu au démarrage de la
+session. Il n'a pas encore tenu un vrai écran ; les mesures sont dans
+[docs/WGPU.md](docs/WGPU.md).
 
 ## Compatible avec Hyprland
 
@@ -141,6 +178,21 @@ kinesis config undo                              # reprend le dernier changement
 Un écran mal réglé peut rester noir. Avec `--confirm-within 15`, l'ancien réglage
 revient seul, sauf si `kinesis config confirm` est tapé à temps.
 
+Ce qui bouge s'écrit en Lua, une procédure nommée par fonction. Une touche, un
+événement ou une autre procédure l'appelle par son nom :
+
+```sh
+echo 'return function(n) hl.dispatch(hl.dsp.focus({ workspace = n })) end' > go.lua
+kinesis proc create go go.lua --description "Va à un espace"
+kinesis config set bind "SUPER + F2" '{"action": {"proc.go": 2}}'
+kinesis proc list                                # et ce qui appelle chacune
+kinesis proc edit go                             # changée pour tous d'un coup
+kinesis proc history go                          # et : kinesis proc restore go LOT
+```
+
+Une procédure encore appelée ne s'en va pas, et aucune n'est remplacée sans
+qu'on le dise.
+
 Les sortes sont `setting`, `bind`, `monitor`, `window_rule`, `layer_rule`,
 `workspace_rule`, `device`, `gesture`, `env` et `exec`. Sauf pour les réglages,
 qui sont ceux de [kinesis.lua](kinesis.lua), les valeurs prennent les champs de
@@ -157,10 +209,10 @@ avec sa propre version de schéma, et être prévenu quand ils changent ;
 
 | Fonctionne, couvert par des essais | Pas encore là |
 |---|---|
-| Rangements (`dwindle`, `master`, défilant, monocle, libre), groupes, espaces spéciaux | La validation sur une vraie machine, NVIDIA surtout |
-| Zoom, atlas, favoris de lieu, fenêtres en veille, retour de session | Un paquet |
+| Rangements (`dwindle`, `master`, défilant, monocle), plan libre, îlots, groupes, espaces spéciaux | La validation sur des machines variées |
+| Zoom, atlas, un univers par moniteur, favoris de lieu, fenêtres en veille, retour de session | Un paquet publié |
 | Plusieurs écrans, branchement à chaud, haute densité, applications X11 | Le HDR sur un vrai écran HDR |
-| Partage d'écran, verrouillage, gestes du pavé tactile, écran tactile, méthodes de saisie, éclairage nocturne (`wlsunset`, `gammastep`) | |
+| Partage d'écran, verrouillage, gestes du pavé tactile, écran tactile, méthodes de saisie, éclairage nocturne (`wlsunset`, `gammastep`) | Une vraie session dessinée par wgpu |
 
 Ensuite : une extension du schéma de `kinesis.db` pour kinesis_desktop.
 
@@ -171,6 +223,7 @@ Ensuite : une extension du schéma de `kinesis.db` pour kinesis_desktop.
 | `kinesis` | Le compositeur : protocoles, rendu, shaders, entrées |
 | `kinesis-core` | Plan, écrans, rangements ; ne connaît pas Wayland |
 | `kinesis-motion` | Ressorts, élan, courbes |
+| `kinesis-gpu` | Le moteur de rendu wgpu |
 | `kinesis-config` | Le moteur Lua et les API `hl.*` et `kinesis.*` |
 | `kinesis-base` | La base de réglages, sur [Turso](https://github.com/tursodatabase/turso) |
 | `kinesis-ipc`, `hyprctl` | Les sockets de pilotage et la ligne de commande |

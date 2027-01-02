@@ -12,11 +12,12 @@ desktops, you travel between them.
 
 ![Kinesis at 75 %: a virtual screen with three tiled windows in the middle, its neighbors on the edges of the view](docs/images/plane.png)
 
-> **Early software.** Kinesis runs in a window, and as a full session in a
-> virtual machine. It has not been validated as a daily session on real
-> hardware yet, NVIDIA included. There is no package. Try it, do not move in.
+> **Early software.** Kinesis runs in a window, as a full session in a virtual
+> machine, and since January 2027 as a real session on its author's computer
+> (NVIDIA). One computer is not a validation, and there is no published package.
+> Try it, do not move in.
 
-[The idea](#the-idea) · [hyprdesk](#kinesis-and-hyprdesk) · [Smithay](#kinesis-and-smithay) · [Hyprland](#compatible-with-hyprland) · [Try it](#try-it) · [Status](#status)
+[The idea](#the-idea) · [Layouts](#layouts-and-islands) · [hyprdesk](#kinesis-and-hyprdesk) · [Smithay](#kinesis-and-smithay) · [Hyprland](#compatible-with-hyprland) · [Try it](#try-it) · [Status](#status)
 
 ## The idea
 
@@ -34,10 +35,36 @@ monitoring above. You find an application because you remember where it is.
 - **Each monitor has its own universe:** a row, a grid, an endless plane, or a
   globe you can walk around, with its own number of screens counted from 1:
   `hl.workspace_rule({ workspace = "m[DP-1]", universe = "globe", workspaces = 6 })`.
+  On the endless plane there are no screens left: windows float, the view goes
+  anywhere, and numbers are places to come back to.
 - **Motion is one setting:** calm, lively or cinema. Typing never waits for an
   animation, and a window at rest is perfectly sharp.
 
 ![The atlas: three virtual screens and their windows, among the free places of the plane](docs/images/atlas.png)
+
+![The atlas of a globe: the screens wrap around a ball, the active one in front](docs/images/globe.png)
+
+## Layouts and islands
+
+Five layouts: `dwindle`, `master`, scrolling, monocle, and the free plane. Each
+screen has its own (`Alt + Ctrl + L` for the next one), and finds every layout
+again as it left it.
+
+- **Tiles respect their windows.** As long as there is room, none gets
+  smaller than the minimum its program asks for. When the sharing changes, they
+  change size together, in the same image.
+- **On the free plane, windows snap** to each other, to the view or to a grid.
+  Guides show what they line up with, and a held `Ctrl` silences the magnet.
+- **An island is a named, colored group of windows** (`Alt + I`). It moves as
+  one, by its name, and can tile its windows with a layout of its own. Saved,
+  it comes back later with its windows.
+- **A small map of the plane** (`Alt + N`) shows what is out of view; a click
+  takes you there.
+
+![The free plane: two islands, "code" tiled as master and "docs"; the map in the corner shows a third one, out of view](docs/images/islands.png)
+
+Everything a layout can be asked is in
+[docs/DISPOSITIONS.md](docs/DISPOSITIONS.md) (in French).
 
 ## Kinesis and hyprdesk
 
@@ -81,6 +108,12 @@ libraries with Rust: the `xkbcommon` crate is reimplemented on
 `evdev`. **No C, C++ or assembly is compiled or linked**, and
 `cargo xtask purity` checks it; only the system's graphics drivers are loaded
 at run time.
+
+GLES draws by default. A second renderer, on
+[wgpu](https://github.com/gfx-rs/wgpu) and Vulkan, draws the same image:
+`kinesis.config({ render = { backend = "wgpu" } })`, read when the session
+starts. It has not driven a real screen yet; the figures are in
+[docs/WGPU.md](docs/WGPU.md) (in French).
 
 ## Compatible with Hyprland
 
@@ -169,10 +202,10 @@ reads them from anywhere. The messages are in [docs/KINESIS-DB.md](docs/KINESIS-
 
 | Working, covered by tests | Not there yet |
 |---|---|
-| Tiling (`dwindle`, `master`, scrolling, monocle, free), groups, special workspaces | Validation on real hardware, NVIDIA in particular |
-| Zoom, atlas, place favorites, sleeping windows, session restore | A package |
+| Tiling (`dwindle`, `master`, scrolling, monocle), free plane, islands, groups, special workspaces | Validation on varied hardware |
+| Zoom, atlas, one universe per monitor, place favorites, sleeping windows, session restore | A published package |
 | Several screens, hotplug, HiDPI, X11 applications | HDR on a real HDR screen |
-| Screen sharing, session lock, touchpad gestures, touchscreens, input methods, night light (`wlsunset`, `gammastep`) | |
+| Screen sharing, session lock, touchpad gestures, touchscreens, input methods, night light (`wlsunset`, `gammastep`) | A real session drawn by wgpu |
 
 Next: an extension of the schema of `kinesis.db` for kinesis_desktop.
 
@@ -183,6 +216,7 @@ Next: an extension of the schema of `kinesis.db` for kinesis_desktop.
 | `kinesis` | The compositor: protocols, rendering, shaders, input |
 | `kinesis-core` | Plane, screens, layouts; knows nothing about Wayland |
 | `kinesis-motion` | Springs, momentum, curves |
+| `kinesis-gpu` | The wgpu renderer |
 | `kinesis-config` | The Lua engine and the `hl.*` and `kinesis.*` APIs |
 | `kinesis-base` | The settings database, on [Turso](https://github.com/tursodatabase/turso) |
 | `kinesis-ipc`, `hyprctl` | Control sockets and the command line |
