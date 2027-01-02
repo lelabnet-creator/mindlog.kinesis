@@ -17,7 +17,7 @@ desktops, you travel between them.
 > (NVIDIA). One computer is not a validation, and there is no published package.
 > Try it, do not move in.
 
-[The idea](#the-idea) · [Layouts](#layouts-and-islands) · [hyprdesk](#kinesis-and-hyprdesk) · [Smithay](#kinesis-and-smithay) · [Hyprland](#compatible-with-hyprland) · [Try it](#try-it) · [Status](#status)
+[The idea](#the-idea) · [Layouts](#layouts-and-islands) · [kinesis_desktop](#kinesis-and-kinesis_desktop) · [Smithay](#kinesis-and-smithay) · [Hyprland](#compatible-with-hyprland) · [Try it](#try-it) · [Status](#status)
 
 ## The idea
 
@@ -66,28 +66,35 @@ again as it left it.
 Everything a layout can be asked is in
 [docs/DISPOSITIONS.md](docs/DISPOSITIONS.md) (in French).
 
-## Kinesis and hyprdesk
+## Kinesis and kinesis_desktop
 
-[hyprdesk](https://github.com/jacquesh82/hyprdesk) is a complete desktop in
-Rust: bar, dock, launcher, widgets, notifications, settings, login and lock
-screens, portals. It was built for Hyprland. The two are sister projects and
-split the work:
+**kinesis_desktop** is a complete desktop in Rust: bar, dock, launcher, widgets,
+notifications, settings, login and lock screens, portals. It is the new name of
+**hyprdesk**: hyprdesk was the version that depends on Hyprland, kinesis_desktop
+is the one free of it. The two sister projects split the work:
 
 | | Role |
 |---|---|
 | **Kinesis** | The compositor: windows, screens, input, rendering, animation |
-| **hyprdesk** | The desktop: everything you see and click around your windows |
+| **kinesis_desktop** | The desktop: everything you see and click around your windows |
 
-Kinesis speaks the language hyprdesk already knows: the `hl.*` Lua
-configuration, `hyprctl` and its sockets. In a virtual machine with Hyprland's
-programs removed, hyprdesk's login screen runs on Kinesis, accepts a password
-and opens the desktop.
+| | hyprdesk (before) | kinesis_desktop (now) |
+|---|---|---|
+| Compositor | Hyprland, installed separately | Kinesis, in the same package |
+| Needs Hyprland | Yes | No |
+| Settings | Lua files | `~/.config/kinesis/kinesis.db` |
 
-![hyprdesk's login screen running on Kinesis, in a virtual machine without Hyprland](docs/images/login-hyprdesk.png)
+In a virtual machine with Hyprland's programs removed, the login screen runs on
+Kinesis, accepts a password and opens the desktop.
 
-The matching changes in hyprdesk are not in a release yet. The desktop for
-Kinesis will ship as its own package, **kinesis_desktop**, from the same code;
-hyprdesk remains the desktop for Hyprland.
+![The desktop's login screen running on Kinesis, in a virtual machine without Hyprland](docs/images/login-hyprdesk.png)
+
+<sub>Taken on 27 December 2026, before the new name.</sub>
+
+The code is still in the [hyprdesk repository](https://github.com/jacquesh82/hyprdesk),
+under its earlier name. The releases published so far, up to 0.5.2, are
+hyprdesk, for Hyprland; kinesis_desktop joins them with 0.6.0. Until then, that
+repository's `scripts/install_nightly_build.sh` builds it, Kinesis included.
 
 ## Kinesis and Smithay
 

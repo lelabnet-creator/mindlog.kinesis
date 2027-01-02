@@ -17,7 +17,7 @@ On ne change pas de bureau, on s'y déplace.
 > de son auteur (NVIDIA). Un seul poste ne vaut pas validation, et aucun paquet
 > n'est publié. À essayer, pas encore à adopter.
 
-[L'idée](#lidée) · [Rangements](#rangements-et-îlots) · [hyprdesk](#kinesis-et-hyprdesk) · [Smithay](#kinesis-et-smithay) · [Hyprland](#compatible-avec-hyprland) · [Essayer](#essayer) · [État](#état)
+[L'idée](#lidée) · [Rangements](#rangements-et-îlots) · [kinesis_desktop](#kinesis-et-kinesis_desktop) · [Smithay](#kinesis-et-smithay) · [Hyprland](#compatible-avec-hyprland) · [Essayer](#essayer) · [État](#état)
 
 ## L'idée
 
@@ -71,28 +71,36 @@ tel qu'il l'a laissé.
 Tout ce qu'on peut demander à un rangement est dans
 [docs/DISPOSITIONS.md](docs/DISPOSITIONS.md).
 
-## Kinesis et hyprdesk
+## Kinesis et kinesis_desktop
 
-[hyprdesk](https://github.com/jacquesh82/hyprdesk) est un bureau complet en
-Rust : barre, dock, lanceur, widgets, notifications, réglages, écrans de
-connexion et de verrouillage, portails. Il a été construit pour Hyprland. Ce
-sont deux projets frères, qui se partagent le travail :
+**kinesis_desktop** est un bureau complet en Rust : barre, dock, lanceur,
+widgets, notifications, réglages, écrans de connexion et de verrouillage,
+portails. C'est le nouveau nom de **hyprdesk** : hyprdesk était la version qui
+dépend d'Hyprland, kinesis_desktop est celle qui s'en passe. Les deux projets
+frères se partagent le travail :
 
 | | Rôle |
 |---|---|
 | **Kinesis** | Le compositeur : fenêtres, écrans, entrées, rendu, animations |
-| **hyprdesk** | Le bureau : tout ce qui se voit et se clique autour des fenêtres |
+| **kinesis_desktop** | Le bureau : tout ce qui se voit et se clique autour des fenêtres |
 
-Kinesis parle la langue que hyprdesk connaît déjà : la configuration Lua
-`hl.*`, `hyprctl` et ses sockets. Dans une machine virtuelle d'où les
-programmes d'Hyprland sont retirés, l'écran de connexion de hyprdesk tourne sur
-Kinesis, accepte un mot de passe et ouvre le bureau.
+| | hyprdesk (avant) | kinesis_desktop (maintenant) |
+|---|---|---|
+| Compositeur | Hyprland, installé à part | Kinesis, dans le même paquet |
+| Besoin d'Hyprland | Oui | Non |
+| Réglages | Fichiers Lua | `~/.config/kinesis/kinesis.db` |
 
-![L'écran de connexion de hyprdesk sur Kinesis, dans une machine virtuelle sans Hyprland](docs/images/login-hyprdesk.png)
+Dans une machine virtuelle d'où les programmes d'Hyprland sont retirés, l'écran
+de connexion tourne sur Kinesis, accepte un mot de passe et ouvre le bureau.
 
-Les changements correspondants de hyprdesk ne sont pas encore dans une version
-publiée. Le bureau pour Kinesis aura son propre paquet, **kinesis_desktop**,
-tiré du même code ; hyprdesk reste le bureau pour Hyprland.
+![L'écran de connexion du bureau sur Kinesis, dans une machine virtuelle sans Hyprland](docs/images/login-hyprdesk.png)
+
+<sub>Prise le 27 décembre 2026, avant le nouveau nom.</sub>
+
+Le code est toujours dans le [dépôt hyprdesk](https://github.com/jacquesh82/hyprdesk),
+sous son ancien nom. Les versions publiées jusqu'ici, jusqu'à la 0.5.2, sont
+hyprdesk, pour Hyprland ; kinesis_desktop les rejoint avec la 0.6.0. D'ici là,
+`scripts/install_nightly_build.sh`, dans ce dépôt, le compile, Kinesis compris.
 
 ## Kinesis et Smithay
 
