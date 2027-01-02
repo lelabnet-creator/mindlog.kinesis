@@ -856,7 +856,7 @@ impl Kinesis {
             let une = &self.sorties[rang];
             (une.vue_pixels(), une.echelle(), une.transform())
         };
-        let traces = self.traces(rang);
+        let traces = self.traces(rang, recul.as_ref());
         let scene = crate::rendu::Scene::de_capture(
             &self.espace,
             &self.fenetres,

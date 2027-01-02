@@ -55,6 +55,8 @@ Une fenêtre qui flotte par choix ou par règle n'y prend aucune part : elle flo
 
 `hl.dsp.layout({ name = … })` change tous les écrans, comme sous Hyprland. `kinesis.dsp.workspace.layout({ name = … })` n'en change qu'un, l'emporte sur les règles, et tient après un redémarrage.
 
+En rangée, en grille et sur un globe, le plan libre s'arrête aux bords de son écran : au-delà, c'est le voisin. La vue se cale sur l'écran, une fenêtre sans place à côté des autres s'ouvre par-dessus, décalée, et celle qui sort pour l'essentiel y revient (MLG-891). Sur le plan sans bords, ou sans univers, il continue partout.
+
 La position de la vue sur le plan libre revient avec lui. Le zoom du plan tient au moniteur : il ne dépend d'aucun layout.
 
 ## Tailles minimales
@@ -177,6 +179,7 @@ Par `kinesis.dsp.island.…`, sur l'îlot nommé par `name`, sinon celui de la f
 | `create({ name, from })` | un îlot de la fenêtre active, des fenêtres aimantées à elle (`snapped`) ou de celles qu'on voit (`visible`) |
 | `join`, `leave` | la fenêtre y entre, en sort |
 | `rename({ to })`, `dissolve()` | change son nom ; le défait sans bouger ses fenêtres |
+| `color({ color })` | sa couleur, `#rrggbb` ; sans rien, la suivante de la palette |
 | `move`, `resize`, `center` | le tout ensemble |
 | `layout({ layout })` | range ses fenêtres dans son cadre |
 | `focus` | y mène le clavier et la vue |
@@ -190,7 +193,9 @@ Une bande défilante ne montre que les colonnes qui tiennent entières dans le c
 
 Une fenêtre envoyée sur un autre écran quitte son îlot. Un écran qui change de disposition garde ses îlots de côté, et les retrouve au retour du plan libre.
 
-`free.placement = "island"` ouvre une fenêtre contre l'active et dans son îlot. `free.island_frame` dit quand le cadre et le nom se voient : `"touched"` (défaut), tant qu'on le tient et un moment après y avoir touché ; `"active"`, `"always"` ou `"never"`.
+`free.placement = "island"` ouvre une fenêtre contre l'active et dans son îlot. `free.island_frame` dit quand le cadre et le nom se voient : `"always"` (défaut), `"touched"`, tant qu'on le tient et un moment après y avoir touché, `"active"` ou `"never"`. Le cadre passe sous les fenêtres, le nom par-dessus, et garde sa taille de loin.
+
+**Le nom est une poignée**, de près comme de loin : le glisser déplace l'îlot, un clic y mène (en entier, sur le plan sans bords), un clic droit émet l'événement `island>>edit,<nom>`, que le bureau attend pour le renommer. Seul un globe vu de loin n'a pas de poignées.
 
 ## La carte du plan
 

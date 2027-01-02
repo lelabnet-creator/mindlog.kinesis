@@ -14,12 +14,15 @@ use crate::decor::{Habillage, Quad, rayon_contenu, text_step, texte_bande};
 use crate::etat::Kinesis;
 use crate::monocle::Pastille;
 use crate::moteur::Moteur;
+use crate::recul::VueReculee;
 use crate::rendu::Element;
 use crate::{memoire, reglages};
 
 /// How much of the plane the fill hides.
 const VOILE: f32 = 0.16;
 const CONTOUR: f32 = 0.9;
+/// The same, for an island.
+const VOILE_ILOT: f32 = 0.10;
 const EPAISSEUR: f64 = 2.0;
 
 /// The label of `monocle`, in logical pixels.
@@ -39,13 +42,15 @@ const AU_DESSUS: f64 = 6.0;
 #[derive(Debug, Default)]
 pub(crate) struct Traces {
     pub boites: Vec<Trace>,
+    /// The frames of the islands: under the windows, they cross none.
+    pub ilots: Vec<Trace>,
     pub guides: Vec<Ligne>,
     pub pastilles: Vec<Pastille>,
     /// The map of the plane (DISP-11).
     pub carte: Option<Carte>,
 }
 
-/// A box of the plane, outlined, and filled lightly but for an island.
+/// A box of the plane, outlined, and filled lightly.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Trace {
     quoi: &'static str,
@@ -57,12 +62,12 @@ pub(crate) struct Trace {
 impl Kinesis {
     /// What to draw over the windows of this output now. Nothing most of the time, and then
     /// it costs nothing.
-    pub(crate) fn traces(&self, rang: usize) -> Traces {
-        let (mut boites, mut pastilles) = self.island_frames();
-        boites.extend(self.next_places());
+    pub(crate) fn traces(&self, rang: usize, recul: Option<&VueReculee>) -> Traces {
+        let (ilots, mut pastilles) = self.island_frames(rang, recul);
         pastilles.extend(self.label());
         Traces {
-            boites,
+            boites: self.next_places(),
+            ilots,
             guides: self.alignments(),
             pastilles,
             carte: self.map_of(rang),
@@ -166,7 +171,7 @@ impl Trace {
             habillage.bande.clone(),
             boite,
             vec![boite],
-            VOILE,
+            if self.quoi == ILOT { VOILE_ILOT } else { VOILE },
             vec![
                 Uniform::new("taille", [l, h]),
                 Uniform::new("rayon", rayon as f32),
@@ -175,10 +180,6 @@ impl Trace {
                 Uniform::new("couleur", self.couleur.0),
             ],
         );
-        // A frame hides nothing of the windows it goes around.
-        if self.quoi == ILOT {
-            return vec![contour];
-        }
         vec![contour, fond]
     }
 }
@@ -253,13 +254,53 @@ fn plate(
 
 impl Pastille {
     /// The name of an island, over the corner of its frame.
-    pub fn above(rang: usize, cadre: Rect, texte: String) -> Self {
+    pub fn above(rang: usize, cadre: Rect, texte: String, couleur: [f32; 3]) -> Self {
         Self {
             texte,
+            couleur: Some(couleur),
             libre: cadre,
             sur: Some(rang),
             alpha: 1.0,
         }
+    }
+
+    /// How high it is, and how wide its text, in pixels of the view.
+    fn sizes(&self, echelle: f64, textes: f64) -> (i32, i32) {
+        let pixels = |valeur: f64| (valeur * textes).round() as i32;
+        let haute = if self.sur.is_some() { TITRE } else { HAUTEUR };
+        let libre = (self.libre.l * echelle).round() as i32;
+        let place = (libre - 4 * pixels(MARGE)).max(pixels(160.0));
+        let lettres = self.texte.chars().count() as i32;
+        let largeur = (lettres * text_step(CORPS, textes).0).min(place);
+        (pixels(haute), largeur)
+    }
+
+    /// Its plate on the view. The plane is drawn at `echelle`, the texts at
+    /// `textes`: from afar, a name stays one can read.
+    pub fn plate(
+        &self,
+        vue: Point<i32, Physical>,
+        echelle: f64,
+        textes: f64,
+    ) -> Rectangle<i32, Physical> {
+        let sur_plan = |valeur: f64| (valeur * echelle).round() as i32;
+        let pixels = |valeur: f64| (valeur * textes).round() as i32;
+        let marge = pixels(MARGE);
+        let (hauteur, largeur) = self.sizes(echelle, textes);
+        let coin = if self.sur.is_some() {
+            // Over the frame, and still seen when the frame goes higher.
+            let bord = pixels(AU_DESSUS);
+            let coin = Point::from((sur_plan(self.libre.x), sur_plan(self.libre.y)));
+            let coin = coin - vue - Point::from((0, hauteur + bord));
+            Point::from((coin.x.max(bord), coin.y.max(bord)))
+        } else {
+            let milieu = Point::from((
+                sur_plan(self.libre.center().x),
+                sur_plan(self.libre.bottom()) - pixels(DU_BORD) - hauteur,
+            ));
+            milieu - vue - Point::from((largeur / 2 + marge, 0))
+        };
+        Rectangle::new(coin, Size::from((largeur + 2 * marge, hauteur)))
     }
 
     /// Its text and the plate under it, where it stands.
@@ -269,34 +310,24 @@ impl Pastille {
         habillage: &Habillage,
         vue: Point<i32, Physical>,
         echelle: f64,
+        textes: f64,
     ) -> Vec<Element> {
-        let pixels = |valeur: f64| (valeur * echelle).round() as i32;
-        let haute = if self.sur.is_some() { TITRE } else { HAUTEUR };
-        let (marge, hauteur) = (pixels(MARGE), pixels(haute));
-        let place = (pixels(self.libre.l) - 4 * marge).max(pixels(160.0));
-        let lettres = self.texte.chars().count() as i32;
-        let largeur = (lettres * text_step(CORPS, echelle).0).min(place);
-        let milieu = Point::from((
-            pixels(self.libre.center().x),
-            pixels(self.libre.bottom() - DU_BORD) - hauteur,
-        ));
-        let coin = if self.sur.is_some() {
-            // Over the frame, and still seen when the frame goes higher.
-            let bord = pixels(AU_DESSUS);
-            let coin = Point::from((pixels(self.libre.x), pixels(self.libre.y)));
-            let coin = coin - vue - Point::from((0, hauteur + bord));
-            Point::from((coin.x.max(bord), coin.y.max(bord)))
-        } else {
-            milieu - vue - Point::from((largeur / 2 + marge, 0))
+        let marge = (MARGE * textes).round() as i32;
+        let (hauteur, largeur) = self.sizes(echelle, textes);
+        let plaque = self.plate(vue, echelle, textes);
+        // On its color, the ink that reads best.
+        let encre = match self.couleur {
+            Some([r, v, b]) if 0.299 * r + 0.587 * v + 0.114 * b > 0.5 => PLAQUE,
+            _ => ENCRE,
         };
-        let plaque = Rectangle::new(coin, Size::from((largeur + 2 * marge, hauteur)));
         let rang = self.sur.map_or(0, |rang| 2 * rang + 2);
         let mut pieces = Vec::new();
         let nombres = (self.texte.chars().map(u32::from))
-            .chain([largeur as u32, hauteur as u32, (echelle as f32).to_bits()])
+            .chain([largeur as u32, hauteur as u32, (textes as f32).to_bits()])
+            .chain(encre.map(f32::to_bits))
             .collect();
         let dessin = memoire::drawing((0, "pastille", rang), nombres, || {
-            texte_bande(&self.texte, ENCRE, CORPS, largeur, hauteur, echelle)
+            texte_bande(&self.texte, encre, CORPS, largeur, hauteur, textes)
         });
         if let Some((dessin, lieu)) = dessin
             && let Ok(texte) = MemoryRenderBufferRenderElement::from_buffer(
@@ -317,7 +348,7 @@ impl Pastille {
             plaque,
             hauteur as f32 / 2.0,
             PRESENCE * self.alpha,
-            PLAQUE,
+            self.couleur.unwrap_or(PLAQUE),
         )));
         pieces
     }

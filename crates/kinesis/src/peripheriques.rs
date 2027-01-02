@@ -50,7 +50,7 @@ const TRAINE: Duration = Duration::from_millis(350);
 use crate::entrees::{BOUTON_GAUCHE, BOUTON_MILIEU};
 
 /// The evdev code of the right button.
-const BOUTON_DROIT: u32 = 0x111;
+pub(crate) const BOUTON_DROIT: u32 = 0x111;
 
 /// What kind of device it is, for the settings that apply to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

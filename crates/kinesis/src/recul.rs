@@ -524,7 +524,7 @@ impl Kinesis {
     }
 
     /// Brings the view around this point of its plane without an edge.
-    fn look_over(&mut self, point: Point<f64, Logical>) {
+    pub(crate) fn look_over(&mut self, point: Point<f64, Logical>) {
         let hote = self.screen_on(self.mouse_output());
         self.monde.goto(hote);
         let plan = self.monde.plan();

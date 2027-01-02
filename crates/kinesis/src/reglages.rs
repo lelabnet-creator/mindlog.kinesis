@@ -167,7 +167,7 @@ impl Default for Libre {
             guides: true,
             sans_aimant: "CTRL".into(),
             placement: Placement::Centre,
-            cadre_ilot: CadreIlot::Touche,
+            cadre_ilot: CadreIlot::Toujours,
             carte: Carte::default(),
         }
     }

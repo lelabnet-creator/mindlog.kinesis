@@ -84,7 +84,7 @@ kinesis.config({
     guides = true, -- des traits montrent sur quoi la fenêtre s'aligne
     bypass = "CTRL", -- tenue, cette touche fait taire l'aimant
     placement = "center", -- où s'ouvre une fenêtre ; ou "near", "free", "pointer", "last", "island"
-    island_frame = "touched", -- quand le cadre d'un îlot se voit ; ou "never", "active", "always"
+    island_frame = "always", -- quand le cadre d'un îlot se voit ; ou "never", "touched", "active"
     minimap = { -- la carte du plan ; un clic y mène la vue
       show = "never", -- ou "moving", pendant que la vue se déplace, ou "always"
       corner = "bottom_right", -- ou "bottom_left", "top_left", "top_right"

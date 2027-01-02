@@ -1513,7 +1513,7 @@ impl Kinesis {
         self.judge_windows();
         self.tell_minimums();
         self.fit_screens();
-        if self.prise.is_none() {
+        if self.prise.is_none() && self.ilot_tenu.is_none() {
             self.monde.gather_strays();
         }
         self.place();

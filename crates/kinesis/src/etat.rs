@@ -210,6 +210,7 @@ pub struct Kinesis {
     /// The islands put aside, and the one that shows its frame (DISP-10).
     pub(crate) ilots_gardes: crate::ilots::Gardes,
     pub(crate) ilot_montre: crate::ilots::Montre,
+    pub(crate) ilot_tenu: Option<crate::ilots::Tenu>,
     /// The renderer of the session is chosen: another one waits for the next.
     pub moteur_choisi: bool,
     /// The maps of the plane (DISP-11).
@@ -694,6 +695,7 @@ impl Kinesis {
             dernieres: BTreeMap::new(),
             ilots_gardes: BTreeMap::new(),
             ilot_montre: crate::ilots::Montre::default(),
+            ilot_tenu: None,
             fautes: Vec::new(),
             maison: None,
             public: None,

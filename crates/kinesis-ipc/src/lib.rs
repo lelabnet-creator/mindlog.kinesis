@@ -683,6 +683,9 @@ pub struct Ilot {
     pub fenetres: usize,
     /// It holds the active window.
     pub active: bool,
+    /// Its color, `#rrggbb`.
+    #[serde(rename = "color", default)]
+    pub couleur: String,
 }
 
 /// A sleeping window and its place on the plane.

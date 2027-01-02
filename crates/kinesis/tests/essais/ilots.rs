@@ -186,6 +186,11 @@ fn a_frame_shows_the_island_one_touches() {
         let [r, v, b] = banc.capture().pixel(450, 73);
         r > 180 && v < 90 && b > 180
     };
+    island(&banc, "color", "color = '#ff00ff'");
+    eval(
+        &banc,
+        "kinesis.config({ free = { island_frame = 'touched' } })",
+    );
     island(&banc, "move", "x = 0, y = 0, relative = true");
     wait_for("le cadre se voit", is_frame);
     wait_for("le cadre s'en va", || !is_frame());
@@ -261,4 +266,97 @@ fn an_island_waits_for_the_free_plan() {
     is_box(&banc, "a", places[0]);
     is_box(&banc, "b", places[1]);
     holds(&banc, "#i == 1 and #i[1].windows == 2");
+}
+
+/// On the plane without an edge, `a` and `b` in `travail`, `c` in `lecture`.
+fn on_the_plane() -> (Banc, [Fenetre; 3]) {
+    let banc = free_plan(
+        "hl.workspace_rule({ workspace = 'm[KINESIS-1]', workspaces = 4, universe = 'pan' })\n\
+         hl.config({ animations = { enabled = false }, input = { follow_mouse = 0 } })",
+    );
+    let fenetres = trois(&banc);
+    ouvre(&banc, r#"hl.dsp.focus({ window = "class:c" })"#);
+    island(&banc, "create", "name = 'lecture', color = '#d65db1'");
+    (banc, fenetres)
+}
+
+/// A color is given, asked for, or the next one, and the session keeps it.
+#[test]
+fn an_island_has_a_color_of_its_own() {
+    let (mut banc, _fenetres) = on_the_plane();
+    holds(&banc, "i[1].color == '#4f8ff7' and i[2].color == '#d65db1'");
+    island(&banc, "color", "name = 'travail', color = 'next'");
+    holds(&banc, "i[1].color == '#2fb67c'");
+    island(&banc, "color", "name = 'travail', color = '#102030'");
+    holds(&banc, "i[1].color == '#102030'");
+    let demande = "dispatch kinesis.dsp.island.color({ color = 'rouge' })";
+    let refus = crate::configuration::request(&banc, demande);
+    assert!(refus.contains("#rrggbb"), "{refus}");
+    let etat = banc.state().ilots;
+    assert_eq!(etat[0].couleur, "#102030");
+    // Put aside, it comes back with it.
+    island(&banc, "save", "name = 'travail'");
+    std::thread::sleep(ECRITURE);
+    banc.restart(false);
+    let _fenetres = ["a", "b"].map(|nom| banc.window(nom, (300, 200)));
+    island(&banc, "restore", "name = 'travail'");
+    holds(&banc, "i[1].name == 'travail' and i[1].color == '#102030'");
+}
+
+/// By its name, the mouse carries an island, near or far, and goes to it.
+#[test]
+fn the_name_of_an_island_is_a_handle() {
+    let (banc, _fenetres) = on_the_plane();
+    let press = |ici: [f64; 2], pas: [f64; 2]| {
+        banc.move_mouse(ici[0], ici[1]);
+        banc.button(0x110, true);
+        for part in 1..=5 {
+            let part = f64::from(part) / 5.0;
+            banc.move_mouse(ici[0] + pas[0] * part, ici[1] + pas[1] * part);
+        }
+        banc.button(0x110, false);
+    };
+    let vue = || {
+        let (x, y) = banc.state().camera;
+        (x.round(), y.round())
+    };
+    let depart = vue();
+    // Over its corner, at one hundred.
+    let nom = |banc: &Banc| {
+        let [x, y, ..] = banc.place("a");
+        let (cx, cy) = vue();
+        [f64::from(x) - cx + 20.0, f64::from(y) - cy - 24.0]
+    };
+    let c = banc.place("c");
+    press(nom(&banc), [60.0, 45.0]);
+    is_at(&banc, "a", [160, 125]);
+    is_at(&banc, "b", [560, 345]);
+    assert_eq!((banc.place("c"), vue()), (c, depart), "le reste a bougé");
+
+    // From afar the hand goes twice as far on the plane.
+    eval(&banc, "hl.dispatch(kinesis.dsp.scale(50))");
+    wait_for("à mi-distance", || {
+        (banc.state().recul - 0.5).abs() < 0.001
+    });
+    let [x, y] = nom(&banc);
+    let loin = [
+        640.0 + (x - 20.0 - 640.0) / 2.0 + 20.0,
+        400.0 + (y + 18.0 - 400.0) / 2.0 - 20.0,
+    ];
+    press(loin, [50.0, 30.0]);
+    is_at(&banc, "a", [260, 185]);
+    is_at(&banc, "b", [660, 405]);
+
+    // A click goes to it, and shows it whole.
+    press([loin[0] + 50.0, loin[1] + 30.0], [0.0, 0.0]);
+    wait_for("de près", || banc.state().recul == 1.0);
+    wait_for("le clavier y va", || {
+        banc.active().is_some_and(|nom| nom == "a" || nom == "b")
+    });
+    let (cx, cy) = vue();
+    let milieu = [260.0 + 350.0 - cx, 185.0 + 210.0 - cy];
+    assert!(
+        (milieu[0] - 640.0).abs() < 2.0 && (milieu[1] - 400.0).abs() < 2.0,
+        "{milieu:?}"
+    );
 }

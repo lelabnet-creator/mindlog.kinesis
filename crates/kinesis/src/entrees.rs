@@ -655,7 +655,9 @@ impl Kinesis {
         ancien: Option<Point<f64, Logical>>,
         temps: InputTime,
     ) {
-        if self.lead_on_map(sur_vue) || self.carry_on_plane(sur_vue + self.mouse_view()) {
+        let sur_plan = sur_vue + self.mouse_view();
+        if self.lead_on_map(sur_vue) || self.carry_island(sur_plan) || self.carry_on_plane(sur_plan)
+        {
             return;
         }
         let bougee = ancien != Some(sur_vue);
@@ -965,6 +967,7 @@ impl Kinesis {
             self.refresh_locked_pointer();
             self.recul.forget_press();
             self.forget_map();
+            self.ilot_tenu = None;
             if let Some(pointeur) = self.siege.get_pointer() {
                 let clic = ButtonEvent {
                     button: bouton,
@@ -1008,7 +1011,7 @@ impl Kinesis {
             // The gestures of the session end whatever the capture holds:
             // a grab kept past the capture would hold the pointer forever.
             self.release_grab(bouton);
-            if self.release_on_plane(bouton) {
+            if self.release_island(bouton) || self.release_on_plane(bouton) {
                 return;
             }
             // The release of a press the title band took (REN-2): ours,
@@ -1037,6 +1040,9 @@ impl Kinesis {
             return;
         }
         if avale {
+            return;
+        }
+        if enfonce && !pointeur.is_grabbed() && self.press_on_island(bouton) {
             return;
         }
         if enfonce

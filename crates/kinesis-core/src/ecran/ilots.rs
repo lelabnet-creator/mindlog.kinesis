@@ -20,9 +20,15 @@ use crate::{Fenetre, Marges, Rect, Sens};
 /// The smallest side a frame or a window is stretched to.
 const PETIT: f64 = 60.0;
 
+/// The color an island goes by: red, green, blue.
+pub type Teinte = [u8; 3];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Ilot {
     nom: String,
+    /// A session kept before the colors has none.
+    #[serde(default)]
+    couleur: Option<Teinte>,
     /// A group of tabs is there by the member that carries it.
     membres: Vec<Fenetre>,
     local: Option<Local>,
@@ -115,6 +121,7 @@ fn within(regles: &Regles, rangement: Rangement) -> Regles {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IlotVu {
     pub nom: String,
+    pub couleur: Option<Teinte>,
     /// What it covers, borders included.
     pub cadre: Rect,
     pub membres: Vec<Fenetre>,
@@ -144,6 +151,7 @@ pub enum GesteIlot {
     /// The active window leaves its own.
     Retirer,
     Renommer(Option<String>, String),
+    Colorer(Option<String>, Teinte),
     /// Its windows stay where they are.
     Dissoudre(Option<String>),
     Deplacer(Option<String>, (f64, f64)),
@@ -211,6 +219,7 @@ impl Ecran {
                 };
                 Some(IlotVu {
                     nom: ilot.nom.clone(),
+                    couleur: ilot.couleur,
                     cadre,
                     membres: ilot.membres.clone(),
                     rangement: ilot.local.as_ref().map(|local| local.tuiles.layout_kind()),
@@ -262,6 +271,7 @@ impl Ecran {
                 }
                 self.ilots.push(Ilot {
                     nom: nom.clone(),
+                    couleur: None,
                     membres,
                     local: None,
                 });
@@ -286,6 +296,10 @@ impl Ecran {
                     return Err(Refus::Etat("un îlot porte déjà ce nom"));
                 }
                 self.ilots[ilot].nom.clone_from(vers);
+            }
+            GesteIlot::Colorer(nom, couleur) => {
+                let ilot = self.named(nom.as_deref())?;
+                self.ilots[ilot].couleur = Some(*couleur);
             }
             GesteIlot::Dissoudre(nom) => {
                 let ilot = self.named(nom.as_deref())?;

@@ -672,8 +672,9 @@ kinesis.dsp.island = {}
 
 ---Fait un îlot de la fenêtre active (`active`, le défaut), de celles qui lui
 ---sont aimantées aussi (`snapped`), ou de toutes celles qu'on voit (`visible`).
----Sans nom, il prend le premier libre : « îlot 1 », « îlot 2 »…
----@param options? string|{ name?: string, from?: "active"|"snapped"|"visible", window?: string }
+---Sans nom, il prend le premier libre : « îlot 1 », « îlot 2 »… Sans couleur
+---(`#rrggbb`), la première qu'aucun autre n'a.
+---@param options? string|{ name?: string, color?: string, from?: "active"|"snapped"|"visible", window?: string }
 ---@return HL.Dispatcher
 function kinesis.dsp.island.create(options) end
 
@@ -690,6 +691,12 @@ function kinesis.dsp.island.leave(options) end
 ---@param options { to: string, name?: string }
 ---@return HL.Dispatcher
 function kinesis.dsp.island.rename(options) end
+
+---Sa couleur de référence, `#rrggbb` : celle de son cadre, de son nom et de
+---sa place sur la carte. `next`, ou rien : la suivante de la palette.
+---@param options? { color?: string|"next", name?: string }
+---@return HL.Dispatcher
+function kinesis.dsp.island.color(options) end
 
 ---Il n'y a plus d'îlot ; ses fenêtres restent où elles sont.
 ---@param options? string|{ name?: string }
@@ -720,6 +727,7 @@ function kinesis.dsp.island.center(options) end
 function kinesis.dsp.island.layout(options) end
 
 ---Donne le clavier à la dernière fenêtre active de l'îlot, et y mène la vue.
+---Sur le plan sans bords, d'assez loin pour le voir en entier.
 ---@param options string|{ name: string }
 ---@return HL.Dispatcher
 function kinesis.dsp.island.focus(options) end
@@ -799,6 +807,7 @@ function kinesis.get_config(path) end
 
 ---@class kinesis.Island
 ---@field name string
+---@field color string `#rrggbb`
 ---@field layout "dwindle"|"master"|"scrolling"|"monocle"|"free"
 ---@field active boolean la fenêtre active en est
 ---@field windows string[] leurs adresses

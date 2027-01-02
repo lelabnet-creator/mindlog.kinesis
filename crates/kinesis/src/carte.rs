@@ -132,7 +132,8 @@ pub(crate) struct Carte {
     cadrage: Cadrage,
     /// Counted from its corner, from the lowest window to the highest.
     fenetres: Vec<(Boite, Genre)>,
-    ilots: Vec<Boite>,
+    /// Each with its color.
+    ilots: Vec<(Boite, [f32; 3])>,
     /// What the other monitors see, then what this one does.
     vues: Vec<Boite>,
     couleur: [f32; 3],
@@ -309,8 +310,11 @@ impl Kinesis {
         let vues = self.views_of_plane(rang, &ecrans);
         let cadrage = self.framing(rang, place, &fenetres, &vues);
         let sur = |boite| cadrage.on_map(boite);
-        let ilots = ecrans.iter().flat_map(|n| self.monde.islands_on(*n));
-        let ilots = ilots.map(|i| sur(rectangle(i.cadre))).collect();
+        let ilots = ecrans.iter().flat_map(|n| {
+            let siens = self.monde.islands_on(*n).into_iter().enumerate();
+            siens.map(|(rang, i)| (sur(rectangle(i.cadre)), crate::ilots::shade(&i, rang)))
+        });
+        let ilots = ilots.collect();
         let reperes = &self.configuration.reglages.decor.reperes;
         Some(Carte {
             cadrage,
@@ -511,7 +515,9 @@ impl Carte {
             nombres.extend(boite(place));
             nombres.push(*genre as u32);
         }
-        nombres.extend(self.ilots.iter().chain(&self.vues).flat_map(boite));
+        let ilots = self.ilots.iter();
+        nombres.extend(ilots.clone().flat_map(|(_, c)| c.map(f32::to_bits)));
+        nombres.extend(ilots.map(|(b, _)| b).chain(&self.vues).flat_map(boite));
         nombres
     }
 
@@ -539,12 +545,12 @@ impl Carte {
                 toile.frame(boite, trait_fin, bord, 1.0);
             }
         }
-        for ilot in &self.ilots {
+        for (ilot, couleur) in &self.ilots {
             // A little around its windows, to be told from their rims.
             let [x, y, x2, y2] = pixels(ilot);
             let autour = 2.0 * trait_fin;
             let cadre = [x - autour, y - autour, x2 + autour, y2 + autour];
-            toile.frame(cadre, trait_fin, self.couleur, 0.7);
+            toile.frame(cadre, trait_fin, *couleur, 0.9);
         }
         if let Some((ici, autres)) = self.vues.split_last() {
             for autre in autres {

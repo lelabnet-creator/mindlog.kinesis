@@ -359,7 +359,7 @@ impl Kinesis {
             // flip is the decision alone, the bench has no display engine
             // to ask the rhythm of.
             self.rendus[rang].dechirure = dechirure && self.surface.en_memoire();
-            let traces = self.traces(rang);
+            let traces = self.traces(rang, recul.as_ref());
             let scene = Scene {
                 espace: &self.espace,
                 fenetres: &self.fenetres,
@@ -1039,7 +1039,7 @@ impl Kinesis {
         };
         let une = &self.sorties[rang];
         let (taille, echelle, transform) = (une.vue_pixels(), une.echelle(), une.transform());
-        let traces = self.traces(rang);
+        let traces = self.traces(rang, recul.as_ref());
         let scene = Scene::de_capture(
             &self.espace,
             &self.fenetres,
@@ -1344,7 +1344,8 @@ impl Scene<'_> {
         self.x11_menu_elements(moteur, &mut elements);
         if let Some(habillage) = self.habillage {
             for pastille in &self.traces.pastilles {
-                elements.extend(pastille.pieces(moteur, habillage, self.vue, self.echelle));
+                let (vue, echelle) = (self.vue, self.echelle);
+                elements.extend(pastille.pieces(moteur, habillage, vue, echelle, echelle));
             }
         }
         let carte = self.traces.carte.as_ref();
@@ -1358,6 +1359,7 @@ impl Scene<'_> {
             scene.window_elements(moteur, suivie, place, &visibles[rang + 1..], &mut pieces);
             pieces
         });
+        self.island_elements(&mut elements);
         self.layers_in_order(moteur, &mut elements, false);
         elements.push(Element::from(self.fond.element.clone()));
         elements
@@ -1378,6 +1380,12 @@ impl Scene<'_> {
         // The flat image counts in pixels: a scale would stretch the texts.
         let (taille, echelle) = globe.map_or(ecran, |globe| (globe.size(), 1.0));
         let textes = globe.map_or(self.echelle, |globe| globe.textes);
+        if let Some(habillage) = self.habillage {
+            for pastille in self.traces.pastilles.iter().filter(|p| p.sur.is_some()) {
+                let (vue, loin) = (recul.vue, recul.echelle);
+                a_plat.extend(pastille.pieces(moteur, habillage, vue, loin, textes));
+            }
+        }
         a_plat.extend(recul.labels(moteur, textes));
         let plan = recul.flatten(moteur, taille, echelle, |moteur, vue, grande, echelle| {
             let scene = Scene {
@@ -1417,6 +1425,7 @@ impl Scene<'_> {
                 scene.window_elements(moteur, suivie, place, &[], &mut pieces);
                 pieces
             });
+            scene.island_elements(&mut pieces);
             pieces
         });
         a_plat.extend(plan);
@@ -1437,6 +1446,16 @@ impl Scene<'_> {
                 Element::Ombre(ligne.piece(rang, habillage, self.vue, self.echelle))
             }));
             elements.extend(self.traces.boites.iter().flat_map(|trace| {
+                let pieces = trace.pieces(habillage, self.decor, self.vue, self.echelle);
+                pieces.into_iter().map(Element::Ombre)
+            }));
+        }
+    }
+
+    /// The frames of the islands, under every window.
+    fn island_elements(&self, elements: &mut Vec<Element>) {
+        if let Some(habillage) = self.habillage {
+            elements.extend(self.traces.ilots.iter().flat_map(|trace| {
                 let pieces = trace.pieces(habillage, self.decor, self.vue, self.echelle);
                 pieces.into_iter().map(Element::Ombre)
             }));

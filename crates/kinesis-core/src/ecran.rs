@@ -14,7 +14,7 @@ use crate::{Fenetre, Marges, Point, Rect, Sens};
 mod ilots;
 
 use ilots::Ilot;
-pub use ilots::{Choix, GesteIlot, IlotGarde, IlotVu};
+pub use ilots::{Choix, GesteIlot, IlotGarde, IlotVu, Teinte};
 
 /// A floating window being dragged does not vanish: this is Hyprland's
 /// minimum.
@@ -1733,8 +1733,16 @@ impl Ecran {
             }
             let pas = ici.translate(MARCHE, MARCHE);
             // Past an edge, it starts again at the other one.
-            ici.x = if pas.right() > dedans.right() { dedans.x } else { pas.x };
-            ici.y = if pas.bottom() > dedans.bottom() { dedans.y } else { pas.y };
+            ici.x = if pas.right() > dedans.right() {
+                dedans.x
+            } else {
+                pas.x
+            };
+            ici.y = if pas.bottom() > dedans.bottom() {
+                dedans.y
+            } else {
+                pas.y
+            };
         }
         ici
     }

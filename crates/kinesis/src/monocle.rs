@@ -41,6 +41,8 @@ pub(crate) struct Pastille {
     pub libre: Rect,
     /// Its rank among the labels of the frames; none, at the bottom.
     pub sur: Option<usize>,
+    /// The color of its plate; none, the dark one.
+    pub couleur: Option<[f32; 3]>,
     pub alpha: f32,
 }
 
@@ -181,6 +183,7 @@ impl Kinesis {
         let (classe, titre) = suivie.map(|suivie| suivie.names()).unwrap_or_default();
         let nom = if titre.is_empty() { classe } else { titre };
         Some(Pastille {
+            couleur: None,
             texte: label_text(rang, total, &nom),
             libre,
             sur: None,
